@@ -49,6 +49,8 @@ Son elecciones de ejecución para los envíos posteriores, no modificaciones de 
 
 ## Borradores y adjuntos {#drafts-attachments}
 
+Con la restauración al iniciar activada, Rune para escritorio recupera los archivos y las imágenes pegadas en los borradores guardados dentro de los límites de adjuntos.
+
 En Rune, pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen**.
 
 1. Escribe en la conversación seleccionada. Cambiar de conversación conserva su borrador en lugar de enviarlo.

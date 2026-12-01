@@ -209,6 +209,10 @@ pub enum Event {
     },
     AnchorFailed(u64),
     Message(Message),
+    /// Exact shell message identity confirmed by a scoped history read.
+    ShellObserved {
+        id: String,
+    },
     Inbox {
         items: Vec<crate::inbox::QueuedPrompt>,
         authoritative: bool,

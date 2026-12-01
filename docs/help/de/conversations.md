@@ -49,6 +49,8 @@ Dies sind Ausführungsentscheidungen für spätere Eingaben, keine Änderungen a
 
 ## Entwürfe und Anhänge {#drafts-attachments}
 
+Bei aktivierter Startwiederherstellung stellt die Rune-Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
+
 In Rune zeigt das Überfahren eines Bildanhangs eine Vorschau. Mit **Bild vergrößern** öffnest du eine größere Ansicht.
 
 1. Schreiben Sie in der ausgewählten Unterhaltung. Ein Unterhaltungswechsel behält deren Entwurf, statt ihn zu senden.

@@ -49,6 +49,8 @@ Ces choix d’exécution concernent les envois suivants, pas les réponses anté
 
 ## Brouillons et pièces jointes {#drafts-attachments}
 
+Si la restauration au démarrage est activée, Rune sur ordinateur restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
+
 Dans Rune, survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.
 
 1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.

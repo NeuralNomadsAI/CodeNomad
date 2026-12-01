@@ -6,7 +6,7 @@ use crate::{
     Sender, Wake,
     backend::Backend,
     prompt_shell::ShellError,
-    stream,
+    runtime, stream,
     transport::{Event, PromptOutcome, publish},
 };
 
@@ -129,6 +129,51 @@ pub(crate) async fn shell(
             }
         }
     }
+}
+
+pub(super) fn observe_shells(
+    backend: Backend,
+    done: Sender<super::Input>,
+    wire: std::sync::Arc<stream::State>,
+    epoch: u64,
+    revision: u64,
+    attempts: Vec<String>,
+) {
+    runtime::spawn(async move {
+        let fence = backend.history_fence();
+        for id in attempts {
+            if !wire.history_current(revision) || !fence.is_current() {
+                break;
+            }
+            let target = serde_json::json!({"kind":"around","messageID":id});
+            let read = futures_lite::future::or(
+                async { Some(backend.read_window(target).await) },
+                async {
+                    wire.wait_stopped().await;
+                    None
+                },
+            );
+            let page = runtime::until_closed(&done, read).await.flatten();
+            if done.is_closed() || !fence.is_current() || !wire.history_current(revision) {
+                break;
+            }
+            if let Some(Ok((page, _))) = page
+                && page
+                    .rows
+                    .iter()
+                    .any(|row| row.role == "shell" && row.id == id)
+                && done
+                    .send(super::Input::ShellEvidence(epoch, revision, Some(id)))
+                    .await
+                    .is_err()
+            {
+                return;
+            }
+        }
+        let _ = done
+            .send(super::Input::ShellEvidence(epoch, revision, None))
+            .await;
+    });
 }
 
 #[cfg(test)]

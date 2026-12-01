@@ -738,6 +738,9 @@ fn detach_entry(
         return;
     };
     let mut removed = ui.entries.remove(index);
+    if let Some(cache) = &mut removed.cache {
+        cache.retain_confirmed_shell_on_close(&mut s.command_receipts);
+    }
     let removed_binding = removed.binding.take();
     let removed_project = removed.project.take();
     let next_active = if index < ui.active {
@@ -894,7 +897,7 @@ pub(super) fn archive_or_purge_closed_workspace(
     if keep_drafts {
         let mut closed_unconfirmed_attempts: std::collections::BTreeMap<String, String> =
             Default::default();
-        // Preserve unconfirmed attempt locks across tab closure without retaining inline attachment bytes.
+        // Preserve unconfirmed attempt locks alongside the archived drafts.
         for (session_id, live) in &removed.live_drafts {
             if !removed.pending_drafts.contains(session_id)
                 && let Some(unconfirmed) = live.unconfirmed_state()
@@ -1114,11 +1117,11 @@ pub(super) fn close_blocked(s: &State, index: usize) -> bool {
         }
     }
     if ui.active == index {
-        s.composer.blocks_navigation() || crate::agent::navigation_blocked(s)
+        s.composer.blocks_tab_close() || crate::agent::navigation_blocked(s)
     } else {
         ui.entries[index]
             .cache
             .as_ref()
-            .is_some_and(Cache::navigation_blocked)
+            .is_some_and(Cache::tab_close_blocked)
     }
 }

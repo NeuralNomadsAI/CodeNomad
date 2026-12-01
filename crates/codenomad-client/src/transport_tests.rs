@@ -2374,12 +2374,12 @@ fn revoked_server_attestation_rejects_queued_prompt_without_http_post() {
 }
 
 #[test]
-fn host_open_emits_agent_hint_without_upstream_ready_until_upstream_recovers() {
+fn parked_reader_observes_upstream_recovery_and_scoped_shell_receipts() {
     use crate::{
         backend::Backend,
         bounded,
         recovery::{ReadingLane, demand},
-        transport::Event,
+        transport::{Command, Event},
     };
     use std::{sync::Arc, time::Duration};
     use tokio::{
@@ -2470,6 +2470,68 @@ fn host_open_emits_agent_hint_without_upstream_ready_until_upstream_recovers() {
                 }
             }
             assert!(saw_upstream_ready);
+            commands.send(Command::Shell {
+                attempt: "msg_owned".into(), command: "echo example".into(), instructions: None,
+            }).await.unwrap();
+            let (shell, _) = listener.accept().await.unwrap();
+            let mut shell = BufReader::new(shell);
+            let mut request = String::new();
+            shell.read_line(&mut request).await.unwrap();
+            assert!(request.contains("/session/session/shell"));
+            let hint = |session| {
+                let event = json!({
+                    "instanceId": "workspace", "type": "instance.event",
+                    "event": {
+                        "type": "session.shell.started",
+                        "data": {"sessionID": session, "shell": {"id": "sh_not_the_attempt"}}
+                    }
+                });
+                format!("data: {event}\n\n")
+            };
+            stream.get_mut().write_all(hint("foreign").as_bytes()).await.unwrap();
+            commands.send(Command::Close).await.unwrap();
+            commands.closed().await;
+            for body in [
+                json!({"status":"anchor_missing", "messages":[]}),
+                json!({
+                    "status":"window", "messages":[{"id":"msg_owned", "type":"shell", "status":"running"}],
+                    "running":false, "latest":true
+                }),
+            ] {
+                let (history, _) = listener.accept().await.unwrap();
+                let mut history = BufReader::new(history);
+                let mut request = String::new();
+                history.read_line(&mut request).await.unwrap();
+                assert!(request.contains("/session-history/window"));
+                loop {
+                    let mut header = String::new();
+                    assert!(history.read_line(&mut header).await.unwrap() > 0);
+                    if header == "\r\n" {
+                        break;
+                    }
+                }
+                let missing = body["status"] == "anchor_missing";
+                let body = body.to_string();
+                history.get_mut().write_all(format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes()).await.unwrap();
+                if missing {
+                    stream.get_mut().write_all(hint("session").as_bytes()).await.unwrap();
+                }
+            }
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::ShellObserved { id } => {
+                        assert_eq!(id, "msg_owned");
+                        break;
+                    }
+                    Event::PromptAcknowledged { .. } => panic!("shell POST must still be pending"),
+                    _ => {}
+                }
+            }
+            assert!(_snapshots.is_empty());
+            shell.get_mut().write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").await.unwrap();
             drop(commands);
             drop(stream);
             let _ = task.await;

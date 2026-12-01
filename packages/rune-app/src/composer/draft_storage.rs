@@ -1,7 +1,11 @@
 use super::draft::{Attachment, Draft, MAX_PARTS};
 use serde_json::{Value, json};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
+
+pub(crate) const MAX_DEVICE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_DEVICE_FILES: usize = crate::workspace::MAX_DRAFTS * super::draft::MAX_FILES;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SavedParts {
@@ -32,6 +36,43 @@ enum Part {
         id: String,
         name: String,
     },
+    Device {
+        name: String,
+        mime: String,
+        token: Option<String>,
+        blob: Blob,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) struct Blob {
+    pub(crate) digest: String,
+    pub(crate) bytes: Option<Arc<[u8]>>,
+}
+
+impl std::fmt::Debug for Blob {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_tuple("Blob").field(&self.digest).finish()
+    }
+}
+
+impl PartialEq for Blob {
+    fn eq(&self, other: &Self) -> bool {
+        self.digest == other.digest
+    }
+}
+impl Eq for Blob {}
+impl Hash for Blob {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.digest.hash(state);
+    }
+}
+
+pub(crate) fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl SavedParts {
@@ -68,6 +109,9 @@ impl SavedParts {
             Part::Agent { name } => json!({"type":"agent","name":name}),
             Part::Skill { id, name } => json!({"type":"skill","id":id,"name":name}),
             Part::Pasted { id, text } => json!({"type":"pasted","id":id.to_string(),"text":text.as_ref()}),
+            Part::Device { name, mime, token, blob } => {
+                json!({"type":"device","name":name,"mime":mime,"token":token,"blob":blob.digest})
+            }
         }).collect();
         let mut value = json!({"complete":self.complete,"parts":parts});
         if !self.literal_spans.is_empty() {
@@ -116,6 +160,18 @@ impl SavedParts {
                         id: row["id"].as_str()?.parse().ok()?,
                         text: Arc::from(row["text"].as_str()?),
                     },
+                    ("device", 5) => Part::Device {
+                        name: field("name")?,
+                        mime: field("mime")?,
+                        token: match row.get("token")? {
+                            Value::Null => None,
+                            value => Some(value.as_str()?.to_owned()),
+                        },
+                        blob: Blob {
+                            digest: field("blob")?,
+                            bytes: None,
+                        },
+                    },
                     _ => return None,
                 })
             })
@@ -144,6 +200,15 @@ impl SavedParts {
         draft: &Draft,
         missing: bool,
         edit: &rune::edit::TextEdit,
+    ) -> Option<Self> {
+        Self::capture_with_previous(draft, missing, edit, None)
+    }
+
+    pub(crate) fn capture_with_previous(
+        draft: &Draft,
+        missing: bool,
+        edit: &rune::edit::TextEdit,
+        previous: Option<&Self>,
     ) -> Option<Self> {
         let pasted = super::long_paste::active_tokens(edit)
             .map(|(_, id)| id)
@@ -177,12 +242,41 @@ impl SavedParts {
                     text: text.clone(),
                 },
                 Attachment::Pasted { .. } => continue,
+                #[cfg(not(target_arch = "wasm32"))]
+                Attachment::Device {
+                    name,
+                    mime,
+                    bytes,
+                    token,
+                } if bytes.len() <= super::draft::MAX_FILE => {
+                    let digest = previous
+                        .into_iter()
+                        .flat_map(Self::blobs)
+                        .find_map(|blob| {
+                            blob.bytes
+                                .as_ref()
+                                .filter(|old| Arc::ptr_eq(old, bytes))
+                                .map(|_| blob.digest.clone())
+                        })
+                        .unwrap_or_else(|| codenomad_client::speech::sha256_bytes_hex(bytes));
+                    Part::Device {
+                        name: name.clone(),
+                        mime: mime.clone(),
+                        token: token.clone(),
+                        blob: Blob {
+                            digest,
+                            bytes: Some(bytes.clone()),
+                        },
+                    }
+                }
                 Attachment::Device { .. } => {
                     saved.complete = false;
                     continue;
                 }
             });
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = previous;
         (!saved.complete || !saved.parts.is_empty() || !saved.literal_spans.is_empty())
             .then_some(saved)
     }
@@ -192,8 +286,10 @@ impl SavedParts {
             literal_spans: self.literal_spans.clone(),
             ..Default::default()
         };
+        let mut missing = !self.complete;
         for part in self.parts.clone() {
-            draft.attach(match part {
+            let device = matches!(part, Part::Device { .. });
+            let added = draft.attach(match part {
                 Part::Project {
                     name,
                     path,
@@ -209,9 +305,93 @@ impl SavedParts {
                 Part::Agent { name } => Attachment::Agent(name),
                 Part::Skill { id, name } => Attachment::Skill { id, name },
                 Part::Pasted { id, text } => Attachment::Pasted { id, text },
+                Part::Device {
+                    name,
+                    mime,
+                    token,
+                    blob,
+                } => {
+                    let Some(bytes) = blob.bytes else {
+                        missing = true;
+                        continue;
+                    };
+                    Attachment::Device {
+                        name,
+                        mime,
+                        bytes,
+                        token,
+                    }
+                }
             });
+            missing |= device && !added;
         }
-        (draft, !self.complete)
+        (draft, missing)
+    }
+
+    pub(crate) fn capture_oversized_devices(
+        draft: &Draft,
+        missing: bool,
+        previous: Option<&Self>,
+    ) -> Option<Self> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (draft, missing);
+            return previous.cloned();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut saved = previous.cloned().unwrap_or(Self {
+                complete: true,
+                parts: Vec::new(),
+                literal_spans: Vec::new(),
+            });
+            let inline = Draft {
+                attachments: draft
+                    .attachments
+                    .iter()
+                    .filter(|part| matches!(part, Attachment::Device { .. }))
+                    .cloned()
+                    .collect(),
+                ..Draft::default()
+            };
+            saved
+                .parts
+                .retain(|part| !matches!(part, Part::Device { .. }));
+            if let Some(devices) =
+                Self::capture_with_previous(&inline, missing, &Default::default(), previous)
+            {
+                let keep = MAX_PARTS.saturating_sub(devices.parts.len());
+                saved.complete = devices.complete && saved.parts.len() <= keep;
+                saved.parts = saved.parts.into_iter().take(keep).chain(devices.parts).collect();
+            } else {
+                saved.complete = true;
+            }
+            (!saved.complete || !saved.parts.is_empty() || !saved.literal_spans.is_empty())
+                .then_some(saved)
+        }
+    }
+
+    pub(crate) fn missing_device_fingerprint(mut self) -> (usize, u64) {
+        let before = self.parts.len();
+        self.parts
+            .retain(|part| !matches!(part, Part::Device { .. }));
+        self.complete &= self.parts.len() == before;
+        self.fingerprint()
+    }
+
+    pub(crate) fn blobs(&self) -> impl Iterator<Item = &Blob> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Device { blob, .. } => Some(blob),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn set_blob_bytes(&mut self, mut bytes: impl FnMut(&str) -> Option<Arc<[u8]>>) {
+        for part in &mut self.parts {
+            if let Part::Device { blob, .. } = part {
+                blob.bytes = bytes(&blob.digest);
+            }
+        }
     }
 
     pub(crate) fn discard_pasted_text(&mut self) -> bool {
@@ -262,6 +442,17 @@ impl SavedParts {
                 Part::Path { path } => relative(path),
                 Part::Agent { name } => label(name),
                 Part::Skill { id, name } => label(id) && label(name),
+                Part::Device {
+                    name,
+                    mime,
+                    token,
+                    blob,
+                } => {
+                    label(name)
+                        && label(mime)
+                        && token.as_deref().is_none_or(label)
+                        && valid_digest(&blob.digest)
+                }
                 Part::Pasted { id, text } => {
                     pasted_bytes += text.len();
                     *id != 0
