@@ -536,21 +536,12 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
             reveal(&mut rt, "send");
             reveal(&mut rt, "history");
             let stack_h = element_rect(&rt, "session-stack")[3];
-            let controls_h = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("transcript-controls"))
-                .map_or(0.0, |el| el.rect[3]);
-            let avail = stack_h - controls_h;
             let history_h = element_rect(&rt, "history")[3];
-            let expected_min = if avail < 91.0 {
-                (avail - 32.0).max(0.0)
-            } else {
-                64.0
-            };
+            // The outer stack keeps a 28 px touch handle before reserving up to 64 px for reading.
+            let expected_min = (stack_h - 28.0).clamp(0.0, 64.0);
             assert!(
                 history_h >= expected_min - 0.5,
-                "{short:?}: history must keep its readable reserve (stack={stack_h}, history={history_h})"
+                "{short:?}: history must keep its readable reserve (stack={stack_h}, history={history_h}, minimum={expected_min})"
             );
             assert_eq!(rt.state.draft.text, "Draft before keyboard");
             let ui = rt.state.agent.as_ref().unwrap();

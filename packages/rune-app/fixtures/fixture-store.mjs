@@ -22,9 +22,8 @@ export class FixtureStore {
     return structuredClone({status:'window',messages,older:start>0?{kind:'before',messageID:messages[0].id}:null,
       newer:end<this.rows.length?{kind:'after',messageID:messages.at(-1).id}:null,latest:end===this.rows.length,resume:target})
   }
-  append(type,body,completed=true) {
-    const i=this.rows.length
-    const row={id:`message-${String(i).padStart(5,'0')}`,type,time:{created:Date.now()},...(type==='user'?{text:body}:{...this.assistantProfile,content:[{type:'text',text:body}]})}
+  append(type,body,completed=true,id=`message-${String(this.rows.length).padStart(5,'0')}`) {
+    const row={id,type,time:{created:Date.now()},...(type==='user'?{text:body}:{...this.assistantProfile,content:[{type:'text',text:body}]})}
     if(completed)row.time.completed=Date.now()
     this.rows.push(row);return row
   }

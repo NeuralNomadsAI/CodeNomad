@@ -91,12 +91,15 @@ const native=createServer(async(req,res)=>{
     res.statusCode=204;res.end();return
   }
   if(url.pathname===`/api/session/${session}/prompt`){
-    assert.equal(req.method,'POST');assert.equal(JSON.parse(raw).text,'Recovery synthetic prompt')
-    stats.prompts++;busy=Date.now();store.append('user',JSON.parse(raw).text)
+    assert.equal(req.method,'POST')
+    const {id,text}=JSON.parse(raw)
+    assert.equal(text,'Recovery synthetic prompt')
+    assert(typeof id==='string'&&id,'Expected the client prompt ID')
+    stats.prompts++;busy=Date.now();store.append('user',text,true,id)
     liveRow=store.append('assistant','',false)
     emit('session.step.started',{assistantMessageID:liveRow.id,agent:'fixture',model:{providerID:'fixture',id:'fixture'}})
     liveText=textStream(liveRow,emit);liveText.append('début')
-    return json({data:{id:'inbox-recovery'}})
+    return json({data:{id}})
   }
   res.statusCode=404;return json({_tag:'RpcError',type:'rpc.method_not_found',message:'Synthetic method unavailable'})
 })

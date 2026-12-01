@@ -439,28 +439,30 @@ const upstream=createServer(async(req,res)=>{
       if(compare&&action==='inbox')return json({data:[]})
       if(compare&&['agent','model'].includes(action)&&req.method==='POST'){res.statusCode=204;res.end();return}
       if(action==='prompt'){
+        const body=JSON.parse(raw)
         if(webMoreActions){
-          const body=JSON.parse(raw)
           assert.equal(id,'ses_existing')
           assert.equal(++stats.prompts,1)
           assert.equal(body.delivery,'queue')
           assert.equal(body.resume,false)
           assert.equal(body.files?.[0]?.name,'mobile-menu.txt')
-          return json({data:{id:'inbox-mobile-menu'}})
+          assert(typeof body.id==='string'&&body.id,'Expected the client prompt ID')
+          return json({data:{id:body.id}})
         }
         if(webAndroid){
           assert.equal(++stats.prompts,1)
-          mobile.androidTurn(record,JSON.parse(raw))
-          return json({data:{id:JSON.parse(raw).id??'inbox-android'}})
+          mobile.androidTurn(record,body)
+          return json({data:{id:body.id??'inbox-android'}})
         }
         const turn=++stats.prompts;assert(id.startsWith('ses_created_'),'send belongs to selected created session')
-        const body=JSON.parse(raw),reply=store.append('assistant','',false)
+        assert(typeof body.id==='string'&&body.id,'Expected the client prompt ID')
         if(restoreState){assert.equal(id,turn===1?'ses_created_2':'ses_created_1');assert.equal(body.text,turn===1?'Bêta · 日本語 🦀\nsecond brouillon':'Alpha · été 🦀\npremier brouillon');restorePrompts.push({sessionID:id,turn,utf16Length:body.text.length})}
         // Authoritative user precedes assistant.
-        store.rows.pop();store.append('user',body.text);reply.id=`reply-${id}-${turn}`;store.rows.push(reply)
+        store.append('user',body.text,true,body.id)
+        const reply=store.append('assistant','',false,`reply-${id}-${turn}`)
         const emit=(type,data)=>{for(const stream of streams)stream.write(`data: ${JSON.stringify({id:randomUUID(),type,created:Date.now(),location:{directory:project},data:{sessionID:id,...data}})}\n\n`)}
         record.time.busy=Date.now();emit('session.step.started',{assistantMessageID:reply.id,agent:'fixture',model:{providerID:'fixture',id:'fixture'}})
-        json({data:{id:`inbox-${turn}`}})
+        json({data:{id:body.id}})
         let tool
         if(withTools){
           const preface=textStream(reply,emit);preface.append(`Preparing turn ${turn}`);preface.close()

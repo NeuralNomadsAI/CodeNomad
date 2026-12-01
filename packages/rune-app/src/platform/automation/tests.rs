@@ -1895,8 +1895,8 @@ fn sh46_live_screenshot_skips_inspect_demand_and_avoids_a11y_serialization() {
                 // Complete the headless frame hook, then release the waiting screenshot call
                 // cleanly (GPU readback PNG completion itself is tested in `rune-theme-codenomad`).
                 worker_bridge.on_frame_drawn(&rt);
-                worker_bridge.live_channel.abort_all("headless-complete");
                 frames_worker.fetch_add(1, Ordering::Relaxed);
+                worker_bridge.live_channel.abort_all("headless-complete");
             }
         }
     });

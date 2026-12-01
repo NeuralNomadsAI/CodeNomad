@@ -21,12 +21,17 @@ try {
     assert(record.rune,'Execute the native capture before comparing')
     const sources=await Promise.all([record.solid,record.rune].map(async f=>
       'data:image/png;base64,'+(await readFile(f)).toString('base64')))
-    const metrics=await page.evaluate(async sources=>{
-      const images=await globalThis.__codenomadReadPngs(sources)
-      const [a,b]=images
-      if(a.width!==b.width||a.height!==b.height)throw Error('Crop dimensions differ')
+    const metrics=await page.evaluate(async ({sources,bounds})=>{
+      const [a,b]=await globalThis.__codenomadReadPngs(sources)
+      const [left,top,width,height]=bounds
+      if(a.width!==width||a.height!==height||b.width!==100||b.height!==100)throw Error('Capture dimensions differ')
       const c={width:a.width,height:a.height}
-      const pixels=images.map(image=>image.pixels)
+      const crop=new Uint8ClampedArray(a.pixels.length)
+      for(let y=0;y<height;y++){
+        const start=((y+top)*b.width+left)*4
+        crop.set(b.pixels.subarray(start,start+width*4),y*width*4)
+      }
+      const pixels=[a.pixels,crop]
       function measure(reference,target){
       let different=0,totalError=0,maxError=0,exteriorDifferent=0
       const errors=[]
@@ -48,7 +53,7 @@ try {
         shifted[i]=x?pixels[1][i-4]:pixels[1][background+k]
       }
       return {...measure(...pixels),negativeControls:{missingGlyph:measure(pixels[0],erased),shiftedOnePixel:measure(pixels[0],shifted)}}
-    },sources)
+    },{sources,bounds:record.accessibility.bounds})
     const {negativeControls,...actual}=metrics
     const negatives=Object.fromEntries(Object.entries(negativeControls).map(([name,m])=>[name,{...m,rejected:!admitted(m)}]))
     records.push({theme:record.theme,state:record.state,...actual,pass:admitted(actual),negativeControls:negatives})
@@ -58,5 +63,14 @@ const pass=records.every(r=>r.pass&&Object.values(r.negativeControls).every(n=>n
 await writeFile(path.join(out,'pixel-measurements.json'),JSON.stringify({
   status:pass?'passed-windows-scale-1':'failed',method:'RGBA maximum channel absolute error per pixel',thresholds,records
 },null,2))
-assert(pass,'Actual parity or deliberate rendering fault rejection failed')
+const faults=records.flatMap(({theme,state,negativeControls,pass,...metrics})=>{
+  const describe=({maxError,totalMaxChannelError,different,exteriorDifferent})=>
+    ({maxError,totalMaxChannelError,different,exteriorDifferent})
+  const mismatches=Object.entries(negativeControls)
+    .filter(([,measurement])=>!measurement.rejected)
+    .map(([name,measurement])=>({theme,state,admittedFault:name,...describe(measurement)}))
+  if(!pass)mismatches.unshift({theme,state,...describe(metrics)})
+  return mismatches
+})
+assert(pass,`Actual parity or deliberate rendering fault rejection failed:\n${JSON.stringify({thresholds,faults},null,2)}`)
 console.log(records.map(({errors,negativeControls,...r})=>({...r,negativeControls:Object.keys(negativeControls)})))

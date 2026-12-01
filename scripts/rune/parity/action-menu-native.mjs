@@ -59,19 +59,25 @@ for(const [name,events] of Object.entries({Enter:[key(0.1,'Tab'),key(0.2,'Enter'
   assert(record.data.elements.some(e=>e.key==='actions:menu'),`${name} must open the real menu`)
   const focused=record.data.elements.find(e=>e.focused)?.key
   assert.equal(focused,name==='ArrowUp'?'actions:item:checked':'actions:item:open')
+  if(name==='ArrowDown')assert.equal(record.data.tooltip?.text,'Details','Keyboard focus shows help')
   interaction.keyboard.push({key:name,status:0,opened:true,focus:focused,tree:record.tree,script:record.script})
 }
-for(const theme of ['light','dark'])for(const [name,events] of Object.entries({open:opening,
-  hover:[...opening,{t:0.4,type:'move',key:'actions:item:open'}],focus:[...opening,key(0.4,'End')]})){
+for(const theme of ['light','dark'])for(const [name,events] of Object.entries({
+  // ArrowRight dismisses keyboard help without changing the open menu's focused row.
+  open:[...opening,key(0.4,'ArrowRight'),up(0.45,'ArrowRight')],
+  // Pointer opening avoids pre-opening the tooltip by keyboard focus on the same row.
+  hover:[{t:0.2,type:'tap',key:'actions:trigger'},{t:0.4,type:'move',key:'actions:item:open'}],
+  focus:[...opening,key(0.4,'End')]
+})){
   const record=await capture(`${theme}-${name}`,events,theme,'standard',name==='hover'?[0.55]:[1,2,4]),data=record.data
   const menu=data.elements.find(e=>e.key==='actions:menu');assert(menu,'Actual shared menu required')
   const rows=data.elements.filter(e=>e.key?.startsWith('actions:item:'))
   assert.deepEqual(rows.map(e=>e.label),['Open','Disabled','Copy'])
   assert.equal(rows.find(e=>e.focused)?.key,name==='focus'?'actions:item:checked':'actions:item:open')
+  assert(!data.tooltip,`${name} pixels must precede or exclude tooltip paint`)
   records.push({...record,name,data:undefined,geometry:{menu:menu.rect,rows:rows.map(e=>({key:e.key,label:e.label,rect:e.rect,focused:e.focused,checked:e.itemChecked})),
     trigger:data.elements.find(e=>e.key==='actions:trigger')?.rect}})
   if(name==='hover'){
-    assert(!data.tooltip,'Immediate hover comparison precedes deferred help')
     const help=await capture(`${theme}-hover-help`,events,theme)
     assert.equal(help.data.tooltip?.text,'Details','Keep the mature native tooltip as separate evidence')
     deferredHelp.push({...help,data:undefined})

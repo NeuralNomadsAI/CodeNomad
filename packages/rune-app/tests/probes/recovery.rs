@@ -304,30 +304,27 @@ pub fn suspend() {
 }
 fn canonical(rt: &Runtime<State>, first: usize, count: usize) {
     assert_eq!(rt.state.messages.len(), count);
-    for (i, row) in rt.state.messages.iter().enumerate() {
-        assert_eq!(
-            row.id,
-            format!("message-{:05}", first + i),
-            "ordered, unique native rows"
-        );
-    }
     let expected = control("expected");
-    for (row, expected) in rt
-        .state
-        .messages
-        .iter()
-        .zip(expected.as_array().unwrap().iter().skip(first))
-    {
-        assert_eq!(row.id, expected["id"]);
+    let expected = &expected.as_array().unwrap()[first..first + count];
+    for (row, expected) in rt.state.messages.iter().zip(expected) {
+        assert_eq!(row.id, expected["id"], "ordered, unique native rows");
         assert_eq!(row.body, expected["body"]);
     }
 }
+fn live_window_installed(s: &State) -> bool {
+    s.phase == Phase::Ready
+        && !s.history_detached
+        && s.reader
+            .as_ref()
+            .is_some_and(|reader| !reader.is_resuming() && !reader.provisional())
+}
+
 pub fn run() {
     let mut rt = Runtime::new(init(), view, (960.0, 760.0), Env::new(true, 1.0));
     rt.poll = Some(poll);
     setup(&mut rt.state, std::sync::Arc::new(|| {}));
     wait(&mut rt, "initial window", |s| {
-        s.messages.len() == 200 && s.phase == Phase::Ready
+        s.messages.len() == 200 && live_window_installed(s)
     });
     rt.update(|_, tx| {
         tx.instant();
@@ -350,7 +347,7 @@ pub fn run() {
         &mut rt,
         "detached revert returns to an authoritative window",
         |s| {
-            !s.history_detached
+            live_window_installed(s)
                 && s.messages
                     .iter()
                     .any(|row| row.body == "authoritative after revert")
@@ -380,7 +377,8 @@ pub fn run() {
             && !s.paging
     });
     canonical(&rt, 32, 200);
-    let connections = control("stats")["transportConnections"].as_u64().unwrap();
+    let before_cut = control("stats");
+    let connections = before_cut["transportConnections"].as_u64().unwrap();
     control("stale-older");
     rt.update(request_older);
     wait(&mut rt, "late page fenced after disconnect", |s| {
@@ -400,11 +398,17 @@ pub fn run() {
         s.messages.len() == 48 && !s.paging
     });
     canonical(&rt, 0, 48);
+    assert_eq!(
+        control("stats")["latestReads"],
+        before_cut["latestReads"],
+        "disconnect while paging stays on detached history"
+    );
     rt.update(crate::latest);
     wait(&mut rt, "explicit latest page", |s| {
-        s.phase == Phase::Ready && !s.history_detached && s.messages.len() == 200
+        live_window_installed(s) && s.messages.len() == 200
     });
     canonical(&rt, 400, 200);
+    let latest_reads = control("stats")["latestReads"].as_u64().unwrap();
     rt.update(|_, tx| {
         tx.instant();
         tx.scroll_to_instant("history", 0.0, 0.0);
@@ -444,7 +448,7 @@ pub fn run() {
     max_jump = max_jump.max(check_anchor(&rt, &reading));
     assert_eq!(
         control("stats")["latestReads"],
-        3,
+        latest_reads,
         "ordinary recovery never falls back to a latest read"
     );
     control("remove-anchor");
@@ -466,7 +470,8 @@ pub fn run() {
     let stats = control("stats");
     assert_eq!(stats["prompts"], 1, "reconnect never resends a prompt");
     assert_eq!(
-        stats["latestReads"], 4,
+        stats["latestReads"],
+        latest_reads + 1,
         "missing anchor recovers with one bounded latest window read"
     );
     println!(

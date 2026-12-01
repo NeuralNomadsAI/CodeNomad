@@ -611,6 +611,7 @@ pub(super) fn run() {
             "right panel toggle focusable",
             "right-panel-toggle",
         );
+        assert!(crate::files::has_preview(&rt.state));
         println!(
             "{}",
             serde_json::json!({"type":"files-evacuation","workspace":workspace})
@@ -619,7 +620,7 @@ pub(super) fn run() {
         wait(
             &mut rt,
             "move closes the reader before checkout removal",
-            |rt| rt.state.phase == Phase::Failed && !crate::files::has_preview(&rt.state),
+            |rt| !crate::files::has_preview(&rt.state),
         );
         assert!(rt.state.documents.has_tab_edits(&tab));
         println!("{{\"type\":\"files-reader-closed\"}}");

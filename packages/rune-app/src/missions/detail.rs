@@ -826,39 +826,28 @@ mod tests {
     #[test]
     fn marked_cancel_signal_skips_queued_background_work_when_permit_frees() {
         crate::platform::block_on(async {
-            let reads = Reads::default();
-            let (_hold1_tx, hold1_rx) = bounded(1);
-            let (_hold2_tx, hold2_rx) = bounded(1);
-            let p1 = reads.background(&hold1_rx).await.unwrap();
-            let p2 = reads.background(&hold2_rx).await.unwrap();
+            use std::{future::poll_fn, task::Poll};
 
+            let reads = Reads::with_shared_limit(2);
+            let (_hold, alive) = bounded(1);
+            let p1 = reads.background(&alive).await.unwrap();
+            let _p2 = reads.background(&alive).await.unwrap();
             let (token, signal) = CancelToken::new();
-            let entered = Arc::new(AtomicBool::new(false));
-            let entered_task = entered.clone();
-            let reads_task = reads.clone();
-            let (done_tx, done_rx) = bounded(1);
-            platform::spawn(async move {
-                let res = signal
-                    .with_background(&reads_task, async {
-                        entered_task.store(true, Ordering::SeqCst);
-                    })
-                    .await;
-                let _ = done_tx.send(res.is_some()).await;
-            });
+            let never_run = async { panic!("marked read must stay cancelled") };
+            let mut waiting = std::pin::pin!(signal.with_background(&reads, never_run));
+            poll_fn(|cx| {
+                assert!(waiting.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
 
-            // Phase 1: mark aborted before releasing any semaphore permit or closing `tx`.
+            // Wake the queued read with a permit while its cancellation channel is still open.
             token.mark_aborted();
             drop(p1);
-            drop(p2);
-            let ran = tokio::time::timeout(Duration::from_secs(5), done_rx.recv())
+            let result: Option<()> = tokio::time::timeout(Duration::from_secs(5), &mut waiting)
                 .await
-                .expect("queued task must settle once permits free")
-                .unwrap();
-            assert!(!ran);
-            assert!(
-                !entered.load(Ordering::SeqCst),
-                "marked flight must not run its inner future after acquiring a freed permit"
-            );
+                .expect("queued task must settle once a permit frees");
+            assert!(result.is_none());
             token.cancel();
         });
     }
