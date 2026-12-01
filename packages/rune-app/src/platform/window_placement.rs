@@ -1,5 +1,5 @@
 //! Main desktop window geometry and UI zoom persistence across launches.
-use super::frame_file::{profile_state_file, read_plain_file, write_plain_file};
+use super::frame_file::{read_plain_file, write_plain_file};
 use rune::WindowHandle;
 use rune_theme_codenomad::shell;
 use serde_json::{Value, json};
@@ -17,12 +17,17 @@ const MAX_DIM: u32 = 16_384;
 const MIN_DPI_RATIO: f64 = 0.5;
 const MAX_DPI_RATIO: f64 = 8.0;
 
-static LIVE: Mutex<Option<(WindowHandle, PathBuf)>> = Mutex::new(None);
-static LIVE_ZOOM: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
-
-fn default_window_file() -> Option<PathBuf> {
-    profile_state_file("rune-window", "window-frame.json")
+struct Live {
+    window: WindowHandle,
+    path: PathBuf,
+    reset: Option<(String, Frame)>,
+    before_mutation: Option<Frame>,
+    #[cfg(not(target_os = "android"))]
+    observed: Option<Frame>,
 }
+
+static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+static LIVE_ZOOM: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 
 fn clamp_dpi_ratio(ratio: f64) -> f64 {
     if ratio.is_finite() {
@@ -108,30 +113,40 @@ impl Frame {
     }
 }
 
-fn should_restore_for(args: &[String], headless: bool, test_support: bool) -> bool {
-    !(headless
-        || test_support
+fn frame_path(loading: bool) -> Option<PathBuf> {
+    #[cfg(not(target_os = "android"))]
+    if super::window_restore::profile_directory().is_some() {
+        return super::window_restore::frame_path(loading);
+    }
+    let _ = loading;
+    // Isolated developer hosts retain their existing placement path.
+    if !cfg!(target_os = "android") && super::setting("RUNE_HOST_ROOT").is_none() {
+        return None;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if shell::is_headless()
+        || cfg!(any(test, feature = "test-support"))
         || args
             .iter()
-            .any(|arg| arg == "--new-window" || super::launch::is_qualification_arg(arg)))
-}
-
-fn should_restore() -> bool {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    should_restore_for(
-        &args,
-        shell::is_headless(),
-        cfg!(any(test, feature = "test-support")),
-    )
+            .any(|arg| arg == "--new-window" || super::launch::is_qualification_arg(arg))
+    {
+        return None;
+    }
+    super::frame_file::profile_state_file("rune-window", "window-frame.json")
 }
 
 fn load_saved_frame() -> Option<Frame> {
-    if !should_restore() {
-        return None;
+    let path = frame_path(true)?;
+    if let Some(frame) = read_plain_file(&path).as_deref().and_then(Frame::decode) {
+        return Some(frame);
     }
-    let path = default_window_file()?;
-    let bytes = read_plain_file(&path)?;
-    Frame::decode(&bytes)
+    #[cfg(not(target_os = "android"))]
+    if let Some(legacy) =
+        super::window_restore::legacy_frame_path().filter(|legacy| legacy != &path)
+    {
+        return read_plain_file(&legacy).as_deref().and_then(Frame::decode);
+    }
+    None
 }
 
 pub(crate) fn saved_placement() -> Option<shell::SavedWindowPlacement> {
@@ -151,56 +166,156 @@ pub(crate) fn saved_zoom() -> f32 {
 }
 
 pub(crate) fn set_live_zoom(ui_zoom: f32) {
-    LIVE_ZOOM.store(shell::clamp_zoom(ui_zoom).to_bits(), Ordering::Relaxed);
+    #[cfg(not(target_os = "android"))]
+    if LIVE.lock().is_ok_and(|live| live.is_some())
+        && let Some(generation) = super::window_restore::placement_epoch()
+    {
+        profile_policy_changed(&generation);
+    }
+    let ui_zoom = shell::clamp_zoom(ui_zoom);
+    LIVE_ZOOM.store(ui_zoom.to_bits(), Ordering::Relaxed);
+    #[cfg(not(target_os = "android"))]
+    if let Ok(mut live) = LIVE.lock()
+        && let Some(frame) = live.as_mut().and_then(|live| live.observed.as_mut())
+    {
+        frame.ui_zoom = ui_zoom;
+    }
 }
 
 pub(crate) fn attach(window: WindowHandle) {
-    if !should_restore() {
-        return;
-    }
-    let Some(path) = default_window_file() else {
+    let Some(path) = frame_path(false) else {
         return;
     };
     if let Ok(mut live) = LIVE.lock() {
-        *live = Some((window, path));
+        #[cfg(not(target_os = "android"))]
+        let observed = capture(&window).map(|(frame, _)| frame);
+        *live = Some(Live {
+            window,
+            path,
+            reset: None,
+            before_mutation: None,
+            #[cfg(not(target_os = "android"))]
+            observed,
+        });
     }
 }
 
-fn update_saved_zoom_only(path: &Path, ui_zoom: f32) {
+fn update_saved_zoom_only(path: &Path, ui_zoom: f32) -> bool {
     let Some(mut existing) = read_plain_file(path).as_deref().and_then(Frame::decode) else {
-        return;
+        return false;
     };
     existing.ui_zoom = shell::clamp_zoom(ui_zoom);
     let bytes = existing.encode();
-    if Frame::decode(&bytes).is_some() {
-        let _ = write_plain_file(path, "window-frame", &bytes);
-    }
+    Frame::decode(&bytes).is_some() && write_plain_file(path, "window-frame", &bytes).is_ok()
 }
 
-pub(crate) fn save() {
-    let Some((window, path)) = LIVE.lock().ok().and_then(|mut live| live.take()) else {
-        return;
-    };
-    let Some(captured) = shell::capture_window_placement(&window) else {
-        return;
-    };
+fn capture(window: &WindowHandle) -> Option<(Frame, bool)> {
+    Some(frame_for(shell::capture_window_placement(window)?))
+}
+
+fn frame_for(captured: shell::CapturedWindowPlacement) -> (Frame, bool) {
     let ui_zoom = shell::clamp_zoom(f32::from_bits(LIVE_ZOOM.load(Ordering::Relaxed)));
-    if captured.full_screen || captured.minimized_without_restore {
-        update_saved_zoom_only(&path, ui_zoom);
-        return;
-    }
-    let bytes = Frame {
+    let frame = Frame {
         position: captured.position,
         dimensions: captured.content_size,
         dpi_ratio: clamp_dpi_ratio(captured.dpi_ratio),
         maximized: captured.maximized,
         display: captured.display,
         ui_zoom,
+    };
+    (
+        frame,
+        captured.full_screen || captured.minimized_without_restore,
+    )
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn observe(placement: shell::CapturedWindowPlacement) {
+    if let Some(generation) = super::window_restore::placement_epoch() {
+        profile_policy_changed(&generation);
     }
-    .encode();
-    if Frame::decode(&bytes).is_some() {
-        let _ = write_plain_file(&path, "window-frame", &bytes);
+    if let Ok(mut live) = LIVE.lock()
+        && let Some(live) = live.as_mut()
+    {
+        live.observed = Some(frame_for(placement).0);
     }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn profile_policy_changed(generation: &str) {
+    if super::window_restore::placement_epoch_changed(generation)
+        && let Ok(mut live) = LIVE.lock()
+        && let Some(live) = live.as_mut()
+        && live
+            .reset
+            .as_ref()
+            .is_none_or(|(last, _)| last != generation)
+        && let Some(frame) = live
+            .before_mutation
+            .take()
+            .or(live.observed)
+            .or_else(|| capture(&live.window).map(|(frame, _)| frame))
+    {
+        live.reset = Some((generation.to_owned(), frame));
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn begin_startup_mutation() {
+    if let Ok(mut live) = LIVE.lock()
+        && let Some(live) = live.as_mut()
+    {
+        live.before_mutation = capture(&live.window).map(|(frame, _)| frame);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn finish_startup_mutation() {
+    if let Some(generation) = super::window_restore::placement_epoch() {
+        profile_policy_changed(&generation);
+    }
+    if let Ok(mut live) = LIVE.lock()
+        && let Some(live) = live.as_mut()
+    {
+        live.before_mutation = None;
+    }
+}
+
+pub(crate) fn save() {
+    #[cfg(not(target_os = "android"))]
+    if let Some(generation) = super::window_restore::placement_epoch() {
+        profile_policy_changed(&generation);
+    }
+    let Some(live) = LIVE.lock().ok().and_then(|mut live| live.take()) else {
+        return;
+    };
+    let Some((frame, zoom_only)) = capture(&live.window) else {
+        return;
+    };
+    if live
+        .reset
+        .as_ref()
+        .is_some_and(|(_, baseline)| *baseline == frame)
+    {
+        return;
+    }
+    let save = || {
+        if zoom_only {
+            return update_saved_zoom_only(&live.path, frame.ui_zoom);
+        }
+        let bytes = frame.encode();
+        Frame::decode(&bytes).is_some()
+            && write_plain_file(&live.path, "window-frame", &bytes).is_ok()
+    };
+    #[cfg(not(target_os = "android"))]
+    super::window_restore::save_frame(
+        live.reset
+            .as_ref()
+            .map(|(generation, _)| generation.as_str()),
+        save,
+    );
+    #[cfg(target_os = "android")]
+    save();
 }
 
 #[cfg(test)]
@@ -269,14 +384,5 @@ mod tests {
         assert_eq!(updated.display, frame.display);
         assert!((updated.ui_zoom - 1.3).abs() < 1e-3);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn skips_restore_for_new_window_headless_and_qualification_launches() {
-        assert!(should_restore_for(&[], false, false));
-        assert!(!should_restore_for(&["--new-window".into()], false, false));
-        assert!(!should_restore_for(&[], true, false));
-        assert!(!should_restore_for(&[], false, true));
-        assert!(!should_restore_for(&["--probe-smoke".into()], false, false));
     }
 }

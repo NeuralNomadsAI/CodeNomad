@@ -121,6 +121,14 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     }
 }
 
+#[cfg(windows)]
+pub fn allow_child_foreground(child: &Child) {
+    // SAFETY: The ID comes from the live child handle returned by process creation.
+    unsafe {
+        let _ = windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+    }
+}
+
 pub struct OwnedProcess {
     #[cfg(unix)]
     child: Option<Child>,

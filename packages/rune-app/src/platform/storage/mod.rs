@@ -165,6 +165,8 @@ mod native;
 pub use native::Store;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::draft_payloads;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) use native::windows;
 
 #[cfg(target_arch = "wasm32")]
 mod web;

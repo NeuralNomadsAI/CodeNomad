@@ -1856,7 +1856,16 @@ impl Ui {
         self.persistence.store.clone()
     }
     pub(crate) fn is_primary_startup(&self) -> bool {
-        self.ready && self.persistence.store.is_some()
+        self.ready
+            && self.persistence.store.as_ref().is_some_and(|store| {
+                #[cfg(not(target_arch = "wasm32"))]
+                return store.manages_startup_state();
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = store;
+                    true
+                }
+            })
     }
     pub(crate) fn can_retry_persistence(&self) -> bool {
         self.persistence.can_retry()
@@ -1914,6 +1923,8 @@ impl Ui {
         outlines: &mut super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        platform::window_placement::begin_startup_mutation();
         self.persistence
             .begin_startup_mutation(self.revision, documents, outlines);
         self.staged_revision = None;
@@ -1924,6 +1935,8 @@ impl Ui {
         outlines: &mut super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        platform::window_placement::finish_startup_mutation();
         self.persistence.cancel_startup_mutation(outlines);
         self.staged_revision = None;
         self.stage_with_stashed(stashed);
@@ -1936,6 +1949,8 @@ impl Ui {
         wake: rune::Waker,
         stashed: Option<&StashedTemporary>,
     ) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        platform::window_placement::finish_startup_mutation();
         if self
             .persistence
             .apply_restore_enabled(enabled, self.revision, documents, outlines, wake)
@@ -1952,6 +1967,8 @@ impl Ui {
         outlines: &mut super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        platform::window_placement::finish_startup_mutation();
         self.persistence
             .apply_cleared(outcome, self.revision, documents, outlines);
         self.staged_revision = None;
@@ -2149,6 +2166,13 @@ pub fn connected(s: &mut State) {
         .screen
         .launcher()
         .and_then(|l| l.state_directory())
+        .or_else(|| {
+            #[cfg(not(target_os = "android"))]
+            if s.screen.launcher().is_some_and(|l| l.local_connection()) {
+                return platform::window_restore::profile_directory();
+            }
+            None
+        })
         .or_else(platform::storage::configured_directory)
         .or_else(|| {
             let launcher = s.screen.launcher()?;
@@ -2183,6 +2207,19 @@ pub fn connected(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     if !booting && !ui.persistence.loading {
         ui.ready = true;
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn profile_policy_changed(
+    s: &mut State,
+    policy: platform::storage::windows::RestorePolicy,
+) {
+    if let Some(ui) = s.workspace.as_mut() {
+        if let Some(store) = &ui.persistence.store {
+            store.refresh_profile_control();
+        }
+        ui.persistence.profile_policy = Some(policy);
     }
 }
 pub(crate) fn renew_connection(s: &mut State) {

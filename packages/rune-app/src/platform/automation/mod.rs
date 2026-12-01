@@ -549,6 +549,8 @@ pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     let bridge = global();
     attach_compositor(app, &bridge).on_focus(|_s, focused, _tx| {
         global().set_focused(focused);
+        #[cfg(not(target_os = "android"))]
+        super::window_restore::focus_changed(focused);
     })
 }
 

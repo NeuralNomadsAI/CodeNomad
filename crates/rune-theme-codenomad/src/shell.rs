@@ -153,9 +153,13 @@ pub struct CapturedWindowPlacement {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn capture_window_placement(window: &rune::WindowHandle) -> Option<CapturedWindowPlacement> {
-    let p = window.placement()?;
+    Some(captured_window_placement(window.placement()?))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn captured_window_placement(p: rune::WindowPlacement) -> CapturedWindowPlacement {
     let (position, content_size) = p.restore.unwrap_or((p.position, p.content_size));
-    Some(CapturedWindowPlacement {
+    CapturedWindowPlacement {
         position,
         content_size,
         dpi_ratio: p.scale,
@@ -163,7 +167,7 @@ pub fn capture_window_placement(window: &rune::WindowHandle) -> Option<CapturedW
         full_screen: p.full_screen,
         minimized_without_restore: p.minimized && p.restore.is_none(),
         display: p.display,
-    })
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -262,6 +266,11 @@ pub fn live_caption() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_headless() -> bool {
     rune::is_headless()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn application_quitting() -> bool {
+    rune::quitting()
 }
 
 pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {

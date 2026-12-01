@@ -1,6 +1,8 @@
 #[cfg(not(target_os = "android"))]
 use super::decode;
 use super::{Snapshot, encode_for_save, panel_layout};
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use crate::platform::storage::windows::RestorePolicy;
 use crate::{
     files::document::store::Store as Documents,
     history::Result,
@@ -73,6 +75,10 @@ pub(super) struct Persistence {
     pub file_draft_read_error: bool,
     pub partial: bool,
     pub store: Option<Store>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(super) profile_policy: Option<RestorePolicy>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    resetting_profile: Option<Receiver<(bool, ClearOutcome)>>,
     #[cfg(not(target_arch = "wasm32"))]
     layout_dir: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -114,6 +120,10 @@ impl Persistence {
             file_draft_read_error: false,
             partial: false,
             store: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            profile_policy: None,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            resetting_profile: None,
             #[cfg(not(target_arch = "wasm32"))]
             layout_dir: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -154,9 +164,17 @@ impl Persistence {
         let Some(directory) = directory else {
             return;
         };
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let window_storage = crate::platform::window_restore::window_storage(&directory);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let layout_dir = window_storage
+            .as_ref()
+            .map_or_else(|| directory.clone(), |(path, _, _, _)| path.clone());
+        #[cfg(target_os = "android")]
+        let layout_dir = directory.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.layout_dir = Some(directory.clone());
+            self.layout_dir = Some(layout_dir.clone());
         }
         self.unbacked = false;
         self.write_error = false;
@@ -167,9 +185,14 @@ impl Persistence {
         self.loading = true;
         crate::platform::spawn(async move {
             let result = async {
-                #[cfg(not(target_arch = "wasm32"))]
-                let layout_dir = directory.clone();
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                let store = match window_storage {
+                    Some((path, profile, leader, primary)) => {
+                        Store::open_window(path, profile, leader, primary).await?
+                    }
+                    None => Store::open(directory).await?,
+                };
+                #[cfg(target_os = "android")]
                 let store = Store::open(directory).await?;
                 #[cfg(target_arch = "wasm32")]
                 let store = Store::open().await?;
@@ -554,6 +577,54 @@ impl Persistence {
             documents.file_draft_revision(),
             outlines_version,
         ));
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(super) fn poll_profile_policy(
+        &mut self,
+        revision: u64,
+        documents: &Documents,
+        outlines: &mut super::outlines::Cache,
+        wake: rune::Waker,
+    ) -> bool {
+        let failed = ClearOutcome {
+            state_ok: false,
+            outlines_ok: false,
+            drafts_ok: false,
+        };
+        let mut changed = false;
+        if let Some(reset) = &self.resetting_profile {
+            let (enabled, outcome) = match reset.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Closed) => (false, failed),
+            };
+            self.resetting_profile = None;
+            self.restore_enabled = enabled && outcome.all_ok();
+            self.restore_read_error = !outcome.all_ok();
+            self.apply_cleared(outcome, revision, documents, outlines);
+            changed = true;
+        }
+        let Some(store) = self.store.clone().filter(|_| !self.mutating) else {
+            return changed;
+        };
+        let Some(policy) = self
+            .profile_policy
+            .take()
+            .filter(|policy| store.needs_profile_policy(policy))
+        else {
+            return changed;
+        };
+        self.begin_startup_mutation(revision, documents, outlines);
+        let (out, input) = bounded(1);
+        self.resetting_profile = Some(input);
+        crate::platform::spawn(async move {
+            let enabled = policy.enabled;
+            let outcome = store.apply_profile_policy(policy).await.unwrap_or(failed);
+            let _ = out.send((enabled, outcome)).await;
+            wake();
+        });
+        true
     }
     pub fn cancel_startup_mutation(&mut self, outlines: &mut super::outlines::Cache) {
         self.mutating = false;
@@ -1028,6 +1099,13 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
             crate::platform::release_records_on_exit(Vec::new(), ui.openings.clone());
         }
         s.workspace = Some(ui);
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn release_window_store(s: &mut crate::State) {
+    if let Some(ui) = s.workspace.as_mut() {
+        ui.persistence.store = None;
     }
 }
 

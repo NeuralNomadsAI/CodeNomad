@@ -69,6 +69,15 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             changed |= s.shell.restore_widths(widths);
         }
     }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        changed |= ui.persistence.poll_profile_policy(
+            ui.revision,
+            &s.documents,
+            &mut s.saved_outlines,
+            s.wake.clone(),
+        );
+    }
     ui.persistence.poll_panel_widths(s.wake.clone());
     changed |= ui.persistence.poll_file_draft_retry(&s.documents);
     #[cfg(target_arch = "wasm32")]
