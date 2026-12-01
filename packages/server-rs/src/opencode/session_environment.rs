@@ -139,20 +139,8 @@ impl<'de> Visitor<'de> for Limited<'_, 'de> {
         Ok(value.into())
     }
     fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Value, E> {
-        let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-        let offset = (value.as_ptr() as usize).checked_sub(self.1.as_ptr() as usize);
-        if let Some(prefix) = offset.and_then(|n| self.1.get(..n)) {
-            let unquoted = !prefix.ends_with(['\'', '"']);
-            let tag = prefix.trim_end_matches(['\'', '"']).split_whitespace().next_back();
-            if matches!(tag, Some("!!binary" | "!<tag:yaml.org,2002:binary>"))
-                || unquoted
-                    && digits.len() > 1
-                    && digits.starts_with('0')
-                    && digits.bytes().all(|b| b.is_ascii_digit())
-                    && !matches!(tag, Some("!!str" | "!<tag:yaml.org,2002:str>"))
-            {
-                return Ok(Value::Null);
-            }
+        if crate::settings::document::non_string_scalar(self.1, value).is_some() {
+            return Ok(Value::Null);
         }
         self.visit_str(value)
     }

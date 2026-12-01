@@ -3,6 +3,7 @@
 mod conditional;
 pub mod config_files;
 pub mod document;
+mod migrate;
 mod normalize;
 mod patches;
 pub mod profile;
@@ -111,6 +112,11 @@ impl From<Unreadable> for Failure {
 }
 
 impl Settings {
+    pub fn open(location: Location) -> std::io::Result<Self> {
+        migrate::layout(&location)?;
+        Ok(Self::new(location))
+    }
+
     pub fn new(location: Location) -> Self {
         Settings {
             location,
@@ -333,7 +339,7 @@ impl Settings {
         };
         check(&before, &doc)?;
         let mut rename_failure: Option<Failure> = None;
-        let write_result = document::write_with_history_order_checked(file, &doc, history_order.as_deref(), || {
+        let write_result = document::write_with_history_order_checked(file, &doc, history_order.as_deref(), |_| {
             if let Err(failure) = check(&before, &doc) {
                 rename_failure = Some(failure);
                 return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "pre-rename check rejected"));
