@@ -623,7 +623,8 @@ fn strip_inner<S: 'static>(
     };
     let close = Rc::new(on_close);
     let close_label = word("instanceTab.actions.close.ariaLabel");
-    let height = t.metric("tabActive", "height").px().max(new_size);
+    let strip_height = t.metric("tabActive", "height").px();
+    let height = strip_height.max(new_size);
     let rtl = catalogue::direction(locale) == "rtl";
     let ids: Vec<_> = tabs.iter().map(|tab| tab.id.to_owned()).collect();
     let id_refs: Vec<&str> = tabs.iter().map(|tab| tab.id).collect();
@@ -804,7 +805,7 @@ fn strip_inner<S: 'static>(
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(height)
+            .h(strip_height)
             .scroll_x()
             .drawn_rect_into(ix.state.viewport_rect())
             .on_scroll_offset(scroll::observe_scroll(
@@ -854,19 +855,23 @@ fn strip_inner<S: 'static>(
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(height)
+            .h(strip_height)
             .scroll_x()
             .child(list);
         (None, None, scroller)
     };
     let baseline = t.metric("tabActive", "borderBottomWidth").px();
     // Solid reserves the top scrollbar lane plus the strip's baseline.
-    let strip_height = t.metric("tabActive", "height").px();
-    let bar_height = strip_height + t.length(Length::Scrollbar).px() + 2.0 * baseline;
+    let bar_height = (t.length(Length::Chrome).px()
+        + t.space(crate::Space::Xs).px()
+        + t.length(Length::Scrollbar).px()
+        + baseline)
+        .max(height);
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
-        .h(bar_height.max(height))
+        .h(bar_height)
+        .min_h(bar_height)
         .min_w(0.0)
         .items_end()
         .fill(t.color("surface-secondary"))

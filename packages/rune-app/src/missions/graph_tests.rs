@@ -692,6 +692,7 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
                     h.selected_task.clone(),
                     Some(on_select),
                     Some(("ses-coord".to_owned(), h.actor_states.clone())),
+                    None,
                 ))
             })
         },
@@ -773,7 +774,7 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
-                    .child(rows.view_tasks::<Rc<TaskRows>>(None, None, None))
+                    .child(rows.view_tasks::<Rc<TaskRows>>(None, None, None, None))
             })
         },
         (420.0, 400.0),

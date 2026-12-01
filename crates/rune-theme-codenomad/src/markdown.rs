@@ -274,14 +274,8 @@ fn codenomad_markdown_code(
     let code_block_font = rune::TextStyle::new(code_size, t.number("font-weight-regular").px())
         .lh(19.0)
         .mono();
-    // BA42: dark inline code chip surface in dark mode (and subtle inset in light mode), regular
-    // ~11.5px mono. Tight 2.5px pad keeps rune-kit's CodePad font size <= body_size so BA56
-    // ordered list markers stay baseline-aligned on lines containing inline code.
-    let inline_code_bg = if dark {
-        t.color("markdown-table-row-odd")
-    } else {
-        t.color("markdown-table-row-even")
-    };
+    // Solid's inline <code> uses surface-muted. Keep the Rune padding span
+    // smaller than the body font so it doesn't shift the list marker baseline.
     Box::new(
         (*style)
             .code_block(t.color("surface-inset"), code_block_border)
@@ -290,10 +284,10 @@ fn codenomad_markdown_code(
             .code_block_font(code_block_font)
             .code_block_text(t.color("text-primary"))
             .plain_code_text(t.color("text-primary"))
-            .inline_code_bg(inline_code_bg)
+            .inline_code_bg(t.color("surface-muted"))
             .inline_code_text(t.color("text-primary"))
             .inline_code_pad(2.5)
-            .inline_code_font(11.5 / body_size, t.number("font-weight-regular").px()),
+            .inline_code_font(code_size / body_size, t.number("font-weight-regular").px()),
     )
 }
 
@@ -323,7 +317,10 @@ fn codenomad_markdown_links(
     highlight: bool,
 ) -> Box<MarkdownStyle> {
     let t = tokens(dark);
-    let table_cell_bg = if dark {
+    // Rune's table rules are half-point hairlines; a stronger divider keeps the
+    // grid legible against the canvas in both appearances.
+    let table_rule = t.color("border-divider");
+    let table_fill = if dark {
         t.color("markdown-table-row-odd")
     } else {
         t.color("surface-canvas")
@@ -346,16 +343,16 @@ fn codenomad_markdown_links(
                 t.color("border-strong"),
             )
             .table_column_align(true)
-            .table_frame(table_cell_bg, t.color("border-base"), 0.5)
-            .table_rules(t.color("border-base"))
-            .table_column_rules(Some(t.color("border-base")))
+            .table_frame(table_fill, t.color("border-base"), 0.5)
+            .table_rules(table_rule)
+            .table_column_rules(Some(table_rule))
             .table_header_fill(t.color("surface-secondary"))
-            .table_header_rule(t.color("border-base"))
+            .table_header_rule(table_rule)
             .table_header_text(t.color("text-primary"))
             .table_header_weight(t.number("font-weight-semibold").px())
+            .table_font(t.text(TextRole::Body))
             .table_cell_padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
             .table_header_pad(t.space(Space::Md).px(), t.space(Space::Sm).px())
-            .table_row_hover(Some(t.color("surface-hover")))
             .table_full_width(false)
             .table_tabular_figures(true)
             .syntax_highlight(highlight)
@@ -1876,19 +1873,17 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         dbg.contains("size: 13.35"),
         "BA59: markdown body size should be ~13.35px: {dbg}"
     );
-    // BA42: dark inline code chip background + ~11.5px mono regular + tight pad.
-    assert!(
-        dbg.contains(&format!("code_bg: {:?}", t.color("markdown-table-row-odd"))),
-        "BA42: dark inline code must use dark surface background: {dbg}"
-    );
-    assert!(
-        dbg.contains("inline_code_weight: 400.0"),
-        "BA42: inline code must use regular weight: {dbg}"
-    );
-    assert!(
-        dbg.contains("inline_code_pad: 2.5"),
-        "BA42/BA56: inline code pad must stay tight (2.5px) to keep list markers aligned: {dbg}"
-    );
+    for dark in [false, true] {
+        let t = tokens(dark);
+        let style = prose_style(&kit(dark), dark, true);
+        let dbg = format!("{style:?}");
+        assert!(dbg.contains(&format!("code_bg: {:?}", t.color("surface-muted"))));
+        assert!(dbg.contains(&format!(
+            "inline_code_text: Some({:?})",
+            t.color("text-primary")
+        )));
+        assert!(dbg.contains("inline_code_weight: 400.0"));
+    }
     // BA61: code block line-height 19px and off-white strings (not green).
     assert!(
         dbg.contains("line_height: 19.0"),
@@ -1996,9 +1991,18 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         header_row.radius, 0.0,
         "BA94: markdown table header row must keep square corners (0.0)"
     );
-    let has_col_rule = elements
+    let body_row = elements
         .iter()
-        .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("rule"));
+        .find(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("r0"))
+        .expect("markdown table body row");
+    for row in [header_row, body_row] {
+        assert!((35.0..=37.0).contains(&row.rect[3]), "{:?}", row.rect);
+    }
+    let has_col_rule = elements.iter().any(|el| {
+        el.path.starts_with(&table_prefix)
+            && el.key.as_deref() == Some("rule")
+            && el.fill == t.color("border-divider")
+    });
     let has_row_rule = elements
         .iter()
         .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("s0"));

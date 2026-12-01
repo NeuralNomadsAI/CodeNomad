@@ -138,6 +138,32 @@ impl ActiveProfile {
         )
     }
 
+    #[cfg(not(test))]
+    pub(crate) fn visit_solid_state_files(&self, mut visit: impl FnMut(&[u8])) {
+        if self.key.starts_with("trial-") || self.key.starts_with("compare-") {
+            return;
+        }
+        let paths = if let Some(scope) = self.scope_dir() {
+            let root = self.roots.electron_base.join("scopes").join(scope);
+            vec![
+                root.join("client-state/client-state.json"),
+                root.join("client-state.json"),
+            ]
+        } else {
+            let mut paths = vec![
+                self.home
+                    .join(".codenomad/client-state/v3/client-state.json"),
+            ];
+            paths.extend(self.selection.default_state_files.iter().cloned());
+            paths
+        };
+        for path in paths {
+            if let Some((bytes, _)) = selection::read_bounded(&path, transition::STATE_LIMIT) {
+                visit(&bytes);
+            }
+        }
+    }
+
     #[cfg(not(target_os = "android"))]
     pub(crate) fn storage(
         &self,

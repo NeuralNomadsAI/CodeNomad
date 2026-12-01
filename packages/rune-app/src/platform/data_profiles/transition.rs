@@ -3,7 +3,7 @@ use super::selection::{Selection, read_bounded};
 use serde_json::{Map, Value};
 use std::{path::Path, time::SystemTime};
 
-const STATE_LIMIT: u64 = 32 * 1024 * 1024;
+pub(super) const STATE_LIMIT: u64 = 32 * 1024 * 1024;
 const SNAPSHOT_LIMIT: usize = 1024 * 1024;
 
 pub(super) fn detect(selection: &Selection) -> &'static str {

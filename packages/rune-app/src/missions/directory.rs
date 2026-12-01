@@ -126,6 +126,8 @@ struct Completion {
     read: Read,
     serial: u64,
     page: Result<DirectoryPage>,
+    #[cfg(not(test))]
+    solid_seen: Option<super::task_seen::SolidSeen>,
 }
 
 pub(super) type StateCallback = std::rc::Rc<dyn Fn(&mut crate::State, &mut rune::Tx)>;
@@ -197,7 +199,7 @@ pub(crate) struct Panel {
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
-    task_seen: super::TaskSeen,
+    pub(super) task_seen: super::TaskSeen,
     task_seen_changes: Vec<Acknowledgement>,
     #[cfg(not(test))]
     solid_task_seen_scope: Option<String>,
@@ -1037,15 +1039,31 @@ impl Panel {
         let reads = self.reads.clone();
         let out = self.out.clone();
         let wake = self.wake.clone();
+        #[cfg(not(test))]
+        let solid_scope = self
+            .solid_task_seen_scope
+            .clone()
+            .filter(|_| kind == Kind::Summaries);
         platform::spawn(async move {
-            if let Some(page) = read_window(opened, &reads, &signal).await
-                && !signal.is_cancelled()
+            let Some(page) = read_window(opened, &reads, &signal).await else {
+                return;
+            };
+            #[cfg(not(test))]
+            let solid_seen = match (solid_scope, &page) {
+                (Some(scope), Ok(page)) if !signal.is_cancelled() => {
+                    Some(super::task_seen::SolidSeen::load(&scope, page).await)
+                }
+                _ => None,
+            };
+            if !signal.is_cancelled()
                 && out
                     .send(Completion {
                         kind,
                         read,
                         serial,
                         page,
+                        #[cfg(not(test))]
+                        solid_seen,
                     })
                     .await
                     .is_ok()
@@ -1082,9 +1100,15 @@ impl Panel {
             let order = keep_failed_more
                 .then(|| lane.window.as_ref().map(|w| w.order.clone()))
                 .flatten();
-            let outcome = done
-                .page
-                .map(|page| self.accept(done.kind, done.read, page));
+            let outcome = done.page.map(|page| {
+                self.accept(
+                    done.kind,
+                    done.read,
+                    page,
+                    #[cfg(not(test))]
+                    done.solid_seen,
+                )
+            });
             match outcome {
                 Ok(true) => {
                     let lane = &mut self.lanes[done.kind as usize];
@@ -1545,7 +1569,13 @@ impl Panel {
         changed | self.poll_control_fields()
     }
 
-    fn accept(&mut self, kind: Kind, read: Read, page: DirectoryPage) -> bool {
+    fn accept(
+        &mut self,
+        kind: Kind,
+        read: Read,
+        page: DirectoryPage,
+        #[cfg(not(test))] solid_seen: Option<super::task_seen::SolidSeen>,
+    ) -> bool {
         if self
             .project
             .as_ref()
@@ -1596,12 +1626,21 @@ impl Panel {
                         .map(|row| row.updated_at)
                         .fold(0.0, f64::max);
                     #[cfg(not(test))]
-                    let baseline = self
-                        .solid_task_seen_scope
-                        .as_deref()
-                        .and_then(|scope| super::task_seen::solid_baseline(scope, &page.project_id))
+                    let baseline = solid_seen
+                        .as_ref()
+                        .and_then(|solid| solid.baseline)
                         .map_or(baseline, |solid| solid as f64);
                     self.record_task_seen(Acknowledgement::Seed(baseline));
+                }
+                #[cfg(not(test))]
+                if let Some(imported) = solid_seen {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.solid_task_seen_scope = None;
+                    }
+                    self.record_task_seen(Acknowledgement::ImportSolid(std::sync::Arc::new(
+                        imported,
+                    )));
                 }
                 // A page that does not cover the directory cannot prove a selection is gone.
                 if page.window.end == page.window.total {

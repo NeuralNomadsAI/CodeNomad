@@ -48,6 +48,12 @@ pub(super) fn task_conversation(
 
 pub(super) type TaskSelect<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
 
+pub(super) struct TaskMarks<S> {
+    pub mission: String,
+    pub seen: super::TaskSeen,
+    pub acknowledge: TaskSelect<S>,
+}
+
 pub(super) fn role_label(role: &str) -> Cow<'static, str> {
     if role.is_empty() {
         return Cow::Borrowed("");
@@ -144,7 +150,7 @@ impl TaskRows {
 
     #[cfg(test)]
     pub fn view<S: 'static>(self: &Rc<Self>) -> El {
-        self.view_tasks::<S>(None, None, None)
+        self.view_tasks::<S>(None, None, None, None)
     }
 
     pub fn view_tasks<S: 'static>(
@@ -152,6 +158,7 @@ impl TaskRows {
         selected_task_id: Option<String>,
         on_select: Option<TaskSelect<S>>,
         actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
+        marks: Option<TaskMarks<S>>,
     ) -> El {
         let language = locale();
         let rtl = catalogue::direction(language) == "rtl";
@@ -171,6 +178,7 @@ impl TaskRows {
                         on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
+                        marks.as_ref(),
                     )
                 });
                 list = list.child(row_el);
@@ -192,6 +200,7 @@ impl TaskRows {
                         on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
+                        marks.as_ref(),
                     )
                 })
             },
@@ -200,6 +209,7 @@ impl TaskRows {
         .label(t("missionsPanel.tasks"))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn row<S: 'static>(
         &self,
         index: usize,
@@ -208,6 +218,7 @@ impl TaskRows {
         on_select: Option<&TaskSelect<S>>,
         actor_states: Option<&(String, Rc<HashMap<String, ActorState>>)>,
         rtl: bool,
+        marks: Option<&TaskMarks<S>>,
     ) -> El {
         let title = title(task);
         let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
@@ -228,6 +239,22 @@ impl TaskRows {
         });
         let id = task.id.clone();
         let key = task.key.clone();
+        let unseen_mark = marks
+            .filter(|marks| {
+                node_state == GraphNodeState::Done
+                    && !marks
+                        .seen
+                        .seen(&marks.mission, &id, task.updated_at() as f64)
+            })
+            .map(|marks| {
+                let acknowledge = marks.acknowledge.clone();
+                let (task_id, task_key) = (id.clone(), key.clone());
+                mtheme::unseen_task_mark(
+                    format!("mission-task-seen-{id}"),
+                    t("sessionList.expand.markRead"),
+                    move |s, tx| acknowledge(s, task_id.clone(), task_key.clone(), tx),
+                )
+            });
         let on_select = on_select.cloned();
         mtheme::task_row(
             format!("mission-task-{}", task.id),
@@ -239,6 +266,7 @@ impl TaskRows {
             title,
             &description,
             rail,
+            unseen_mark,
             move |s: &mut S, tx| {
                 if let Some(cb) = &on_select {
                     cb(s, id.clone(), key.clone(), tx);
@@ -262,6 +290,83 @@ mod tests {
     use rune::{Env, Runtime, ScrollSpec, col};
     use rune_theme_codenomad::layout::Layout;
     use serde_json::json;
+
+    #[test]
+    fn unseen_completion_can_be_marked_without_selecting_the_task() {
+        struct Harness {
+            rows: Rc<TaskRows>,
+            seen: super::super::TaskSeen,
+            selected: bool,
+        }
+
+        let make_task = |id: &str, status: &str, at: u64| {
+            serde_json::from_value(json!({
+                "id":id,"key":id,"title":id,"role":"specialist","status":status,
+                "blockedBy":[],"order":at,"createdAt":1,"updatedAt":at,
+                "dependents":0,"reportCount":0,"outstandingExecution":false
+            }))
+            .unwrap()
+        };
+        let rows = Rc::new(TaskRows::new(vec![
+            make_task("old", "completed", 10),
+            make_task("new", "completed", 11),
+            make_task("working", "queued", 12),
+        ]));
+        let mut seen = super::super::TaskSeen::default();
+        seen.seed(10.0);
+        let mut rt = Runtime::new(
+            Harness {
+                rows,
+                seen,
+                selected: false,
+            },
+            |state, cx| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || {
+                        state.rows.view_tasks(
+                            None,
+                            Some(Rc::new(|state: &mut Harness, _, _, _| {
+                                state.selected = true;
+                            })),
+                            None,
+                            Some(TaskMarks {
+                                mission: "mission".into(),
+                                seen: state.seen.clone(),
+                                acknowledge: Rc::new(|state, id, key, tx| {
+                                    assert_eq!(id, key);
+                                    state.seen.apply(
+                                        &super::super::task_seen::Acknowledgement::Task {
+                                            mission: "mission".into(),
+                                            task: id,
+                                            at: 11,
+                                        },
+                                    );
+                                    tx.instant();
+                                }),
+                            }),
+                        )
+                    })
+                })
+            },
+            (340.0, 240.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("mission-task-seen-old").is_none());
+        assert!(rt.find("mission-task-seen-working").is_none());
+        let (x, y) = rt.find("mission-task-seen-new").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.seen.seen("mission", "new", 11.0));
+        assert!(!rt.state.selected, "the checkmark must not select the row");
+        assert!(rt.find("mission-task-seen-new").is_none());
+        let (x, y) = rt.find("mission-task-select-new").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.selected);
+    }
 
     #[test]
     fn a_2400_task_plan_only_mounts_nearby_rows_and_indexes_offscreen_dependencies() {
@@ -418,6 +523,7 @@ mod tests {
                         .child(s.rows.view_tasks(
                             s.selected.as_ref().map(|(id, _)| id.clone()),
                             Some(on_select),
+                            None,
                             None,
                         ))
                 })

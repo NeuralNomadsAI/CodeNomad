@@ -584,6 +584,15 @@ fn topbar_shows_three_icon_actions_on_desktop_and_touch_and_gates_remote_by_capa
                         })
                 };
                 let new_btn = find_el("project-tabs-new");
+                let bar = find_el("project-tabs");
+                let strip = find_el("project-tabs-scroll");
+                assert_eq!(bar.rect[3], 49.0);
+                assert_eq!(strip.rect[1] - bar.rect[1], 10.0);
+                assert_eq!(strip.rect[3], 39.0);
+                if cfg!(target_os = "windows") {
+                    let caption = find_el("native-titlebar");
+                    assert_eq!(bar.rect[1], caption.rect[1] + caption.rect[3]);
+                }
                 let settings = find_el("open-preferences");
                 let bell = find_el("notification-history-toggle");
                 let remote = find_el("open-remote-control");
