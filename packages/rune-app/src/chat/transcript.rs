@@ -49,9 +49,11 @@ pub(super) fn part_window(len: usize, steps: usize) -> (usize, usize) {
 
 pub(super) fn paints_row(s: &State, index: usize) -> bool {
     let rows = s.transcript_display.messages.visible(&s.messages);
-    rows.get(index).is_some_and(|row| {
-        !is_hidden_control_row(row) && super::anchors::context_visible(s, &row.role)
-    })
+    rows.get(index).is_some_and(|row| paints_message(s, row))
+}
+
+pub(super) fn paints_message(s: &State, row: &crate::Message) -> bool {
+    !is_hidden_control_row(row) && super::anchors::context_visible(s, &row.role)
 }
 
 pub(super) fn paints_part(s: &State, row: usize, part: usize) -> bool {

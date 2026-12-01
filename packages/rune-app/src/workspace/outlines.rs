@@ -35,19 +35,33 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    pub(super) fn poll(&mut self, store: &Store, wake: rune::Waker) {
+    fn poll(&mut self, store: &Store, wake: rune::Waker) {
         if !std::mem::replace(&mut self.started, true) {
             let store = store.clone();
             let (tx, rx) = bounded(1);
             self.loading = Some(rx);
             let wake = wake.clone();
             platform::spawn(async move {
-                let entries = store
+                #[cfg(target_arch = "wasm32")]
+                {
+                    after_paint().await;
+                    if tx.is_closed() {
+                        return;
+                    }
+                }
+                let bytes = store
                     .load_outlines()
                     .await
                     .ok()
                     .flatten()
-                    .map_or_else(Vec::new, |bytes| timeline::decode_saved_outlines(&bytes));
+                    .unwrap_or_default();
+                #[cfg(not(target_arch = "wasm32"))]
+                let entries =
+                    tokio::task::spawn_blocking(move || timeline::decode_saved_outlines(&bytes))
+                        .await
+                        .unwrap_or_default();
+                #[cfg(target_arch = "wasm32")]
+                let entries = timeline::decode_saved_outlines(&bytes);
                 let _ = tx.send(entries).await;
                 wake();
             });
@@ -77,6 +91,7 @@ impl Cache {
             }
             self.invalidated_while_loading.clear();
             self.trim();
+            wake();
         }
         if let Some(rx) = &self.saving {
             if rx.try_recv().is_err() {
@@ -104,6 +119,10 @@ impl Cache {
 
     pub(crate) fn version(&self) -> u64 {
         self.version
+    }
+
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading.is_some()
     }
 
     pub(crate) fn begin_freeze(&mut self) -> u64 {
@@ -246,20 +265,55 @@ impl Cache {
 
     fn trim(&mut self) {
         let mut bytes = 0;
-        #[cfg(target_arch = "wasm32")]
-        const MAX_OUTLINE_BYTES: usize = 4 * 1024 * 1024;
-        #[cfg(not(target_arch = "wasm32"))]
-        const MAX_OUTLINE_BYTES: usize = 16 * 1024 * 1024;
         let keep = self
             .entries
             .iter()
             .take(16)
             .take_while(|entry| {
                 bytes += entry.outline.saved_weight().unwrap_or_default();
-                bytes <= MAX_OUTLINE_BYTES
+                bytes <= timeline::SAVED_MEMORY_BYTES
             })
             .count();
         self.entries.drain(keep..);
+    }
+}
+
+pub(crate) fn poll(s: &mut State) {
+    // Web Storage and its decoder share the renderer's thread.
+    if cfg!(target_arch = "wasm32")
+        && !s.saved_outlines.started
+        && (!crate::timeline::conversation_shown(s)
+            || !s.conversation_stream_connected
+            || s.reader
+                .as_ref()
+                .is_some_and(|reader| !reader.has_visible_window()))
+    {
+        return;
+    }
+    if let Some(ui) = s.workspace.as_ref()
+        && ui.persistence.restore_enabled
+        && !ui.persistence.mutating
+        && let Some(store) = &ui.persistence.store
+    {
+        s.saved_outlines.poll(store, s.wake.clone());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn after_paint() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    // A paint can occur between the two callbacks; the decoder cannot delay that frame.
+    for _ in 0..2 {
+        let frame = js_sys::Promise::new(&mut |resolve, reject| {
+            if let Err(error) = window.request_animation_frame(&resolve) {
+                let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
+            }
+        });
+        if wasm_bindgen_futures::JsFuture::from(frame).await.is_err() {
+            break;
+        }
     }
 }
 
@@ -424,6 +478,31 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         });
+    }
+
+    #[test]
+    fn a_settled_disk_load_wakes_the_timeline_waiting_for_a_seed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = TestDir::new();
+        let store = platform::block_on(Store::open(dir.0.join("rune"))).unwrap();
+        let (ready, loading) = bounded(1);
+        ready.try_send(vec![]).unwrap();
+        let mut cache = Cache {
+            started: true,
+            loading: Some(loading),
+            ..Cache::default()
+        };
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        cache.poll(
+            &store,
+            Arc::new(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+        assert!(!cache.is_loading());
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }
 
     #[test]

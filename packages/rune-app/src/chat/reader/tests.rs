@@ -1,4 +1,41 @@
 use super::*;
+
+#[test]
+fn losing_the_tail_preview_restores_the_original_confirmed_window() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let row = |id| {
+        crate::history::decode_message(&serde_json::json!({
+            "id":id, "type":"user", "text":"Passage"
+        }))
+        .unwrap()
+        .into()
+    };
+    let (mut reader, _lane) = Reader::open();
+    reader.install(true);
+    let reading = Reading::default();
+    reader.jump_latest(&reading);
+    let mut displayed = vec![row("confirmed")];
+    let mut can_older = false;
+    for id in ["first-preview", "newer-preview"] {
+        assert!(reader.preview_latest(
+            backend.history_fence(),
+            &reading,
+            (&mut displayed, &mut can_older),
+            crate::history::Page {
+                rows: vec![row(id)],
+                older: Some(serde_json::json!({"kind":"before","messageID":id})),
+                newer: None,
+                running: true,
+                user_file_references: false,
+            }
+        ));
+        assert_eq!(displayed[0].id, id);
+        assert!(can_older);
+    }
+    let (restored, can_older) = reader.expire_preview();
+    assert_eq!(restored[0].id, "confirmed");
+    assert!(!can_older);
+}
 use crate::{Phase, init, poll_chat};
 use rune::{Env, Runtime};
 

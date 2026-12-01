@@ -179,21 +179,23 @@ fn body(
     }
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
     let body = match &s.screen {
-        _ if crate::launcher::pending_selection(s).is_some() => {
-            let loading = crate::strings::t("history.navigation.loading");
-            rune::col()
-                .full_width()
-                .pad(rune_theme_codenomad::Space::Md)
-                .role("status")
-                .label_static(loading)
-                .child(rune::text(loading))
-        }
+        _ if crate::launcher::pending_selection(s).is_some() => history_loading(),
         Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
     };
     panels::view(s, touch_controls(s, cx), has_project, body)
+}
+
+pub(crate) fn history_loading() -> El {
+    let loading = t("history.navigation.loading");
+    rune::col()
+        .full_width()
+        .pad(rune_theme_codenomad::Space::Md)
+        .role("status")
+        .label_static(loading)
+        .child(rune::text(loading))
 }
 
 pub(crate) fn launcher_replaces_project(s: &State) -> bool {
@@ -463,8 +465,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    crate::chat::reading::note_history_paging_key(s, event, tx);
-    false
+    crate::chat::reading::history_paging_key(s, event, tx)
 }
 
 #[cfg(test)]

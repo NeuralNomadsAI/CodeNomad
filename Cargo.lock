@@ -723,6 +723,7 @@ dependencies = [
  "avif-parse",
  "base64 0.22.1",
  "bitreader",
+ "flate2",
  "futures-lite",
  "getrandom 0.4.3",
  "imagesize",

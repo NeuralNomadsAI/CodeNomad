@@ -1,6 +1,8 @@
 //! Read the global structural outline independently of resident transcript windows.
 use crate::{
-    backend::{Backend, read_json, read_json_limited},
+    backend::{
+        Backend, HISTORY_PLACEMENT_HEADER, history_stamp_header, read_json, read_json_typed_limited,
+    },
     history::{Result, valid_id},
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ pub(crate) use jump::{JumpOffer, page_offer, until_cancelled};
 pub use previews::{Excerpt, PREVIEW_BATCH};
 pub use rail::{Marker, MarkerKind, Resident, UnplacedWindow, WindowPosition, project};
 use saved::Identity;
-pub use saved::{SAVED_BYTES, decode_saved_outlines, encode_saved_outlines};
+pub use saved::{SAVED_BYTES, SAVED_MEMORY_BYTES, decode_saved_outlines, encode_saved_outlines};
 
 const PAGE_ENTRIES: usize = 16_384;
 const PAGE_BYTES: usize = 24 * 1024 * 1024;
@@ -86,17 +88,6 @@ pub struct Outline {
 /// The view invalidates this revision on undo and on revocation of its history read.
 #[derive(Default)]
 pub struct OutlineRevision(AtomicU64);
-
-pub type PrefetchedOutline = (
-    String,
-    crate::Receiver<Result<PrefetchedOutlinePage>>,
-    crate::backend::HistoryFence,
-);
-
-pub struct PrefetchedOutlinePage {
-    stamp: String,
-    page: Page,
-}
 
 impl OutlineRevision {
     pub fn invalidate(&self) {
@@ -182,37 +173,6 @@ impl Backend {
         saved: Option<Arc<Outline>>,
         show_saved: impl FnOnce(Option<Arc<Outline>>),
     ) -> Result<Outline> {
-        self.read_outline_prefetched(revision, project, saved, show_saved, None)
-            .await
-    }
-
-    pub async fn prefetch_outline(&self) -> Result<PrefetchedOutlinePage> {
-        let response = self
-            .client
-            .post(format!(
-                "{}api/workspaces/{}/session-history/outline",
-                self.base, self.workspace
-            ))
-            .header(crate::backend::HISTORY_PLACEMENT_HEADER, "1")
-            .json(&json!({"sessionID":self.session}))
-            .send()
-            .await?
-            .error_for_status()?;
-        let stamp = crate::backend::history_stamp_header(&response)
-            .ok_or("unattested history outline")?
-            .to_owned();
-        let page = serde_json::from_value(read_json_limited(response, PAGE_BYTES).await?)?;
-        Ok(PrefetchedOutlinePage { stamp, page })
-    }
-
-    pub async fn read_outline_prefetched(
-        &self,
-        revision: &OutlineRevision,
-        project: Option<&str>,
-        saved: Option<Arc<Outline>>,
-        show_saved: impl FnOnce(Option<Arc<Outline>>),
-        mut prefetch: Option<PrefetchedOutline>,
-    ) -> Result<Outline> {
         if !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid outline scope".into());
         }
@@ -221,15 +181,14 @@ impl Backend {
             self.base, self.workspace
         );
         let stamp = revision.0.load(SeqCst);
-        let (placement, identity) = self.outline_session(project).await?;
-        prefetch = prefetch.filter(|(stamp, _, fence)| stamp == &placement && fence.is_current());
-        let fence = prefetch.as_ref().map(|(_, _, fence)| fence.clone());
+        let fence = self.history_fence();
         let current = || {
-            (revision.0.load(SeqCst) == stamp
-                && fence.as_ref().is_none_or(|fence| fence.is_current()))
-            .then_some(())
-            .ok_or(Blocked::Conflict)
+            (revision.0.load(SeqCst) == stamp && fence.is_current())
+                .then_some(())
+                .ok_or(Blocked::Conflict)
         };
+        current()?;
+        let (placement, identity) = self.outline_session(project).await?;
         current()?;
         let check_seed = saved.is_some();
         let saved = saved.filter(|seed| {
@@ -255,40 +214,35 @@ impl Backend {
             if !known.is_empty() {
                 body["known"] = json!(known);
             }
-            let prefetched = if known.is_empty() {
-                if let Some((stamp, received, _)) = prefetch.take() {
-                    received
-                        .recv()
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .filter(|page| page.stamp == stamp)
-                        .map(|page| page.page)
-                } else {
-                    None
+            let response = self
+                .client
+                .post(&url)
+                .header(HISTORY_PLACEMENT_HEADER, "1")
+                .json(&body)
+                .send()
+                .await?;
+            if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
+                known = &[];
+                scan = Scan::default();
+                continue;
+            }
+            let response = response.error_for_status()?;
+            let attested = match history_stamp_header(&response) {
+                Some(returned) if returned != placement => {
+                    return Err(OutlineIdentityChanged.into());
                 }
-            } else {
-                prefetch = None;
-                None
+                Some(_) => true,
+                None => false,
             };
-            let page = if let Some(page) = prefetched {
-                page
-            } else {
-                let response = self.client.post(&url).json(&body).send().await?;
-                if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
-                    known = &[];
-                    scan = Scan::default();
-                    continue;
-                }
-                let response = response.error_for_status()?;
-                serde_json::from_value(read_json_limited(response, PAGE_BYTES).await?)?
-            };
+            let page = read_json_typed_limited(response, PAGE_BYTES).await?;
             current()?;
             let total = scan.accept_with(page, saved.as_deref().filter(|_| !known.is_empty()))?;
-            // Each broker page is stable within its own request. The native undo boundary
-            // and the live revision together fence the complete multi-page scan.
-            if self.outline_session(project).await? != (placement.clone(), identity.clone()) {
-                return Err(OutlineIdentityChanged.into());
+            // Attested broker pages already recheck placement and undo at the end of their read.
+            if !attested || total.is_some() {
+                let (latest_placement, latest_identity) = self.outline_session(project).await?;
+                if latest_placement != placement || latest_identity != identity {
+                    return Err(OutlineIdentityChanged.into());
+                }
             }
             current()?;
             if let Some(total) = total {

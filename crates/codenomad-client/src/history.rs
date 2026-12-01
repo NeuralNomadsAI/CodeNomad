@@ -540,17 +540,13 @@ pub(crate) fn edge_page(
 ) -> Result<()> {
     use crate::transport::HistoryEdge;
     check(&page.rows)?;
-    if edge == HistoryEdge::Oldest {
-        return if page.older.is_none() {
-            Ok(())
-        } else {
-            Err("oldest history has an older cursor".into())
-        };
-    }
-    let anchor = if edge == HistoryEdge::Before {
-        shown.first()
-    } else {
-        shown.last()
+    let anchor = match edge {
+        HistoryEdge::Oldest if page.older.is_some() => {
+            return Err("oldest history has an older cursor".into());
+        }
+        HistoryEdge::Oldest => return Ok(()),
+        HistoryEdge::Before => shown.first(),
+        HistoryEdge::After => shown.last(),
     };
     if !shown.is_empty()
         && !page.rows.is_empty()

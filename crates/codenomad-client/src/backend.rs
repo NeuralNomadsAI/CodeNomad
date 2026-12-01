@@ -514,13 +514,26 @@ impl Backend {
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {
+        let (page, errors) = self.read_window(target).await?;
+        errors.publish(self);
+        Ok(page)
+    }
+
+    pub(crate) async fn read_window(&self, target: Value) -> Result<(Page, WindowErrors)> {
         // Match the broker's window envelope; other endpoints retain their own limits.
         let value = read_json_limited(
             self.window_response(&target, false).await?,
             history::WINDOW_BYTES,
         )
         .await?;
-        if let Some(rows) = value["messages"].as_array() {
+        let mut errors = WindowErrors {
+            latest: value["latest"].as_bool() == Some(true),
+            ..WindowErrors::default()
+        };
+        if let Some(rows) = value["messages"]
+            .as_array()
+            .filter(|rows| rows.len() <= 200)
+        {
             for row in rows {
                 if let Some(id) = row["id"].as_str().filter(|id| history::valid_id(id)) {
                     if let Some(created) = row["time"]["created"].as_u64().filter(|ms| *ms > 0) {
@@ -533,15 +546,12 @@ impl Backend {
                         self.record_message_meta(id, meta);
                     }
                     if let Some(error) = Self::extract_message_error(row) {
-                        self.record_message_error(id, error);
+                        errors.rows.push((id.into(), error));
                     }
                 }
             }
         }
-        if value["latest"].as_bool() == Some(true) {
-            self.set_pending_execution_error(None);
-        }
-        history::decode_target(value, &target)
+        Ok((history::decode_target(value, &target)?, errors))
     }
     pub(crate) async fn page_raw_tools(
         &self,
@@ -735,7 +745,7 @@ impl Backend {
         }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
-    async fn read_running(&self, page: &mut Page) -> Result<()> {
+    pub(crate) async fn read_running(&self, page: &mut Page) -> Result<()> {
         let state = read_json(
             self.client
                 .get(format!(
@@ -809,23 +819,28 @@ impl Backend {
     pub(crate) async fn reading_window(
         &self,
         target: &crate::recovery::demand::Target,
-    ) -> Result<Page> {
+    ) -> Result<(Page, WindowErrors)> {
         use crate::recovery::demand::Target;
         let request = match target {
-            Target::Latest => json!({"kind":"latest"}),
+            Target::Latest | Target::JumpLatest => json!({"kind":"latest"}),
+            Target::Oldest => json!({"kind":"oldest"}),
+            Target::AwaitAnchor => return Err("awaiting an explicit history anchor".into()),
             Target::Around(id) => json!({"kind":"around", "messageID":id}),
         };
-        let mut page = match (target, self.page(request).await) {
+        let (mut page, errors) = match (target, self.read_window(request).await) {
             (Target::Around(_), Err(error)) if error.is::<history::AnchorMissing>() => {
-                self.page(json!({"kind":"latest"})).await?
+                self.read_window(json!({"kind":"latest"})).await?
             }
-            (Target::Around(id), Ok(page)) if !page.rows.iter().any(|row| &row.id == id) => {
+            (Target::Around(id), Ok((page, _))) if !page.rows.iter().any(|row| &row.id == id) => {
                 return Err("resident anchor missing".into());
             }
             (_, result) => result?,
         };
+        if matches!(target, Target::Oldest) && page.older.is_some() {
+            return Err("oldest history has an older cursor".into());
+        }
         self.read_running(&mut page).await?;
-        Ok(page)
+        Ok((page, errors))
     }
 
     pub(crate) fn extract_error_message(error: &Value) -> Option<String> {
@@ -957,6 +972,12 @@ pub struct HistoryFence {
     transport: u64,
 }
 
+impl std::fmt::Debug for HistoryFence {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("HistoryFence").finish_non_exhaustive()
+    }
+}
+
 impl HistoryFence {
     pub fn placement_current(&self) -> bool {
         let b = &self.backend;
@@ -1012,6 +1033,23 @@ pub(crate) fn history_stamp(row: &Value) -> String {
 
 const MAX_ERROR_SESSIONS: usize = 64;
 const MAX_ERRORS_PER_SESSION: usize = 256;
+
+#[derive(Default)]
+pub(crate) struct WindowErrors {
+    latest: bool,
+    rows: Vec<(String, String)>,
+}
+
+impl WindowErrors {
+    pub(crate) fn publish(self, backend: &Backend) {
+        for (id, error) in self.rows {
+            backend.record_message_error(&id, error);
+        }
+        if self.latest {
+            backend.set_pending_execution_error(None);
+        }
+    }
+}
 
 #[derive(Default)]
 struct SessionErrorSlot {

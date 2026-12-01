@@ -79,6 +79,9 @@ impl Navigation {
 }
 
 pub(crate) fn cancel_jump(s: &mut State) {
+    if let Some(reader) = &mut s.reader {
+        reader.release_pending_anchor();
+    }
     set_filtered(s, false);
     let j = &mut owner(s).jump;
     j.serial = j.serial.wrapping_add(1);
@@ -171,6 +174,7 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
         match locate(s, visible, index, !s.history_detached, &target) {
             JumpLanding::Visible(message, key, steps) => {
                 owner(s).jump.browse = false;
+                reader::retarget_pending_resume(s, &message);
                 settle(s, &target, (message, key, steps));
                 apply_alignment(s, tx);
             }
@@ -193,6 +197,7 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
         owner(s).jump.retry = Some(target);
         return;
     };
+    reader::await_pending_anchor(s);
     match commands.try_send(command) {
         Ok(()) => {}
         Err(error) if error.is_full() => {
@@ -203,6 +208,9 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
             });
         }
         Err(_) => {
+            if let Some(reader) = &mut s.reader {
+                reader.release_pending_anchor();
+            }
             owner(s).jump.retry = Some(target);
             return;
         }
@@ -360,8 +368,18 @@ pub(super) fn admit_window(s: &mut State, serial: u64, page: Page, accept: impl 
             reader::install_anchor(s, page);
             settle(s, &target, (message, key, steps));
         }
-        JumpLanding::Filtered => refuse_filtered_with_origin(s, !target.id.is_empty()),
-        _ => owner(s).jump.retry = Some(target),
+        JumpLanding::Filtered => {
+            if let Some(reader) = &mut s.reader {
+                reader.release_pending_anchor();
+            }
+            refuse_filtered_with_origin(s, !target.id.is_empty());
+        }
+        _ => {
+            if let Some(reader) = &mut s.reader {
+                reader.release_pending_anchor();
+            }
+            owner(s).jump.retry = Some(target);
+        }
     }
 }
 
@@ -371,6 +389,34 @@ pub(crate) fn failed(s: &mut State, serial: u64) {
         && let Some((_, target)) = j.flight.take()
     {
         j.retry = Some(target);
+        if let Some(reader) = &mut s.reader {
+            reader.release_pending_anchor();
+        }
+    }
+}
+
+pub(crate) fn restore_locked_marker(s: &mut State) {
+    let t = owner(s);
+    if !t.jump.locked || t.jump.align.is_some() {
+        return;
+    }
+    let Some(marker) = t
+        .jump
+        .requested_active
+        .as_ref()
+        .and_then(|id| t.markers.iter().find(|m| &m.id == id))
+        .cloned()
+    else {
+        return;
+    };
+    let rows = anchors::visible_rows(s);
+    let Some(index) = rows.iter().position(|row| row.id == marker.message) else {
+        return;
+    };
+    if let JumpLanding::Visible(message, key, steps) =
+        locate(s, rows, index, !s.history_detached, &marker)
+    {
+        settle(s, &marker, (message, key, steps));
     }
 }
 

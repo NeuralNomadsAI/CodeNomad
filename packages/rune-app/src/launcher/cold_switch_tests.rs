@@ -72,13 +72,7 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
                 {
                     let outline = path.ends_with("/outline");
                     let prefetched = header.contains("x-codenomad-history-placement: 1");
-                    let stage = if outline && prefetched {
-                        "prefetch-outline"
-                    } else if outline {
-                        "outline"
-                    } else {
-                        "window"
-                    };
+                    let stage = if outline { "outline" } else { "window" };
                     trace.record(stage);
                     tokio::time::sleep(Duration::from_millis(if outline { 95 } else { 70 })).await;
                     let id = request.body["sessionID"].as_str().unwrap();
@@ -273,9 +267,6 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
         assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
         if !baseline {
             assert!(trace.time("window").unwrap() < trace.time("placement-done").unwrap());
-            assert!(
-                trace.time("prefetch-outline").unwrap() < trace.time("placement-done").unwrap()
-            );
             assert!(trace.time("sse-open").is_none_or(|opened| first < opened));
             assert!(first - start < Duration::from_millis(200));
             rt.update(crate::shell::command_palette::run_undo);
@@ -303,8 +294,24 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
             );
             assert_eq!(trace.count_after("mutation", start), 0);
             assert!(rt.state.transcript_display.timeline.has_outline());
-            rt.update(crate::shell::command_palette::run_undo);
+            assert!(trace.time("outline").unwrap() >= trace.time("placement-done").unwrap());
             let deadline = Instant::now() + Duration::from_secs(2);
+            while rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| !reader.has_visible_window())
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "authoritative transcript did not settle"
+                );
+                rt.update(|s, _| {
+                    crate::chat::events::poll_chat(s, 64);
+                });
+                tokio::time::sleep(Duration::from_millis(4)).await;
+            }
+            rt.update(crate::shell::command_palette::run_undo);
             while trace.count_after("mutation", start) == 0 {
                 assert!(
                     Instant::now() < deadline,

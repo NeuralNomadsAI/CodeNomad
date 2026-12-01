@@ -27,23 +27,25 @@ impl Reader {
             HistoryEdge::After => self.newer.clone(),
             HistoryEdge::Oldest => Some(serde_json::json!({"kind":"oldest"})),
         };
+        let disjoint = edge == HistoryEdge::Oldest;
         if let Some(target) = target.filter(|_| {
             self.active_reader
                 && opened
-                && (!self.dirty || self.historical)
+                // Neighbor cursors describe the resident window; endpoints have no overlap to prove.
+                && (disjoint || !self.dirty || self.historical)
                 && wire.upstream.load(SeqCst)
         }) {
             let revision = wire.history_revision.load(SeqCst);
             let stamp = wire.version.load(SeqCst);
             let Some(page) = crate::timeline::until_cancelled(
                 cancel,
-                read_page(
+                read_fenced(
                     backend,
                     reading,
                     self.generation,
                     wire,
                     Fence::History(revision),
-                    backend.page(target.clone()),
+                    backend.read_window(target.clone()),
                 ),
             )
             .await
@@ -60,7 +62,7 @@ impl Reader {
                 return Ok(Turn::Next);
             };
             match page {
-                Ok(mut page) if wire.history_current(revision) => {
+                Ok((mut page, errors)) if wire.history_current(revision) => {
                     if advances(&page, edge, &target)
                         && history::edge_page(&page, &self.resident, edge).is_ok()
                     {
@@ -74,6 +76,7 @@ impl Reader {
                             &page,
                             wire,
                             revision,
+                            None,
                             async |event| {
                                 reader_event(reading, self.generation, out, wake, event).await
                             },
@@ -82,7 +85,9 @@ impl Reader {
                         {
                             return Ok(Turn::Next);
                         }
-                        if !page.rows.is_empty() {
+                        errors.publish(backend);
+                        if disjoint || !page.rows.is_empty() {
+                            self.anchored = None;
                             let reordered = !history::order_consistent(&self.resident, &page.rows);
                             self.historical = page.newer.is_some();
                             self.fence = stamp;
@@ -284,4 +289,90 @@ fn a_neighbor_repeating_its_requested_cursor_is_not_admitted() {
     assert!(!advances(&page, HistoryEdge::After, &after));
     page.newer = None;
     assert!(advances(&page, HistoryEdge::After, &after));
+}
+
+#[cfg(test)]
+#[test]
+fn endpoint_demands_keep_pending_execution_settlement_and_the_oldest_target() {
+    let mut reader = Reader::new();
+    let (request, demand) = crate::recovery::demand::open();
+    let lane = ReadingLane {
+        demand,
+        events: crate::bounded(1).0,
+        connection: Default::default(),
+        on_session_deleted: None,
+        revoked: Default::default(),
+    };
+    reader.historical = true;
+    reader.execution_settlement = 3;
+    reader.execution_ended_at = Some(42);
+    for target in [
+        demand::Target::Latest,
+        demand::Target::Oldest,
+        demand::Target::Latest,
+    ] {
+        request.publish(Some(target));
+        reader.demand(Some(&lane));
+        assert_eq!(reader.execution_settlement, 3);
+        assert_eq!(reader.execution_ended_at, Some(42));
+    }
+    request.publish(Some(demand::Target::Oldest));
+    reader.demand(Some(&lane));
+    reader.clear_window_on_revert();
+    assert_eq!(reader.anchored, Some(demand::Target::Oldest));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn dirty_live_window_accepts_a_disjoint_oldest_page_but_not_its_neighbor_cursor() {
+    let target = serde_json::json!({"kind":"oldest"});
+    crate::timeline::tests::http_probe(
+        vec![(
+            "POST /api/workspaces/workspace/session-history/window HTTP/1.1",
+            Some(serde_json::json!({"sessionID":"session","target":target})),
+            serde_json::json!({"status":"window","messages":[
+                {"id":"old-hidden","type":"synthetic"},
+                {"id":"old-prompt","type":"user","text":"First prompt"}
+            ],"older":null,"newer":{"kind":"after","messageID":"old-prompt"},"latest":false}),
+            false,
+        )],
+        async |backend, _| {
+            let mut reader = Reader::new();
+            reader.resident.push(
+                history::decode_message(&serde_json::json!({
+                    "id":"live","type":"user","text":"Tail"
+                }))
+                .unwrap()
+                .into(),
+            );
+            reader.older = Some(serde_json::json!({"kind":"before","messageID":"live"}));
+            let wire = Arc::new(stream::State::default());
+            wire.alive.store(true, SeqCst);
+            wire.upstream.store(true, SeqCst);
+            let (_in, rx) = crate::bounded(2);
+            let (out, events) = crate::bounded(2);
+            let wake: Wake = Arc::new(|| {});
+            let lane = Lane {
+                backend: &backend,
+                reading: None,
+                rx: &rx,
+                wire: &wire,
+                out: &out,
+                wake: &wake,
+            };
+            reader
+                .page(&lane, true, HistoryEdge::Before, None)
+                .await
+                .unwrap();
+            assert!(matches!(events.try_recv(), Ok(Event::PagingFailed)));
+            reader
+                .page(&lane, true, HistoryEdge::Oldest, None)
+                .await
+                .unwrap();
+            assert!(matches!(events.try_recv(), Ok(Event::Older(_))));
+            assert!(reader.historical);
+            assert!(reader.older.is_none());
+            assert_eq!(reader.resident[1].id, "old-prompt");
+        },
+    );
 }

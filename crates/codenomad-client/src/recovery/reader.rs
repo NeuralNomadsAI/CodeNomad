@@ -66,6 +66,10 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub(super) fn latest_snapshot_pending(&self) -> bool {
+        self.anchored == Some(demand::Target::JumpLatest)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             active_reader: true,
@@ -176,8 +180,10 @@ impl Reader {
                 self.owed_tools = HashMap::new();
                 self.owed_synthetics = HashMap::new();
                 self.frozen_tools = HashMap::new();
-                self.execution_settlement = 0;
-                self.execution_ended_at = None;
+                if !self.active_reader {
+                    self.execution_settlement = 0;
+                    self.execution_ended_at = None;
+                }
                 self.seen.entries.clear();
                 self.seen.bytes = 0;
                 self.first = None;
@@ -223,7 +229,9 @@ impl Reader {
 
     pub(super) fn clear_window_on_revert(&mut self) {
         self.historical = false;
-        self.anchored = None;
+        if self.anchored != Some(demand::Target::Oldest) {
+            self.anchored = None;
+        }
         self.resident.clear();
         self.first = None;
         self.older = None;
@@ -247,6 +255,7 @@ impl Reader {
             && reading.is_none_or(|reading| !reading.demand.is_closed())
             && self.dirty
             && !self.parked
+            && self.anchored != Some(demand::Target::AwaitAnchor)
             && opened
             && wire.upstream.load(SeqCst)
             && !wire.is_stream_closed()
@@ -272,26 +281,92 @@ impl Reader {
         if self
             .next_sync_at(opened, wire, reading)
             .is_some_and(|quiet| Instant::now() >= quiet)
-            && rx.is_empty()
+            && (rx.is_empty() || reading.is_some() && self.latest_snapshot_pending())
         {
             let stamp = wire.version.load(SeqCst);
             let revision = wire.history_revision.load(SeqCst);
-            let anchored_around = matches!(self.anchored, Some(demand::Target::Around(_)));
+            let oldest = self.anchored == Some(demand::Target::Oldest);
+            let explicit_endpoint = oldest || self.latest_snapshot_pending();
+            let preview_tail = reading.is_some() && self.latest_snapshot_pending();
+            let navigation_fence = (oldest || preview_tail).then(|| backend.history_fence());
+            let interruption = wire.interruption_revision.load(SeqCst);
+            let mut shown_tail = false;
+            let mut auth_expired = false;
+            let mut status_cancelled = false;
+            let historical_target = matches!(
+                self.anchored,
+                Some(demand::Target::Around(_) | demand::Target::Oldest)
+            );
             let snapshot = async {
-                if let Some(target) = &self.anchored {
+                if preview_tail {
+                    let (mut page, errors) = backend
+                        .read_window(serde_json::json!({"kind":"latest"}))
+                        .await?;
+                    if let Some(fence) = navigation_fence.as_ref()
+                        && !page.rows.is_empty()
+                        && wire.history_current(revision)
+                    {
+                        shown_tail = reader_event(
+                            reading,
+                            self.generation,
+                            out,
+                            wake,
+                            Event::ReaderNavigation {
+                                page: page.clone(),
+                                version: stamp,
+                                fence: fence.clone(),
+                                preview: true,
+                            },
+                        )
+                        .await;
+                    }
+                    // The display can survive live deltas; the status read must yield to the
+                    // reducer so permission and execution events are not held behind it.
+                    let Some(status) = read_fenced(
+                        backend,
+                        reading,
+                        self.generation,
+                        wire,
+                        Fence::Live(stamp),
+                        backend.read_running(&mut page),
+                    )
+                    .await
+                    else {
+                        status_cancelled = true;
+                        return Ok((page, errors));
+                    };
+                    match status {
+                        Ok(()) => {}
+                        Err(PageFailure::Read(error)) => return Err(error),
+                        Err(PageFailure::AuthenticationExpired) => {
+                            auth_expired = true;
+                            return Ok((page, errors));
+                        }
+                        Err(PageFailure::StreamClosed) => {
+                            status_cancelled = true;
+                            return Ok((page, errors));
+                        }
+                    }
+                    Ok((page, errors))
+                } else if let Some(target) = &self.anchored {
                     backend.reading_window(target).await
                 } else if self.initial && backend.fresh_mode {
-                    backend.empty().await
+                    backend.empty().await.map(|page| (page, Default::default()))
                 } else {
-                    backend.restore(self.first.as_deref()).await
+                    backend
+                        .restore(self.first.as_deref())
+                        .await
+                        .map(|page| (page, Default::default()))
                 }
             };
-            let Some(snapshot) = read_page(
+            let Some(snapshot) = read_fenced(
                 backend,
                 reading,
                 self.generation,
                 wire,
-                if anchored_around {
+                if preview_tail {
+                    Fence::Navigation(revision, interruption)
+                } else if historical_target {
                     Fence::History(revision)
                 } else {
                     Fence::Live(stamp)
@@ -302,15 +377,19 @@ impl Reader {
             else {
                 return Ok(Turn::Next);
             };
+            if auth_expired {
+                expire_reading(reading, wire, out).await;
+                return Ok(Turn::AuthenticationExpired);
+            }
             let admitted = |page: &history::Page| {
-                if anchored_around && page.newer.is_some() {
+                if historical_target && page.newer.is_some() {
                     wire.history_current(revision)
                 } else {
-                    wire.valid(stamp) && rx.is_empty()
+                    !status_cancelled && wire.valid(stamp) && rx.is_empty()
                 }
             };
             match snapshot {
-                Ok(mut page) if admitted(&page) => {
+                Ok((mut page, errors)) if admitted(&page) => {
                     // Check server HTTP settlement on raw rows before merging SSE terminal state.
                     self.owed_tools
                         .retain(|(id, call), _| !tool_settled(&page.rows, id, call));
@@ -453,7 +532,6 @@ impl Reader {
                     self.known = page.rows.iter().map(|r| r.id.clone()).collect();
                     self.resident = page.rows.clone();
                     if self.historical {
-                        self.execution_settlement = 0;
                         self.owed_tools.retain(|(id, _), _| self.known.contains(id));
                         self.owed_synthetics.clear();
                     } else {
@@ -510,6 +588,7 @@ impl Reader {
                         self.quiet = Instant::now() + Duration::from_millis(100);
                         return Ok(Turn::Next);
                     }
+                    errors.publish(backend);
                     self.busy = page.running;
                     self.terminal = false;
                     let event = if reading.is_some() {
@@ -525,9 +604,18 @@ impl Reader {
                         {
                             return Ok(Turn::Stop);
                         }
-                        Event::ReaderSync {
-                            page,
-                            version: stamp,
+                        if let Some(fence) = navigation_fence.filter(|_| explicit_endpoint) {
+                            Event::ReaderNavigation {
+                                page,
+                                version: stamp,
+                                fence,
+                                preview: false,
+                            }
+                        } else {
+                            Event::ReaderSync {
+                                page,
+                                version: stamp,
+                            }
                         }
                     } else {
                         Event::Sync(page)
@@ -565,7 +653,8 @@ impl Reader {
                     }
                 }
                 Ok(_) => {
-                    self.quiet = Instant::now() + Duration::from_millis(200);
+                    self.quiet =
+                        Instant::now() + Duration::from_millis(if shown_tail { 500 } else { 200 });
                 }
                 Err(PageFailure::StreamClosed) => {
                     return Ok(Turn::Next);
@@ -921,6 +1010,7 @@ enum PageFailure {
 enum Fence {
     Live(u64),
     History(u64),
+    Navigation(u64, u64),
 }
 
 impl Fence {
@@ -928,10 +1018,15 @@ impl Fence {
         match self {
             Self::Live(stamp) => wire.valid(stamp),
             Self::History(revision) => wire.history_current(revision),
+            Self::Navigation(revision, interruption) => {
+                wire.history_current(revision)
+                    && wire.interruption_revision.load(SeqCst) == interruption
+            }
         }
     }
 }
 
+#[cfg(test)]
 async fn read_page(
     backend: &Backend,
     reading: Option<&ReadingLane>,

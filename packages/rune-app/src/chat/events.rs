@@ -60,6 +60,15 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             })
         });
         let Some(event) = event else { break };
+        let event = match event {
+            Event::ReaderNavigation {
+                page,
+                version,
+                fence,
+                preview: false,
+            } if fence.is_current() => Event::ReaderSync { page, version },
+            event => event,
+        };
         match event {
             Event::SessionDeleted => session_deleted = true,
             Event::Workspace(
@@ -166,6 +175,53 @@ fn drain_chat(
             })
         });
         let Some(event) = event else { break };
+        let event = match event {
+            Event::ReaderNavigation {
+                page,
+                version,
+                fence,
+                preview,
+            } if fence.is_current() => {
+                if preview {
+                    if let Some(reader) = &mut s.reader {
+                        if reader.resuming_latest() && !s.messages.is_empty() {
+                            if reader.preview_latest(
+                                fence,
+                                s.transcript_display.reading(),
+                                (&mut s.messages, &mut s.can_older),
+                                page,
+                            ) {
+                                s.transcript_display
+                                    .reading_mut()
+                                    .note_content_layout_change();
+                                crate::timeline::structure_changed(s);
+                                s.revision += 1;
+                                changed = true;
+                            }
+                        } else if s.messages.is_empty() && reader.preview_initial(fence, &page) {
+                            s.can_older = page.older.is_some();
+                            s.messages = page.rows;
+                            crate::timeline::first_window_visible(s);
+                            s.revision += 1;
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+                Event::ReaderSync { page, version }
+            }
+            Event::ReaderNavigation { preview, fence, .. } => {
+                if !preview
+                    && fence.placement_current()
+                    && let Some(reader) = &mut s.reader
+                    && (reader.resuming_oldest() || reader.resuming_latest())
+                {
+                    reader.restart_resume();
+                }
+                continue;
+            }
+            event => event,
+        };
         crate::timeline::observe(s, &event);
         let stale_activity = matches!(&event, Event::ReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
@@ -215,6 +271,13 @@ fn drain_chat(
                     }
                     if s.history_detached {
                         s.stream_offline = false;
+                    }
+                    if s.reader
+                        .as_ref()
+                        .is_some_and(chat::reader::Reader::provisional)
+                        && !s.messages.is_empty()
+                    {
+                        crate::timeline::first_window_visible(s);
                     }
                     let newly_connected = !s.conversation_stream_connected;
                     s.conversation_stream_connected = true;
@@ -471,6 +534,9 @@ fn drain_chat(
                     s.status_services.location_moved();
                     s.status_usage.disconnect();
                     chat::reader::suspend(s);
+                    if let Some(reader) = &mut s.reader {
+                        reader.revoke_prefetch();
+                    }
                     s.composer.picker.set_attachments_supported(false);
                     s.attachments.cancel();
                     s.transcript_display.queue.clear();
@@ -489,6 +555,11 @@ fn drain_chat(
                     s.status_permissions.online(false);
                     s.status_usage.disconnect();
                     suspend_preserving_page_retry(s);
+                    if let Some(reader) = &mut s.reader {
+                        if reader.provisional() {
+                            (s.messages, s.can_older) = reader.expire_preview();
+                        }
+                    }
                     s.composer.picker.set_attachments_supported(false);
                     s.attachments.cancel();
                     s.phase = Phase::Failed;
@@ -550,7 +621,7 @@ fn drain_chat(
                     && !s.messages.is_empty()
                     && s.reader
                         .as_ref()
-                        .is_some_and(chat::reader::Reader::is_resuming)
+                        .is_some_and(|reader| reader.is_resuming() && !reader.provisional())
                 {
                     let authoritative_first =
                         s.messages.iter().find(|r| !s.composer.is_optimistic(&r.id));
@@ -640,6 +711,7 @@ fn drain_chat(
                 chat::queue::prune_committed(s);
                 s.history_detached = s.reader.is_some() && page.newer.is_some();
                 crate::timeline::restore_search(s);
+                crate::timeline::restore_locked_marker(s);
                 if s.history_detached {
                     s.transcript_display.tool_clock.pause();
                 } else {
@@ -746,11 +818,15 @@ fn drain_chat(
                 s.history_error = true;
             }
             Event::RevertChanged => {
-                if s.reader
-                    .as_mut()
-                    .is_some_and(chat::reader::Reader::revoke_prefetch)
+                if let Some(reader) = &mut s.reader
+                    && (reader.resuming_oldest() || reader.resuming_latest())
                 {
-                    s.messages.clear();
+                    reader.restart_resume();
+                }
+                if let Some(reader) = &mut s.reader
+                    && reader.provisional()
+                {
+                    (s.messages, s.can_older) = reader.expire_preview();
                     s.transcript_display
                         .reading_mut()
                         .note_content_layout_change();
@@ -769,6 +845,7 @@ fn drain_chat(
                 crate::timeline::admit(s, ticket, page, admit);
             }
             Event::AnchorFailed(ticket) => crate::timeline::failed(s, ticket),
+            Event::ReaderNavigation { .. } => continue,
             Event::HistoryInvalidated | Event::SessionDeleted => {
                 if matches!(event, Event::SessionDeleted) {
                     session_deleted = true;
@@ -1181,8 +1258,20 @@ fn drain_chat(
             }
             Event::Done => s.phase = Phase::Ready,
             Event::Failed if content => {
+                let mut show_outline = false;
                 if let Some(reader) = &mut s.reader {
                     reader.failed();
+                    if reader.has_confirmed_fallback() {
+                        (s.messages, s.can_older) = reader.expire_preview();
+                        s.transcript_display
+                            .reading_mut()
+                            .note_content_layout_change();
+                        crate::timeline::structure_changed(s);
+                    }
+                    show_outline = s.conversation_stream_connected && s.messages.is_empty();
+                }
+                if show_outline {
+                    crate::timeline::first_window_visible(s);
                 }
                 chat::reader::fail_pending_page(s);
                 s.paging = false;
@@ -1299,8 +1388,7 @@ fn drain_chat(
     if let Some(reader) = &mut s.reader
         && reader.provisional_expired()
     {
-        reader.revoke_prefetch();
-        s.messages.clear();
+        (s.messages, s.can_older) = reader.expire_preview();
         s.transcript_display
             .reading_mut()
             .note_content_layout_change();
@@ -1317,8 +1405,12 @@ fn drain_chat(
             .and_then(chat::reader::Reader::take_prefetched)
     {
         // The broker and point read agree on placement. The live reader still owns activity,
-        // attachments, pagination and settlement until its fenced sync completes.
+        // attachments and settlement until its fenced sync completes.
+        s.can_older = page.older.is_some();
         s.messages = page.rows;
+        if s.conversation_stream_connected {
+            crate::timeline::first_window_visible(s);
+        }
         s.transcript_display
             .reading_mut()
             .note_content_layout_change();

@@ -1,5 +1,6 @@
 //! Page gestures, admission and installation for the visible conversation.
 use super::*;
+use crate::chat::transcript::paints_message;
 
 pub(crate) fn older(s: &mut State) -> bool {
     let edge = s
@@ -17,26 +18,63 @@ pub(crate) fn announce_paging(tx: &mut Tx) {
     );
 }
 
-pub(crate) fn oldest(s: &mut State, tx: &mut Tx) {
-    if s.phase.reconnecting() || s.phase == crate::Phase::Failed || s.stream_offline {
-        return;
+pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
+    if let Some(reader) = s.reader.as_mut().filter(|reader| reader.resuming_oldest()) {
+        if reader.can_retry() && !s.stream_offline {
+            reader.restart_resume();
+            s.history_error = false;
+            announce_paging(tx);
+        }
+        return true;
+    }
+    if s.reader.as_ref().is_some_and(|reader| {
+        reader.resuming_latest()
+            || s.can_older
+                && (reader.is_resuming()
+                    || reader.provisional()
+                    || s.phase == crate::Phase::Loading)
+    }) && !s.messages.is_empty()
+        && !s.stream_offline
+        && !s.phase.reconnecting()
+    {
+        cancel_page(s);
+        crate::timeline::cancel_jump(s);
+        if let Some(reader) = &mut s.reader {
+            reader.resume_oldest(s.transcript_display.reading());
+            announce_paging(tx);
+            return true;
+        }
+        return false;
     }
     if s.can_older {
+        if s.phase.reconnecting() || s.phase == crate::Phase::Failed || s.stream_offline {
+            return false;
+        }
         cancel_page(s);
         if request_page(s, HistoryEdge::Oldest) {
             announce_paging(tx);
+            return true;
         }
     } else if !s.messages.is_empty() {
-        cancel_page(s);
+        if !s.stream_offline && !s.phase.reconnecting() {
+            if s.transcript_display.timeline.page_retry.is_some() {
+                s.history_error = false;
+            }
+            cancel_page(s);
+        }
         crate::timeline::cancel_jump(s);
+        s.transcript_display.reading_mut().go_to_top();
         tx.instant();
         tx.scroll_to_instant("history", 0.0, 0.0);
+        return true;
     }
+    false
 }
 
 pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
     if s.paging
         || s.stream_offline
+        || s.reader.as_ref().is_some_and(Reader::has_latest_preview)
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming) && s.reader.is_some()
         || !match edge {
             HistoryEdge::Before | HistoryEdge::Oldest => s.can_older,
@@ -80,6 +118,13 @@ pub(crate) fn cancel_page(s: &mut State) {
     }
 }
 
+pub(crate) fn cancel_oldest_resume(s: &mut State) {
+    let bookmark = s.transcript_display.reading().bookmark(s.history_detached);
+    if let Some(reader) = s.reader.as_mut().filter(|reader| reader.resuming_oldest()) {
+        reader.resume_watching(bookmark, s.transcript_display.reading());
+    }
+}
+
 pub(crate) fn fail_pending_page(s: &mut State) {
     let timeline = &mut s.transcript_display.timeline;
     if let Some((_ticket, edge)) = timeline.paging.take() {
@@ -106,15 +151,20 @@ pub(crate) fn admit_page(
 }
 
 pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Option<HistoryEdge>) {
-    if !page.rows.is_empty() {
-        let bookmark = match edge {
-            Some(HistoryEdge::Oldest) => page.rows.first(),
-            Some(HistoryEdge::After) => s.messages.last(),
-            Some(HistoryEdge::Before) => s.messages.first(),
+    if !page.rows.is_empty() || edge == Some(HistoryEdge::Oldest) {
+        let visible = crate::chat::anchors::visible_rows(s);
+        let overlap = |row: &&crate::history::Row| {
+            paints_message(s, row) && page.rows.iter().any(|next| next.id == row.id)
+        };
+        let anchor = match edge {
+            Some(HistoryEdge::Oldest) => crate::chat::anchors::visible_slice(s, &page.rows)
+                .iter()
+                .find(|row| paints_message(s, row)),
+            Some(HistoryEdge::After) => visible.iter().rev().find(overlap),
+            Some(HistoryEdge::Before) => visible.iter().find(overlap),
             None => None,
-        }
-        .filter(|anchor| page.rows.iter().any(|row| row.id == anchor.id))
-        .map(|anchor| Bookmark::Message {
+        };
+        let bookmark = anchor.map(|anchor| Bookmark::Message {
             id: anchor.id.clone(),
             offset: 0.0,
         });
@@ -126,6 +176,10 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
             if let Some(bookmark) = bookmark {
                 reader.bookmark = bookmark;
                 reader.pending_scroll = true;
+            } else if edge == Some(HistoryEdge::Oldest) {
+                reader.bookmark = Bookmark::Latest;
+                reader.pending_scroll = false;
+                s.transcript_display.reading_mut().go_to_top();
             }
         }
         s.composer.clear_optimistic(None);
@@ -147,6 +201,24 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
 pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     s.attachments.cancel();
     s.history_detached = page.newer.is_some();
+    if s.conversation_stream_connected {
+        s.stream_offline = false;
+    }
+    if s.phase == crate::Phase::Loading
+        || (s.conversation_stream_connected && s.phase.reconnecting())
+    {
+        let running = s
+            .reader
+            .as_ref()
+            .and_then(Reader::running)
+            .unwrap_or(!s.history_detached && page.running);
+        s.phase = if running {
+            crate::Phase::Streaming
+        } else {
+            crate::Phase::Ready
+        };
+        s.loading_from_connected_workspace = false;
+    }
     s.can_older = page.older.is_some();
     cancel_page(s);
     s.paging = false;
@@ -159,6 +231,9 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
         reader.install(s.history_detached);
     }
     s.composer.clear_optimistic(None);
+    s.composer
+        .picker
+        .set_attachments_supported(page.user_file_references);
     s.messages = page.rows;
     crate::composer::reconcile(s);
     if s.history_detached {
@@ -170,4 +245,26 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
 
 pub(crate) fn set_timeline_position(s: &mut State, message: String) {
     s.transcript_display.reading_mut().hold(message);
+}
+
+pub(crate) fn retarget_pending_resume(s: &mut State, message: &str) {
+    if let Some(reader) = &mut s.reader
+        && reader.resume_pending
+    {
+        reader.resume_watching(
+            Bookmark::Message {
+                id: message.into(),
+                offset: 0.0,
+            },
+            s.transcript_display.reading(),
+        );
+    }
+}
+
+pub(crate) fn await_pending_anchor(s: &mut State) {
+    if let Some(reader) = &mut s.reader
+        && reader.resume_pending
+    {
+        reader.resume_at(reader.bookmark.clone(), Target::AwaitAnchor);
+    }
 }

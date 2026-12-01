@@ -178,6 +178,12 @@ pub enum Event {
         page: Page,
         version: u64,
     },
+    ReaderNavigation {
+        page: Page,
+        version: u64,
+        fence: crate::backend::HistoryFence,
+        preview: bool,
+    },
     Older(Page),
     PageOffered {
         page: Page,

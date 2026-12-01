@@ -9,23 +9,18 @@ const MAX_SESSION_TEXT_BYTES: usize = 24 * 1024 * 1024;
 
 type WindowPrefetch =
     codenomad_client::Receiver<crate::history::Result<(String, crate::history::Page)>>;
-type OutlinePrefetch = codenomad_client::Receiver<
-    crate::history::Result<codenomad_client::timeline::PrefetchedOutlinePage>,
->;
 
 pub(super) struct ColdSelection {
     id: String,
     title: String,
     stamp: codenomad_client::Receiver<String>,
     window: Option<WindowPrefetch>,
-    outline: Option<OutlinePrefetch>,
     fence: codenomad_client::backend::HistoryFence,
 }
 
 pub(super) struct ColdHistory {
     stamp: Option<String>,
     window: Option<WindowPrefetch>,
-    outline: Option<OutlinePrefetch>,
     fence: codenomad_client::backend::HistoryFence,
 }
 
@@ -42,7 +37,6 @@ impl ColdSelection {
         Some(ColdHistory {
             stamp: self.stamp.try_recv().ok().filter(|_| reusable),
             window: self.window.filter(|_| reusable),
-            outline: self.outline.filter(|_| reusable),
             fence: self.fence,
         })
     }
@@ -75,7 +69,6 @@ pub(super) fn retry_cold_selection(
         title: pending.title,
         stamp,
         window: None,
-        outline: None,
         fence: candidate.history_fence(),
     });
     l.selection_ticket = ticket;
@@ -747,7 +740,6 @@ fn choose_from_inner(
         crate::shell::blank_cleanup::abort_for_session(s, id);
     }
     crate::timeline::search::cancel_destination(s);
-    let prefetch_outline = crate::timeline::prefetch_wanted(s);
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -773,19 +765,6 @@ fn choose_from_inner(
         let (window_out, window) = bounded(1);
         let (stamp_out, stamp) = bounded(1);
         let wake = l.wake.clone();
-        let outline = prefetch_outline.then(|| {
-            let (out, outline) = bounded(1);
-            let candidate = candidate.clone();
-            crate::platform::spawn(async move {
-                if let Some(result) =
-                    codenomad_client::runtime::until_closed(&out, candidate.prefetch_outline())
-                        .await
-                {
-                    let _ = out.try_send(result);
-                }
-            });
-            outline
-        });
         crate::platform::spawn(async move {
             if let Some(result) =
                 codenomad_client::runtime::until_closed(&window_out, candidate.prefetch_window())
@@ -800,7 +779,6 @@ fn choose_from_inner(
             title: row.title,
             stamp,
             window: Some(window),
-            outline,
             fence,
         });
         (l.wake)();
@@ -1219,19 +1197,12 @@ fn bind_at(
     crate::transport::start_bound_at(s, b, anchor, same_checkout, fence);
     if let Some(ColdHistory {
         stamp: Some(stamp),
-        window,
-        outline,
+        window: Some(window),
         fence,
     }) = cold
+        && let Some(reader) = &mut s.reader
     {
-        if let (Some(reader), Some(window)) = (&mut s.reader, window) {
-            reader.prefetch(stamp.clone(), window, fence.clone());
-        }
-        if let Some(outline) = outline {
-            s.transcript_display
-                .timeline
-                .prefetch((stamp, outline, fence));
-        }
+        reader.prefetch(stamp, window, fence);
     }
     s.show_chat();
     crate::workspace::capture(s);

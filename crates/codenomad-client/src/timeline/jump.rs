@@ -24,6 +24,7 @@ pub(crate) async fn page_offer(
     page: &crate::history::Page,
     wire: &Arc<stream::State>,
     revision: u64,
+    live_stamp: Option<u64>,
     send: impl AsyncFnOnce(Event) -> bool,
 ) -> bool {
     let Some(cancelled) = cancelled else {
@@ -36,6 +37,7 @@ pub(crate) async fn page_offer(
             admit: Admission {
                 wire: wire.clone(),
                 revision,
+                live_stamp,
                 admit,
             },
             cancelled: cancelled.clone(),
@@ -54,6 +56,7 @@ pub(crate) async fn page_offer(
 pub struct Admission {
     wire: Arc<stream::State>,
     revision: u64,
+    live_stamp: Option<u64>,
     admit: Sender<()>,
 }
 
@@ -67,7 +70,9 @@ impl std::fmt::Debug for Admission {
 
 impl Admission {
     pub fn accept(self) -> bool {
-        self.wire.history_current(self.revision) && self.admit.try_send(()).is_ok()
+        self.wire.history_current(self.revision)
+            && self.live_stamp.is_none_or(|stamp| self.wire.valid(stamp))
+            && self.admit.try_send(()).is_ok()
     }
 }
 
@@ -94,7 +99,7 @@ impl Jump {
         send: impl AsyncFnOnce(Event) -> bool,
     ) -> JumpOffer {
         enum Fetch {
-            Loaded(crate::history::Page),
+            Loaded(crate::history::Page, crate::backend::WindowErrors),
             Failed,
             AuthenticationExpired,
         }
@@ -102,12 +107,14 @@ impl Jump {
         let revision = wire.history_revision.load(SeqCst);
         let stamp = wire.version.load(SeqCst);
         let request = async {
-            match backend.resolve_anchor(&self.message, resident).await {
-                Ok(AnchorWindow::Loaded(page))
+            // The UI already handles resident jumps. If another read landed meanwhile, the
+            // explicit jump still needs a page offer for its exact block.
+            match backend.read_anchor(&self.message, &[]).await {
+                Ok((AnchorWindow::Loaded(page), errors))
                     if wire.history_current(revision)
                         && (page.newer.is_some() || wire.valid(stamp)) =>
                 {
-                    Fetch::Loaded(page)
+                    Fetch::Loaded(page, errors)
                 }
                 Err(error)
                     if crate::http::authentication_expired(&error)
@@ -138,8 +145,8 @@ impl Jump {
             ),
         )
         .await;
-        let mut page = match fetched {
-            Fetch::Loaded(page) => page,
+        let (mut page, errors) = match fetched {
+            Fetch::Loaded(page, errors) => (page, errors),
             Fetch::AuthenticationExpired => return JumpOffer::AuthenticationExpired,
             Fetch::Failed => {
                 if !self.cancelled.is_closed() {
@@ -160,6 +167,7 @@ impl Jump {
             admit: Admission {
                 wire: wire.clone(),
                 revision,
+                live_stamp: None,
                 admit,
             },
         })
@@ -174,7 +182,10 @@ impl Jump {
         })
         .await;
         match accepted {
-            Some(()) => JumpOffer::Loaded(page, raw_rows, stamp),
+            Some(()) => {
+                errors.publish(backend);
+                JumpOffer::Loaded(page, raw_rows, stamp)
+            }
             None => JumpOffer::Failed,
         }
     }
@@ -203,7 +214,7 @@ fn an_accepted_older_window_follows_a_queued_reader_sync() {
         })
         .unwrap();
         let (accepted, ()) = futures_lite::future::zip(
-            page_offer(Some(&cancel), &page, &wire, 0, async |event| {
+            page_offer(Some(&cancel), &page, &wire, 0, None, async |event| {
                 out.send(event).await.is_ok()
             }),
             async {
@@ -304,6 +315,7 @@ fn admission_rejects_after_placement_change_even_before_revision_bumps() {
     let admission = Admission {
         wire: wire.clone(),
         revision: 0,
+        live_stamp: None,
         admit,
     };
     wire.close_placement();

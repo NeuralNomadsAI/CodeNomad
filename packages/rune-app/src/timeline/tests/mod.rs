@@ -9,6 +9,7 @@ mod banners_edges;
 mod banners_rail;
 mod banners_wheel;
 mod disable_timeline;
+mod full_history;
 mod rail_jumps;
 mod rail_restore_and_reflow;
 mod rail_touch;

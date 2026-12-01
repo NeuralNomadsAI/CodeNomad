@@ -1,5 +1,5 @@
 use crate::{
-    backend::Backend,
+    backend::{Backend, WindowErrors},
     history::{Page, Result, Row, valid_id},
 };
 use serde_json::json;
@@ -14,18 +14,28 @@ pub enum AnchorWindow {
 impl Backend {
     /// Resolve a navigation target with at most one bounded read and no fallback scan.
     pub async fn resolve_anchor(&self, message: &str, resident: &[Row]) -> Result<AnchorWindow> {
+        let (window, errors) = self.read_anchor(message, resident).await?;
+        errors.publish(self);
+        Ok(window)
+    }
+
+    pub(super) async fn read_anchor(
+        &self,
+        message: &str,
+        resident: &[Row],
+    ) -> Result<(AnchorWindow, WindowErrors)> {
         if !valid_id(message) || !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid history anchor scope".into());
         }
         if resident.iter().any(|row| row.id == message) {
-            return Ok(AnchorWindow::Resident);
+            return Ok((AnchorWindow::Resident, WindowErrors::default()));
         }
-        let page = self
-            .page(json!({"kind":"around","messageID":message}))
+        let (page, errors) = self
+            .read_window(json!({"kind":"around","messageID":message}))
             .await?;
         if !page.rows.iter().any(|row| row.id == message) {
             return Err("requested history anchor is missing from its window".into());
         }
-        Ok(AnchorWindow::Loaded(page))
+        Ok((AnchorWindow::Loaded(page), errors))
     }
 }

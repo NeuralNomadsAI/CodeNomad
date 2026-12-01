@@ -914,15 +914,27 @@ fn alternate_inverts_the_confirmed_follow_up_only_while_running() {
     }
 }
 
+pub(crate) fn confirmed_rows<'a>(
+    reader: Option<&crate::chat::reader::Reader>,
+    rows: &'a [crate::history::Row],
+) -> &'a [crate::history::Row] {
+    if reader.is_some_and(crate::chat::reader::Reader::provisional) {
+        &[]
+    } else {
+        rows
+    }
+}
+
 pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     // A late exact receipt can settle its own hold even after the composer moved on.
     let active_target = super::recall::command_target(s);
     let target_matches = s
         .command_receipts
         .target_matches(attempted, active_target.as_ref());
+    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
     let observed = s
         .command_receipts
-        .settle(attempted, &outcome, &s.messages, target_matches);
+        .settle(attempted, &outcome, rows, target_matches);
     if !s
         .composer
         .sending
@@ -991,7 +1003,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     if matches!(outcome, PromptOutcome::Unconfirmed) {
         if send.received
             || s.composer.has_confirmed_prompt(
-                &s.messages,
+                confirmed_rows(s.reader.as_ref(), &s.messages),
                 s.transcript_display.queue.items(),
                 attempted,
             )
@@ -1104,13 +1116,13 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
 }
 
 pub fn reconcile(s: &mut State) {
+    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
     let target = super::recall::command_target(s);
-    s.command_receipts
-        .reconcile_shell(target.as_ref(), &s.messages);
+    s.command_receipts.reconcile_shell(target.as_ref(), rows);
     if target.as_ref().is_some_and(|active| {
         s.composer.restored_shell.as_ref().is_some_and(|restored| {
             restored.target == *active
-                && s.messages
+                && rows
                     .iter()
                     .any(|row| row.role == "shell" && row.id == restored.id)
         })
@@ -1127,7 +1139,7 @@ pub fn reconcile(s: &mut State) {
         .as_ref()
         .filter(|send| {
             s.composer.has_confirmed_prompt(
-                &s.messages,
+                confirmed_rows(s.reader.as_ref(), &s.messages),
                 s.transcript_display.queue.items(),
                 &send.id,
             )
@@ -1866,7 +1878,9 @@ mod tests {
             .into(),
         );
         let mut rt = Runtime::new(s, crate::view, (600.0, 600.0), Env::new(false, 1.0));
-        rt.update(|s, tx| crate::chat::reader::oldest(s, tx));
+        rt.update(|s, tx| {
+            crate::chat::reader::oldest(s, tx);
+        });
         assert!(receiver.try_recv().is_err());
     }
 
