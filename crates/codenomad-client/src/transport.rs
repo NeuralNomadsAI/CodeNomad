@@ -283,7 +283,7 @@ pub async fn run_backend(
     if !publish(&out, &wake, Event::Connected(backend.clone())).await {
         return Ok(());
     }
-    crate::recovery::run(backend, out, input, wake).await
+    Box::pin(crate::recovery::run(backend, out, input, wake)).await
 }
 
 pub async fn run_backend_reading(
@@ -308,7 +308,7 @@ pub async fn run_backend_reading_fenced(
     if !publish(&out, &wake, Event::Connected(backend.clone())).await {
         return Ok(());
     }
-    crate::recovery::run_with_reading_fenced(
+    Box::pin(crate::recovery::run_with_reading_fenced(
         backend,
         out,
         input,
@@ -316,6 +316,6 @@ pub async fn run_backend_reading_fenced(
         Some(reading),
         placement,
         initial_window,
-    )
+    ))
     .await
 }
