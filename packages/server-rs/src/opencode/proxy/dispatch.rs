@@ -37,7 +37,7 @@ pub(super) struct DispatchContext {
     pub account_route: bool,
     pub fork: bool,
     pub actual: Option<Value>,
-    pub project: Option<String>,
+    pub session_list_filter: Option<super::session_list::SessionListFilter>,
     pub root_permissions: Option<Value>,
     pub receipt: Option<crate::sessions::receipts::Prepared>,
     pub mutation: Option<crate::worktrees::fence::Entered>,
@@ -74,7 +74,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         account_route,
         fork,
         actual,
-        project,
+        session_list_filter,
         root_permissions,
         receipt,
         mutation,
@@ -369,62 +369,11 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     .body(Body::from(native.to_string()))
                     .map_err(|_| upstream_error());
             }
-            if response.status().is_success() && project.is_some() {
-                let builder = relayed(&response);
-                let mut native = read_json(response, 8 * 1024 * 1024).await.map_err(|_| upstream_error())?;
-                if !crate::worktrees::native_project(&app, &workspace, project.as_deref().unwrap()).await? {
-                    return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
-                }
-                let mut rows = std::mem::take(native["data"].as_array_mut().ok_or_else(|| upstream_error())?);
-                let hit = crate::worktrees::linked::http_read(
-                    &app,
-                    &workspace,
-                    crate::worktrees::linked::ReadMode::Validated,
+            if let Some(filter) = session_list_filter {
+                return super::session_list::read_filtered_session_list(
+                    &app, &id, &workspace, &endpoint, &principal, response, filter,
                 )
-                .await?;
-                let catalogue = match hit.snapshot.catalogue() {
-                    Some(cat)
-                        if !hit.from_cache || {
-                            let c = std::sync::Arc::clone(&cat);
-                            let opened = workspace.path.clone();
-                            tokio::task::spawn_blocking(move || c.root_live_for(&opened)).await.unwrap_or(false)
-                        } =>
-                    {
-                        cat
-                    }
-                    _ => {
-                        crate::worktrees::linked::http_read(&app, &workspace, crate::worktrees::linked::ReadMode::Fresh)
-                            .await?
-                            .snapshot
-                            .catalogue()
-                            .ok_or_else(|| upstream_error())?
-                    }
-                };
-                let rows = tokio::task::spawn_blocking(move || {
-                    let mut seen: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-                    rows.retain(|row| {
-                        row["location"].get("workspaceID").is_none()
-                            && row["location"]["directory"].as_str().is_some_and(|p| {
-                                if let Some(&allowed) = seen.get(p) {
-                                    allowed
-                                } else {
-                                    let allowed = catalogue.by_directory(p).is_some();
-                                    seen.insert(p.to_owned(), allowed);
-                                    allowed
-                                }
-                            })
-                    });
-                    rows
-                })
-                .await
-                .map_err(|_| upstream_error())?;
-                native["data"] = Value::Array(rows);
-                app.workspace(&id)?;
-                principal.live()?;
-                return builder
-                    .extension(NativeBody)
-                    .body(Body::from(native.to_string()))
-                    .map_err(|_| upstream_error());
+                .await;
             }
             if response.status().is_success() && route == "/api/session/active" {
                 let deadlines = active_deadline.unwrap_or_else(|| super::active_sessions::start_deadline(workspace.id));

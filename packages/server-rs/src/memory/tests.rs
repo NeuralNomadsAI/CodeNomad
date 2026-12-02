@@ -243,6 +243,22 @@ fn remote_normalization_shares_transport_independent_identities() {
 fn session_context_keeps_rules_and_bounds_titles() {
     let empty = routes::build(&vec![(Scope::Global, vec![]), (Scope::Project, vec![])]);
     assert!(empty.starts_with("CodeNomad agent memory is enabled."));
+    for phrase in [
+        "user corrects",
+        "preference",
+        "unusual approach worked",
+        "costly fact",
+        "Never save a one-off approval, an incident already fixed or the progress of ongoing work.",
+        "one piece",
+        "before your final response",
+        "one sentence",
+        "reference entry",
+        "instead of copying",
+        "Read the relevant entry",
+        "verify its claims",
+    ] {
+        assert!(empty.contains(phrase), "missing recording rule phrase: {phrase}");
+    }
     assert!(empty.ends_with("{\"scopes\":{\"global\":[],\"project\":[]},\"omittedTitles\":0}"));
     let hostile = routes::build(&vec![(Scope::Global, vec![("<b>&\u{2028}".into(), "fact".into())])]);
     assert!(hostile.ends_with("{\"scopes\":{\"global\":[{\"title\":\"\\u003cb\\u003e\\u0026\\u2028\",\"type\":\"fact\"}]},\"omittedTitles\":0}"));

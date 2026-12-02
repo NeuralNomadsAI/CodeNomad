@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{directory_identity, foreign, same_directory, verify_mutation_at};
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
-use super::{defer_media, dispatch, mutation, wait_workspace_closed};
+#[cfg(test)]
+pub(super) use super::session_list::allow_global_directory_session_list;
+use super::{defer_media, dispatch, mutation, session_list, wait_workspace_closed};
 use crate::opencode::{SESSION_PLACEMENT_HEADER, controls, pre_dispatch_unavailable, prompt, upstream_error};
 use crate::{Error, Shared, error, not_found, unavailable};
 
@@ -28,6 +30,9 @@ pub(super) async fn prepare_relay(
         IntakeOutcome::Ready(req) => req,
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
+    let session_list = req.route == "/api/session" && req.head.method == Method::GET;
+    let cursor = if session_list { session_list::prepare_intake(&app, &mut req).await? } else { None };
+    let has_cursor = cursor.is_some();
     let admitted = Box::pin(admission::admit_location_and_session(&app, &mut req)).await?;
     let ParsedRequest {
         head,
@@ -103,7 +108,7 @@ pub(super) async fn prepare_relay(
             })
             .collect();
         target.query_pairs_mut().clear().extend_pairs(pairs);
-    } else {
+    } else if !has_cursor {
         target.set_query(head.uri.query());
     }
     let (active_after, active_paginated) = if route == "/api/session/active" {
@@ -190,14 +195,8 @@ pub(super) async fn prepare_relay(
         // session lookup; TS (`location.ts:35-37, 74-84`) strips `x-codenomad-location` and does
         // not inject `x-opencode-directory` on `/api/session/:id/message`.
     }
-    let session_list = route == "/api/session" && head.method == Method::GET;
-    let cursor = if session_list { crate::opencode::scope::authorize_cursor(&mut target, &directory)? } else { None };
-    let has_cursor = cursor.is_some();
     let mut explicit = has_cursor;
-    let mut project = match cursor {
-        Some(crate::opencode::scope::CursorScope::Project(value)) => Some(value),
-        _ => None,
-    };
+    let mut project = None;
     let mut subpath = None;
     let mut seen_directory = false;
     let mut seen_literal_directory = false;
@@ -221,12 +220,12 @@ pub(super) async fn prepare_relay(
             }
             "project" if session_list => {
                 if value.is_empty() || project.replace(value.into_owned()).is_some() {
-                    return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+                    return Err(session_list::invalid());
                 }
             }
             "subpath" if session_list => {
                 if !crate::opencode::scope::safe_subpath(&value) || subpath.replace(value.into_owned()).is_some() {
-                    return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+                    return Err(session_list::invalid());
                 }
             }
             "workspace" | "workspaceID" | "location[workspace]" | "location[workspaceID]" => return Err(foreign()),
@@ -249,24 +248,31 @@ pub(super) async fn prepare_relay(
         target.query_pairs_mut().clear().extend_pairs(query);
     }
     if subpath.is_some() && project.is_none() {
-        return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+        return Err(session_list::invalid());
     }
-    if let Some(project_id) = &project {
-        if allow_global_directory_session_list(project_id, seen_literal_directory, subpath.as_deref(), has_cursor) {
-            // Directory-scoped legacy V1 global-project listing: literal `directory` query key
-            // was verified equal to this workspace's owned directory above, so upstream filters
-            // by both `project=global` and `directory=<owned>` (`location[directory]` is never
-            // accepted here because upstream does not filter session.list by location[directory]).
-            project = None;
-            explicit = true;
-        } else if subpath.as_deref().is_some_and(|p| !matches!(p, "" | "."))
-            || !crate::worktrees::native_project(&app, &workspace, project_id).await?
-        {
-            return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
-        } else {
-            explicit = true;
-        }
-    }
+    let session_list_filter = if session_list {
+        let auth = session_list::authorize(session_list::AuthorizeArgs {
+            app: &app,
+            endpoint: &endpoint,
+            principal: &principal,
+            id: &id,
+            workspace: &workspace,
+            opened: &opened,
+            directory: &directory,
+            cursor: cursor.as_ref(),
+            project: project.as_deref(),
+            subpath: subpath.as_deref(),
+            seen_directory,
+            seen_literal_directory,
+            explicit,
+            target: &mut target,
+        })
+        .await?;
+        explicit = auth.explicit;
+        auth.filter
+    } else {
+        None
+    };
     if is_global_session_path {
         if !global_form {
             return Ok(PreparedRelay::Response(unavailable()));
@@ -451,7 +457,7 @@ pub(super) async fn prepare_relay(
         account_route,
         fork,
         actual,
-        project,
+        session_list_filter,
         root_permissions,
         receipt,
         mutation,
@@ -463,13 +469,4 @@ pub(super) async fn prepare_relay(
         active_paginated,
         active_deadline,
     })))
-}
-
-pub(super) fn allow_global_directory_session_list(
-    project_id: &str,
-    seen_literal_directory: bool,
-    subpath: Option<&str>,
-    has_cursor: bool,
-) -> bool {
-    project_id == "global" && seen_literal_directory && subpath.is_none() && !has_cursor
 }
