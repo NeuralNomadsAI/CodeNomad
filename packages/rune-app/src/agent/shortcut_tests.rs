@@ -78,6 +78,8 @@ fn runtime_with_channels(
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,

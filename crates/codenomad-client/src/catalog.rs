@@ -13,14 +13,38 @@ pub use inventory::{InventoryPage, InventoryScope, Member};
 #[derive(Clone)]
 pub struct FilterCursor {
     directories: std::collections::VecDeque<String>,
+    pending_cursors: std::collections::VecDeque<(String, String)>,
     cursor: Option<String>,
     seen: std::collections::HashSet<String>,
 }
+
+const MAX_WORKTREE_INVENTORY: usize = 4096;
+const WORKTREE_INVENTORY_BYTES: usize = 8 * 1024 * 1024;
+const FILTER_DIRECTORY_CONCURRENCY: usize = 8;
+const FILTER_MAX_BATCHES_PER_CALL: usize = 32;
+const MAX_ACTIVE_SESSIONS: usize = 4096;
 
 pub struct FilterPage {
     pub rows: Vec<Member>,
     pub next: Option<FilterCursor>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveSessions {
+    pub ids: std::collections::HashSet<String>,
+    pub complete: bool,
+    pub next_cursor: Option<String>,
+    pub had_unresolved: bool,
+}
+
+#[derive(Debug)]
+pub struct ActiveCursorRejected;
+impl std::fmt::Display for ActiveCursorRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("active session continuation cursor rejected")
+    }
+}
+impl std::error::Error for ActiveCursorRejected {}
 
 #[derive(Debug)]
 pub struct CreationRefused;
@@ -466,20 +490,35 @@ impl Backend {
         Ok(page)
     }
     async fn session_directories(&self, project: &Project) -> Result<Vec<String>> {
-        let data = read_json(
-            self.client
-                .get(format!(
-                    "{}api/workspaces/{}/worktrees",
-                    self.base, project.id
-                ))
-                .send()
-                .await?
-                .error_for_status()?,
+        self.session_directories_with_fresh(project, false).await
+    }
+    async fn session_directories_with_fresh(
+        &self,
+        project: &Project,
+        fresh: bool,
+    ) -> Result<Vec<String>> {
+        let url = if fresh {
+            format!(
+                "{}api/workspaces/{}/worktrees?fresh=true",
+                self.base, project.id
+            )
+        } else {
+            format!("{}api/workspaces/{}/worktrees", self.base, project.id)
+        };
+        let data = crate::backend::read_json_limited(
+            self.client.get(url).send().await?.error_for_status()?,
+            WORKTREE_INVENTORY_BYTES,
         )
         .await?;
+        if fresh
+            && (data["isGitRepo"].as_bool() != Some(true)
+                || data["gitAvailable"].as_bool() == Some(false))
+        {
+            return Err("inconclusive worktree inventory".into());
+        }
         let trees = data["worktrees"]
             .as_array()
-            .filter(|trees| trees.len() <= 128)
+            .filter(|trees| trees.len() <= MAX_WORKTREE_INVENTORY)
             .ok_or("invalid worktree inventory")?;
         let mut directories = vec![project.path.clone()];
         for tree in trees {
@@ -500,6 +539,180 @@ impl Backend {
         }
         Ok(directories)
     }
+    /// Reads currently active (running) session IDs owned by `project` from `/api/session/active`.
+    pub async fn active_sessions(&self, project: &Project) -> Result<ActiveSessions> {
+        self.active_sessions_from(project, None).await
+    }
+
+    /// Reads paginated active session IDs starting after an optional server continuation cursor.
+    pub async fn active_sessions_from(
+        &self,
+        project: &Project,
+        initial_after: Option<&str>,
+    ) -> Result<ActiveSessions> {
+        const ACTIVE_SESSIONS_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
+        const ACTIVE_SESSIONS_MAX_PAGES: usize = 16;
+        let deadline = crate::runtime::Instant::now() + ACTIVE_SESSIONS_BUDGET;
+        let mut ids = std::collections::HashSet::new();
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut had_unresolved = false;
+        let mut after: Option<String> = initial_after.map(str::to_owned);
+        if let Some(ref cursor) = after {
+            seen_cursors.insert(cursor.clone());
+        }
+        let mut resume_cursor: Option<String> = None;
+        for page_idx in 0..ACTIVE_SESSIONS_MAX_PAGES {
+            let remaining = deadline.saturating_duration_since(crate::runtime::Instant::now());
+            if remaining.is_zero() {
+                if page_idx == 0 {
+                    return Err("active session read timed out".into());
+                }
+                resume_cursor = after.take();
+                break;
+            }
+            let url = format!(
+                "{}workspaces/{}/instance/api/session/active",
+                self.base, project.id
+            );
+            let mut req = self
+                .client
+                .get(url)
+                .query(&[("paginated", "1")])
+                .timeout(remaining);
+            if let Some(cursor) = after.as_deref() {
+                req = req.query(&[("after", cursor)]);
+            }
+            let response = match req.send().await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    if page_idx == 0 {
+                        return Err(err.into());
+                    }
+                    // Preserve the cursor for the timed-out/failed later page so the caller
+                    // can continue instead of restarting from page 1.
+                    resume_cursor = after.take();
+                    break;
+                }
+            };
+            let status = response.status();
+            if !status.is_success() {
+                if page_idx == 0 {
+                    if status.as_u16() == 400 && initial_after.is_some() {
+                        return Err(Box::new(ActiveCursorRejected));
+                    }
+                    return Err(response.error_for_status().unwrap_err().into());
+                }
+                if status.as_u16() == 400 {
+                    // Server rejected/evicted the cursor: force a fresh pass from page 1.
+                    had_unresolved = true;
+                    resume_cursor = None;
+                } else {
+                    resume_cursor = after.take();
+                }
+                break;
+            }
+            let body = match read_json(response).await {
+                Ok(body) => body,
+                Err(err) => {
+                    if page_idx == 0 {
+                        return Err(err);
+                    }
+                    resume_cursor = after.take();
+                    break;
+                }
+            };
+            let Some(active) = body.get("data").unwrap_or(&body).as_object() else {
+                if page_idx == 0 {
+                    return Err("invalid active session map".into());
+                }
+                had_unresolved = true;
+                resume_cursor = None;
+                break;
+            };
+            // Require explicit pagination acknowledgment (`paginated: true`) before treating a
+            // response as authoritative for absence pruning; unacknowledged proxies (e.g. servers
+            // that ignore `?paginated=1`) and malformed pagination fields stay positive-only.
+            let acknowledged = body.get("paginated").and_then(Value::as_bool) == Some(true);
+            if !acknowledged {
+                had_unresolved = true;
+            }
+            // Always preserve unresolved ownership from any page even when pagination continues.
+            let incomplete_flag = !matches!(
+                body.get("incomplete"),
+                None | Some(Value::Null) | Some(Value::Bool(false))
+            );
+            if incomplete_flag {
+                had_unresolved = true;
+            }
+            let mut cursor_malformed = false;
+            let next_cursor = match body.get("nextCursor") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(c)) if !c.is_empty() && c.len() <= 256 => Some(c.clone()),
+                _ => {
+                    cursor_malformed = true;
+                    had_unresolved = true;
+                    None
+                }
+            };
+            let mut overflowed = false;
+            for id in active.keys() {
+                if valid_id(id) && !id.starts_with("ses_cn_schedule_") {
+                    if !ids.contains(id) && ids.len() >= MAX_ACTIVE_SESSIONS {
+                        overflowed = true;
+                        had_unresolved = true;
+                        break;
+                    }
+                    ids.insert(id.clone());
+                }
+            }
+            if overflowed || !acknowledged || cursor_malformed {
+                resume_cursor = None;
+                break;
+            }
+            if let Some(cursor) = next_cursor {
+                if !seen_cursors.insert(cursor.clone()) {
+                    had_unresolved = true;
+                    resume_cursor = None;
+                    break;
+                }
+                if page_idx + 1 >= ACTIVE_SESSIONS_MAX_PAGES {
+                    resume_cursor = Some(cursor);
+                    break;
+                }
+                after = Some(cursor);
+                continue;
+            }
+            resume_cursor = None;
+            break;
+        }
+        let complete = !had_unresolved && resume_cursor.is_none();
+        Ok(ActiveSessions {
+            ids,
+            complete,
+            next_cursor: resume_cursor,
+            had_unresolved,
+        })
+    }
+    async fn confirm_linked_directory_removed(
+        &self,
+        project: &Project,
+        directory: &str,
+        wave_fresh_dirs: &mut Option<Vec<String>>,
+    ) -> bool {
+        if crate::server_path::same(directory, &project.path) {
+            return false;
+        }
+        let fresh = match wave_fresh_dirs {
+            Some(dirs) => dirs,
+            None => match self.session_directories_with_fresh(project, true).await {
+                Ok(dirs) => wave_fresh_dirs.insert(dirs),
+                Err(_) => return false,
+            },
+        };
+        !fresh
+            .iter()
+            .any(|known| crate::server_path::same(known, directory))
+    }
     pub async fn filter_sessions(
         &self,
         project: &Project,
@@ -512,6 +725,7 @@ impl Backend {
         if query.is_some_and(|query| query.is_empty() || query.len() > 4096) {
             return Err("invalid session search query".into());
         }
+        let scoped_directory = directory.is_some();
         let mut rows = Vec::new();
         let mut ids = HashSet::new();
         let mut next = match continuation {
@@ -522,24 +736,102 @@ impl Backend {
                     None => self.session_directories(project).await?,
                 }
                 .into(),
+                pending_cursors: std::collections::VecDeque::new(),
                 cursor: None,
                 seen: HashSet::new(),
             },
         };
-        for _ in 0..10 {
-            let Some(directory) = next.directories.front() else {
+        let max_steps = if scoped_directory {
+            10
+        } else {
+            FILTER_MAX_BATCHES_PER_CALL
+        };
+        for _ in 0..max_steps {
+            if next.cursor.is_none()
+                && next.directories.is_empty()
+                && let Some((dir, cursor)) = next.pending_cursors.pop_front()
+            {
+                next.directories.push_front(dir);
+                next.seen.clear();
+                next.seen.insert(cursor.clone());
+                next.cursor = Some(cursor);
+            }
+            if next.directories.is_empty() {
+                break;
+            }
+            if !scoped_directory && next.cursor.is_none() && next.directories.len() > 2 {
+                let mut batch = Vec::with_capacity(FILTER_DIRECTORY_CONCURRENCY);
+                while batch.len() < FILTER_DIRECTORY_CONCURRENCY {
+                    let Some(dir) = next.directories.pop_front() else {
+                        break;
+                    };
+                    batch.push(dir);
+                }
+                let fetches: Vec<_> = batch
+                    .iter()
+                    .map(|dir| self.read_session_page(project, dir, query, None, false, archived))
+                    .collect();
+                let pages = crate::runtime::join_all(fetches).await;
+                let mut wave_fresh_dirs: Option<Vec<String>> = None;
+                for (dir, result) in batch.into_iter().zip(pages) {
+                    let page = match result {
+                        Ok(page) => page,
+                        Err(err)
+                            if err.is::<LocationUnavailable>()
+                                && self
+                                    .confirm_linked_directory_removed(
+                                        project,
+                                        &dir,
+                                        &mut wave_fresh_dirs,
+                                    )
+                                    .await =>
+                        {
+                            continue;
+                        }
+                        Err(err) => return Err(err),
+                    };
+                    rows.extend(page.members.into_iter().filter(|r| {
+                        !r.session.id.starts_with("ses_cn_schedule_")
+                            && ids.insert(r.session.id.clone())
+                    }));
+                    if let Some(cursor) = page.next {
+                        next.pending_cursors.push_back((dir, cursor));
+                    }
+                }
+                if rows.len() >= 200 {
+                    break;
+                }
+                continue;
+            }
+            let Some(dir) = next.directories.front().cloned() else {
                 break;
             };
-            let page = self
+            let page = match self
                 .read_session_page(
                     project,
-                    directory,
+                    &dir,
                     query,
                     next.cursor.as_deref(),
                     false,
                     archived,
                 )
-                .await?;
+                .await
+            {
+                Ok(page) => page,
+                Err(err)
+                    if !scoped_directory
+                        && err.is::<LocationUnavailable>()
+                        && self
+                            .confirm_linked_directory_removed(project, &dir, &mut None)
+                            .await =>
+                {
+                    next.directories.pop_front();
+                    next.seen.clear();
+                    next.cursor = None;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             rows.extend(page.members.into_iter().filter(|r| {
                 !r.session.id.starts_with("ses_cn_schedule_") && ids.insert(r.session.id.clone())
             }));
@@ -553,10 +845,14 @@ impl Backend {
                 next.seen.clear();
                 next.cursor = None;
             }
+            if !scoped_directory && rows.len() >= 200 && next.cursor.is_none() {
+                break;
+            }
         }
         Ok(FilterPage {
             rows,
-            next: (!next.directories.is_empty()).then_some(next),
+            next: (!next.directories.is_empty() || !next.pending_cursors.is_empty())
+                .then_some(next),
         })
     }
 

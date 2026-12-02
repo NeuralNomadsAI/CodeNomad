@@ -84,3 +84,37 @@ pub async fn until_closed<T, U>(
     })
     .await
 }
+
+/// Polls a bounded batch of futures concurrently on both native and wasm targets,
+/// returning their outputs in input order.
+pub(crate) async fn join_all<T, F: Future<Output = T>>(futures: Vec<F>) -> Vec<T> {
+    let mut slots: Vec<(Option<std::pin::Pin<Box<F>>>, Option<T>)> = futures
+        .into_iter()
+        .map(|f| (Some(Box::pin(f)), None))
+        .collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (fut, out) in &mut slots {
+            if let Some(pinned) = fut.as_mut() {
+                match pinned.as_mut().poll(cx) {
+                    std::task::Poll::Ready(value) => {
+                        *out = Some(value);
+                        *fut = None;
+                    }
+                    std::task::Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(
+                slots
+                    .iter_mut()
+                    .map(|(_, out)| out.take().expect("completed future output"))
+                    .collect(),
+            )
+        }
+    })
+    .await
+}

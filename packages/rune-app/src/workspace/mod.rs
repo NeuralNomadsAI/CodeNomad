@@ -16,6 +16,8 @@ pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use persistence::finish;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use persistence::release_window_store;
+#[cfg(test)]
+pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;

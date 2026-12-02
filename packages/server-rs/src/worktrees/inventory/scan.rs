@@ -6,9 +6,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-// Leave a Git runner slot available for foreground point reads even when
+// Leave Git runner slots available for foreground point reads even when
 // several catalogue scans need Git to resolve exceptional checkouts.
-static ROOT_FALLBACK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static ROOT_FALLBACK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[derive(Clone, Copy)]
 pub(super) enum RootVerifier {
@@ -129,7 +129,7 @@ pub(super) async fn bounded<T, U, F: Future<Output = Result<U, Error>>>(
                     (index, result)
                 }
             })
-            .buffer_unordered(8)
+            .buffer_unordered(32)
             .collect()
             .await;
     results.sort_unstable_by_key(|(index, _)| *index);

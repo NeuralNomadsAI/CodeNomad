@@ -13,6 +13,8 @@ mod cleanup;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
 mod drafts;
 mod idle_markers;
+#[cfg(test)]
+pub(crate) use idle_markers::Tracker;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{

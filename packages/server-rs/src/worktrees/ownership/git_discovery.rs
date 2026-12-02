@@ -242,7 +242,7 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     Ok(Some(resolved_common))
 }
 
-pub(super) async fn strict_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+pub(in crate::worktrees) async fn strict_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || strict_discover_common_directory(&dir)).await.map_err(|_| ())?
 }

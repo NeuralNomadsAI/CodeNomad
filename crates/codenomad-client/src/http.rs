@@ -193,6 +193,13 @@ impl Drop for SessionArchiveRead {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct PendingScanState {
+    pub(crate) cursor: usize,
+    pub(crate) pending_splits: Vec<Vec<String>>,
+    pub(crate) max_batch_size: Option<usize>,
+}
+
 type DropTable = Arc<Mutex<Vec<(String, u64, usize, bool, bool)>>>;
 struct CapabilityState {
     drop_generation: Arc<AtomicU64>,
@@ -208,6 +215,7 @@ struct CapabilityState {
     session_children: Mutex<ChildSessionMap>,
     session_meta: Mutex<SessionMetaMap>,
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
+    pending_scan_states: Mutex<std::collections::HashMap<String, PendingScanState>>,
     message_timestamps: Mutex<MessageTimestamps>,
     message_meta: Mutex<MessageMetaTable>,
     paired_device: AtomicBool,
@@ -420,6 +428,7 @@ impl Http {
                 session_children: Mutex::new(std::collections::HashMap::new()),
                 session_meta: Mutex::new(std::collections::HashMap::new()),
                 workspace_names: Mutex::new(std::collections::HashMap::new()),
+                pending_scan_states: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
                 message_meta: Mutex::new(MessageMetaTable::default()),
                 paired_device: AtomicBool::new(false),
@@ -1120,6 +1129,57 @@ impl Http {
             .unwrap()
             .get(workspace_id)
             .cloned()
+    }
+    pub(crate) fn pending_scan_cursor(&self, workspace_id: &str) -> usize {
+        self.pending_scan_state(workspace_id).cursor
+    }
+    pub(crate) fn set_pending_scan_cursor(&self, workspace_id: &str, cursor: usize) {
+        let mut state = self.pending_scan_state(workspace_id);
+        state.cursor = cursor;
+        if cursor == 0 {
+            state.pending_splits.clear();
+            state.max_batch_size = None;
+        }
+        self.set_pending_scan_state(workspace_id, state);
+    }
+    pub(crate) fn clear_pending_splits(&self, workspace_id: &str) {
+        let mut states = self.6.pending_scan_states.lock().unwrap();
+        if let Some(state) = states.get_mut(workspace_id) {
+            state.pending_splits.clear();
+            state.max_batch_size = None;
+            if state.cursor == 0 {
+                states.remove(workspace_id);
+            }
+        }
+    }
+    pub(crate) fn pending_scan_state(&self, workspace_id: &str) -> PendingScanState {
+        self.6
+            .pending_scan_states
+            .lock()
+            .unwrap()
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+    pub(crate) fn set_pending_scan_state(&self, workspace_id: &str, mut state: PendingScanState) {
+        let mut states = self.6.pending_scan_states.lock().unwrap();
+        if state.cursor == 0 && state.pending_splits.is_empty() && state.max_batch_size.is_none() {
+            states.remove(workspace_id);
+            return;
+        }
+        const MAX_PENDING_SPLIT_DIRS: usize = 4096;
+        let mut kept_dirs = 0usize;
+        state.pending_splits.retain(|batch| {
+            if batch.is_empty() || kept_dirs >= MAX_PENDING_SPLIT_DIRS {
+                return false;
+            }
+            kept_dirs += batch.len();
+            true
+        });
+        if states.len() >= 256 && !states.contains_key(workspace_id) {
+            states.clear();
+        }
+        states.insert(workspace_id.to_owned(), state);
     }
     pub(crate) fn sse_hub(&self) -> &Arc<crate::stream::Hub> {
         &self.7

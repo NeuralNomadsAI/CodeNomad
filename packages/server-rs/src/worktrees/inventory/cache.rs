@@ -365,6 +365,8 @@ fn invalidate_mode(app: &App, blocking: bool) {
             entry.require_validation = true;
         }
     }
+    drop(cache);
+    app.linked_authority_changed.notify_waiters();
 }
 
 /// Lazy invalidation (`worktree.updated`): retains the last HTTP display snapshot while fencing
@@ -420,6 +422,18 @@ pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) ->
     )
 }
 
+pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
+    let cache = app.linked_events.lock().unwrap();
+    cache.http_entries.get(&(workspace_id, HttpLane::Discovery)).is_some_and(|entry| {
+        entry.value.is_some()
+            && entry.loading.is_none()
+            && !entry.expired
+            && !entry.require_validation
+            && entry.at.elapsed() < MAX_AGE
+            && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+    })
+}
+
 /// Emit `workspace.worktreesChanged` under `app.inner` only while the workspace is still alive,
 /// matching `App::remove` so it can never trail `workspace.stopped`.
 pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
@@ -470,8 +484,13 @@ async fn run_http_scan(
     lane: HttpLane,
 ) -> HttpScanOutcome {
     let started = Instant::now();
+    let deadline = tokio::time::Instant::now() + super::SCAN_TIMEOUT;
     let root_observation = next_observation();
-    let out = match probe_root_checkout(w).await {
+    let probed = match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
+        Ok(res) => res,
+        Err(_) => return Err((crate::opencode::upstream_error(), None)),
+    };
+    let out = match probed {
         Err(err) => Err((err, None)),
         Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
             Err((crate::opencode::upstream_error(), None))
@@ -487,13 +506,17 @@ async fn run_http_scan(
                     }
                     Arc::clone(ep)
                 }
-                None => match app.native.acquire(tokio::time::Instant::now() + Duration::from_secs(12)).await {
+                None => match app.native.acquire(deadline).await {
                     Ok(ep) => ep,
                     Err(_) => return Err((crate::opencode::upstream_error(), None)),
                 },
             };
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err((crate::opencode::upstream_error(), Some(endpoint)));
+            }
             let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
-            match catalogue_in_at(app, w, read, true, Some(&endpoint), Duration::from_secs(12), Some(*local)).await {
+            match catalogue_in_at(app, w, read, true, Some(&endpoint), remaining, Some(*local)).await {
                 Ok(cat) => {
                     let observation = cat.observation;
                     Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation))
@@ -528,7 +551,7 @@ fn finish_http_scan(
         return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found")), None)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
-    let (result, emit_changed) = match outcome {
+    let (result, emit_changed, notify_authority) = match outcome {
         Ok((snapshot, endpoint, observation, fingerprint)) => {
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let latest = cache.http_authority.get(&w.id).and_then(|authority| authority.latest.as_ref());
@@ -541,7 +564,7 @@ fn finish_http_scan(
                         cache.http_entries.remove(&key);
                     }
                 }
-                (None, false)
+                (None, false, false)
             } else {
                 let previous = cache.http_entries.get(&key).and_then(|e| e.value.as_ref());
                 let changed = previous.is_some_and(|prev| !prev.same_snapshot(&snapshot));
@@ -578,7 +601,11 @@ fn finish_http_scan(
                     entry.loading = None;
                 }
                 cache.evict_http_if_full(key);
-                (Some(Ok((snapshot, endpoint, generation, refreshed_on_miss))), changed && key.1 == HttpLane::Discovery)
+                (
+                    Some(Ok((snapshot, endpoint, generation, refreshed_on_miss))),
+                    changed && key.1 == HttpLane::Discovery,
+                    authority_changed,
+                )
             }
         }
         Err((err, endpoint)) => {
@@ -594,7 +621,7 @@ fn finish_http_scan(
                     cache.http_entries.remove(&key);
                 }
             }
-            if !valid { (None, false) } else { (Some(Err((from_error(err), endpoint))), false) }
+            if !valid { (None, false, false) } else { (Some(Err((from_error(err), endpoint))), false, false) }
         }
     };
     drop(cache);
@@ -602,6 +629,9 @@ fn finish_http_scan(
         app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":w.id}));
     }
     drop(workspaces);
+    if notify_authority {
+        app.linked_authority_changed.notify_waiters();
+    }
     result
 }
 
@@ -1099,7 +1129,7 @@ async fn sse_catalogue(
                         CatalogueRead::Listed,
                         false,
                         Some(&endpoint),
-                        Duration::from_secs(12),
+                        super::SCAN_TIMEOUT,
                         None,
                     )
                     .await

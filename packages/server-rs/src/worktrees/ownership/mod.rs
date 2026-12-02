@@ -13,12 +13,11 @@ mod media_path;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::worktrees) use git_discovery::valid_git_admin;
 pub use git_discovery::{common_directory, resolve_directory, within};
 use git_discovery::{
     head_cannot_name_repository, repository_root, shares_common_directory, shares_common_directory_strict,
-    strict_common_directory,
 };
+pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_admin};
 pub(crate) use media_path::{
     catalogue_owns_event, directory_anchor, media_directory, media_directory_with_slot, resolve_media_path,
     resolve_media_path_checked,
@@ -43,7 +42,7 @@ pub(crate) struct DirectoryProof {
     pub(crate) authority: Option<DirectoryAuthority>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DirectoryAuthority {
     workspace: uuid::Uuid,
     revision: (u64, u64),

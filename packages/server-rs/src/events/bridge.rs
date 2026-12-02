@@ -547,6 +547,21 @@ struct Lanes {
     receipts: Arc<crate::sessions::receipts::Recovery>,
 }
 
+/// Records `session.moved` / `session.deleted` placement changes immediately at native event
+/// ingress (before per-session lane queueing) so an in-flight `/api/session/active` publication
+/// guard sees the change even when an earlier routing job on that lane is still blocked.
+fn observe_native_placement_change(app: &crate::App, event: &Value) {
+    let kind = event["type"].as_str().unwrap_or_default();
+    if matches!(kind, "session.moved" | "session.deleted") {
+        let affected = event["data"]["sessionID"]
+            .as_str()
+            .or_else(|| event["data"]["session"]["id"].as_str())
+            .or_else(|| event["data"]["id"].as_str())
+            .filter(|s| *s != "global" && crate::opencode::valid_id(s));
+        app.note_session_placement_change(affected);
+    }
+}
+
 impl Lanes {
     /// Queues a root event job behind its lane, starting the lane when idle; false past the budget.
     #[allow(clippy::too_many_arguments)]
@@ -562,6 +577,7 @@ impl Lanes {
         generation: u64,
         app_generation: u64,
     ) -> bool {
+        observe_native_placement_change(app, &event);
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
             return false;
@@ -826,6 +842,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }
+                observe_native_placement_change(&app, &event);
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()
                 {
@@ -2221,6 +2238,115 @@ mod tests {
         assert_eq!(resync[1]["status"], "connected");
 
         let _ = routes.reset_locations();
+        http.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_moved_behind_blocked_routing_job_revokes_active_publication_immediately() {
+        use axum::{Json, Router, extract::Request, http::StatusCode, response::IntoResponse, routing::any};
+        use tokio::sync::Notify;
+
+        let dir = crate::shared::test_dir("bridge-move-ingress");
+        let ws_root = dir.join("project");
+        let foreign_root = dir.join("foreign");
+        std::fs::create_dir_all(&ws_root).unwrap();
+        std::fs::create_dir_all(&foreign_root).unwrap();
+        let ws_root = dunce::canonicalize(&ws_root).unwrap();
+        let foreign_root = dunce::canonicalize(&foreign_root).unwrap();
+        let root_str = ws_root.to_string_lossy().into_owned();
+        let foreign_str = foreign_root.to_string_lossy().into_owned();
+
+        let lookup_entered = Arc::new(Notify::new());
+        let release_lookup = Arc::new(Notify::new());
+        let entered_srv = Arc::clone(&lookup_entered);
+        let release_srv = Arc::clone(&release_lookup);
+        let root_srv = root_str.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let http = tokio::spawn(async move {
+            let router = Router::new().fallback(any(move |req: Request| {
+                let entered = Arc::clone(&entered_srv);
+                let release = Arc::clone(&release_srv);
+                let root = root_srv.clone();
+                async move {
+                    if req.uri().path() == "/api/session/ses_move" {
+                        entered.notify_one();
+                        release.notified().await;
+                        return Json(json!({
+                            "data": {"id": "ses_move", "location": {"directory": root}}
+                        }))
+                        .into_response();
+                    }
+                    StatusCode::NOT_FOUND.into_response()
+                }
+            }));
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let (app, _ws) = build_bridge_test_app(&dir, &ws_root, addr);
+        let app_gen = app.inner.lock().unwrap().generation;
+        let endpoint = app.native.endpoint().unwrap();
+        let routes = Arc::new(Routes::default());
+        let lanes = Arc::new(Lanes::default());
+        let generation = routes.reset_locations();
+
+        // 1. Enqueue a locationless delta for `ses_move` that blocks its per-session routing lane
+        //    on `/api/session/ses_move`.
+        let blocked_delta = json!({
+            "type": "session.text.delta",
+            "data": {"sessionID": "ses_move", "delta": "hi"}
+        });
+        assert!(lanes.enqueue_root(
+            &app,
+            &routes,
+            lane(&blocked_delta),
+            64,
+            blocked_delta,
+            Arc::clone(&endpoint),
+            (Instant::now(), 1),
+            generation,
+            app_gen,
+        ));
+        tokio::time::timeout(Duration::from_secs(2), lookup_entered.notified())
+            .await
+            .expect("first routing job must block on /api/session/ses_move");
+
+        // 2. Capture the placement snapshot right before `session.moved` arrives behind the
+        //    blocked job. Because placement changes are recorded at ingress before lane queueing,
+        //    the tracker must immediately flag `ses_move` without unblocking the lane.
+        let rev_before = app.session_placement_snapshot();
+        let wait_revoked = app.session_placement_changed.notified();
+        let moved = json!({
+            "type": "session.moved",
+            "location": {"directory": root_str},
+            "data": {"sessionID": "ses_move", "location": {"directory": foreign_str}}
+        });
+        assert!(lanes.enqueue_root(
+            &app,
+            &routes,
+            lane(&moved),
+            128,
+            moved,
+            Arc::clone(&endpoint),
+            (Instant::now(), 2),
+            generation,
+            app_gen,
+        ));
+        tokio::time::timeout(Duration::from_millis(200), wait_revoked)
+            .await
+            .expect("session.moved at ingress must notify placement waiters even while lane is blocked");
+        assert!(
+            app.session_placement_changed_since(rev_before, &["ses_move".to_owned()]),
+            "ses_move must be marked changed at ingress before the blocked routing job finishes"
+        );
+        assert!(
+            !app.session_placement_changed_since(rev_before, &["ses_other".to_owned()]),
+            "unrelated sessions must remain unaffected"
+        );
+
+        release_lookup.notify_waiters();
+        lanes.failed.cancel();
         http.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

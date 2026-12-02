@@ -40,7 +40,7 @@ use std::{io, path::Path, process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{process::Command, sync::Semaphore};
 
 const TWO_MIB: usize = 2 * 1024 * 1024;
-static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
+static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 #[cfg(test)]
 pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
     static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
