@@ -187,6 +187,21 @@ pub(super) fn launch(
     action: Target,
     owner: &Weak<()>,
 ) -> io::Result<()> {
+    launch_entry(Some(root), selected, action, owner)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn launch_local(selected: &Path, owner: &Weak<()>) -> io::Result<()> {
+    launch_entry(None, selected, Target::Default, owner)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn launch_entry(
+    root: Option<&Path>,
+    selected: &Path,
+    action: Target,
+    owner: &Weak<()>,
+) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let metadata = selected.metadata()?;
@@ -217,19 +232,30 @@ pub(super) fn launch_workspace(
         WorkspaceTarget::Folder => launch(folder, folder, Target::Default, owner),
         WorkspaceTarget::Terminal => launch(folder, folder, Target::Terminal, owner),
         WorkspaceTarget::Editor(editor) => {
-            launch_first(folder, folder, Open::Editor(editor), owner)
+            launch_first(Some(folder), folder, Open::Editor(editor), owner)
         }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn launch_first(root: &Path, selected: &Path, action: Open, owner: &Weak<()>) -> io::Result<()> {
+fn launch_first(
+    root: Option<&Path>,
+    selected: &Path,
+    action: Open,
+    owner: &Weak<()>,
+) -> io::Result<()> {
     use std::{os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
 
     let desktop = Desktop::CURRENT.ok_or(io::ErrorKind::Unsupported)?;
     let terminal = std::env::var_os("TERMINAL");
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let outside = |path: &Path| outside_checkout(root, path, |path| path.canonicalize());
+    let outside = |path: &Path| match root {
+        Some(root) => outside_checkout(root, path, |path| path.canonicalize()),
+        None => path
+            .is_absolute()
+            .then(|| path.canonicalize().ok())
+            .flatten(),
+    };
     let system: Vec<_> = ["/usr/bin", "/bin"]
         .into_iter()
         .filter_map(|dir| outside(Path::new(dir)).filter(|dir| dir.is_dir()))
@@ -254,16 +280,15 @@ fn launch_first(root: &Path, selected: &Path, action: Open, owner: &Weak<()>) ->
     let child_path = std::env::join_paths(search).map_err(io::Error::other)?;
     let executable = |name: &OsStr| {
         let name = Path::new(name);
-        let installed = |path: &Path| {
-            checked_executable(
-                root,
-                path,
-                |path| path.canonicalize(),
-                |path| {
-                    path.metadata()
-                        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-                },
-            )
+        let is_exec = |path: &Path| {
+            path.metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        };
+        let installed = |path: &Path| match root {
+            Some(root) => checked_executable(root, path, |path| path.canonicalize(), is_exec),
+            None => outside(path)
+                .filter(|physical| is_exec(physical))
+                .map(|_| path.to_owned()),
         };
         if name.is_absolute() {
             return installed(name);

@@ -157,3 +157,149 @@ fn checkout_refusals_map_to_localized_open_errors_without_raw_server_text() {
         assert_ne!(actual.localized("en"), actual.localized("fr"));
     }
 }
+
+#[test]
+fn local_disk_paths_exclude_network_shares_and_devices() {
+    assert!(!is_local_disk_path(Path::new("relative")));
+    #[cfg(windows)]
+    {
+        assert!(is_local_disk_path(Path::new(r"C:\x")));
+        assert!(is_local_disk_path(Path::new("C:/x")));
+        for path in [
+            r"\\host\share\x",
+            r"/\host\share\x",
+            "//host/share",
+            r"\\?\C:\x",
+            r"\\.\pipe\x",
+            r"\x",
+            "C:x",
+        ] {
+            assert!(!is_local_disk_path(Path::new(path)), "{path}");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(is_local_disk_path(Path::new("/home/x")));
+        assert!(!is_local_disk_path(Path::new("//host/x")));
+    }
+}
+
+#[test]
+fn open_local_path_keeps_text_and_images_and_opens_folders_and_binary_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "codenomad-local-open-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::create_dir_all(dir.join("album.png")).unwrap();
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "héllo").unwrap();
+    let mut boundary_utf8 = "a".repeat(8191).into_bytes();
+    boundary_utf8.extend_from_slice("é".as_bytes());
+    let long = dir.join("long.txt");
+    std::fs::write(&long, boundary_utf8).unwrap();
+    let clip = dir.join("clip.mp4");
+    std::fs::write(&clip, [0, 0, 0, 24, 102, 116]).unwrap();
+    let shot = dir.join("shot.png");
+    std::fs::write(&shot, [0x89, b'P', b'N', b'G', 0, 0]).unwrap();
+    let missing = dir.join("missing");
+
+    assert!(looks_like_text(&notes).unwrap());
+    assert!(looks_like_text(&long).unwrap());
+    assert!(!looks_like_text(&clip).unwrap());
+    assert!(looks_like_text(&missing).is_err());
+
+    let launched = std::cell::RefCell::new(Vec::new());
+    let run = |path: &str, keep: LocalPathKeep| {
+        open_local_path_with(path, keep, |selected| {
+            launched.borrow_mut().push(selected.to_path_buf());
+            Ok(())
+        })
+    };
+
+    // Text files stay kept under Text, but open under None.
+    assert_eq!(
+        run(notes.to_str().unwrap(), LocalPathKeep::Text),
+        Ok(LocalPathResult::Kept)
+    );
+    assert_eq!(
+        run(long.to_str().unwrap(), LocalPathKeep::Text),
+        Ok(LocalPathResult::Kept)
+    );
+    assert!(launched.borrow().is_empty());
+    assert_eq!(
+        run(notes.to_str().unwrap(), LocalPathKeep::None),
+        Ok(LocalPathResult::Opened)
+    );
+    assert_eq!(launched.borrow().len(), 1);
+
+    // Binary/media files open under Text, but images stay kept under Files unless they are folders.
+    assert_eq!(
+        run(clip.to_str().unwrap(), LocalPathKeep::Text),
+        Ok(LocalPathResult::Opened)
+    );
+    assert_eq!(
+        run(shot.to_str().unwrap(), LocalPathKeep::Files),
+        Ok(LocalPathResult::Kept)
+    );
+    assert_eq!(
+        run(
+            dir.join("album.png").to_str().unwrap(),
+            LocalPathKeep::Files
+        ),
+        Ok(LocalPathResult::Opened)
+    );
+    assert_eq!(
+        run(dir.join("docs").to_str().unwrap(), LocalPathKeep::Text),
+        Ok(LocalPathResult::Opened)
+    );
+    assert_eq!(launched.borrow().len(), 4);
+
+    // Missing paths report Missing without launching.
+    assert_eq!(
+        run(missing.to_str().unwrap(), LocalPathKeep::Text),
+        Ok(LocalPathResult::Missing)
+    );
+    assert_eq!(
+        run(missing.to_str().unwrap(), LocalPathKeep::None),
+        Ok(LocalPathResult::Missing)
+    );
+    assert_eq!(launched.borrow().len(), 4);
+
+    // Non-local paths (UNC / relative) are kept when keep != None, rejected when keep == None.
+    assert_eq!(
+        run(r"\\host\share\x", LocalPathKeep::Text),
+        Ok(LocalPathResult::Kept)
+    );
+    assert!(run(r"\\host\share\x", LocalPathKeep::None).is_err());
+    assert!(run("relative", LocalPathKeep::None).is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn special_files_are_never_read_or_opened() {
+    let dir = std::env::temp_dir().join(format!("codenomad-local-fifo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fifo = fifo.to_str().unwrap();
+    assert_eq!(
+        open_local_path_with(fifo, LocalPathKeep::Text, |_| Ok(())),
+        Ok(LocalPathResult::Kept)
+    );
+    assert!(open_local_path_with(fifo, LocalPathKeep::None, |_| Ok(())).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

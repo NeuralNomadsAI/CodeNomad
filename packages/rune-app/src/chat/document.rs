@@ -297,6 +297,7 @@ fn prose_for(
             .transcript_display
             .diagram_search_overrides(search_id, &group);
         let local_stamp = (local.sentinel_ready, std::mem::take(&mut local.stamp));
+        let link_stamp = links::help_stamp(s);
         let throttled_stream = streaming && units > TOOL_LIMIT;
         let highlight_code = units
             <= if streaming {
@@ -313,6 +314,7 @@ fn prose_for(
                 steps,
                 std::rc::Rc::as_ptr(&scope) as usize,
                 active_locale,
+                &link_stamp,
             ),
             (
                 &unwrapped,
@@ -345,7 +347,7 @@ fn prose_for(
                 prose_query,
                 links::on_open(link_scope.clone()),
                 links::on_menu(link_scope, active_locale),
-                links::help,
+                links::help_for(s, active_locale),
                 {
                     let unwrapped = unwrapped.clone();
                     move |index, _| !unwrapped.contains(&index)

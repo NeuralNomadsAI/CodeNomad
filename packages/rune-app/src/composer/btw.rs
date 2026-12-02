@@ -397,7 +397,7 @@ fn render_answer(s: &State) -> Option<El> {
         None,
         links::on_open(link_scope.clone()),
         links::on_menu(link_scope, active_locale),
-        links::help,
+        links::help_for(s, active_locale),
         move |index, _| !unwrapped.contains(&index),
         move |card, frame| {
             let index = frame.index;

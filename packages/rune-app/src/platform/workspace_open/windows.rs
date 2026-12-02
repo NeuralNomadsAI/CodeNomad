@@ -126,6 +126,10 @@ fn encode_powershell(script: &str) -> String {
     )
 }
 
+pub(super) fn launch_local(selected: &Path, owner: &Weak<()>) -> io::Result<()> {
+    launch(selected, selected, Target::Default, owner)
+}
+
 pub(super) fn launch(
     _root: &Path,
     selected: &Path,

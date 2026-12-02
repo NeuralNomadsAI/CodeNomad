@@ -198,6 +198,37 @@ fn prose_markdown_flags(md: Box<Markdown>, streaming: bool) -> Box<Markdown> {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkClick {
+    Plain,
+    External,
+    Other,
+}
+
+/// Classifies a Markdown link activation from `Tx`: plain left-click / keyboard activation,
+/// external open (Ctrl/Cmd-click or middle-click without Shift/Alt), or other modified clicks.
+pub fn link_click(tx: &rune::Tx) -> LinkClick {
+    if tx.by_keys() {
+        return LinkClick::Plain;
+    }
+    let mods = tx.mods();
+    if mods.shift || mods.alt {
+        return LinkClick::Other;
+    }
+    match tx.button() {
+        rune::PointerButton::Middle => LinkClick::External,
+        rune::PointerButton::Primary if mods.ctrl || mods.cmd || mods.logo => LinkClick::External,
+        rune::PointerButton::Primary => LinkClick::Plain,
+        _ => LinkClick::Other,
+    }
+}
+
+/// Dispatches a middle-button press and release at `(x, y)` on a test `Runtime`.
+pub fn middle_click<S: 'static>(rt: &mut rune::Runtime<S>, x: f32, y: f32) {
+    rt.button_down(x, y, rune::PointerButton::Middle);
+    rt.button_up(x, y, rune::PointerButton::Middle);
+}
+
 #[inline(never)]
 fn prose_markdown_links<S: 'static>(
     md: Box<Markdown>,

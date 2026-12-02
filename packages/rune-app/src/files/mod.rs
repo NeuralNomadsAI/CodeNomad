@@ -18,6 +18,16 @@ pub(crate) fn has_preview(s: &crate::State) -> bool {
         .is_some_and(|ui| ui.reader.target().is_some())
 }
 
+pub(crate) fn is_local(s: &crate::State) -> bool {
+    s.files.as_ref().is_some_and(|ui| ui.local)
+}
+
+pub(crate) fn can_preview_backend(s: &crate::State, backend: &crate::backend::Backend) -> bool {
+    s.files
+        .as_ref()
+        .is_some_and(|ui| ui.backend.workspace == backend.workspace && ui.uses_connection(backend))
+}
+
 pub(crate) fn modal_open(s: &crate::State) -> bool {
     s.files
         .as_ref()

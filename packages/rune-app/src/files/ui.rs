@@ -147,7 +147,7 @@ impl Ui {
             stopped: false,
         }
     }
-    pub(super) fn with_shell(mut self, local: bool) -> Self {
+    pub(crate) fn with_shell(mut self, local: bool) -> Self {
         self.shell_managed = true;
         self.local = local;
         self
