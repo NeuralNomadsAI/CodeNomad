@@ -38,7 +38,7 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
 2. En **Más acciones**, marca **Modo de dictado** para mostrar el micrófono junto a **Más acciones**. Marcar **Modo de dictado** o **Modo de conversación** cambia directamente entre ambos; desmarcar el modo activo oculta el botón.
-3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
+3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales. En CodeNomad Rune, haz clic en el micrófono para empezar a grabar y otra vez para transcribir.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
 Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.

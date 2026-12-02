@@ -38,7 +38,7 @@ Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
 2. **Diğer eylemler** yanındaki mikrofon düğmesini göstermek için **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin. **Dikte modu** veya **Konuşma modu** seçildiğinde doğrudan geçiş yapılır; etkin modun işaretini kaldırmak düğmeyi gizler.
-3. **Diğer eylemler** yanındaki mikrofonu basılı tutup konuşun, ardından metne dönüştürmek için bırakın. İstenirse mikrofon izni verin. Uyumlu uzak pencerede tıklamak yerel kayıt denetimlerini açar.
+3. **Diğer eylemler** yanındaki mikrofonu basılı tutup konuşun, ardından metne dönüştürmek için bırakın. İstenirse mikrofon izni verin. Uyumlu uzak pencerede tıklamak yerel kayıt denetimlerini açar. CodeNomad Rune'da kaydı başlatmak için mikrofona tıklayın, metne dönüştürmek için yeniden tıklayın.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Dikte taslağı göndermez.
 
 Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.

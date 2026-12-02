@@ -38,7 +38,7 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
 2. In **More actions**, check **Dictation mode** to show the microphone next to **More actions**. Checking **Dictation mode** or **Conversation mode** switches directly between them; unchecking the active mode hides the button.
-3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
+3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation. In CodeNomad Rune, click the microphone to start recording and click it again to transcribe.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
 Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.

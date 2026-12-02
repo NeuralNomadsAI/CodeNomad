@@ -38,7 +38,7 @@ Le test de lecture utilise immédiatement le mode et le format sélectionnés, m
 
 1. Gardez **Saisie vocale du prompt** activée dans **Voix** (elle l’est par défaut).
 2. Dans **Plus d'actions**, cochez **Mode dictée** pour afficher le micro à côté de **Plus d'actions**. Cocher **Mode dictée** ou **Mode conversation** bascule directement de l’un à l’autre ; décocher le mode actif masque le bouton.
-3. Maintenez le bouton micro à côté de **Plus d'actions** (ou la barre d’espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez le microphone si nécessaire. Changer de conversation ou fermer la zone de saisie annule la dictée.
+3. Maintenez le bouton micro à côté de **Plus d'actions** (ou la barre d’espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez le microphone si nécessaire. Changer de conversation ou fermer la zone de saisie annule la dictée. Dans CodeNomad Rune, cliquez sur le micro pour lancer l'enregistrement, puis cliquez à nouveau pour transcrire.
 4. Relisez le texte. Il remplace la sélection d’origine si le brouillon et la sélection n’ont pas changé ; sinon, choisissez **Insérer la transcription** en mode normal ou **Ignorer la transcription** avant de dicter de nouveau. La dictée n’envoie jamais le brouillon.
 
 Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrements API s’arrêtent automatiquement à la limite de taille de requête (environ 49 secondes pour la capture WAV sur ordinateur, ou jusqu’à 120 secondes dans la limite de taille du navigateur) et sont transcrits automatiquement.
