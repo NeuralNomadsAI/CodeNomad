@@ -67,20 +67,26 @@ impl VersionMeta {
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
         let update_feed = non_empty(&value["updateFeed"]);
-        // Rune offers carry `rune: true` (or legacy `channel: "alpha"`). The native updater
-        // verifies the manifest on demand; non-Rune preview/stable offers target Tauri.
-        let is_rune_offer = value["update"]["rune"].as_bool() == Some(true)
-            || value["update"]["channel"].as_str() == Some("alpha");
-        let update = is_rune_offer
-            .then(|| {
-                non_empty(&value["update"]["version"])
-                    .zip(
-                        non_empty(&value["update"]["url"])
-                            .and_then(|url| codenomad_client::settings::info::release_link(&url)),
-                    )
-                    .map(|(version, url)| UpdateOffer { version, url })
-            })
-            .flatten();
+        // Rune offers arrive in `update` (marked `rune: true` or legacy `channel: "alpha"`)
+        // or in `runeUpdate` (on `stable`, isolated from Tauri's `update: null` contract).
+        // Non-Rune preview/stable offers target Tauri and are ignored here.
+        let rune_offer = if value["update"]["rune"].as_bool() == Some(true)
+            || value["update"]["channel"].as_str() == Some("alpha")
+        {
+            Some(&value["update"])
+        } else if value["runeUpdate"]["rune"].as_bool() == Some(true) {
+            Some(&value["runeUpdate"])
+        } else {
+            None
+        };
+        let update = rune_offer.and_then(|offer| {
+            non_empty(&offer["version"])
+                .zip(
+                    non_empty(&offer["url"])
+                        .and_then(|url| codenomad_client::settings::info::release_link(&url)),
+                )
+                .map(|(version, url)| UpdateOffer { version, url })
+        });
         let update_pending = update_feed.as_deref().is_some_and(|feed| {
             feed.eq_ignore_ascii_case("preview") || feed.eq_ignore_ascii_case("alpha")
         }) && value.get("update").is_none();
@@ -157,7 +163,8 @@ mod tests {
         let stable_rune = VersionMeta::from_json(&json!({
             "serverVersion": "1.2.0",
             "updateFeed": "stable",
-            "update": {
+            "update": null,
+            "runeUpdate": {
                 "version": "1.2.1",
                 "tag": "rune-v1.2.1",
                 "channel": "stable",
@@ -165,7 +172,7 @@ mod tests {
                 "url": rune_url
             }
         }))
-        .expect("stable client parses rune-v1.2.1 offer");
+        .expect("stable client parses rune-v1.2.1 runeUpdate offer");
         assert_eq!(
             stable_rune.update,
             Some(UpdateOffer {

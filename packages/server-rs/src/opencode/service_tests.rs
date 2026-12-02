@@ -352,8 +352,10 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
-    let hits = Arc::new(AtomicUsize::new(0));
-    let hit_counter = hits.clone();
+    let latest_hits = Arc::new(AtomicUsize::new(0));
+    let list_hits = Arc::new(AtomicUsize::new(0));
+    let latest_counter = latest_hits.clone();
+    let list_counter = list_hits.clone();
     let latest_payload = json!({
         "tag_name": "v2.5.0",
         "prerelease": false,
@@ -372,8 +374,13 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
             let mut buf = [0u8; 2048];
             let n = socket.read(&mut buf).await.unwrap_or(0);
             let head = String::from_utf8_lossy(&buf[..n]);
-            hit_counter.fetch_add(1, Ordering::SeqCst);
-            let body = if head.contains("/releases/latest ") { &latest_payload } else { &list_payload };
+            let body = if head.contains("/releases/latest ") {
+                latest_counter.fetch_add(1, Ordering::SeqCst);
+                &latest_payload
+            } else {
+                list_counter.fetch_add(1, Ordering::SeqCst);
+                &list_payload
+            };
             let reply = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
@@ -397,6 +404,7 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
         assert_eq!(status, Status::OK);
         assert_eq!(body["updateFeed"], "stable");
         assert_eq!(body["update"], Value::Null);
+        assert!(body.get("runeUpdate").is_none());
         if body["support"]["latestServerVersion"].is_string() {
             latest = Some(body);
             break;
@@ -407,7 +415,8 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
     assert_eq!(meta["support"]["supported"], true);
     assert_eq!(meta["support"]["latestServerVersion"], "2.5.0");
     assert_eq!(meta["support"]["latestServerUrl"], "https://example.invalid/v2.5.0");
-    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(latest_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(list_hits.load(Ordering::SeqCst), 1);
 
     shutdown.cancel();
     let _ = monitor.await;

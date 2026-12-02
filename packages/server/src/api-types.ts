@@ -904,6 +904,7 @@ export interface LatestReleaseInfo {
   channel: "stable" | "preview"
   publishedAt?: string
   notes?: string
+  rune?: boolean
 }
 
 /** Which releases are offered; never selects desktop data or OpenCode state. */

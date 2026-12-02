@@ -65,7 +65,7 @@ export const InfoSettingsSection: Component = () => {
 
   const updateInfo = createMemo(() => {
     const m = meta()
-    if (!m?.update) return null
+    if (!m?.update || m.update.rune) return null
     return m.update
   })
 

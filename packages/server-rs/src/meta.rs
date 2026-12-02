@@ -23,10 +23,13 @@ async fn read(
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
-    let (feed, update, latest_stable) = app.releases.snapshot();
+    let (feed, update, rune_update, latest_stable) = app.releases.snapshot();
     meta["updateFeed"] = json!(feed);
     if let Some(update) = update {
         meta["update"] = update;
+    }
+    if let Some(rune_update) = rune_update {
+        meta["runeUpdate"] = rune_update;
     }
     if let Some((version, url)) = latest_stable {
         meta["support"] = json!({
