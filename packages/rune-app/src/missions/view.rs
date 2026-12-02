@@ -1379,9 +1379,15 @@ fn row_description(row_status: &str, item: &Summary, programming: Option<&Calend
             parts.push(format!("{next_label} · {next_val}"));
         }
     }
-    if item.updated_at > 0.0 && item.updated_at.is_finite() {
-        let local_zone = cal_summary::local_timezone();
-        let stamp = cal_summary::format_epoch_ms(item.updated_at as u64, loc, &local_zone);
+    if item.updated_at > 0.0
+        && item.updated_at.is_finite()
+        && item.updated_at <= super::relative_time::MAX_EPOCH_MS as f64
+    {
+        let now_ms = crate::launcher::recent::now_epoch_ms();
+        // Empty zone uses the host's local timezone at `updated_at` itself (historical DST),
+        // matching Solid's `Intl.DateTimeFormat(locale, { dateStyle: "medium" })` without timeZone.
+        let stamp =
+            super::relative_time::mission_relative_time(item.updated_at as u64, now_ms, loc, "");
         if !stamp.is_empty() {
             parts.push(stamp);
         }
@@ -1451,6 +1457,51 @@ mod batch2_tests {
         assert_eq!(
             short_objective_title("v1.2.3 release prep. Next step"),
             "v1.2.3 release prep"
+        );
+    }
+
+    #[test]
+    fn row_description_formats_updated_at_with_relative_time_and_medium_date() {
+        let now_ms = crate::launcher::recent::now_epoch_ms();
+        let make_summary = |updated_at: f64| Summary {
+            id: "mis_1".into(),
+            title: None,
+            objective: "Check".into(),
+            status: Status::Completed,
+            run_state: None,
+            coordinator_session_id: "ses_1".into(),
+            actor_count: 1,
+            updated_at,
+            revision: 1,
+            finish_sequence: None,
+            task_count: Some(0),
+        };
+        let two_hours_ago = make_summary((now_ms.saturating_sub(2 * 3_600_000 + 10_000)) as f64);
+        let en_recent = crate::strings::with_locale("en", || {
+            row_description("Completed", &two_hours_ago, None)
+        });
+        assert_eq!(en_recent, "Completed · 2 hours ago");
+
+        let two_days_ago = make_summary((now_ms.saturating_sub(2 * 86_400_000 + 10_000)) as f64);
+        let fr_two_days =
+            crate::strings::with_locale("fr", || row_description("Terminée", &two_days_ago, None));
+        assert_eq!(fr_two_days, "Terminée · avant-hier");
+
+        // 2020-01-15T12:00:00Z is always >= 7 days from now and must render medium date without time.
+        let older = make_summary(1_579_089_600_000.0);
+        let en_old =
+            crate::strings::with_locale("en", || row_description("Completed", &older, None));
+        assert!(
+            en_old.starts_with("Completed · Jan ")
+                && en_old.ends_with(", 2020")
+                && !en_old.contains(':'),
+            "expected medium date-only without time, got {en_old:?}"
+        );
+
+        let out_of_range = make_summary(1.0e20);
+        assert_eq!(
+            crate::strings::with_locale("en", || row_description("Completed", &out_of_range, None)),
+            "Completed"
         );
     }
 }

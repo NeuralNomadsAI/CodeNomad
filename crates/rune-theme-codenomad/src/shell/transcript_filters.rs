@@ -101,9 +101,8 @@ pub fn trigger<S: 'static>(
     let kit = crate::shell::icon_toggle_kit(dark, open);
     let press = Rc::new(press);
     let click = press.clone();
-    IconButton::new(&LIST_FILTER)
+    let mut button = IconButton::new(&LIST_FILTER)
         .label(label)
-        .help(label)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(if touch {
             ControlSize::Large
@@ -111,9 +110,11 @@ pub fn trigger<S: 'static>(
             ControlSize::Regular
         })
         .expanded(open)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .build(&kit)
-        .on_key(enter_action(press))
+        .on_press_tx(move |s, tx| click(s, tx));
+    if !open {
+        button = button.help(label);
+    }
+    button.build(&kit).on_key(enter_action(press))
 }
 
 pub fn empty_controls_placeholder() -> El {
@@ -224,6 +225,10 @@ pub fn popup<S: 'static>(
         // The surface occludes controls beneath its padding and non-interactive text.
         .preserve_focus_on_press(true)
         .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        // Apply after `on_background_press_tx`, which sets `focusable(false)`, so the
+        // dialog container can receive programmatic focus when inner controls are disabled.
+        .focusable(true)
+        .tab_index(-1)
         .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
         .on_any_press(move |_: &mut S, _, point, tx| {
             if (0.0..point.w).contains(&point.x) && (0.0..point.h).contains(&point.y) {
@@ -488,6 +493,49 @@ mod tests {
             Some(11.5),
             "Message content preset selector text must be 11.5px, got {:?}",
             trigger_text.text_style
+        );
+    }
+
+    #[test]
+    fn trigger_omits_help_tooltip_while_open_and_preserves_label_and_expanded() {
+        let mut rt = Runtime::new(
+            false,
+            |open, _| {
+                layout::with_appearance(true, || {
+                    trigger("Message content", *open, false, |_: &mut bool, _| {}).key("trigger")
+                })
+            },
+            (120.0, 60.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let closed = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("trigger"))
+            .expect("closed trigger");
+        assert_eq!(closed.label.as_deref(), Some("Message content"));
+        assert_eq!(closed.help.as_deref(), Some("Message content"));
+        assert!(
+            rt.accessibility_json().to_string().contains("collapsed"),
+            "closed trigger must report collapsed state"
+        );
+
+        rt.update(|open, _| *open = true);
+        rt.frame(0.02);
+        let opened = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("trigger"))
+            .expect("open trigger");
+        assert_eq!(opened.label.as_deref(), Some("Message content"));
+        assert_eq!(
+            opened.help, None,
+            "open trigger must omit hover tooltip so it does not float over the popover"
+        );
+        assert!(
+            rt.accessibility_json().to_string().contains("expanded"),
+            "open trigger must keep expanded state"
         );
     }
 }

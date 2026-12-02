@@ -286,6 +286,14 @@ fn history_outcome_label<'a>(outcome: &'a str, locale: &str) -> &'a str {
 }
 
 pub(crate) fn format_epoch_ms(millis: u64, locale: &str, zone: &str) -> String {
+    format_epoch_styled(millis, locale, zone, true)
+}
+
+pub(crate) fn format_date_medium_ms(millis: u64, locale: &str, zone: &str) -> String {
+    format_epoch_styled(millis, locale, zone, false)
+}
+
+fn format_epoch_styled(millis: u64, locale: &str, zone: &str, include_time: bool) -> String {
     #[cfg(target_arch = "wasm32")]
     let localized = {
         use wasm_bindgen::{JsCast, JsValue};
@@ -302,11 +310,13 @@ pub(crate) fn format_epoch_ms(millis: u64, locale: &str, zone: &str) -> String {
                 &JsValue::from_str("dateStyle"),
                 &JsValue::from_str("medium"),
             );
-            let _ = js_sys::Reflect::set(
-                &opts,
-                &JsValue::from_str("timeStyle"),
-                &JsValue::from_str("short"),
-            );
+            if include_time {
+                let _ = js_sys::Reflect::set(
+                    &opts,
+                    &JsValue::from_str("timeStyle"),
+                    &JsValue::from_str("short"),
+                );
+            }
             if let Some(tz) = zone_opt {
                 let _ = js_sys::Reflect::set(
                     &opts,
@@ -330,9 +340,22 @@ pub(crate) fn format_epoch_ms(millis: u64, locale: &str, zone: &str) -> String {
         format_with_zone(tz).or_else(|| tz.and_then(|_| format_with_zone(None)))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let localized = codenomad_host_process::local_date_time_medium(millis, locale, zone);
-    localized
-        .unwrap_or_else(|| codenomad_client::settings::stats::utc_stamp(millis).unwrap_or_default())
+    let localized = if include_time {
+        codenomad_host_process::local_date_time_medium(millis, locale, zone)
+    } else {
+        codenomad_host_process::local_date_medium(millis, locale, zone)
+    };
+    localized.unwrap_or_else(|| {
+        let stamp = codenomad_client::settings::stats::utc_stamp(millis).unwrap_or_default();
+        if include_time {
+            stamp
+        } else {
+            stamp
+                .split_once(' ')
+                .map_or(stamp.as_str(), |(date, _)| date)
+                .to_owned()
+        }
+    })
 }
 
 pub(crate) fn local_timezone() -> String {

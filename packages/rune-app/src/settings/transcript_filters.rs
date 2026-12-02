@@ -74,6 +74,17 @@ pub(crate) fn close(s: &mut State) {
     s.settings.transcript_filters = Filters::default();
 }
 
+pub(crate) fn initial_focus_target(s: &State) -> &'static str {
+    let prefs = s.settings.shared.borrow();
+    if prefs.transcript_ready() {
+        "filters-preset-trigger"
+    } else if prefs.transcript_error().is_some() && prefs.can_retry() {
+        "filters-retry"
+    } else {
+        "transcript-filters"
+    }
+}
+
 pub(crate) fn trigger(s: &State, touch: bool) -> Option<El> {
     if !available(s) {
         return None;
@@ -85,11 +96,15 @@ pub(crate) fn trigger(s: &State, touch: bool) -> Option<El> {
             label,
             open_now,
             touch,
-            screen::action_tx(&s.input_scope, move |s, _| {
+            screen::action_tx(&s.input_scope, move |s, tx| {
                 if is_open(s) {
                     close(s);
                 } else {
                     open(s);
+                    tx.focus_when_shown(
+                        initial_focus_target(s),
+                        tx.focus_visible() || tx.by_keys(),
+                    );
                 }
             }),
         )
@@ -175,7 +190,8 @@ pub(crate) fn overlay_anchored(
                     t("sessionList.loadError.retry"),
                     !prefs.can_retry(),
                     |s: &mut State| s.settings.shared.borrow_mut().retry_transcript(),
-                ),
+                )
+                .key("filters-retry"),
             )
         }))
         .child(theme::preset_section(theme::build_preset_picker(
@@ -455,6 +471,17 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
         assert_eq!(preset["value"], expected);
     }
     open(&mut rt);
+    assert!(
+        rt.accessibility_json().to_string().contains("focused"),
+        "opening while preferences are unavailable must still move focus into the popover"
+    );
+    let mut focused_key = None;
+    rt.update(|_, tx| focused_key = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused_key.as_deref(),
+        Some("transcript-filters"),
+        "unavailable preferences must focus the popover container when preset trigger is disabled"
+    );
     let escape = KeyEvent {
         key: Key::Escape,
         mods: Default::default(),
@@ -489,6 +516,17 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
     });
     rt.frame(0.02);
     assert!(!rt.state.settings.transcript_filters.preset_open.get());
+    // Re-opening while a retryable config read error is active focuses the Retry button.
+    rt.update(|s, _| close(s));
+    rt.frame(0.02);
+    open(&mut rt);
+    let mut retry_focused = None;
+    rt.update(|_, tx| retry_focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        retry_focused.as_deref(),
+        Some("filters-retry"),
+        "retryable load error must focus the Retry button on open"
+    );
     rt.update(|s, _| {
         s.settings
             .shared
@@ -579,10 +617,35 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     rt.frame(0.02);
 
     let (x, y) = rt.find(TRIGGER).unwrap();
+    let title = crate::strings::with_locale("en", || t("transcriptFilters.title"));
+    assert_eq!(
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(TRIGGER))
+            .and_then(|el| el.help),
+        Some(title.to_owned()),
+        "closed trigger must expose hover tooltip"
+    );
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
     assert!(rt.find("transcript-filters").is_some());
+    assert!(
+        a11y_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "opening Message content popover from trigger must focus filters-preset-trigger"
+    );
+    let open_trigger = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(TRIGGER))
+        .expect("open trigger");
+    assert_eq!(open_trigger.label.as_deref(), Some(title));
+    assert_eq!(
+        open_trigger.help, None,
+        "open trigger must omit hover tooltip while popover is open"
+    );
 
     let expected_label =
         crate::strings::with_locale("en", || t("settings.behavior.expansionPresets.ariaLabel"));
@@ -689,18 +752,22 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
         "closing Message content popup with Escape must return focus to trigger"
     );
 
-    // Consecutive Escapes right after keyboard-opening the preset list close the list first,
-    // then the popup, returning focus at each step.
-    let (x, y) = rt.find(TRIGGER).unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.02);
-    rt.update(|_, tx| tx.focus("filters-preset-trigger", true));
-    rt.frame(0.02);
+    // Opening via keyboard from the focused trigger immediately focuses filters-preset-trigger,
+    // so Enter opens the preset list and consecutive Escapes unwind list then popup.
     let enter = KeyEvent {
         key: Key::Enter,
         mods: Default::default(),
     };
+    rt.key(enter.clone());
+    rt.key_up(enter.clone());
+    rt.frame(0.02);
+    assert!(rt.find("transcript-filters").is_some());
+    assert!(
+        a11y_node(&rt.accessibility_json(), "filters-preset-trigger").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "keyboard-opening Message content popover must focus filters-preset-trigger"
+    );
     rt.key(enter.clone());
     rt.key_up(enter);
     rt.frame(0.02);

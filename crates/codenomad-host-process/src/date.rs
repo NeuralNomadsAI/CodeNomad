@@ -24,6 +24,16 @@ pub fn local_date_time_medium(millis: u64, locale: &str, zone: &str) -> Option<S
     )
 }
 
+/// Format an epoch timestamp with ICU `UDAT_MEDIUM` date only (no time),
+/// matching `Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone })`.
+pub fn local_date_medium(millis: u64, locale: &str, zone: &str) -> Option<String> {
+    icu::medium_date(
+        millis as f64,
+        locale,
+        (!zone.trim().is_empty()).then_some(zone),
+    )
+}
+
 use std::ptr::null;
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
@@ -205,7 +215,53 @@ mod tests {
             medium_fr.contains("nov.") && !medium_fr.contains("45"),
             "local_date_time_medium(fr) must use medium date and omit seconds: {medium_fr}"
         );
-        // Invalid timezone falls back gracefully to host default timezone instead of returning None.
-        assert!(local_date_time_medium(millis, "en", "Not/A_Zone").is_some());
+        // Invalid timezone falls back to host default timezone (not silently UTC).
+        let host_date_time = local_date_time_medium(millis, "en", "").unwrap();
+        assert_eq!(
+            local_date_time_medium(millis, "en", "Not/A_Zone").as_deref(),
+            Some(host_date_time.as_str())
+        );
+
+        let date_en = local_date_medium(millis, "en", "UTC").unwrap();
+        assert_eq!(date_en, "Nov 30, 2026");
+        let date_fr = local_date_medium(millis, "fr", "UTC").unwrap();
+        assert_eq!(date_fr, "30 nov. 2026");
+
+        // 2026-12-01T00:30:00Z -> Nov 30 in America/Los_Angeles (any case), Dec 1 in UTC.
+        let dec1_early = 1_796_085_000_000;
+        assert_eq!(
+            local_date_medium(dec1_early, "en", "America/Los_Angeles").as_deref(),
+            Some("Nov 30, 2026")
+        );
+        assert_eq!(
+            local_date_medium(dec1_early, "en", "america/los_angeles").as_deref(),
+            Some("Nov 30, 2026")
+        );
+        let host_early = local_date_medium(dec1_early, "en", "").unwrap();
+        for malformed in ["Not/A_Zone", "abét", "+aé1"] {
+            assert_eq!(
+                local_date_medium(dec1_early, "en", malformed).as_deref(),
+                Some(host_early.as_str()),
+                "malformed zone {malformed:?} must fall back to host default without panicking"
+            );
+        }
+
+        // 2026-12-01T20:30:00Z -> Dec 2 in +05 / +0545 / +05:45 / GMT+05:45, Dec 1 in UTC / utc.
+        let dec1_late = 1_796_157_000_000;
+        assert_eq!(
+            local_date_medium(dec1_late, "en", "UTC").as_deref(),
+            Some("Dec 1, 2026")
+        );
+        assert_eq!(
+            local_date_medium(dec1_late, "en", "utc").as_deref(),
+            Some("Dec 1, 2026")
+        );
+        for offset in ["+05", "+0545", "+05:45", "GMT+05:45", "utc+0545"] {
+            assert_eq!(
+                local_date_medium(dec1_late, "en", offset).as_deref(),
+                Some("Dec 2, 2026"),
+                "offset {offset}"
+            );
+        }
     }
 }
