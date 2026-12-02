@@ -3,11 +3,15 @@ use rune::El;
 pub use rune_kit::markdown::ImageFrame;
 use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle};
 
+#[cfg(test)]
+mod cache_tests;
+mod highlight_cache;
 mod html_presentation;
 mod normalize;
 mod panes;
 mod search;
 mod segments;
+mod stream_cache;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -25,10 +29,12 @@ pub use search::{
     prose_has_match_with_images, prose_lifted_images,
 };
 use segments::{slice_matches, split_deep_headings};
+#[cfg(test)]
+use style::codenomad_syntax_theme;
 pub use style::{ProseAccent, with_prose_accent};
 pub(crate) use style::{
-    blockquote_frame, codenomad_markdown_style, codenomad_syntax_theme, heading_font_for_level,
-    heading_margin_for_level, prose_style,
+    blockquote_frame, codenomad_markdown_style, heading_font_for_level, heading_margin_for_level,
+    prose_style,
 };
 
 pub fn prose_image(image: El) -> El {

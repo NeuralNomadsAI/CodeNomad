@@ -1,6 +1,6 @@
 use super::normalize::{literal_breaks, literal_breaks_with_images};
 use pulldown_cmark::{Event, Options, Parser, Tag};
-use rune_kit::markdown::{Block, parse};
+use rune_kit::markdown::{Block, parse_cached};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiftedImage {
@@ -56,7 +56,7 @@ pub fn prose_has_highlight_with_images(
 /// rendering share the same block order and fallback labels.
 pub fn prose_lifted_images(source: &str, truncated: bool) -> Vec<LiftedImage> {
     fn collect(
-        blocks: Vec<Block>,
+        blocks: &[Block],
         alts: &mut std::collections::HashMap<String, std::collections::VecDeque<String>>,
         found: &mut Vec<LiftedImage>,
     ) {
@@ -64,11 +64,11 @@ pub fn prose_lifted_images(source: &str, truncated: bool) -> Vec<LiftedImage> {
             match block {
                 Block::Image { src, alt, .. } => {
                     let normalized_alt = alts
-                        .get_mut(&src)
+                        .get_mut(src)
                         .and_then(std::collections::VecDeque::pop_front)
-                        .unwrap_or(alt);
+                        .unwrap_or_else(|| alt.clone());
                     found.push(LiftedImage {
-                        src,
+                        src: src.clone(),
                         alt: normalized_alt,
                     });
                 }
@@ -126,7 +126,8 @@ pub fn prose_lifted_images(source: &str, truncated: bool) -> Vec<LiftedImage> {
         }
     }
     let mut found = Vec::new();
-    collect(parse(&normalized), &mut alts, &mut found);
+    let blocks = parse_cached(&normalized);
+    collect(&blocks, &mut alts, &mut found);
     found
 }
 

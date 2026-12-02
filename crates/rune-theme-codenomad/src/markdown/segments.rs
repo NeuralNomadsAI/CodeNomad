@@ -2,7 +2,7 @@ use super::{heading_font_for_level, heading_margin_for_level};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use rune_kit::{
     MarkdownStyle,
-    markdown::{Block, parse},
+    markdown::{Block, parse_cached},
 };
 use std::{
     borrow::Cow,
@@ -283,7 +283,7 @@ pub(super) fn split_deep_headings(
             let seg_diff = diff_offset;
             if !matches!(kind, TopBlockKind::Heading(_)) {
                 count_rendered_blocks(
-                    &parse(&source[range.clone()]),
+                    &parse_cached(&source[range.clone()]),
                     &mut code_offset,
                     &mut diff_offset,
                 );
@@ -308,7 +308,7 @@ pub(super) fn split_deep_headings(
             let slice = &source[start..end];
             let seg_code = code_offset;
             let seg_diff = diff_offset;
-            count_rendered_blocks(&parse(slice), &mut code_offset, &mut diff_offset);
+            count_rendered_blocks(&parse_cached(slice), &mut code_offset, &mut diff_offset);
             segments.push(HeadingSegment {
                 range: start..end,
                 deep_level: None,
@@ -351,6 +351,7 @@ mod tests {
     use super::*;
     use crate::kit;
     use crate::markdown::{ImageSearch, code_block_index, diff_block_index, prose_with_images};
+    use rune_kit::markdown::parse;
 
     #[test]
     fn deep_heading_splits_preserve_indices_ref_defs_streaming_fences_highlights_and_nested_levels()

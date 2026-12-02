@@ -1,5 +1,5 @@
-use super::codenomad_syntax_theme;
-use crate::{Space, TextRole, kit, layout::dark, tokens};
+use super::highlight_cache::cached_syntax_spans;
+use crate::{Space, TextRole, layout::dark, tokens};
 use rune::{El, ScrollSpec, rich};
 use rune_kit::syntax;
 
@@ -108,8 +108,7 @@ pub fn search_code(
 ) -> El {
     let dark = dark();
     let spans = if highlight {
-        codenomad_syntax_theme(&kit(dark), dark)
-            .spans(&syntax::highlight(Some(language), source), 0)
+        cached_syntax_spans(dark, language, source)
     } else {
         Vec::new()
     };
