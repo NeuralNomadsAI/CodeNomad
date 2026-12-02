@@ -56,6 +56,7 @@ pub(super) struct PendingInstall {
     pub started_at: f64,
     pub expired_notified: bool,
     pub seen_in_snapshot: bool,
+    pub reconciled: bool,
 }
 
 struct PendingActivation {
@@ -214,9 +215,17 @@ impl PluginsPanel {
                 .as_ref()
                 .is_some_and(|old| old.session != backend.session)
             {
+                let needs_integrations_refresh = self.integrations_read.is_some()
+                    || self.integrations_failed
+                    || self
+                        .integrations
+                        .as_ref()
+                        .is_none_or(|snap| snap.integrations.iter().any(|entry| entry.configured));
                 self.pause_integrations_read();
                 self.integrations_handoff = true;
-                self.integrations_dirty = true;
+                if needs_integrations_refresh {
+                    self.integrations_dirty = true;
+                }
                 self.integration_actions.close();
             }
             self.backend = Some(backend.clone());
@@ -563,7 +572,15 @@ impl PluginsPanel {
                 plugins::RuntimeSource::Package { target, .. } => target == &item.spec,
                 _ => false,
             });
-            if !loaded && !out.contains(&item.spec.as_str()) {
+            if loaded {
+                continue;
+            }
+            let configured = snap
+                .configured_sources
+                .iter()
+                .any(|s| s.target == item.spec);
+            let pending = self.clock - item.started_at <= INSTALL_PENDING_S;
+            if (!item.reconciled || configured || pending) && !out.contains(&item.spec.as_str()) {
                 out.push(item.spec.as_str());
             }
         }
@@ -621,6 +638,7 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
+        self.pause_integrations_read();
         self.dirty = false;
         self.feedback_error = None;
         self.revoke_consent();
@@ -685,6 +703,7 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
+        self.pause_integrations_read();
         self.dirty = false;
         self.add_error = None;
         self.feedback_error = None;
@@ -736,6 +755,7 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
+        self.pause_integrations_read();
         self.dirty = false;
         self.feedback_error = None;
         self.write_active = true;
@@ -826,9 +846,23 @@ impl PluginsPanel {
         }
 
         let mut next_install_due: Option<f64> = None;
-        for item in &mut self.pending_installs {
+        let snapshot = self.snapshot.as_ref();
+        let mut expired_pruned = false;
+        self.pending_installs.retain_mut(|item| {
             let end = item.started_at + INSTALL_PENDING_S;
             if now > end {
+                if item.reconciled
+                    && snapshot.is_some_and(|snap| {
+                        plugins::location_matches(&item.directory, &snap.directory)
+                            && !snap
+                                .configured_sources
+                                .iter()
+                                .any(|s| s.target == item.spec)
+                    })
+                {
+                    expired_pruned = true;
+                    return false;
+                }
                 if !item.expired_notified {
                     item.expired_notified = true;
                     changed = true;
@@ -837,7 +871,9 @@ impl PluginsPanel {
                 let due = end + 0.01;
                 next_install_due = Some(next_install_due.map_or(due, |cur| cur.min(due)));
             }
-        }
+            true
+        });
+        changed |= expired_pruned;
         if let Some(due) = next_install_due {
             tx.wake_at(due);
         }
@@ -1011,8 +1047,8 @@ impl PluginsPanel {
                                         }
                                     }
                                 }
-                                self.integrations_dirty |=
-                                    self.snapshot.as_ref().is_some_and(|old| old != &snap);
+                                self.integrations_dirty |= self.integrations_failed
+                                    || self.snapshot.as_ref().is_some_and(|old| old != &snap);
                                 let controls_available = snap.controls_available;
                                 self.snapshot = Some(snap);
                                 if moved || !controls_available {
@@ -1116,7 +1152,7 @@ impl PluginsPanel {
                 })
         {
             self.integrations_read = None;
-            if self.write_active || self.write_unconfirmed {
+            if self.write_active || self.write_unconfirmed || self.dirty || self.read.is_some() {
                 self.integrations_dirty = true;
             } else if !self.integrations_dirty {
                 self.integrations_failed = outcome.is_none();
@@ -1229,6 +1265,7 @@ impl PluginsPanel {
                         self.write_unconfirmed = missing_revisions;
                         self.failed = false;
                         self.feedback_error = None;
+                        self.integrations_dirty = true;
                         if missing_revisions {
                             self.dirty = true;
                         }
@@ -1367,14 +1404,17 @@ impl PluginsPanel {
             started_at: self.clock,
             expired_notified: false,
             seen_in_snapshot: false,
+            reconciled: false,
         });
     }
 
     fn prune_loaded_installs(&mut self, snap: &Snapshot) {
+        let clock = self.clock;
         self.pending_installs.retain_mut(|item| {
             if !plugins::location_matches(&item.directory, &snap.directory) {
                 return true;
             }
+            item.reconciled = true;
             let loaded = snap.runtime.iter().any(|r| match &r.source {
                 plugins::RuntimeSource::Package { target, .. } => target == &item.spec,
                 _ => false,
@@ -1390,7 +1430,7 @@ impl PluginsPanel {
                 item.seen_in_snapshot = true;
                 true
             } else {
-                !item.seen_in_snapshot
+                !item.seen_in_snapshot && clock - item.started_at <= INSTALL_PENDING_S
             }
         });
     }
@@ -1425,7 +1465,7 @@ fn ref_correlates(
                         Scope::Project => ConfigScope::Project,
                     },
                     assoc.scope,
-                ) && Some(target.path.as_str()) == path
+                ) && path.is_some_and(|p| codenomad_client::same_server_path(&target.path, p))
                     && target.expected_revision.as_deref() == assoc.expected_revision.as_deref()
             })
     })

@@ -1938,3 +1938,138 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
         });
     });
 }
+
+#[test]
+fn expired_reconciled_pending_install_not_in_configured_sources_stops_rendering() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo/a".into());
+
+        let mut s = init_folded();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.plugins.expanded = true;
+        assert!(poll_at(&mut s, 10.0));
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            s.status_services.plugins.snapshot.is_some()
+        });
+
+        // Add succeeds, then reconciliation GET succeeds WITHOUT the spec (e.g. removed elsewhere).
+        s.status_services.plugins.open_add();
+        s.status_services.plugins.add_spec = rune::TextEdit::new("@acme/removed-elsewhere@1.0.0");
+        s.status_services.plugins.submit_add(&s.wake);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({ "scope": "global", "spec": "@acme/removed-elsewhere@1.0.0", "reloadPending": true }),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| s.status_services.plugins.reading());
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", false, false, Some(REV_B)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.reading() && !s.status_services.plugins.write_unconfirmed
+        });
+
+        // Inside the 120s pending window, the spec renders as Installing.
+        let snap = s.status_services.plugins.snapshot.as_ref().unwrap();
+        assert_eq!(
+            s.status_services.plugins.pending_specs_for(snap),
+            vec!["@acme/removed-elsewhere@1.0.0"]
+        );
+        assert!(
+            s.status_services
+                .plugins
+                .is_install_pending("/repo/a", "@acme/removed-elsewhere@1.0.0")
+        );
+
+        // Once the 120s window closes, the unconfigured spec is pruned instead of lingering as Not confirmed.
+        assert!(poll_at(&mut s, 131.0));
+        let snap = s.status_services.plugins.snapshot.as_ref().unwrap();
+        assert!(
+            s.status_services.plugins.pending_specs_for(snap).is_empty(),
+            "expired reconciled spec absent from configured_sources must stop rendering"
+        );
+        assert!(s.status_services.plugins.pending_installs.is_empty());
+    });
+}
+
+#[test]
+fn same_checkout_session_switch_skips_redundant_integrations_read_when_none_configured() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo".into());
+        let attestation = {
+            let backend = backend.clone();
+            tokio::spawn(async move { backend.attest_server().await })
+        };
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({"serverId":"fixture","apiContract":1,"capabilities":["integrations"]}),
+            )
+            .await;
+        attestation.await.unwrap().unwrap();
+
+        let mut s = init_folded();
+        s.status_services.plugins.expanded = true;
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        poll_at(&mut s, 1.0);
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services.plugins.snapshot.is_some()
+        });
+        let req = http.accept().await;
+        assert!(req.header.contains("/integrations?"));
+        req.reply(
+            200,
+            json!({
+                "location":{"directory":"/repo"},
+                "catalog":{"state":"fresh","fetchedAt":"2026-11-30T12:00:00Z"},
+                "ambiguousSources":[],
+                "integrations":[{
+                    "id":"acme", "displayName":"Acme", "family":"api", "app":{"name":"Acme"},
+                    "catalogStatus":"stable", "configured":false, "plugin":{"declared":false},
+                    "state":"absent"
+                }]
+            }),
+        )
+        .await;
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services.plugins.integrations.is_some()
+        });
+        http.quiet().await;
+
+        // Switching sessions in the same checkout with zero configured integrations must not re-read /integrations.
+        backend.session = "ses_two".into();
+        s.status_services.switch_session(&backend);
+        s.status_services.online(true);
+        poll_at(&mut s, 2.0);
+        http.quiet().await;
+    });
+}

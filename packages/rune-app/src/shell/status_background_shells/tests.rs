@@ -493,3 +493,171 @@ fn st20_multiline_background_shell_command_flattens_to_single_line_row_preservin
         );
     });
 }
+
+#[test]
+fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_term".into();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = crate::init();
+        s.show_chat();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.background_shells.dirty = false;
+        s.status_services.background_shells.directory = Some("/repo".into());
+        s.status_services.background_shells.items =
+            vec![sample_shell("sh_done", "cargo test", "exited")];
+
+        // Opening output for a terminal shell performs one initial read, then stops polling.
+        s.status_services.background_shells.open_output("sh_done");
+        let mut tx = Tx::default();
+        s.status_services
+            .background_shells
+            .poll(1.0, false, None, &s.reads, &s.wake, &mut tx);
+        let req = http.accept().await;
+        assert!(req.header.contains("/shell/sh_done/output?"));
+        req.reply(
+            200,
+            json!({"data": {"output": "all green\n", "cursor": 10, "size": 10, "truncated": false}}),
+        )
+        .await;
+        for _ in 0..50 {
+            let mut step_tx = Tx::default();
+            s.status_services.background_shells.poll(
+                1.1,
+                false,
+                None,
+                &s.reads,
+                &s.wake,
+                &mut step_tx,
+            );
+            if s.status_services
+                .background_shells
+                .output_dialog
+                .as_ref()
+                .is_some_and(|d| d.cursor == 10)
+            {
+                break;
+            }
+            platform::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for t in [2.5, 5.0, 30.0] {
+            let mut step_tx = Tx::default();
+            assert!(!s.status_services.background_shells.poll(
+                t,
+                false,
+                None,
+                &s.reads,
+                &s.wake,
+                &mut step_tx
+            ));
+        }
+        http.quiet().await;
+
+        // Manual refresh still performs one read and stops again.
+        s.status_services
+            .background_shells
+            .output_dialog
+            .as_mut()
+            .unwrap()
+            .request_refresh();
+        s.status_services
+            .background_shells
+            .poll(31.0, false, None, &s.reads, &s.wake, &mut tx);
+        let req = http.accept().await;
+        req.reply(
+            200,
+            json!({"data": {"output": "", "cursor": 10, "size": 10, "truncated": false}}),
+        )
+        .await;
+        for _ in 0..50 {
+            let mut step_tx = Tx::default();
+            if s.status_services.background_shells.poll(
+                31.1,
+                false,
+                None,
+                &s.reads,
+                &s.wake,
+                &mut step_tx,
+            ) {
+                break;
+            }
+            platform::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        s.status_services
+            .background_shells
+            .poll(35.0, false, None, &s.reads, &s.wake, &mut tx);
+        http.quiet().await;
+
+        // Running shell with consecutive errors backs off (2s, then 4s) instead of polling at 1 Hz.
+        s.status_services.background_shells.items =
+            vec![sample_shell("sh_err", "npm run dev", "running")];
+        s.status_services.background_shells.open_output("sh_err");
+        s.status_services
+            .background_shells
+            .poll(40.0, false, None, &s.reads, &s.wake, &mut tx);
+        http.accept().await.reply(500, json!({})).await;
+        for _ in 0..50 {
+            let mut step_tx = Tx::default();
+            if s.status_services.background_shells.poll(
+                40.0,
+                false,
+                None,
+                &s.reads,
+                &s.wake,
+                &mut step_tx,
+            ) && s
+                .status_services
+                .background_shells
+                .output_dialog
+                .as_ref()
+                .is_some_and(|d| d.error)
+            {
+                break;
+            }
+            platform::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // At +1.0s (ordinary 1 Hz cadence), backoff (2s) must hold off the retry.
+        s.status_services
+            .background_shells
+            .poll(41.0, false, None, &s.reads, &s.wake, &mut tx);
+        http.quiet().await;
+        // At +2.0s, the first backoff retry fires; a second error pushes backoff to 4s.
+        s.status_services
+            .background_shells
+            .poll(42.0, false, None, &s.reads, &s.wake, &mut tx);
+        http.accept().await.reply(500, json!({})).await;
+        for _ in 0..50 {
+            let mut step_tx = Tx::default();
+            if s.status_services.background_shells.poll(
+                42.0,
+                false,
+                None,
+                &s.reads,
+                &s.wake,
+                &mut step_tx,
+            ) {
+                break;
+            }
+            platform::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        s.status_services
+            .background_shells
+            .poll(44.5, false, None, &s.reads, &s.wake, &mut tx);
+        http.quiet().await;
+        s.status_services
+            .background_shells
+            .poll(46.0, false, None, &s.reads, &s.wake, &mut tx);
+        let req = http.accept().await;
+        assert!(req.header.contains("/shell/sh_err/output?"));
+        req.reply(
+            200,
+            json!({"data": {"output": "ok\n", "cursor": 3, "size": 3, "truncated": false}}),
+        )
+        .await;
+    });
+}

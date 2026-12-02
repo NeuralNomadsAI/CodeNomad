@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     App,
+    files::node_path::Style,
     opencode::Endpoint,
     opencode_settings::{assert_current, fail},
     plugin_controls::{
@@ -274,7 +275,7 @@ async fn read_inner(
         snapshot
             .targets
             .iter()
-            .find(|t| t.scope == scope_str && t.path == path)
+            .find(|t| t.scope == scope_str && same_config_path(&t.path, path))
             .map(|t| (scope_str, t.expected_revision.clone()))
     };
 
@@ -520,6 +521,11 @@ fn writable_scope(scope: ConfigScope) -> Option<&'static str> {
         ConfigScope::Project => Some("project"),
         ConfigScope::Other | ConfigScope::Virtual => None,
     }
+}
+
+pub(crate) fn same_config_path(left: &str, right: &str) -> bool {
+    let style = Style::of(left);
+    style == Style::of(right) && style.same(left, right)
 }
 
 fn project_connection(family: &str, connection: IntegrationStatusConnection) -> IntegrationConnectionView {

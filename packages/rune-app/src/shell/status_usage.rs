@@ -12,6 +12,8 @@ mod view;
 pub(crate) use view::usage as fixture_view;
 
 const USAGE_INFO_KEY: &str = "provider-usage";
+const REFRESH_INTERVAL_SECS: f64 = 60.0;
+const MAX_FAILURE_BACKOFF_SECS: f64 = 900.0;
 
 pub(crate) struct Panel {
     backend: Option<Backend>,
@@ -26,6 +28,7 @@ pub(crate) struct Panel {
     read: Option<(Sender<()>, Receiver<Option<Usage>>)>,
     usage: Option<Usage>,
     failed: bool,
+    consecutive_failures: u32,
 }
 
 impl Default for Panel {
@@ -43,6 +46,7 @@ impl Default for Panel {
             read: None,
             usage: None,
             failed: false,
+            consecutive_failures: 0,
         }
     }
 }
@@ -58,6 +62,20 @@ impl Panel {
             .is_some_and(|backend| backend.client.supports(capability))
     }
 
+    fn same_backend(&self, next: &Backend) -> bool {
+        self.backend.as_ref().is_some_and(|prev| {
+            prev.base == next.base
+                && prev.workspace == next.workspace
+                && prev.session == next.session
+                && prev.client.same_connection(&next.client)
+        })
+    }
+
+    fn failure_backoff_secs(&self) -> f64 {
+        let shift = self.consecutive_failures.clamp(1, 4);
+        (REFRESH_INTERVAL_SECS * (1u64 << shift) as f64).min(MAX_FAILURE_BACKOFF_SECS)
+    }
+
     pub(crate) fn attach(&mut self) {
         *self = Self {
             expanded: self.expanded,
@@ -66,6 +84,9 @@ impl Panel {
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
+        if self.same_backend(backend) {
+            return;
+        }
         self.attach();
         self.backend = backend
             .client
@@ -77,6 +98,7 @@ impl Panel {
         self.suspend();
         self.usage = None;
         self.failed = false;
+        self.consecutive_failures = 0;
         self.due = None;
     }
 
@@ -115,6 +137,7 @@ impl Panel {
         if self.model.as_ref().is_some_and(|(active, _, _)| {
             directory.is_none_or(|directory| codenomad_client::same_server_path(directory, active))
         }) {
+            self.consecutive_failures = 0;
             if self.read.is_some() {
                 self.trailing = true;
             } else {
@@ -125,10 +148,16 @@ impl Panel {
     }
 
     fn select(&mut self, model: Option<(&str, &str, &str)>) -> bool {
-        if self.model.as_ref().map(|(directory, provider, model)| {
-            (directory.as_str(), provider.as_str(), model.as_str())
-        }) != model
-        {
+        let unchanged = match (&self.model, model) {
+            (Some((cur_dir, cur_provider, cur_model)), Some((dir, provider, model))) => {
+                codenomad_client::same_server_path(cur_dir, dir)
+                    && cur_provider == provider
+                    && cur_model == model
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
             self.invalidate();
             self.model = model.map(|(directory, provider, model)| {
                 (directory.to_owned(), provider.to_owned(), model.to_owned())
@@ -136,6 +165,32 @@ impl Panel {
             return true;
         }
         false
+    }
+
+    fn apply_read_outcome(&mut self, now: f64, result: Option<Usage>, tx: &mut Tx) {
+        self.read = None;
+        self.failed = result.is_none();
+        self.usage = result;
+        if self.failed {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        } else {
+            self.consecutive_failures = 0;
+        }
+        self.due = if std::mem::take(&mut self.trailing) {
+            self.scheduled_wake = None;
+            tx.wake_at(now);
+            None
+        } else {
+            let interval = if self.failed {
+                self.failure_backoff_secs()
+            } else {
+                REFRESH_INTERVAL_SECS
+            };
+            let due = now + interval;
+            self.scheduled_wake = Some(due);
+            tx.wake_at(due);
+            Some(due)
+        };
     }
 
     fn poll(&mut self, now: f64, tx: &mut Tx, wake: &rune::Waker) -> bool {
@@ -156,19 +211,7 @@ impl Panel {
                         Err(codenomad_client::TryRecvError::Empty) => return false,
                         Err(codenomad_client::TryRecvError::Closed) => None,
                     };
-                    self.read = None;
-                    self.failed = result.is_none();
-                    self.usage = result;
-                    self.due = if std::mem::take(&mut self.trailing) {
-                        self.scheduled_wake = None;
-                        tx.wake_at(now);
-                        None
-                    } else {
-                        let due = now + 60.0;
-                        self.scheduled_wake = Some(due);
-                        tx.wake_at(due);
-                        Some(due)
-                    };
+                    self.apply_read_outcome(now, result, tx);
                     true
                 })
                 .unwrap_or_else(|| self.sync_authority());
@@ -708,5 +751,87 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn failed_usage_reads_back_off_exponentially_and_same_scope_bind_preserves_cache() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            let attestation = {
+                let backend = backend.clone();
+                tokio::spawn(async move { backend.attest_server().await })
+            };
+            http.accept()
+                .await
+                .reply(
+                    200,
+                    json!({"serverId":"fixture","apiContract":1,"capabilities":["provider-usage"]}),
+                )
+                .await;
+            attestation.await.unwrap().unwrap();
+            backend.session = "ses_backoff".into();
+
+            let wake: rune::Waker = std::sync::Arc::new(|| {});
+            let mut panel = Panel::default();
+            panel.bind(&backend);
+            panel.watch(Watch::default());
+            panel.authority = (1, true, 0);
+            panel.select(Some((r"D:\CodeNomad", "openai", "gpt-5")));
+            let mut tx = Tx::default();
+
+            // First failure schedules 120s backoff (2x base 60s), not 60s.
+            assert!(panel.poll(10.0, &mut tx, &wake));
+            let first = http.accept().await;
+            assert!(first.header.starts_with("GET /api/usage/openai?"));
+            panel.apply_read_outcome(10.0, None, &mut tx);
+            first.disconnected().await;
+            assert!(panel.failed);
+            assert_eq!(panel.due, Some(130.0));
+            // Polling at +60s must stay quiet.
+            assert!(!panel.poll(70.0, &mut tx, &wake));
+            http.quiet().await;
+
+            // Second consecutive failure fires at +120s and doubles backoff to 240s, then 480s, then caps at 900s.
+            assert!(panel.poll(130.0, &mut tx, &wake));
+            let second = http.accept().await;
+            assert!(second.header.starts_with("GET /api/usage/openai?"));
+            panel.apply_read_outcome(130.0, None, &mut tx);
+            second.disconnected().await;
+            assert_eq!(panel.due, Some(370.0));
+            panel.apply_read_outcome(370.0, None, &mut tx);
+            assert_eq!(panel.due, Some(850.0));
+            panel.apply_read_outcome(850.0, None, &mut tx);
+            assert_eq!(panel.due, Some(1750.0));
+            panel.apply_read_outcome(1750.0, None, &mut tx);
+            assert_eq!(panel.due, Some(2650.0));
+
+            // Explicit refresh resets failure backoff immediately and recovers to 60s on success.
+            panel.refresh(Some("d:/codenomad"));
+            assert!(panel.poll(1760.0, &mut tx, &wake));
+            let recovered = http.accept().await;
+            assert!(recovered.header.starts_with("GET /api/usage/openai?"));
+            let ok_usage: Usage = serde_json::from_value(json!({
+                "requestedProviderId":"openai", "providerName":"Codex",
+                "supported":true, "configured":true, "ok":true,
+                "windows":{"5h":{"usedPercent":25}}
+            }))
+            .unwrap();
+            panel.apply_read_outcome(1760.0, Some(ok_usage), &mut tx);
+            recovered.disconnected().await;
+            assert!(!panel.failed);
+            assert_eq!(panel.due, Some(1820.0));
+
+            // Re-binding the exact same scope or selecting the same path with different Windows spelling preserves cache.
+            panel.bind(&backend);
+            assert!(panel.usage.is_some());
+            assert_eq!(panel.due, Some(1820.0));
+            assert!(!panel.select(Some(("d:/codenomad", "openai", "gpt-5"))));
+            assert!(panel.usage.is_some());
+        });
     }
 }
