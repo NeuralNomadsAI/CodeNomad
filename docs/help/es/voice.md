@@ -37,7 +37,7 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 ## Dictar un mensaje {#dictate}
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
-2. En **Más acciones**, marca **Modo de dictado** para mostrar el micrófono junto a **Más acciones**. Marcar **Modo de dictado** o **Modo de conversación** cambia directamente entre ambos; desmarcar el modo activo oculta el botón.
+2. En **Más acciones**, marca **Modo de dictado**. Desmarca el modo activo antes de elegir el otro. En CodeNomad Rune, marcar cualquiera de los modos cambia directamente a él y muestra su botón junto a **Más acciones**.
 3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales. En CodeNomad Rune, haz clic en el micrófono para empezar a grabar y otra vez para transcribir.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
@@ -71,8 +71,8 @@ Gemini Live y OpenAI Realtime solo están disponibles para las sesiones del serv
 
 En **Conversación**, elige el **Motor de conversación**:
 
-- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones** y usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desactives, cambies de modo de voz o recargues.
-- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, marca **Modo de conversación** en **Más acciones**, activa el botón de altavoz junto a **Más acciones** y, cuando aparezca el aviso del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
+- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones**. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues. En CodeNomad Rune, usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo.
+- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, elige **Modo de conversación** en **Más acciones** y, cuando aparezca el aviso del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono. En CodeNomad Rune, marcar el modo muestra un botón de altavoz junto a **Más acciones**; actívalo para abrir el diálogo de consentimiento.
 
 Si el proveedor deja de estar disponible mientras el aviso sigue abierto, elige **Ajustes de voz** para abrir la tarjeta de conversación.
 

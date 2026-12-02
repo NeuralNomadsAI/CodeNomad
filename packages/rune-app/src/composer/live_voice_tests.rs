@@ -732,15 +732,20 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
     for _ in 0..4 {
         rt.frame(0.02);
     }
-    let body_after = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("live-voice-consent-body"))
+    // `scrolled` is the offset ancestor viewports apply, so read it on the disclosure's content.
+    let elements = rt.elements();
+    let body_index = elements
+        .iter()
+        .position(|el| el.key.as_deref() == Some("live-voice-consent-body"))
         .expect("consent disclosure scroll region");
+    let content = elements
+        .iter()
+        .find(|el| el.parent == Some(body_index))
+        .expect("consent disclosure content");
     assert!(
-        body_after.scrolled[1] > 0.0,
+        content.scrolled[1] > 0.0,
         "PageDown must scroll the consent disclosure itself: {:?}",
-        body_after.scrolled
+        content.scrolled
     );
     let chat_row_y_after = rt.presented("bg_3").map(|p| p.0[1]);
     assert_eq!(

@@ -37,7 +37,7 @@ Le test de lecture utilise immédiatement le mode et le format sélectionnés, m
 ## Dicter un prompt {#dictate}
 
 1. Gardez **Saisie vocale du prompt** activée dans **Voix** (elle l’est par défaut).
-2. Dans **Plus d'actions**, cochez **Mode dictée** pour afficher le micro à côté de **Plus d'actions**. Cocher **Mode dictée** ou **Mode conversation** bascule directement de l’un à l’autre ; décocher le mode actif masque le bouton.
+2. Dans **Plus d'actions**, cochez **Mode dictée**. Décochez le mode actif avant de choisir l’autre. Dans CodeNomad Rune, cocher l'un des modes y bascule directement et affiche son bouton à côté de **Plus d'actions**.
 3. Maintenez le bouton micro à côté de **Plus d'actions** (ou la barre d’espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez le microphone si nécessaire. Changer de conversation ou fermer la zone de saisie annule la dictée. Dans CodeNomad Rune, cliquez sur le micro pour lancer l'enregistrement, puis cliquez à nouveau pour transcrire.
 4. Relisez le texte. Il remplace la sélection d’origine si le brouillon et la sélection n’ont pas changé ; sinon, choisissez **Insérer la transcription** en mode normal ou **Ignorer la transcription** avant de dicter de nouveau. La dictée n’envoie jamais le brouillon.
 
@@ -71,8 +71,8 @@ Gemini Live et OpenAI Realtime sont réservés aux sessions du serveur qui a ouv
 
 Dans **Conversation**, choisissez un **Moteur de conversation** :
 
-- **Classique** nécessite seulement une lecture configurée dans un format compatible. Dans **Plus d'actions**, cochez **Mode conversation**, puis utilisez le bouton haut-parleur à côté de **Plus d'actions** pour le démarrer ou l’arrêter. CodeNomad lit le résumé `spoken` terminé de chaque réponse dans la session principale active. Le mode s’applique à l’onglet du projet jusqu’à ce que vous l’arrêtiez, changiez de mode vocal ou rechargiez la page.
-- **Gemini Live** et **OpenAI Realtime** ont chacun leur **Clé API**, leur **Modèle** et une **Voix** facultative. Enregistrez les réglages du fournisseur choisi. Ouvrez la session cible, cochez **Mode conversation** dans **Plus d'actions**, activez le bouton haut-parleur à côté de **Plus d'actions**, puis choisissez **Accepter et démarrer** quand la boîte de dialogue du fournisseur s’affiche. Autorisez le microphone.
+- **Classique** nécessite seulement une lecture configurée dans un format compatible. Dans **Plus d'actions**, cochez **Mode conversation**. CodeNomad lit le résumé `spoken` terminé de chaque réponse dans la session principale active. Le mode s’applique à l’onglet du projet jusqu’à ce que vous le décochiez ou rechargiez la page. Dans CodeNomad Rune, utilisez le bouton haut-parleur à côté de **Plus d'actions** pour le démarrer ou l'arrêter.
+- **Gemini Live** et **OpenAI Realtime** ont chacun leur **Clé API**, leur **Modèle** et une **Voix** facultative. Enregistrez les réglages du fournisseur choisi. Ouvrez la session cible, choisissez **Mode conversation** dans **Plus d'actions**, puis **Accepter et démarrer** quand la boîte de dialogue du fournisseur s’affiche. Autorisez le microphone. Dans CodeNomad Rune, cocher le mode affiche un bouton haut-parleur à côté de **Plus d'actions** ; activez-le pour ouvrir la demande de consentement.
 
 Si le fournisseur devient indisponible pendant que la boîte de dialogue est ouverte, choisissez **Réglages vocaux** pour ouvrir la carte **Conversation**.
 

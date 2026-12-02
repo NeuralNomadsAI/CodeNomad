@@ -986,21 +986,15 @@ fn command_palette_and_btw_floating_windows_are_draggable_within_window() {
         offset_state,
         |s, cx| {
             rune_theme_codenomad::layout::render(cx, |_cx| {
-                let mut host = rune::el()
-                    .w(1000.0)
-                    .h(700.0)
-                    .on_layout_tx(|s: &mut crate::State, bounds, tx| {
+                let mut host = rune::el().w(1000.0).h(700.0).on_layout_tx(
+                    |s: &mut crate::State, bounds, tx| {
                         crate::shell::command_palette::measure(s, bounds, tx);
-                    });
+                    },
+                );
                 if let Some(overlay) = crate::shell::command_palette::overlay(s) {
                     host = host.child(overlay);
                 }
-                rune::col()
-                    .w_full()
-                    .h_full()
-                    .pt(48.0)
-                    .pl(24.0)
-                    .child(host)
+                rune::col().w_full().h_full().pt(48.0).pl(24.0).child(host)
             })
         },
         (1280.0, 800.0),
