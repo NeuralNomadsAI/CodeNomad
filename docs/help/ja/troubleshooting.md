@@ -7,10 +7,10 @@
 CodeNomad の macOS 版は Apple の公証を受けていないため、公式リポジトリからダウンロードして検証したコピーでも、初回起動が macOS によってブロックされる場合があります。**"CodeNomad" Not Opened**（Apple がマルウェアを含まないことを確認できなかった）と表示されるか、アプリが壊れていると表示されることがあります。
 
 1. ダウンロード元と、インストール済みアプリのパスを確認します。
-2. 次のパスにインストールされている場合は、隔離属性を削除します。
+2. `/Applications/CodeNomad Rune.app` にインストールされている場合は、隔離属性を削除します。
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. 再度起動します。**Not Opened** のメッセージの場合は、起動がブロックされた後に **System Settings → Privacy & Security** で CodeNomad の **Open Anyway** を選び、管理者パスワードで確定する方法もあります。
@@ -19,13 +19,19 @@ xattr -dr com.apple.quarantine /Applications/CodeNomad.app
 
 ### Linux のグラフィックスと FUSE {#linux-graphics}
 
-Wayland/NVIDIA で Tauri AppImage が即座に終了する場合、WebKitGTK の DMA-BUF/GBM レンダラーの影響が考えられます。ダウンロードした AppImage を、対象を限定した環境上書きで実行します。
+FUSE が利用できず AppImage をマウントできない場合は、展開・実行モードを使います（ARM64 ホストでは `arm64` に置き換えてください）。[Linux のインストール](install.md#linux-install)を参照してください。
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron は Chromium を使用するため、同じホストでの代替になります。FUSE がなく AppImage をマウントできない場合は、`--appimage-extract-and-run` を使います。[Linux のインストール](install.md#linux-install)を参照してください。これらの対処に Electron のサンドボックス無効化は不要です。
+デスクトップアプリ（`codenomad-rune`）は `wgpu`（Vulkan/OpenGL）を使って GPU でインターフェースを描画します。動作する Vulkan ドライバーがない Linux ホストでウィンドウが開かない、または真っ白に描画される場合は、Vulkan/Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）をインストールするか、ターミナルから起動するときにフォールバックのバックエンドを強制します。
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+ハードウェア GPU アクセラレーションのないヘッドレス環境や仮想化環境では、OpenGL と Mesa のソフトウェアレンダリング（`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`）を組み合わせられます。`codenomad-rune` と一緒にローカルの `codenomad-rs` バックエンドが起動しない場合は、ターミナルから AppImage を実行して起動エラーを読み取り、バイナリがお使いのシステムのアーキテクチャと glibc バージョンに一致しているか確認してください。
 
 ## Git とワークスペースの利用可否 {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ WSL 実行ファイルでは、目的のディストリビューションと Win
 ## ログと安全な診断 {#diagnostics}
 
 1. **設定 → OpenCode → OpenCode ログを表示** を開きます。選択した実行ホストのグローバルな `opencode.log` を `opencode debug paths log` で特定して読み込みます。末尾の最大 128 KiB を表示し、**更新** で再読込します。
-2. **設定 → OpenCode** で、詳しい情報が必要な場合にのみ、目的の **ログ出力の詳細度** を選びます。スタンドアロン CodeNomad のログには、[サーバー CLI のログオプション](server.md)を使用します。CodeNomad サーバーは、設定ファイルと同じ場所（既定では `~/.config/codenomad`）の `logs/server.log` にも自身のログを保存します。いっぱいになった前のファイルは `server.previous.log` です。
+2. **設定 → OpenCode** で、詳しい情報が必要な場合にのみ、目的の **ログ出力の詳細度** を選びます。スタンドアロンの `codenomad-rs` バックエンドでは、ターミナルまたはサービス管理機能の出力（`stdout`／`stderr`）を取得してください。[サーバー CLI リファレンス](server.md#cli-reference)を参照してください。
 3. **設定 → 情報 → 診断** を開き、**バグを報告**、**クリップボードにコピー**、**.txt をダウンロード** を使用します。
 
 詳しいログは、パス、出力、アプリケーションデータを公開する場合があります。ログ／キャプチャの共有前に、認証情報、ペアリングリンク、ネットワークアドレス、私的なパス、会話内容を伏せてください。完全な診断レポートにはパス／アドレスが含まれますが、事前入力する不具合フォームでは意図的に除外しています。[不具合を報告する](support.md#report-a-bug)を参照してください。

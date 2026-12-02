@@ -7,10 +7,10 @@
 CodeNomad 的 macOS 发行版未经 Apple 公证，因此即使是从官方仓库下载并已验证的副本，macOS 也可能阻止其首次启动：可能显示 **"CodeNomad" Not Opened**（Apple 无法验证其不含恶意软件），或提示应用已损坏。
 
 1. 检查下载来源和已安装应用路径。
-2. 如果应用安装在以下路径，请移除其隔离属性：
+2. 如果应用安装在 `/Applications/CodeNomad Rune.app`，请移除其隔离属性：
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. 再次启动。对于 **Not Opened** 消息，也可以在启动被阻止后，在 **System Settings → Privacy & Security** 中为 CodeNomad 选择 **Open Anyway**，并用管理员密码确认。
@@ -19,13 +19,19 @@ xattr -dr com.apple.quarantine /Applications/CodeNomad.app
 
 ### Linux 图形与 FUSE {#linux-graphics}
 
-Wayland/NVIDIA 上立即退出的 Tauri AppImage 可能受到 WebKitGTK DMA-BUF/GBM 渲染器影响。使用针对性的环境覆盖运行下载的 AppImage：
+如果 AppImage 因 FUSE 不可用而无法挂载，请使用解压运行模式（在 ARM64 主机上替换为 `arm64`）；参阅 [Linux 安装](install.md#linux-install)：
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron 使用 Chromium，可作为同一主机上的替代方案。如果 AppImage 因 FUSE 不可用而无法挂载，请使用 `--appimage-extract-and-run`；参阅 [Linux 安装](install.md#linux-install)。这些修复无需禁用 Electron 沙箱。
+桌面应用（`codenomad-rune`）使用 `wgpu`（Vulkan/OpenGL）在 GPU 上渲染界面。如果在没有可用 Vulkan 驱动的 Linux 主机上窗口无法打开或显示空白，请安装 Vulkan/Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`），或在从终端启动时强制指定备用后端：
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+在没有硬件 GPU 加速的无头或虚拟化系统上，可将 OpenGL 与 Mesa 软件渲染结合使用（`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`）。如果本地 `codenomad-rs` 后端无法随 `codenomad-rune` 一起启动，请从终端运行 AppImage 以查看启动错误，并确认二进制文件与系统的架构和 glibc 版本匹配。
 
 ## Git 与工作区可用性 {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Electron 使用 Chromium，可作为同一主机上的替代方案。如果 AppI
 ## 日志与安全诊断 {#diagnostics}
 
 1. 打开**设置 → OpenCode → 查看 OpenCode 日志**。通过 `opencode debug paths log` 定位并读取所选执行主机的全局 `opencode.log`。最多显示最后 128 KiB；**刷新**会重新读取文件。
-2. 在**偏好设置 → OpenCode**中，仅在需要更多细节时选择目标**日志详细程度**。独立 CodeNomad 日志请使用[服务器 CLI 日志选项](server.md)。CodeNomad 服务器还会在其配置文件旁（默认 `~/.config/codenomad`）的 `logs/server.log` 中保存自己的日志；上一个写满的文件是 `server.previous.log`。
+2. 在**偏好设置 → OpenCode**中，仅在需要更多细节时选择目标**日志详细程度**。对于独立的 `codenomad-rs` 后端，请收集其终端或服务管理器输出（`stdout`/`stderr`）；参阅[服务器 CLI 参考](server.md#cli-reference)。
 3. 打开**设置 → 信息 → 诊断**，使用**报告错误**、**复制到剪贴板**或**下载 .txt**。
 
 详细日志可能暴露路径、输出和应用数据。共享日志/截图前请脱敏凭据、配对链接、网络地址、私有路径和对话内容。完整诊断报告包含路径/地址；预填错误表单有意排除它们。参阅[报告错误](support.md#report-a-bug)。

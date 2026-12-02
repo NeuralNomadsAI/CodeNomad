@@ -3,41 +3,38 @@
 ## Ventanas, pestañas y servicio compartido {#windows-tabs}
 
 1. Usa **Nueva instancia** para abrir una pestaña vacía en la ventana actual y elige un proyecto.
-2. Usa **Ventana → Nueva ventana** para abrir una ventana independiente. En Rune para Linux y macOS, el menú está dentro de la ventana y el atajo es `Ctrl+Alt+N` o `Cmd+Option+N`, respectivamente. En Tauri y Electron, usa `Ctrl+Shift+N` o `Cmd+Shift+N`.
+2. Usa **Ventana → Nueva ventana** para abrir una ventana independiente: `Ctrl+Shift+N` en Windows, `Ctrl+Alt+N` en Linux o `Cmd+Option+N` en macOS.
 3. En **Configuración → Avanzado**, activa **Enfocar la ventana existente en el segundo inicio** para volver a una ventana abierta en lugar de abrir una nueva.
 
 En un proyecto local, el menú **Archivo** y la **Paleta de comandos** permiten abrir el árbol de trabajo activo en el gestor de archivos, la terminal o un editor compatible. Usa las acciones de cada fila en **Archivos → Espacio de trabajo** para abrir un archivo o una carpeta en el sistema.
 
 Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
 
-Los menús nativos de la aplicación usan el idioma de la interfaz de CodeNomad en cuanto se ha cargado una ventana; hasta entonces se muestran en inglés. **Ayuda → Acerca de CodeNomad** (también en el menú de la aplicación en macOS) abre **Configuración → Info** con la versión, las actualizaciones y los diagnósticos. **Ayuda → Apoyar a CodeNomad** abre la página [Apoyar a CodeNomad](sponsor.md) en el navegador.
-
 La automatización de escritorio permanece en la ventana inspeccionada por el agente, aunque cambies de ventana. Con `codenomad.inspect({targets:true})`, el agente puede enumerar las ventanas locales disponibles e inspeccionar otra por su identificador.
 La entrada nativa con puntero y teclado en la ventana de la aplicación se limita a su página principal. Usa las herramientas de vista previa web para la vista previa de una conversación.
 
+Los menús de la aplicación usan el idioma de la interfaz de CodeNomad en cuanto se ha cargado una ventana. **Ayuda → Acerca de CodeNomad** abre **Configuración → Info** con la versión, las actualizaciones y los diagnósticos. **Ayuda → Apoyar a CodeNomad** abre la página [Apoyar a CodeNomad](sponsor.md) en el navegador.
+
 ## Argumentos de inicio de escritorio {#desktop-cli}
 
-Añade estos argumentos después del **ejecutable de escritorio** (Tauri o Electron), en una terminal o en el campo **Destino** de un acceso directo de Windows. Sustituye las rutas de ejemplo por la de tu ejecutable.
+Añade estos argumentos después del ejecutable de escritorio (`codenomad-rune`), en una terminal o en el campo **Destino** de un acceso directo de Windows. Sustituye las rutas de ejemplo por la de tu ejecutable.
 
 | Argumento | Efecto |
 | --- | --- |
-| `--connect-server <name-or-url>` | Abre una ventana remota independiente, sea cual sea el valor de `multiBackend`, con una URL HTTP(S), un nombre o un ID guardado. Consulta [conexiones remotas](remote-access.md#connect-server). |
-| `--folder <path>` | Abre una carpeta de proyecto existente. Repite el argumento para varias carpetas; las rutas relativas parten del directorio de inicio. |
-| `<path> ...` | Abre carpetas de proyecto sin escribir `--folder`. **Tauri en Windows, si ya está abierto:** usa `--folder` para cada carpeta. Mezclar rutas posicionales con `--folder` también descarta toda la solicitud de apertura de carpetas. |
-| `--new-window` | Solicita una ventana nueva, incluso si otro inicio normalmente enfocaría la existente. |
-
-También funcionan `--connect-server=<name-or-url>` y `--folder=<path>`. Entrecomilla rutas o nombres con espacios. Para abrir solo la ventana remota, usa únicamente `--connect-server`, sin carpetas ni `--new-window`. Si ya hay una ventana local abierta, esta gestiona la solicitud; al iniciar, la restauración local se aplaza salvo que falle la conexión.
+| `--new-window` | Solicita una nueva ventana de la aplicación en el mismo perfil (conectándose al backend local en ejecución), incluso cuando **Enfocar la ventana existente en el segundo inicio** está activado. |
+| `--uninstall` *(Windows)* | Elimina una instalación por usuario en Windows. Añade `--quiet` para una desinstalación silenciosa. |
 
 En **PowerShell**:
 
 ```powershell
-& "C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"
-& "C:\path\to\CodeNomad.exe" --new-window --folder "D:\Projects\demo"
+& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
 ```
 
-En el **Destino** del acceso directo de Windows, escribe `"C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"` (`&` corresponde a PowerShell). En Linux usa el ejecutable AppImage, por ejemplo `./CodeNomad.AppImage --connect-server "https://server.example:9898"`.
+En el **Destino** del acceso directo de Windows, escribe `"C:\path\to\codenomad-rune.exe" --new-window` (`&` corresponde a PowerShell). En Linux usa el ejecutable AppImage, por ejemplo `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
 
-Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes de iniciar; consulta [Perfiles de datos](#data-profiles). Las opciones del backend sobre escucha, TLS y autenticación están en la [referencia CLI del servidor](server.md#cli-reference). Tauri en Windows rechaza argumentos con `|`; usa una URL o cambia el nombre guardado del servidor.
+Para conectarte a otro servidor de CodeNomad o abrir proyectos locales y remotos en pestañas, usa **Explorar** en una pestaña vacía o **Configuración → Servidores**; consulta [servidores guardados](remote-access.md#saved-servers) y [pestañas de proyectos remotos](remote-access.md#remote-project-tabs).
+
+Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes de iniciar; consulta [Perfiles de datos](#data-profiles). Las opciones del backend sobre escucha, TLS y autenticación están en la [referencia CLI del servidor](server.md#cli-reference).
 
 ## Preferencias y restauración al iniciar {#preferences-startup}
 
@@ -74,10 +71,10 @@ Para una configuración de servidor independiente, establece también `CLI_CONFI
 | Aislado por un perfil de datos de escritorio | No aislado automáticamente |
 | --- | --- |
 | Estado de restauración de ventanas/pestañas, borradores sin enviar y ámbito de singleton/backend de escritorio | Sesiones OpenCode, mensajes, credenciales de proveedores y ejecución |
-| Almacenamiento nativo Chromium/WebView asociado a ese perfil, sujeto a límites de plataforma | Configuración/preferencias de CodeNomad, claves de voz, SideCars y activación de extensiones cuando la configuración es compartida |
-| Almacenamiento de vistas previas nativas dentro de su anfitrión/perfil | Archivos de proyectos abiertos; datos de servidores remotos |
+| Almacenamiento de vistas previas WebView integradas y SideCars asociado a ese perfil, sujeto a límites del sistema operativo | Configuración/preferencias de CodeNomad, claves de voz, SideCars y activación de extensiones cuando la configuración es compartida |
+| Almacenamiento de vistas previas nativas dentro de su ámbito de perfil/configuración | Archivos de proyectos abiertos; datos de servidores remotos |
 
-En Tauri para macOS, los perfiles separados comparten almacenamiento WebKit del sistema, inicios de sesión y caché; no uses nombres de perfiles como aislamiento de seguridad de cuentas. Electron almacena los datos web en su perfil. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Los inicios de desarrollo sin empaquetar usan el perfil `dev` salvo selección explícita.
+En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars usan contenedores `WKWebsiteDataStore` por perfil gestionados por macOS fuera de las carpetas de perfil; las versiones anteriores de macOS sin almacenes identificados recurren al almacenamiento WebKit compartido. No uses nombres de perfiles como aislamiento de seguridad de cuentas. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Las compilaciones de depuración sin empaquetar usan el perfil `dev` salvo selección explícita.
 
 ## Eliminar un perfil guardado {#delete-profiles}
 
@@ -87,14 +84,14 @@ En Tauri para macOS, los perfiles separados comparten almacenamiento WebKit del 
 
 La eliminación borra las pestañas, borradores, disposición y almacenamiento web/caché/inicios de sesión propios de ese perfil, incluido un perfil enumerado de otra configuración. Conserva el perfil abierto, las conversaciones OpenCode y los archivos del proyecto. Un perfil abierto o en estado desconocido no se puede eliminar; cierra las ventanas de CodeNomad relevantes, actualiza la lista y reintenta. El contenido no reconocido se conserva y se notifica en lugar de eliminarse indiscriminadamente.
 
-Se conservan el almacenamiento web, los inicios de sesión y la caché compartidos de Tauri en macOS. Esta limpieza no se puede deshacer: que sobreviva una conversación nativa no restaura un borrador sin enviar eliminado. **Borrar el estado de inicio guardado** es la acción más limitada cuando solo quieres restablecer la ventana actual.
+En macOS, los contenedores de almacenamiento WebKit gestionados por el sistema se conservan fuera de las carpetas de perfil. Esta limpieza no se puede deshacer: que sobreviva una conversación nativa no restaura un borrador sin enviar eliminado. **Borrar el estado de inicio guardado** es la acción más limitada cuando solo quieres restablecer la ventana actual.
 
 ## Zoom y geometría de paneles {#zoom-panels}
 
-1. Usa **Ver → Acercar**, **Alejar** o **Tamaño real** nativos; la entrada de teclado/rueda también depende del anfitrión.
+1. Usa **Ver → Acercar**, **Alejar** o **Tamaño real** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` en Windows y Linux; `Cmd++`, `Cmd+-`, `Cmd+0` en macOS).
 2. Usa **Panel izquierdo** y **Panel derecho** en las esquinas fijas de la cabecera exterior para alternar paneles. Fija/desfija los cajones cuando la disposición lo permita.
 3. Si los controles ya no caben, reduce el zoom o ensancha la ventana; las disposiciones estrechas trasladan controles a menús y cierran los paneles que ya no caben.
 
-Las ventanas principales de escritorio locales y remotas reservan al menos 390 × 600 píxeles CSS, escalados por el zoom de la aplicación y limitados por el área de trabajo del monitor. Acercar puede ampliar una ventana demasiado pequeña; alejar no reduce una que ya sea mayor. Preferencias y las ventanas hijas de vista previa de navegador tienen reglas de tamaño separadas.
+Las ventanas principales de escritorio aplican un tamaño mínimo de contenido (480 × 360 píxeles lógicos) y el zoom de la aplicación escala entre el 50 % y el 200 %. Preferencias y las ventanas de vista previa de navegador tienen reglas de tamaño separadas.
 
-Los paneles dejan una anchura mínima de conversación. Un panel acoplado que ya no cabe se cierra, primero el panel derecho, y vuelve cuando la ventana tiene espacio de nuevo, salvo que lo hayas cerrado mientras estaba acoplado; un panel que abres sin espacio flota sobre la conversación. Por debajo de 420 píxeles CSS de anchura de conversación, la línea de tiempo se oculta y las acciones de cabecera usan su menú de desbordamiento; se conserva la preferencia guardada de la línea de tiempo. Estos cambios geométricos no alteran el borrador ni la sesión nativa. Consulta [Configuración y disposición](settings.md) y [Vistas previas de navegador y SideCars](browser-sidecars.md).
+Los paneles mantienen una anchura mínima de conversación (390 píxeles). Un panel acoplado que ya no cabe se cierra, primero el panel derecho, y vuelve cuando la ventana tiene espacio de nuevo, salvo que lo hayas cerrado mientras estaba acoplado; un panel que abres sin espacio flota sobre la conversación. Por debajo de 420 píxeles de anchura de conversación, la línea de tiempo se oculta y las acciones de cabecera usan su menú de desbordamiento; se conserva la preferencia guardada de la línea de tiempo. Estos cambios geométricos no alteran el borrador ni la sesión nativa. Consulta [Configuración y disposición](settings.md) y [Vistas previas de navegador y SideCars](browser-sidecars.md).

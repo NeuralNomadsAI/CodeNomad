@@ -1,55 +1,39 @@
 # Bağımsız sunucu
 
-Projelerinizin ve araçlarınızın bulunduğu yerde CodeNomad'i çalıştırın, ardından tarayıcı kullanıcı arayüzünü yerel olarak veya uzaktan kullanın.
+Projelerinizin ve araçlarınızın bulunduğu yerde `codenomad-rs` çalıştırın, ardından bir WebAssembly tarayıcı çalışma alanından, Android uygulamasından veya masaüstü istemcisinden bağlanın.
 
-Tarayıcı ve tablet erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
+Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 
 ## Ana bilgisayarı hazırlayın {#prerequisites}
 
-1. Node.js 24 LTS ve npm'yi yükleyin.
+1. `codenomad-rs` ikili dosyasını ve `public/` WebAssembly arayüz paketini birlikte derleyin veya edinin (bkz. [Kaynaktan derleyin](support.md#build-from-source)). `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
 2. Git'i **arka uç sürecinin PATH** değişkenine ekleyin. Yalnızca WSL içindeki Git, Windows arka ucu için yeterli değildir.
-3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum değer. Bkz. [OpenCode kurulumu](opencode.md).
-4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root`'yi açıkça iletin.
+3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.4.3** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
+4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root` bayrağını açıkça iletin.
 
-Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullanılabilir durumda kalır; Git ve çalışma ağacı işlemleri başarısız oluyor. Git'i yükleyin ve PATH değişikliğinden sonra arka ucu yeniden başlatın. Çalışma alanı kökü, aracının yürütülmesini değil, açmayı/göz atmayı sınırlar: bkz. [Güvenlik](security.md).
+Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullanılabilir durumda kalır; Git ve çalışma ağacı işlemleri başarısız olur. Git'i yükleyin ve PATH değişikliğinden sonra arka ucu yeniden başlatın. Çalışma alanı kökü, aracının yürütülmesini değil, açmayı/göz atmayı sınırlar: bkz. [Güvenlik](security.md).
 
 ## Çalıştırın veya kurun {#run}
 
-Bir kurulum yöntemi seçin. Bu ilk çalıştırma örnekleri, kabuk geçmişine parola koymak yerine yerel bir önyükleme kullanıyor:
-
-### npx ile çalıştırın {#npx}
+Kabuk geçmişine parola koymak yerine tek kullanımlık bir yerel önyükleme belirteciyle `codenomad-rs` sunucusunu ön planda başlatın:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-### Genel olarak yükle {#global-install}
+Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın yanındaki `public/` dizininden (veya macOS `.app` paketi içinde `Contents/Resources/public` dizininden) sunar. Başka bir arayüz paketi dizinine yönlendirmek için `--ui-dir <path>` iletin.
 
-```sh
-npm install -g @neuralnomads/codenomad
-codenomad --generate-token --launch
-```
+1. Yazdırılan **Remote Connection URL** (veya **Local Connection URL**) adresini ana bilgisayardaki bir tarayıcıda açın. Yazdırılan `CODENOMAD_BOOTSTRAP_TOKEN` ile [yerel ilk kurulumu](security.md) tamamlayın, ardından kalıcı bir sunucu parolası kaydedin.
+2. Sonraki başlatmalarda `--generate-token` bayrağını atlayın; alternatif olarak her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın.
+3. Kurulu ikili dosyanın seçeneklerini incelemek için `codenomad-rs --help` kullanın.
 
-### Projeye kurun {#local-install}
+`codenomad-rs` ön planda çalışır. Terminalin kapatılması veya Ctrl+C gönderilmesi bu arka ucu ve Uzaktan Kontrol bağlantısını durdurur. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
 
-```sh
-npm install @neuralnomads/codenomad
-npx codenomad --generate-token --launch
-```
-
-`npx codenomad`, varsa projenin yüklü yürütülebilir dosyasını kullanır. Bu, paketi projeye kurar; yapılandırmayı veya OpenCode deposunu projeye özel **yapmaz**.
-
-1. Yazdırılan **Local Connection URL** adresini ana bilgisayarda açın. [Yerel ilk kurulumu](security.md) tamamlayıp kalıcı sunucu parolası kaydedin. HTTPS güveni henüz kurulmadıysa bu işlem yalnızca loopback HTTP kurulum seçeneğini de içerir.
-2. Sonraki başlatmalarda `--generate-token`'yi atlayın; alternatif olarak her çalıştırmada `CODENOMAD_SERVER_PASSWORD`'yi besleyin.
-3. Kurulu CLI'nin seçeneklerini incelemek için `codenomad --help`'yi kullanın.
-
-Komutlar ön planda çalışır. Terminalin kapatılması veya Ctrl+C'nin gönderilmesi, arka ucu ve Uzaktan Kontrol bağlantısını durdurur. `--launch` yalnızca bir tarayıcıyı açar; sunucuyu daemonize etmez. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
-
-Tarayıcıyı kapatmak ayrı çalışan bağımsız arka ucu durdurmaz. Proje sekmesini kapatmak o projenin CodeNomad bağlantısını kaldırır, ancak oturumlar OpenCode'da devam eder; onları yeniden bulmak için projeyi tekrar açın. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur. Arka ucu kapatmak da OpenCode hizmetini çalışır bırakır. CodeNomad dönene kadar arka uca bağlı özellikler kullanılamaz; ayrı OpenCode zamanlama ömrü için [Görevler](missions.md) sayfasına bakın.
+Tarayıcıyı kapatmak ayrı çalışan bağımsız arka ucu durdurmaz. Proje sekmesini kapatmak o projenin CodeNomad bağlantısını kaldırır, ancak oturumlar OpenCode'da devam eder; onları yeniden bulmak için projeyi tekrar açın. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur. Arka ucu kapatmak da OpenCode hizmetini çalışır bırakır. CodeNomad dönene kadar arka uca bağlı özellikler kullanılamaz; ayrı yerel zamanlama ömrü için [Görevler](missions.md) sayfasına bakın.
 
 ## Adresler ve bağlantı noktaları {#addresses}
 
-Başlangıç, mevcut olduğunda **Local Connection URL** ve **Remote Connection URL** öğesine ek olarak uygun olduğunda **Other Accessible URLs** öğesini yazdırır. Tahmin edilen bir adresi değil, basılı şemayı ve bağlantı noktasını kullanın. Geri döngü URL'sine yalnızca söz konusu makinede erişilebilir; basılı bir LAN adresi yine de yönlendirme ve güvenlik duvarı erişimi gerektirir.
+Başlangıç, **Local Connection URL** ve **Remote Connection URL** adreslerini yazdırır. Tahmin edilen bir adresi değil, yazdırılan şemayı ve bağlantı noktasını kullanın. Geri döngü URL'sine (`127.0.0.1` / `localhost`) yalnızca söz konusu makinede erişilebilir; yazdırılan bir LAN adresi yine de yönlendirme ve güvenlik duvarı erişimi gerektirir.
 
 HTTPS **9898**, HTTP **9899** portunu tercih eder. Port belirtilmemişse tercih edilen port doluyken işletim sisteminin atadığı porta geçilir. Açıkça belirtilmiş sıfır olmayan port başka porta geçmez; `0` işletim sisteminin port atamasını ister. Portlar 0 ile 65535 arasında tam sayı kabul eder.
 
@@ -57,52 +41,51 @@ Dinleyicinin erişimi, sertifikalar, VPN/SSH ve ters proxy'ler için [Doğrudan 
 
 ## Genel CLI referansı {#cli-reference}
 
-Tauri veya Electron başlatmak için [Masaüstü başlatma argümanlarına](desktop.md#desktop-cli) bakın: `--connect-server`, `--folder`, `--new-window` ve komut/kısayol örnekleri. Aşağıdaki tablo bağımsız sunucu çalıştırılabilir dosyasına aittir.
+Masaüstü uygulamasını (`codenomad-rune`) mı başlatıyorsunuz? `--new-window`, masaüstü profilleri ve çalıştırılabilir dosya örnekleri için [Masaüstü başlatma argümanlarına](desktop.md#desktop-cli) bakın. Bu tablo bağımsız `codenomad-rs` sunucu ikili dosyasını kapsar.
 
-Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan bayraklar gösterilen argümanı kullanır; anahtarlar değer almaz. HTTPS/HTTP değerleri büyük/küçük harfe duyarsız olarak `1`, `true`, `yes`, `y` ve `on` değerlerini etkin sayar; açıklık için `true`/`false` kullanın. Arayüzün otomatik güncellemesi `1`, `true` ve `yes` değerlerini tanır.
+Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan bayraklar `--flag <value>` veya `--flag=<value>` kabul eder; anahtarlar değer almaz. HTTPS/HTTP değerleri büyük/küçük harfe duyarsız olarak `1`, `true`, `yes`, `y` ve `on` değerlerini etkin sayar; açıklık için açıkça `true`/`false` kullanın.
 
-**Katı boole ortam değişkenleri** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`), büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak `1`, `true`, `yes` veya `on` ile anahtarlarını etkinleştirir. `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişkenler anahtarları kapalı bırakır. Diğer tüm değerler, ilgili CLI bayrağı verilse bile sunucunun başlamasını engeller. CLI bayrağı, geçerli bir kapalı değerini geçersiz kılarak anahtarı etkinleştirir; aksi halde aşağıdaki `false` varsayılanları uygulanır.
+**Katı boole ortam değişkenleri** (`CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`), büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak `1`, `true`, `yes` veya `on` ile anahtarlarını etkinleştirir. `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişkenler anahtarları kapalı bırakır. Diğer tüm değerler, ilgili CLI bayrağı verilse bile sunucunun başlamasını engeller. CLI bayrağı, geçerli bir kapalı değeri geçersiz kılarak anahtarı etkinleştirir; aksi halde aşağıdaki `false` varsayılanları uygulanır.
 
 | Bayrak | Ortam değişkeni | Varsayılan ve etki |
 | --- | --- | --- |
 | `-h, --help` | — | Yardımı yazdırın ve çıkın. |
-| `-v, --version` | — | Kurulu paket sürümünü yazdırın ve çıkın. |
-| `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. IPv6 bölge tanımlayıcıları reddedilir. [Bağlama matrisi](remote-access.md)'ye bakın. |
+| `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
+| `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. Bir IP adresi olmalıdır; IPv6 bölge tanımlayıcıları reddedilir. HTTP her zaman yalnızca `127.0.0.1` adresine bağlanır. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyici. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; HTTP dinleyici. En az bir dinleyicinin etkinleştirilmesi gerekir. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP dinleyicisi (yalnızca `127.0.0.1`). En az bir dinleyicinin etkinleştirilmesi gerekir. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
 | `--http-port <number>` | `CLI_HTTP_PORT` | `9899` tercih edilir; `0` otomatik. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Ayarlanmadı; PEM özel anahtarı, `--tls-cert` gerektirir. |
-| `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası `--tls-key` gerektirir. |
+| `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası, `--tls-key` gerektirir. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Ayarlanmadı; sağlanan sertifikalar için isteğe bağlı PEM CA zinciri. |
 | `--tlsSANs <list>` | `CLI_TLS_SANS` | Ayarlanmadı; oluşturulan sertifikalar için virgülle ayrılmış ek DNS adları/IP'leri. |
-| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | İşlem çalışma dizini; çalışma alanlarını açmak için kök. |
+| `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | İşlem çalışma dizini; çalışma alanlarını açmak için kök olarak kullanılan yerel mutlak dizin. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; tam dosya sistemi taramasına izin ver. Ajan korumalı alan ayarı değil. |
 | `--config <path>` | `CLI_CONFIG` | Çözülmüş etkin varsayılan: `~/.config/codenomad/config.yaml`. Açık yerleştirme için bir dizini veya YAML dosyasını kabul eder. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | `info`; belgelenen seviyeler: `trace`, `debug`, `info`, `warn`, `error`. |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | `stdout`, ayrıca yapılandırma dosyasının yanındaki `logs/server.log`; seçilen dosya ikisinin de yerini alır. |
-| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; çalışma zamanı kimlik doğrulama kullanıcı adı. Saklanan bir kimlik doğrulama dosyası, hiçbir çalışma zamanı parolası onu geçersiz kılmadığında, saklanan kullanıcı adını korur. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | CLI uyumluluğu için kabul edilir (`trace`, `debug`, `info`, `warn`, `error`). |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | CLI uyumluluğu için kabul edilir. |
+| `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; çalışma zamanı kimlik doğrulama kullanıcı adı. Saklanan bir kimlik doğrulama dosyası, hiçbir çalışma zamanı parolası onu geçersiz kılmadığında saklanan kullanıcı adını korur. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Ayarlanmadı; yalnızca çalışma zamanı parolası, yönetilen kimlik doğrulama dosyasına göre önceliklidir. |
-| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; Harfler, rakamlar, `_` ve `-` dışındaki karakterler `_` olur. |
-| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme jetonu yazdırın. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektiriyor. |
-| `--ui-dir <path>` | `CLI_UI_DIR` | Paketin `public` dizini; açık bir geçersiz kılma, uzak kullanıcı arayüzü çözümlemesi yerine bu kullanıcı arayüzüne hizmet eder. |
-| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; HTTP dinleyicisi aracılığıyla proxy kullanıcı arayüzü. Geliştirme için `--https=false --http=true`'yi kullanın; HTTPS dinleyicisi geliştirici kullanıcı arayüzüne proxy sağlamaz. |
-| `--ui-no-update` | `CLI_UI_NO_UPDATE` | `false`; otomatik güncellemeyi geçersiz kılar ve mevcut önbelleğe alınmış/paketlenmiş kullanıcı arayüzünü kullanır. |
-| `--ui-auto-update <enabled>` | `CLI_UI_AUTO_UPDATE` | `true`; başlangıçta uyumlu uzak kullanıcı arayüzünü kontrol edin. |
-| `--ui-manifest-url <url>` | `CLI_UI_MANIFEST_URL` | `https://ui.codenomad.neuralnomads.ai/version.json`; uzak kullanıcı arayüzü bildirimi. |
-| `--launch` | `CLI_LAUNCH` | `false`; Başlatma sonrasında yerel kullanıcı arayüzünü bir tarayıcıda açın. |
-| `--upgrade [version]` | — | Varsayılan olarak yükseltme yoktur. İstendiğinde `@neuralnomads/codenomad@latest`'yi veya sağlanan sürümü genel olarak yükleyin ve çıkın. |
+| `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; harfler, rakamlar, `_` ve `-` dışındaki karakterler `_` olur. |
+| `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
+| `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
+| `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
+| `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
+
+`--launch` (`CLI_LAUNCH`) ve `--upgrade`, `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar.
 
 ### Ek dağıtım ortamı {#deployment-environment}
 
 | Değişken | Varsayılan ve kapsam |
 | --- | --- |
-| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; sürüm teklifleri için depo sorgulandı. |
-| `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Şirket içinde barındırılan geçiş dağıtımı için bir API kaynağı ayarlayın. |
+| `CODENOMAD_GITHUB_REPO` | `NeuralNomadsAI/CodeNomad`; sürüm teklifleri için sorgulanan depo. |
+| `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Kendi barındırdığınız bir aktarım dağıtımı için bir `http`/`https` kaynağı ayarlayın. |
 | `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış: kullanıcılar Uzaktan Kontrol'ü başlatabilir. `disabled`: bir yönetici tarafından kapatıldı ([ilke](remote-control.md#administrator-policy)); ayarlanmamış veya boş: ilke yok, başka herhangi bir değer (boşluklar dahil) başlatmayı engeller. |
-| `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir adres: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
-| `NODE_EXTRA_CA_CERTS` | Node'un isteğe bağlı ek CA dosyası; eksik OpenCode daemon'ı başlatılırken izin verilen başlangıç ortamıyla iletilir. Çalışan daemon'ı değiştirmez. |
+| `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir IP adresi: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
+| `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Doğrudan oturumun süresi dolması için saniye cinsinden pozitif tam sayılar (varsayılanlar: `86400` boşta, `604800` mutlak). |
+| `NODE_EXTRA_CA_CERTS` | SideCar giden HTTPS doğrulaması için yüklenen ve eksik bir OpenCode daemon'ı başlatılırken iletilen isteğe bağlı ek PEM CA dosyası. Çalışan bir daemon'ı değiştirmez. |
 
 ## Yapılandırma ve depolama sahipliği {#storage}
 
@@ -113,14 +96,13 @@ Aşağıdaki varsayılan yollar arka uç kullanıcısının ana dizinine göredi
 | Kararlı CodeNomad tercihleri | `~/.config/codenomad/config.yaml` |
 | Değiştirilebilir CodeNomad durumu | `~/.config/codenomad/state.yaml` |
 | CodeNomad örneği meta verileri | `~/.config/codenomad/instances/` |
-| Şifre karması | Aktif YAML yapılandırmasının yanında `auth.json`; uygulama tarafından yönetilen. |
+| Şifre karması | Aktif YAML yapılandırmasının yanında `auth.json`; uygulama tarafından yönetilir. |
 | Oluşturulan TLS sertifikaları ve özel anahtarlar | Yapılandırma tabanı altında `tls/`. |
 | Uzaktan Kontrol rotası, etkin seçim ve cihaz karmaları | Yapılandırma tabanı altında `remote-control-devices.json`. |
 | Geçici çalışma alanı kayıt defteri ve klasörleri | Bu tabanın altında `temporary-workspaces.json` ve `temporary-workspaces/`. |
 | Kurulu panel uzantıları ve izin makbuzları | Bu tabanın altında `panel-extensions/` ve `permission-receipts/`. |
-| İndirilen kullanıcı arayüzü önbelleği | `~/.config/codenomad/ui/`; CLI'nin kullanıcı arayüzü çözümleyicisi, özel bir `--config` ile bile bu ev tabanlı önbelleği kullanır. |
 | OpenCode konuşmalar, mesajlar, hizmet kaydı ve sağlayıcı bağlantıları | CodeNomad instance dizini değil, OpenCode'un yürütme ana bilgisayarındaki kendi genel depolama alanı. |
-| Masaüstü geri yükleme durumu | Varsayılan `~/.codenomad/client-state/v2/`; profil/pencere kapsamı için [Masaüstü](desktop.md)'ye bakın. |
+| Masaüstü geri yükleme durumu | `<localData>/CodeNomad/rune/` (Windows'ta `%LOCALAPPDATA%\CodeNomad\rune`, macOS'ta `~/Library/Application Support/CodeNomad/rune`, Linux'ta `~/.local/share/CodeNomad/rune`); profil/pencere kapsamı için [Masaüstü](desktop.md) sayfasına bakın. |
 
 Başlangıç ortamı yalnızca yeni başlatılan bir arka plan programını etkiler. Ayrı olarak, yapılandırılmış tam oturum ortamı, tercihler yalnızca görüntülendiğinde veya düzenlendiğinde değil, her istemden, özel komuttan veya oturum kabuğu isteğinden önce uygulanır. Bkz. [OpenCode kurulumu](opencode.md).
 
@@ -128,16 +110,10 @@ Başlangıç ortamı yalnızca yeni başlatılan bir arka plan programını etki
 
 Yeniden bağlanma, yanıtı kaybolan bir gönderme, silme, yanıtlama veya başka bir değişiklik işleminin tekrarlanmasına izin vermez. İlk önce ortaya çıkan durumu kontrol edin. Kurtarma işlemi tamamlanmadığında, beklemede olduğu bilinen istekler ve taslaklar korunur; bkz. [İzinler](permissions.md) ve [Sorun Giderme](troubleshooting.md).
 
-## Önizleme paketleri ve bakım {#maintenance}
+## Bakım ve güncellemeler {#maintenance}
 
-Önizleme CLI paketini açıkça denemek için:
+Yalıtılmış CodeNomad ayarlarına ihtiyacınız varsa bilinçli olarak ayrı bir `--config` yolu kullanın; başka bir ikili dosya çalıştırmak paylaşılan OpenCode depolama alanını izole etmez. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü ikili dosyayı değil, sunulan sürümleri kontrol eder.
 
-```sh
-npx @neuralnomads/codenomad-dev --generate-token --launch
-```
+Bağımsız bir `codenomad-rs` dağıtımını güncellemek için çalışan işlemi durdurun, `codenomad-rs` ikili dosyasını ve `public/` WebAssembly arayüz paketini değiştirin (veya kaynaktan yeniden derleyin) ve amaçlanan yapılandırma ve bayraklarla yeniden başlatın. `codenomad-rs`'nin güncellenmesi paylaşılan OpenCode hizmetini yeniden başlatmaz veya güncellemez.
 
-Yalıtılmış CodeNomad ayarlarına ihtiyacınız varsa bilinçli olarak ayrı bir yapılandırma kullanın; bir paketin seçilmesi, paylaşılan OpenCode depolama alanını izole etmez. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü paketi değil, sunulan sürümleri kontrol eder.
-
-`codenomad --upgrade`, algılanan npm/pnpm/bun yöneticisini (hiçbiri algılanmazsa npm) kullanarak genel kararlı CLI paketini günceller. Çalışan bir sunucuyu yeniden başlatmaz veya OpenCode'u güncellemez. Proje yerel veya önizleme kurulumu için tam olarak npm paketini açıkça güncelleyin. Güncellemeden sonra yönetilen CodeNomad işleminizi bilinçli olarak yeniden başlatın; basılı adreslerini tekrar kontrol edin.
-
-Masaüstü bakımı için [Güncellemeler](updates.md)'ye, derleme komutları için [Kaynaktan derleyin](support.md#build-from-source) bölümüne ve sağlayıcı planı kullanımı için [Sağlayıcılar](providers.md)'ye bakın.
+Masaüstü ve Android bakımı için [Güncellemeler](updates.md) sayfasına, kaynaktan derleme komutları için [Kaynaktan derleyin](support.md#build-from-source) bölümüne ve sağlayıcı planı kullanımı için [Sağlayıcılar](providers.md) sayfasına bakın.

@@ -1,54 +1,49 @@
 # CodeNomad のインストール
 
-ローカルのデスクトップホストを選ぶか、[スタンドアロンサーバー](server.md)を実行します。どちらの場合も、共有ネイティブサービスと履歴は OpenCode が管理します。
+ネイティブデスクトップアプリ（`codenomad-rs` バックエンドを同梱した `codenomad-rune`）またはネイティブ Android リモートアプリをインストールするか、[スタンドアロンサーバー](server.md)（`codenomad-rs`）を実行します。いずれの場合も、共有ネイティブサービスと履歴は OpenCode が管理します。
 
 ## デスクトップ版のダウンロード {#desktop-downloads}
 
-1. [ダウンロードページ](download.md)を開きます。
-2. お使いの OS とプロセッサーに合うビルドを選びます。
-3. ZIP を展開するか、プラットフォーム用パッケージをインストール／実行し、CodeNomad を起動します。
+1. [ダウンロードページ](download.md)または [GitHub リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases)を開きます。
+2. お使いの OS とプロセッサーに合うパッケージを選びます。
+3. インストーラーを実行する、アーカイブを展開する、または AppImage に実行権限を付与して、CodeNomad を起動します。
 
-| プラットフォーム | Electron リリース | Tauri リリース | 注意事項 |
+| プラットフォーム | パッケージ | アーキテクチャ | プラットフォームの注意事項 |
 | --- | --- | --- | --- |
-| macOS | ZIP、Intel または Apple Silicon | ZIP、Intel または Apple Silicon | Tauri：macOS 14 以降。Electron：macOS 13.5 以降。 |
-| Windows | ZIP、x64 | インストーラー、x64 | Windows 10 以降。Tauri は WebView2 を使用します。 |
-| Linux | Debian パッケージ、x64 | AppImage、x64 | Ubuntu 24.04 でビルド・テスト済み。古いディストリビューションとの互換性は保証されません。 |
+| Windows | インストーラー（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 以降。埋め込みプレビューは WebView2 を使用します。 |
+| macOS | アーカイブ（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon（`arm64`）、Intel（`x64`） | `CodeNomad Rune.app` を展開します。埋め込みプレビューは WKWebView を使用します（macOS 14 以降ではプロファイル単位のストア）。 |
+| Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | Ubuntu 22.04（`x64`、glibc 2.35 以降）および Ubuntu 24.04（`arm64`、glibc 2.39 以降）でビルド。Vulkan/OpenGL ドライバーと、埋め込みプレビュー用の WebKitGTK 4.1 が必要です。 |
+| Android | 署名済み APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルと PWA](mobile.md)を参照）。 |
 
-デスクトップリリースには、バックエンドと OpenCode インストーラーに必要なランタイムリソースが含まれるため、別途 Node.js/npm をインストールする必要はありません。Git は同梱されません。Electron と Tauri は Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。macOS/Linux の Tauri は WebKit プレビューとネイティブのモバイルプロファイルを使用し、密度と入力にはエンジン固有の制限があります。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
+デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
 
 確認済みのダウンロードが起動時にブロックされる場合は、[プラットフォーム別のトラブルシューティング](troubleshooting.md#desktop-launch)を参照してください。警告を回避するためだけに、信頼できないアーカイブを実行しないでください。
 
 ## Linux へのインストール {#linux-install}
 
-ダウンロードしたリリースがあるフォルダーで、実際のバージョンとファイル名に置き換えて実行します。
+ダウンロードした AppImage があるフォルダーで、実際のアーキテクチャ（`x64` または `arm64`）とバージョンに置き換えて実行します。
 
 ```sh
-sudo apt install ./CodeNomad-Electron-linux-x64-<version>.deb
-```
-
-Tauri AppImage の場合：
-
-```sh
-chmod +x CodeNomad-Tauri-linux-x64-<version>.AppImage
-./CodeNomad-Tauri-linux-x64-<version>.AppImage
+chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
 FUSE が利用できない場合は、AppImage の展開・実行モードを使用します。
 
 ```sh
-./CodeNomad-Tauri-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron の Debian インストールでは Chromium のサンドボックスを設定します。インストールの回避策としてサンドボックスを無効にしないでください。Linux Tauri のグラフィックス問題には、[対象を限定した WebKit の回避策](troubleshooting.md#desktop-launch)があります。
+Linux のグラフィックスドライバーや FUSE による起動問題については、[Linux のグラフィックスと FUSE](troubleshooting.md#linux-graphics)を参照してください。
 
 ## 要件 {#requirements}
 
 | 要件 | 必要な場所 | 現在の要件 |
 | --- | --- | --- |
 | OpenCode CLI | 該当する場合は選択した WSL ディストリビューションを含む、選択した実行ホスト | 最低 **2.4.2**。推奨／検証済みの対象は **2.4.3**。新しいバージョンやカスタム版は、未テストという理由で禁止せず、契約を検証します。 |
-| Git | CodeNomad バックエンドのアカウントの `PATH` | リポジトリの識別、Git 操作、ワークツリーに必要です。 |
-| Node.js/npm | スタンドアロンサーバーおよびソースビルドのホスト | Node.js 24 LTS。再現可能なソースビルドは `.node-version` に固定されたバージョンを使用します。デスクトップリリースは独自のものを含みます（Electron 内蔵の Node または Tauri 同梱の Node、いずれも npm 付き）。 |
-| ワークスペースフォルダー | バックエンドからアクセスできるディスク | 明示的に開いた物理フォルダー。リモートブラウザーから推測した端末ローカルのフォルダーではありません。 |
+| Git | CodeNomad バックエンドのアカウントの `PATH` | リポジトリの識別、Git 操作、ワークツリーに必要です。CodeNomad には同梱されません。 |
+| ワークスペースフォルダー | バックエンドからアクセスできるディスク | 明示的に開いた物理フォルダー。リモートブラウザーやスマートフォンから推測した端末ローカルのフォルダーではありません。 |
+| ビルドツールチェーン *(ソースビルドのみ)* | ビルドホスト | Rust `1.99.1`、Git、およびバンドルやヘルプスクリプト用に `.node-version` で固定された Node.js。[ソースからビルドする](support.md#build-from-source)を参照してください。デスクトップリリースおよびスタンドアロンの `codenomad-rs` バイナリには Node.js や npm は不要です。 |
 
 Windows では、コマンドライン／サードパーティーからのアクセスを有効にして [Git for Windows](https://gitforwindows.org/) をインストールしてください。ユーザーが書き込めるユーザー単位のインストールで十分です。macOS/Linux では、[Git のプラットフォーム別手順](https://git-scm.com/downloads)を使用してください。
 
@@ -66,6 +61,6 @@ CodeNomad は、互換性のある `PATH` 上の実行ファイルを優先し�
 
 ## ブラウザーを使う {#browser-install}
 
-サーバーホストに Node.js/npm、Git、OpenCode をインストールし、[サーバーの起動手順](server.md)を使用します。表示されたアドレス、設定した認証、信頼された証明書を使用して接続してください。ブラウザー／PWA には稼働中のバックエンドが必要であり、プロジェクトのオフラインコピーではありません。
+サーバーホストに Git と OpenCode をインストールし、`codenomad-rs` サーバーバイナリとその `public/` WebAssembly UI バンドルを用意して、[サーバーの起動手順](server.md)に従ってください。表示されたアドレス、設定した認証、信頼された証明書を使用して接続します。ブラウザー／PWA または Android アプリには稼働中のバックエンドが必要であり、プロジェクトのオフラインコピーではありません。
 
 ポート、バインド、TLS については、[直接アクセス](remote-access.md)を参照してください。受信ポートを開かずに端末をペアリングするには、[リモートコントロール](remote-control.md)を使用します。開発やパッケージ化のコマンドは、[ソースビルド](support.md#build-from-source)を参照してください。

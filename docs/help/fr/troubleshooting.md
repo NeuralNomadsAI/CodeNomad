@@ -7,10 +7,10 @@
 Les versions macOS de CodeNomad ne sont pas notarisées par Apple : macOS peut donc bloquer le premier lancement d’une copie téléchargée, même vérifiée depuis le dépôt officiel, en affichant **"CodeNomad" Not Opened** (Apple n’a pas pu vérifier l’absence de logiciel malveillant) ou en indiquant que l’application est endommagée.
 
 1. Vérifiez l’origine du téléchargement et le chemin de l’application installée.
-2. Si l’application est installée au chemin suivant, retirez son attribut de quarantaine :
+2. Si l’application est installée dans `/Applications/CodeNomad Rune.app`, retirez son attribut de quarantaine :
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. Relancez. Pour le message **Not Opened**, vous pouvez aussi, après le lancement bloqué, choisir **Open Anyway** pour CodeNomad dans **System Settings → Privacy & Security**, puis confirmer avec votre mot de passe administrateur.
@@ -19,13 +19,19 @@ Cela change l’attribut de quarantaine macOS de cette application. Cela ne rép
 
 ### Graphismes Linux et FUSE {#linux-graphics}
 
-Une AppImage Tauri qui quitte immédiatement sous Wayland/NVIDIA peut être affectée par le moteur DMA-BUF/GBM de WebKitGTK. Lancez l’AppImage téléchargée avec le remplacement d’environnement ciblé :
+Si l’AppImage ne peut pas être montée faute de FUSE, utilisez le mode extraction et exécution (remplacez `x64` par `arm64` sur les hôtes ARM64) ; voir [Installation Linux](install.md#linux-install) :
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron utilise Chromium et offre une alternative sur le même hôte. Si l’AppImage ne peut plutôt pas être montée faute de FUSE, utilisez `--appimage-extract-and-run` ; voir [Installation Linux](install.md#linux-install). Ces corrections n’exigent pas de désactiver le bac à sable Electron.
+L’application de bureau (`codenomad-rune`) affiche son interface sur le GPU avec `wgpu` (Vulkan/OpenGL). Si la fenêtre ne s’ouvre pas ou reste vide sur un hôte Linux sans pilotes Vulkan fonctionnels, installez les pilotes Vulkan/Mesa (`libvulkan1`, `mesa-vulkan-drivers`) ou forcez un backend de repli lors du lancement depuis un terminal :
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+Sur les systèmes sans écran ou virtualisés sans accélération GPU matérielle, vous pouvez combiner OpenGL avec le rendu logiciel Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Si le backend local `codenomad-rs` ne démarre pas en même temps que `codenomad-rune`, lancez l’AppImage depuis un terminal pour lire les erreurs de démarrage et vérifiez que le binaire correspond à l’architecture et à la version glibc de votre système.
 
 ## Git et disponibilité des espaces de travail {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
 1. Ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. Le fichier global `opencode.log` de l’hôte d’exécution sélectionné est localisé par `opencode debug paths log`. Elle affiche au maximum les derniers 128 Kio ; **Actualiser** relit le fichier.
-2. Dans **Préférences → OpenCode**, choisissez la **Verbosite des logs** voulue seulement si davantage de détail est nécessaire. Pour les journaux CodeNomad autonome, utilisez les [options CLI serveur de journalisation](server.md). Le serveur CodeNomad tient aussi son propre journal dans `logs/server.log`, à côté de son fichier de configuration (`~/.config/codenomad` par défaut) ; le fichier plein précédent est `server.previous.log`.
+2. Dans **Préférences → OpenCode**, choisissez la **Verbosite des logs** voulue seulement si davantage de détail est nécessaire. Pour un backend autonome `codenomad-rs`, capturez sa sortie terminal ou celle de son gestionnaire de services (`stdout`/`stderr`) ; voir la [référence CLI du serveur](server.md#cli-reference).
 3. Ouvrez **Paramètres → Info → Diagnostics** et utilisez **Signaler un bug**, **Copier dans le presse-papiers** ou **Télécharger .txt**.
 
 Les détails de journalisation peuvent exposer chemins, sorties et données applicatives. Masquez identifiants, liens d’appairage, adresses réseau, chemins privés et contenu des conversations avant de partager journaux/captures. Le rapport complet inclut chemins/adresses ; le formulaire de bug prérempli les exclut volontairement. Voir [Signaler un bug](support.md#report-a-bug).

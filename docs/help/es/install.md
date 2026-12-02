@@ -1,54 +1,49 @@
 # Instalar CodeNomad
 
-Elige un equipo de escritorio local o ejecuta el [servidor independiente](server.md). En ambos casos, OpenCode es propietario del servicio nativo compartido y del historial.
+Instala la aplicación de escritorio nativa (`codenomad-rune` con su backend `codenomad-rs` integrado), la aplicación remota nativa de Android o ejecuta el [servidor independiente](server.md) (`codenomad-rs`). En todos los casos, OpenCode es propietario del servicio nativo compartido y del historial.
 
 ## Descargas de escritorio {#desktop-downloads}
 
-1. Abre [la página de descarga](download.md).
-2. Elige la compilación que corresponda a tu sistema operativo y procesador.
-3. Extrae el ZIP o instala/ejecuta el paquete de la plataforma y, después, inicia CodeNomad.
+1. Abre [la página de descarga](download.md) o [las versiones en GitHub](https://github.com/NeuralNomadsAI/CodeNomad/releases).
+2. Elige el paquete que corresponda a tu sistema operativo y procesador.
+3. Ejecuta el instalador, extrae el archivo o haz ejecutable la AppImage y, después, inicia CodeNomad.
 
-| Plataforma | Versión Electron | Versión Tauri | Notas de la plataforma |
+| Plataforma | Paquete | Arquitecturas | Notas de la plataforma |
 | --- | --- | --- | --- |
-| macOS | ZIP, Intel o Apple Silicon | ZIP, Intel o Apple Silicon | Tauri: macOS 14+; Electron: macOS 13.5+. |
-| Windows | ZIP, x64 | Instalador, x64 | Windows 10 o posterior; Tauri usa WebView2. |
-| Linux | Paquete Debian, x64 | AppImage, x64 | Compilado y probado en Ubuntu 24.04; no se garantiza la compatibilidad con distribuciones anteriores. |
+| Windows | Instalador (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 o posterior; las vistas previas integradas usan WebView2. |
+| macOS | Archivo (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Extrae `CodeNomad Rune.app`; las vistas previas integradas usan WKWebView (almacenes por perfil en macOS 14+). |
+| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Compilado en Ubuntu 22.04 (`x64`, glibc 2.35+) y Ubuntu 24.04 (`arm64`, glibc 2.39+); requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para las vistas previas integradas. |
+| Android | APK firmado (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) o posterior; cliente remoto que se conecta a un anfitrión de CodeNomad en ejecución (consulta [Móvil y PWA](mobile.md)). |
 
-Las versiones de escritorio incluyen los recursos de ejecución necesarios para el backend y el instalador de OpenCode, por lo que no necesitas instalar Node.js/npm por separado para usarlas. Git no está incluido. La automatización nativa del navegador por agentes es compatible con Electron y Tauri en Windows, macOS y Linux. Tauri en macOS/Linux utiliza vistas previas WebKit y perfiles móviles nativos con límites de densidad y entrada propios del motor; consulta las [vistas previas del navegador](browser-sidecars.md#signins-automation).
+Las versiones de escritorio incluyen la aplicación de escritorio nativa, el backend nativo `codenomad-rs` y el paquete de navegador WebAssembly, por lo que no se requiere ninguna instalación de Node.js ni npm para ejecutarlas. Git no está incluido. La automatización nativa del navegador por agentes es compatible en escritorio en Windows, macOS y Linux; macOS y Linux usan vistas previas WebKit con límites de densidad y entrada propios del motor; consulta las [vistas previas del navegador](browser-sidecars.md#signins-automation).
 
 Si una descarga verificada se bloquea al iniciarse, consulta la [solución de problemas de la plataforma](troubleshooting.md#desktop-launch). Nunca ejecutes un archivo de origen no fiable solo para eludir una advertencia.
 
 ## Instalar en Linux {#linux-install}
 
-Desde la carpeta que contiene la versión descargada, sustituye la versión y el nombre de archivo por los reales:
+Desde la carpeta que contiene la AppImage descargada, sustituye la arquitectura (`x64` o `arm64`) y la versión por las reales:
 
 ```sh
-sudo apt install ./CodeNomad-Electron-linux-x64-<version>.deb
-```
-
-Para la AppImage de Tauri:
-
-```sh
-chmod +x CodeNomad-Tauri-linux-x64-<version>.AppImage
-./CodeNomad-Tauri-linux-x64-<version>.AppImage
+chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
 Si FUSE no está disponible, usa el modo de extracción y ejecución de la AppImage:
 
 ```sh
-./CodeNomad-Tauri-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-La instalación Debian de Electron configura el aislamiento de Chromium. No desactives ese aislamiento para solucionar un problema de instalación. Los problemas gráficos de Tauri en Linux tienen una [solución específica de WebKit](troubleshooting.md#desktop-launch).
+Para problemas con controladores gráficos de Linux o al iniciar con FUSE, consulta [Gráficos de Linux y FUSE](troubleshooting.md#linux-graphics).
 
 ## Requisitos {#requirements}
 
 | Requisito | Dónde debe estar disponible | Requisito actual |
 | --- | --- | --- |
 | CLI de OpenCode | Equipo de ejecución seleccionado, incluida la distribución WSL seleccionada cuando corresponda | Mínimo **2.4.2**; **2.4.3** es la versión recomendada/verificada. Las versiones más nuevas o personalizadas pasan una validación de contratos en lugar de prohibirse por no haberse probado. |
-| Git | `PATH` de la cuenta del backend de CodeNomad | Necesario para la identidad del repositorio, las operaciones Git y los worktrees. |
-| Node.js/npm | Equipo del servidor independiente y de compilación desde el código fuente | Node.js 24 LTS; las compilaciones reproducibles desde el código fuente usan la versión fijada en `.node-version`. Las versiones de escritorio incluyen el suyo: el Node integrado de Electron o el Node que incluye Tauri, con npm. |
-| Carpeta del espacio de trabajo | Disco accesible para el backend | Una carpeta física abierta explícitamente, no una carpeta local del dispositivo deducida por un navegador remoto. |
+| Git | `PATH` de la cuenta del backend de CodeNomad | Necesario para la identidad del repositorio, las operaciones Git y los worktrees. No está incluido con CodeNomad. |
+| Carpeta del espacio de trabajo | Disco accesible para el backend | Una carpeta física abierta explícitamente, no una carpeta local del dispositivo deducida por un navegador remoto o un teléfono. |
+| Cadena de herramientas de compilación *(solo compilaciones desde el código fuente)* | Equipo de compilación | Rust `1.99.1`, Git y la versión de Node.js fijada en `.node-version` para los scripts de empaquetado y ayuda; consulta [Compilar desde el código fuente](support.md#build-from-source). Las versiones de escritorio y los binarios independientes `codenomad-rs` no requieren Node.js ni npm. |
 
 En Windows, instala [Git for Windows](https://gitforwindows.org/) con el acceso desde la línea de comandos/aplicaciones de terceros activado. Basta con una instalación por usuario en la que este pueda escribir. En macOS/Linux, sigue las [instrucciones de Git para tu plataforma](https://git-scm.com/downloads).
 
@@ -66,6 +61,6 @@ CodeNomad prefiere ejecutables compatibles presentes en `PATH` y admite seleccio
 
 ## Usar un navegador en su lugar {#browser-install}
 
-Instala Node.js/npm, Git y OpenCode en el equipo servidor y sigue los [procedimientos de inicio del servidor](server.md). Conéctate con la dirección indicada, la autenticación configurada y un certificado de confianza. Un navegador/PWA necesita un backend activo; no es una copia sin conexión de tus proyectos.
+Instala Git y OpenCode en el equipo servidor, prepara el binario de servidor `codenomad-rs` y su paquete `public/` de interfaz WebAssembly y sigue los [procedimientos de inicio del servidor](server.md). Conéctate con la dirección indicada, la autenticación configurada y un certificado de confianza. Un navegador/PWA o la aplicación de Android necesita un backend activo; no es una copia sin conexión de tus proyectos.
 
 Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-access.md). Para emparejar un dispositivo sin abrir puertos entrantes, usa [Control remoto](remote-control.md). Para los comandos de desarrollo y empaquetado, consulta [compilaciones desde el código fuente](support.md#build-from-source).

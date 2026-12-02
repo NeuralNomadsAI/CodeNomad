@@ -1,6 +1,6 @@
 # CodeNomad
 
-The AI coding cockpit for OpenCode: a desktop and browser workspace for developers who run many agents across projects, long conversations and Git worktrees.
+The AI coding cockpit for OpenCode: a native desktop, WebAssembly browser and Android workspace backed by `codenomad-rs` for developers who run many agents across projects, long conversations and Git worktrees.
 
 [Download CodeNomad](download.md)
 
@@ -30,24 +30,24 @@ The public help site works without CodeNomad, its backend or a login. **Help →
 
 **Settings** opens the native **Preferences** window in a local desktop client; browser and remote clients use embedded settings. Paths such as **Settings → Providers** identify the same settings section in either surface.
 
-For a standalone browser workspace on a prepared host, the [server guide](server.md) explains this launch and its authentication/TLS requirements:
+For a standalone browser workspace on a prepared host, the [server guide](server.md) explains running `codenomad-rs` and its authentication/TLS requirements:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
 ## Choose your client {#choose-your-client}
 
-| Capability | Local desktop | Direct browser or remote server window | Remote Control paired device |
+| Capability | Local desktop | Direct browser (WASM) | Android app & Remote Control |
 | --- | --- | --- | --- |
-| Projects, conversations, files and history | Backend's folders and native sessions | Connected server's folders and sessions | Host's authorized workspace surfaces |
-| Native Preferences and desktop windows | Available | Browser/remote settings stay in the client | Host-only desktop controls unavailable |
-| Session browser preview | Native in Electron and Tauri on Windows, macOS and Linux | Iframe where available | Iframe while the host allows web previews (the default) |
-| Native desktop/browser automation | Owned local windows/previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
-| Authentication | Local bootstrap or password session | Server password session | Paired-device credential |
-| PWA installation | Use the native app or a browser | Browser-dependent; secure context required | Browser-dependent; pairing still required |
+| Projects, conversations, files and history | Backend's folders and native sessions | Connected server's folders and sessions | Host's authorized workspace surfaces (Android uses the system file picker for attachments and saved files) |
+| Preferences and desktop windows | Native Preferences and multiple desktop windows | Embedded settings in the browser | Embedded settings; host-only desktop controls unavailable |
+| Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
+| Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
+| Authentication | Local bootstrap or password session | Server password session | Built-in QR scanner or pairing link (Remote Control), or trusted HTTPS password sign-in |
+| Installation and updates | Native app with signed in-app updates | Served by `codenomad-rs`; browser PWA optional over trusted HTTPS | Signed Android `arm64` APK with in-app **Download APK** updates, or mobile browser/PWA |
 
-For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile/PWA](mobile.md). A remote window does not turn your device's filesystem into the server workspace.
+For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile/PWA](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
 
 ## Know what owns the state {#state-and-scope}
 

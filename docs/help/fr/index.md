@@ -1,6 +1,6 @@
 # CodeNomad
 
-Le cockpit de codage IA pour OpenCode : un espace de travail sur ordinateur et dans le navigateur pour les développeurs qui exécutent de nombreux agents entre projets, longues conversations et worktrees Git.
+Le cockpit de codage IA pour OpenCode : un espace de travail natif sur ordinateur, dans le navigateur WebAssembly et sur Android, propulsé par `codenomad-rs`, pour les développeurs qui exécutent de nombreux agents entre projets, longues conversations et worktrees Git.
 
 [Télécharger CodeNomad](download.md)
 
@@ -30,24 +30,24 @@ Le site d’aide public fonctionne sans CodeNomad, son backend ni connexion. **A
 
 **Paramètres** ouvre la fenêtre native **Préférences** dans un client de bureau local ; les clients navigateur et distants utilisent les paramètres intégrés. Les chemins tels que **Paramètres → Fournisseurs** désignent la même section dans les deux interfaces.
 
-Pour un espace de travail autonome dans un navigateur sur un hôte préparé, le [guide du serveur](server.md) explique cette commande et ses exigences d’authentification/TLS :
+Pour un espace de travail autonome dans un navigateur sur un hôte préparé, le [guide du serveur](server.md) explique comment exécuter `codenomad-rs` et ses exigences d’authentification/TLS :
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
 ## Choisir son client {#choose-your-client}
 
-| Fonctionnalité | Bureau local | Navigateur direct ou fenêtre de serveur distant | Appareil appairé au Contrôle à distance |
+| Fonctionnalité | Bureau local | Navigateur direct (WASM) | Application Android et Contrôle à distance |
 | --- | --- | --- | --- |
-| Projets, conversations, fichiers et historique | Dossiers du backend et sessions natives | Dossiers et sessions du serveur connecté | Surfaces autorisées de l’espace de travail de l’hôte |
-| Préférences natives et fenêtres de bureau | Disponibles | Les paramètres navigateur/distants restent dans le client | Commandes réservées au bureau hôte indisponibles |
-| Aperçu navigateur de session | Natif dans Electron et Tauri sous Windows, macOS et Linux | Iframe si disponible | Iframe tant que l’hôte autorise les aperçus web (par défaut) |
-| Automatisation native du bureau/navigateur | Fenêtres/aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
-| Authentification | Initialisation locale ou session par mot de passe | Session par mot de passe du serveur | Identifiant d’appareil appairé |
-| Installation PWA | Utiliser l’application native ou un navigateur | Selon le navigateur ; contexte sécurisé requis | Selon le navigateur ; appairage toujours requis |
+| Projets, conversations, fichiers et historique | Dossiers du backend et sessions natives | Dossiers et sessions du serveur connecté | Surfaces autorisées de l’espace de travail de l’hôte (Android utilise le sélecteur de fichiers système pour les pièces jointes et les fichiers enregistrés) |
+| Préférences et fenêtres de bureau | Préférences natives et plusieurs fenêtres de bureau | Paramètres intégrés dans le navigateur | Paramètres intégrés ; commandes réservées au bureau hôte indisponibles |
+| Aperçu navigateur de session | WebView native (WebView2, WKWebView, WebKitGTK) sous Windows, macOS et Linux | Iframe si disponible | WebView Android dans l’application Android ; iframe dans un navigateur tant que l’hôte autorise les aperçus web |
+| Automatisation native du bureau/navigateur | Fenêtres et aperçus locaux détenus | Ne remplace pas l’automatisation native du bureau | Points d’accès d’automatisation réservés à l’hôte indisponibles |
+| Authentification | Initialisation locale ou session par mot de passe | Session par mot de passe du serveur | Lecteur QR intégré ou lien d’appairage (Contrôle à distance), ou connexion par mot de passe en HTTPS de confiance |
+| Installation et mises à jour | Application native avec mises à jour signées dans l’application | Servi par `codenomad-rs` ; PWA navigateur en option en HTTPS de confiance | APK Android `arm64` signé avec mises à jour dans l’application via **Télécharger l’APK**, ou navigateur mobile/PWA |
 
-Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [mobile/PWA](mobile.md). Une fenêtre distante ne transforme pas le système de fichiers de votre appareil en espace de travail du serveur.
+Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [mobile/PWA](mobile.md). Vous connecter depuis un autre appareil ne transforme pas le système de fichiers de cet appareil en espace de travail du serveur.
 
 ## Savoir à qui appartient l’état {#state-and-scope}
 

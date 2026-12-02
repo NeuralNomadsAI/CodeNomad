@@ -7,10 +7,10 @@
 גרסאות macOS של CodeNomad אינן מאושרות נוטריונית על ידי Apple, ולכן macOS עשוי לחסום את ההפעלה הראשונה של עותק שהורד, גם כזה שאימתתם מהמאגר הרשמי: ייתכן שתוצג ההודעה **"CodeNomad" Not Opened** (Apple לא הצליחה לוודא שהוא נקי מתוכנות זדוניות), או הודעה שהיישום פגום.
 
 1. בדקו את מקור ההורדה ואת נתיב היישום המותקן.
-2. אם היישום מותקן בנתיב הבא, הסירו את מאפיין ההסגר שלו:
+2. אם היישום מותקן ב־`/Applications/CodeNomad Rune.app`, הסירו את מאפיין ההסגר שלו:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. הפעילו שוב. עבור ההודעה **Not Opened** אפשר במקום זאת, לאחר ההפעלה החסומה, לבחור **Open Anyway** עבור CodeNomad ב־**System Settings → Privacy & Security** ולאשר בסיסמת מנהל המערכת.
@@ -19,13 +19,19 @@ xattr -dr com.apple.quarantine /Applications/CodeNomad.app
 
 ### גרפיקה ו־FUSE ב־Linux {#linux-graphics}
 
-AppImage של Tauri שיוצא מיד ב־Wayland/NVIDIA עשוי להיות מושפע ממנגנון התצוגה DMA-BUF/GBM של WebKitGTK. הריצו את ה־AppImage שהורדתם עם דריסת הסביבה הממוקדת:
+אם לא ניתן לעגן את קובץ ה־AppImage משום ש־FUSE אינו זמין, השתמשו במצב החילוץ וההרצה (החליפו ל־`arm64` במארחי ARM64); ראו [התקנה ב־Linux](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron משתמש ב־Chromium ומהווה חלופה באותו מארח. אם במקום זאת לא ניתן לעגן את מערכת הקבצים של ה־AppImage משום ש־FUSE אינו זמין, השתמשו ב־`--appimage-extract-and-run`; ראו [התקנה ב־Linux](install.md#linux-install). תיקונים אלה אינם דורשים השבתת ארגז החול של Electron.
+יישום שולחן העבודה (`codenomad-rune`) מעבד את הממשק שלו על ה־GPU באמצעות `wgpu` (Vulkan/OpenGL). אם החלון אינו נפתח או מוצג ריק במארח Linux ללא מנהלי התקן תקינים של Vulkan, התקינו מנהלי התקן של Vulkan/Mesa (`libvulkan1`,‏ `mesa-vulkan-drivers`) או כפו מנוע חלופי בהפעלה מהמסוף:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+במערכות ללא צג או במערכות וירטואליות ללא האצת GPU בחומרה, אפשר לשלב את OpenGL עם עיבוד תוכנה של Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). אם שרת הקצה המקומי `codenomad-rs` אינו עולה לצד `codenomad-rune`, הריצו את ה־AppImage מהמסוף כדי לקרוא את שגיאות ההפעלה ולוודא שהקובץ הבינארי תואם לארכיטקטורה ולגרסת glibc של המערכת שלכם.
 
 ## זמינות Git וסביבת עבודה {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Electron משתמש ב־Chromium ומהווה חלופה באותו מארח. א
 ## יומנים ואבחון בטוח {#diagnostics}
 
 1. פתחו **הגדרות → OpenCode → הצג לוגי OpenCode**. הקובץ הגלובלי `opencode.log` של מארח הביצוע שנבחר מאותר באמצעות `opencode debug paths log`. הוא מציג עד 128 KiB אחרונים; **רענון** קורא שוב את הקובץ.
-2. ב־**העדפות → OpenCode**, בחרו **פירוט לוגים** רצוי רק כשנדרש פירוט נוסף. ליומני CodeNomad עצמאי, השתמשו ב־[אפשרויות היומן ב־CLI של השרת](server.md). שרת CodeNomad שומר גם יומן משלו ב־`logs/server.log`, לצד קובץ התצורה שלו (`~/.config/codenomad` כברירת מחדל); הקובץ המלא הקודם הוא `server.previous.log`.
+2. ב־**העדפות → OpenCode**, בחרו **פירוט לוגים** רצוי רק כשנדרש פירוט נוסף. עבור שרת קצה עצמאי `codenomad-rs`, לכדו את פלט המסוף או מנהל השירותים שלו (`stdout`/`stderr`); ראו [מדריך CLI לשרת](server.md#cli-reference).
 3. פתחו **הגדרות → מידע → אבחון** והשתמשו ב־**דווח על באג**, **העתק ללוח** או **הורד .txt**.
 
 פירוט יומנים עלול לחשוף נתיבים, פלט ונתוני יישום. השחירו פרטי התחברות, קישורי צימוד, כתובות רשת, נתיבים פרטיים ותוכן שיחה לפני שיתוף יומנים/לכידות. דוח האבחון המלא כולל נתיבים/כתובות; טופס הבאג הממולא מראש משמיט אותם במכוון. ראו [דיווח על באג](support.md#report-a-bug).

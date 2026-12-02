@@ -1,6 +1,6 @@
 # CodeNomad
 
-La cabina de mando de programación con IA para OpenCode: un espacio de trabajo de escritorio y navegador para desarrolladores que ejecutan muchos agentes en varios proyectos, conversaciones largas y worktrees de Git.
+La cabina de mando de programación con IA para OpenCode: un espacio de trabajo nativo de escritorio, navegador WebAssembly y Android respaldado por `codenomad-rs` para desarrolladores que ejecutan muchos agentes en varios proyectos, conversaciones largas y worktrees de Git.
 
 [Descargar CodeNomad](download.md)
 
@@ -30,24 +30,24 @@ El sitio público de ayuda funciona sin CodeNomad, sin su backend y sin iniciar 
 
 **Configuración** abre la ventana nativa de **Preferencias** en un cliente de escritorio local; los clientes de navegador y remotos usan la configuración integrada. Las rutas como **Configuración → Proveedores** identifican la misma sección de configuración en ambas superficies.
 
-Para un espacio de trabajo de navegador independiente en un equipo preparado, la [guía del servidor](server.md) explica este inicio y sus requisitos de autenticación/TLS:
+Para un espacio de trabajo de navegador independiente en un equipo preparado, la [guía del servidor](server.md) explica cómo ejecutar `codenomad-rs` y sus requisitos de autenticación y TLS:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
 ## Elige tu cliente {#choose-your-client}
 
-| Función | Escritorio local | Navegador directo o ventana de servidor remoto | Dispositivo emparejado con Control remoto |
+| Función | Escritorio local | Navegador directo (WASM) | Aplicación Android y Control remoto |
 | --- | --- | --- | --- |
-| Proyectos, conversaciones, archivos e historial | Carpetas del backend y sesiones nativas | Carpetas y sesiones del servidor conectado | Superficies autorizadas del espacio de trabajo anfitrión |
-| Preferencias nativas y ventanas de escritorio | Disponibles | La configuración del navegador/remota permanece en el cliente | Los controles exclusivos del escritorio anfitrión no están disponibles |
-| Vista previa de navegador de la sesión | Nativa en Electron y Tauri en Windows, macOS y Linux | Iframe donde esté disponible | Iframe mientras el anfitrión permita las vistas previas web (valor predeterminado) |
-| Automatización nativa de escritorio/navegador | Ventanas/vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
-| Autenticación | Inicialización local o sesión con contraseña | Sesión con contraseña del servidor | Credencial del dispositivo emparejado |
-| Instalación como PWA | Usa la aplicación nativa o un navegador | Depende del navegador; requiere un contexto seguro | Depende del navegador; sigue siendo necesario emparejarse |
+| Proyectos, conversaciones, archivos e historial | Carpetas del backend y sesiones nativas | Carpetas y sesiones del servidor conectado | Superficies autorizadas del espacio de trabajo anfitrión (Android usa el selector de archivos del sistema para adjuntos y archivos guardados) |
+| Preferencias y ventanas de escritorio | Preferencias nativas y varias ventanas de escritorio | Configuración integrada en el navegador | Configuración integrada; los controles exclusivos del escritorio anfitrión no están disponibles |
+| Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
+| Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
+| Autenticación | Inicialización local o sesión con contraseña | Sesión con contraseña del servidor | Escáner QR integrado o enlace de emparejamiento (Control remoto), o inicio de sesión con contraseña sobre HTTPS de confianza |
+| Instalación y actualizaciones | Aplicación nativa con actualizaciones firmadas desde la aplicación | Servida por `codenomad-rs`; PWA de navegador opcional sobre HTTPS de confianza | APK `arm64` de Android firmado con actualizaciones desde la aplicación mediante **Descargar APK**, o navegador móvil/PWA |
 
-Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [móvil/PWA](mobile.md). Una ventana remota no convierte el sistema de archivos de tu dispositivo en el espacio de trabajo del servidor.
+Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [móvil/PWA](mobile.md). Conectarte desde otro dispositivo no convierte el sistema de archivos de ese dispositivo en el espacio de trabajo del servidor.
 
 ## Comprende quién conserva cada estado {#state-and-scope}
 
