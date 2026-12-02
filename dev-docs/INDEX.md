@@ -57,7 +57,7 @@
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
 - [Desktop dictation](DESKTOP_SPEECH.md): device preference, native authority and driver contract.
-- [Desktop updates](TAURI_UPDATER.md): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
+- [Desktop updates](TAURI_UPDATER.md#rune): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
 - [Remote Control](REMOTE_CONTROL.md): OpenTunnel transport, pairing and device admission.
 - [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
 - [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks, pixel comparison and latency benchmarks.

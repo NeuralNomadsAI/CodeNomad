@@ -36,7 +36,7 @@ Each defect receives a minimal reproduction and attribution: CodeNomad fix when 
 
 CodeNomad project tabs assemble sibling select and close buttons whose roles and states appear in the web mirror. `tablist` grouping is tracked in [Rune issue 1344](https://github.com/anomalyco/rune/issues/1344) with a standalone reproduction. Full screen-reader traversal retains its own qualification.
 
-The web mirror omits the `menu` container, disabled Menu kit entries, and disabled states on plain buttons; the native accessibility tree carries those roles and states. Mirror parity is tracked in [Rune issue 118](https://github.com/anomalyco/rune/issues/118#issuecomment-7076114863). Keyboard interaction routes through the canvas and its active descendant while mirror buttons serve assistive activation.
+In the web mirror, upstream Rune Kit `Menu` widgets omit the `menu` container, disabled entries, and disabled states on plain buttons; the native accessibility tree carries those roles and states, and CodeNomad's own shared action menus explicitly emit `role("menu")` (`crates/rune-theme-codenomad/src/action_menu.rs`). Upstream mirror parity is tracked in [Rune issue 118](https://github.com/anomalyco/rune/issues/118#issuecomment-7076114863). Keyboard interaction routes through the canvas and its active descendant while mirror buttons serve assistive activation.
 
 ## Reproducible verification
 
@@ -52,9 +52,10 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client
 cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
 ```
 
-Production WebAssembly bundle (matching `.github/workflows/reusable-rune-release.yml`):
+Production WebAssembly bundle (install locked Node.js dependencies first because `bundle-web.mjs` imports `sharp`; matches `.github/workflows/reusable-rune-release.yml`):
 
 ```powershell
+npm ci --ignore-scripts --no-audit --no-fund
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web
 ```

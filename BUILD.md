@@ -44,7 +44,11 @@ sudo apt-get install -y \
 - **Android (`arm64`)**:
   - Java 21 (Temurin), Gradle `9.9.2`.
   - Android SDK 36 (`platforms;android-36`, `build-tools;36.0.0`) and Android NDK `30.0.16248370`.
-  - Configure `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`, and the `aarch64-linux-android26-clang` C/C++/linker variables (`CC_aarch64_linux_android`, `CXX_aarch64_linux_android`, `AR_aarch64_linux_android`, `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`).
+  - Configure `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`, and the NDK toolchain environment variables:
+    - `CC_aarch64_linux_android` → `aarch64-linux-android26-clang`
+    - `CXX_aarch64_linux_android` → `aarch64-linux-android26-clang++`
+    - `AR_aarch64_linux_android` → `llvm-ar`
+    - `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` → `aarch64-linux-android26-clang`
 
 ## Workspace layout and Cargo profiles
 
@@ -75,6 +79,12 @@ The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspac
 
 ## Generated sources and bundled OpenCode plugins
 
+Install locked Node.js dependencies first (required by `component-inventory.mjs`, `bundle-web.mjs`, and the plugin builds):
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund
+```
+
 Theme tokens, palettes, ten-locale catalogues, and hotkey definitions are generated from `packages/ui/src/` into `crates/rune-theme-codenomad`:
 
 ```bash
@@ -87,11 +97,12 @@ node scripts/rune/component-inventory.mjs --check
 
 Omit `--check` to regenerate after changing tokens, palettes, translations, or shortcuts.
 
-Desktop packages and standalone user-service installs also bundle the OpenCode plugins (`automation`, `memory`, `missions`, `session-pruning`) from `packages/server/dist/plugins`:
+Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/server/dist/plugins`:
 
 ```bash
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build --workspace @neuralnomads/codenomad
+for script in pruning automation missions memory; do
+  npm run "build:$script" --workspace @neuralnomads/codenomad
+done
 ```
 
 ## Building targets
@@ -108,9 +119,15 @@ cargo +1.99.1 build --locked --profile dist -p codenomad-rune-app
 cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
 ```
 
+On Windows distribution builds, pass `--config scripts/rune/windows-dist.toml` for the client binary only:
+
+```powershell
+cargo +1.99.1 --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app
+```
+
 ### Web / WebAssembly bundle
 
-Set `CARGO_TARGET_DIR` to an absolute path, compile the `wasm32-unknown-unknown` binary, and package the bundle with `scripts/rune/bundle-web.mjs`:
+Ensure `npm ci --ignore-scripts --no-audit --no-fund` has run (`bundle-web.mjs` imports `sharp`), set `CARGO_TARGET_DIR` to an absolute path, compile the `wasm32-unknown-unknown` binary, and package the bundle with `scripts/rune/bundle-web.mjs`:
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
@@ -143,7 +160,7 @@ Release builds sign the installer through SignPath when signing is enabled (see 
 
 ### macOS app bundle (`arm64` and `x64`)
 
-Build on each target architecture (`macos-26` for Apple Silicon, `macos-15-intel` for Intel). The packaged archive (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) contains `CodeNomad Rune.app` with:
+Build on each target architecture (`macos-26` for Apple Silicon, `macos-15-intel` for Intel). The `build-rune-macos-arm64`, `build-rune-macos-x64`, and `sign-rune-macos` jobs in [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) assemble, optionally sign/notarize, and tar-gzip `CodeNomad Rune.app` into `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` with:
 
 - `Contents/MacOS/codenomad-rune` and `Contents/MacOS/codenomad-rs`
 - `Contents/Resources/plugins/` (bundled OpenCode plugins)
@@ -151,7 +168,7 @@ Build on each target architecture (`macos-26` for Apple Silicon, `macos-15-intel
 
 ### Linux AppImage (`x64` and `arm64`)
 
-Verify glibc symbol bounds before packaging with `appimagetool`:
+Verify glibc symbol bounds before packaging with `appimagetool` (implemented in the `build-rune-linux-x64` and `build-rune-linux-arm64` jobs of [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml)):
 
 ```bash
 # x64 (built on Ubuntu 22.04, glibc <= 2.35); arm64 uses Ubuntu 24.04 with GLIBC_MAX=2.39
@@ -169,11 +186,11 @@ node scripts/rune/bundle-android.mjs \
   --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
   --abi arm64-v8a \
   --version <version> \
-  --version-code <integer> \
+  --version-code <integer-1-to-2100000000> \
   --release
 ```
 
-`scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad.rune"`, `minSdk = 26`, `targetSdk = 36`).
+`scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad.rune"`, `minSdk = 26`, `targetSdk = 36`). Passing `--release` outputs an unsigned APK at `target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk` (omitting `--release` builds a debug-signed APK); the release workflow aligns and signs release APKs separately in `reusable-rune-release.yml`.
 
 ### Standalone server user-service installation
 
@@ -186,17 +203,17 @@ For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) an
 | [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): generators, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
 | [`.github/workflows/rune-alpha-release.yml`](.github/workflows/rune-alpha-release.yml) | Nightly and manual alpha releases via `reusable-rune-release.yml` |
 | [`.github/workflows/rune-release.yml`](.github/workflows/rune-release.yml) | Stable releases via `reusable-rune-release.yml` |
-| [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) | Shared release pipeline producing all platform artifacts and signed `latest-rune.json` / `latest-rune.json.sig` updater manifests |
+| [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) | Shared release pipeline producing platform artifacts and signed `latest-rune.json` / `latest-rune.json.sig` updater manifests |
 
-Release asset naming convention:
+Release asset naming convention and signing conditions:
 
 - `CodeNomad-Rune-windows-x64-<version>-setup.exe`
 - `CodeNomad-Rune-macos-arm64-<version>.app.tar.gz`
 - `CodeNomad-Rune-macos-x64-<version>.app.tar.gz`
 - `CodeNomad-Rune-linux-x64-<version>.AppImage`
 - `CodeNomad-Rune-linux-arm64-<version>.AppImage`
-- `CodeNomad-Rune-android-arm64-<version>.apk` (or `-debug.apk` when unsigned)
-- `latest-rune.json` and `latest-rune.json.sig` (platform keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, and `android-arm64`)
+- `CodeNomad-Rune-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-Rune-android-arm64-<version>-debug.apk` (debug-signed alpha build when Android keystore secrets are unset; Android is optional via `include_android`)
+- `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))
 
 ## Public help site
 

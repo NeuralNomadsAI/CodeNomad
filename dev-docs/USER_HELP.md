@@ -53,6 +53,10 @@ page, including the locale directory.
 entry has `id`, `platform` (`windows`/`macos`/`linux`), `host` (`tauri`/`electron`),
 `arch` (`x64`/`arm64`) and an asset-name `template` with one `{version}` (the tag
 without its `v`). Templates must match the real asset names of a published release.
+The help download table and `scripts/resolve-help-release.mjs` currently resolve
+`vMAJOR.MINOR.PATCH` Tauri/Electron releases; Rune desktop and Android packages
+publish separately under `rune-v…` tags with `make_latest=false`
+(`.github/workflows/reusable-rune-release.yml`).
 
 `[label](release:<id>)` links to that asset. With release data the link is the
 exact download URL followed by `<span class="download-size">`, decimal megabytes
@@ -229,7 +233,7 @@ code/key chords isolate LTR, and selected rows follow the app's 40%/50% accent-i
 
 In `codenomad-rune` (`packages/rune-app`), the desktop Help menu (`platform/titlebar.rs`) puts **CodeNomad Help** first, then **Support CodeNomad**, before **Get updates** and **About**. Command Palette commands and configurable shortcuts (`open-help`, `open-sponsor` in `shell/command_palette/commands.rs` and `shell/shortcuts.rs`) open `https://codenomad.neuralnomadsai.org/<locale>/` and `https://codenomad.neuralnomadsai.org/<locale>/sponsor.html` in the system browser (desktop/Android) or a new browser tab (WebAssembly), using the active UI locale. The launcher (`launcher/view.rs`) exposes **Support CodeNomad**, and **Preferences → Info** (`settings/info.rs`) provides the Support CodeNomad card.
 
-In the Electron and Tauri shells, Help menus likewise put **CodeNomad Help** and **Support CodeNomad** first, dispatching `open-help` and `open-sponsor` through `packages/ui/src/lib/help-url.ts` (`helpUrl(locale, page, anchor)` accepts ASCII kebab-case page names and section ids, falling back to the locale home for an invalid page and omitting an invalid anchor). Contextual `SettingsInfoTip.help` destinations use published page/section pairs checked across all ten locales by `lib/help-url.test.ts`. External navigation opens the system browser or a separate browser tab; help never navigates the application window. Malformed locale tags are rejected before prefix mapping, opening failures surface localized error feedback without replaying actions, and `window.open` returning null with `noopener` is treated as success.
+In the Electron and Tauri shells, Help menus likewise put **CodeNomad Help** and **Support CodeNomad** first, dispatching `open-help` and `open-sponsor` through `packages/ui/src/lib/help-url.ts` (`helpUrl(locale, page, anchor)` accepts ASCII kebab-case page names and section ids, falling back to the locale home for an invalid page and omitting an invalid anchor). Contextual `SettingsInfoTip.help` destinations use published page/section pairs checked across all ten locales by `lib/help-url.test.ts`. Preferences, remote, and loading windows without a primary menu listener fall back natively to the root help chooser and to the English `sponsor` page (Tauri `SPONSOR_URL`). External navigation opens the system browser or a separate browser tab; help never navigates the application window. Malformed locale tags are rejected before prefix mapping, opening failures surface localized error feedback without replaying actions, and `window.open` returning null with `noopener` is treated as success.
 
 Search suppresses Chromium/WebKit's native search-cancel affordance; the single
 labelled Clear button retains its 44px touch target.
