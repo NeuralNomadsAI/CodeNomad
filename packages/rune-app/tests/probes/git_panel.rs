@@ -769,7 +769,7 @@ mod tests {
             "tap_ready must wait until focusable and actually dispatch the stage gesture: {after_tap}"
         );
 
-        // 1b. BA53: in-flight prompt send keeps can_change_session enabled and allows choose_session immediately,
+        // 1b. In-flight prompt send keeps can_change_session enabled and allows choose_session immediately,
         // while launcher.pending == true still blocks choose_session independently of can_change_session.
         let mut rt = scene_runtime();
         let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
@@ -788,7 +788,7 @@ mod tests {
         assert!(
             crate::launcher::can_change_session(&rt.state)
                 && rt.state.screen.launcher().is_some_and(|l| !l.pending),
-            "BA53: in-flight prompt send must keep can_change_session enabled"
+            "in-flight prompt send must keep can_change_session enabled"
         );
         choose_session(&mut rt, "switch during in-flight send", "ses_child");
         assert!(crate::launcher::can_change_session(&rt.state));

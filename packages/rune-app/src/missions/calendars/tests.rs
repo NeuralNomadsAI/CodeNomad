@@ -188,7 +188,7 @@ fn display_status_distinguishes_pre_first_launch_hand_played_edit_after_launch_a
         Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
         None,
     ));
-    // #1803 prepared Mission awaiting first launch
+    // Prepared Mission awaiting first launch.
     let prepared = vec![summary("msn_1", Status::Active, Some(RunState::Prepared))];
     assert_eq!(
         display_status(&cal, &prepared),

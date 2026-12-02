@@ -9,7 +9,7 @@ use crate::{
 };
 use rune::{El, ScrollSpec, col, el, row, text};
 
-/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right (`PR30`).
+/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right.
 pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
     let t = tokens(layout::dark());
     row()
@@ -38,7 +38,7 @@ pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El
         .children(manage_btn)
 }
 
-/// Provider "Active account" row: label on left, dropdown + compact icon buttons inline (`PR30`).
+/// Provider "Active account" row: label on left, dropdown + compact icon buttons inline.
 pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
     let stacked = stacked_controls();
     let mut controls = row()
@@ -81,7 +81,7 @@ pub fn tool_icon_button<S: 'static>(
     crate::primitives::control_icon_button(glyph, label, 34.0, disabled, 0.5, true, press)
 }
 
-/// Static lock indicator on environment-variable provider accounts (`PR30`).
+/// Static lock indicator on environment-variable provider accounts.
 pub fn account_env_badge(label: &str) -> El {
     let t = tokens(layout::dark());
     el().label(label)
@@ -97,7 +97,7 @@ pub fn account_env_badge(label: &str) -> El {
         )
 }
 
-/// Model visibility manager header (`PR30`).
+/// Model visibility manager header.
 pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
     row()
         .full_width()
@@ -118,7 +118,7 @@ pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
         )
 }
 
-/// Model visibility manager toolbar: search input + visible count + Show all / Hide all (`PR30`).
+/// Model visibility manager toolbar: search input + visible count + Show all / Hide all.
 pub fn model_visibility_toolbar(search: El, count: &str, show_all: El, hide_all: El) -> El {
     let t = tokens(layout::dark());
     row()
@@ -138,7 +138,7 @@ pub fn model_visibility_toolbar(search: El, count: &str, show_all: El, hide_all:
         .child(hide_all)
 }
 
-/// Scrollable list of toggleable provider models (`PR30`).
+/// Scrollable list of toggleable provider models.
 pub fn model_visibility_list(label: &str, rows: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     col()
@@ -156,7 +156,7 @@ pub fn model_visibility_list(label: &str, rows: impl IntoIterator<Item = El>) ->
         .children(rows)
 }
 
-/// Single model visibility checkbox row (`PR30`).
+/// Single model visibility checkbox row.
 pub fn model_visibility_row<S: 'static>(
     name: &str,
     id: &str,

@@ -226,7 +226,7 @@ export async function run({ call, origin, cookie }) {
   take()
 
   // Admission of the proxy: sources, sessions. A foreign page's GET is refused by Rust's loopback
-  // admission (audit M2), so foreign sources are compared on writes.
+  // admission, so foreign sources are compared on writes.
   out.admission = []
   for (const [method, headers] of [["GET", ["Origin: null"]], ["POST", ["Origin: http://127.0.0.1:1"]], ["POST", [`Referer: http://127.0.0.1:1/page`]],
     ["POST", ["Origin: null"]], ["GET", ["Origin: " + origin]], ["POST", ["Origin: " + origin]]])

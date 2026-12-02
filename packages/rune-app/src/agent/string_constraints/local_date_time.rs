@@ -255,7 +255,7 @@ where
     format_utc_iso(utc_secs, parsed.millis)
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_arch = "wasm32", test))]
 fn format_iso_year(year: i64) -> String {
     if (0..=9999).contains(&year) {
         format!("{year:04}")
@@ -269,7 +269,7 @@ fn format_iso_year(year: i64) -> String {
 /// Format a parsed timezone-less local date-time into canonical ECMAScript padded ISO-8601 local
 /// syntax (`YYYY-MM-DDTHH:mm:ss.sss` or `±YYYYYY-MM-DDTHH:mm:ss.sss`) so desktop and wasm32 share
 /// one exact grammar before converting local time to UTC.
-#[allow(dead_code)]
+#[cfg(any(target_arch = "wasm32", test))]
 fn format_canonical_local_iso(parsed: ParsedLocalDateTime) -> Option<String> {
     let local_secs = civil_to_unix_secs(
         parsed.year,

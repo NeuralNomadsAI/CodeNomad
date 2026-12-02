@@ -558,7 +558,7 @@ async fn http_routes_lifecycle_profile_refusal_legacy_takeover_and_restore() {
     assert_eq!(unsup_body["code"], "calendar-unsupported");
     assert_eq!(unsup_body["reason"], "one-time");
 
-    // 3. A named conversation running another model/variant is accepted (#1831),
+    // 3. A named conversation running another model/variant is accepted,
     // prepares the Mission in that conversation, and edits before first launch replace it.
     state.lock().unwrap().sessions.insert(
         "ses_named".into(),

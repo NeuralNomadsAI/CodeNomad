@@ -21,8 +21,7 @@ struct Live {
     window: WindowHandle,
     path: PathBuf,
     reset: Option<(String, Frame)>,
-    // Read during desktop window frame restore; written cross-platform.
-    #[allow(dead_code)]
+    #[cfg(not(target_os = "android"))]
     before_mutation: Option<Frame>,
     #[cfg(not(target_os = "android"))]
     observed: Option<Frame>,

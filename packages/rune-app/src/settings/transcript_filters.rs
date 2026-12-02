@@ -653,7 +653,7 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     let everything = crate::strings::with_locale("en", || preset_label("everything"));
     let custom = crate::strings::with_locale("en", || preset_label("custom"));
 
-    // #1676: AccessKit and web mirror expose the clean label and current value separately.
+    // AccessKit and web mirror expose the clean label and current value separately.
     let assert_preset_a11y = |rt: &Runtime<State>, value: &str, open: bool| {
         let tree = rt.accessibility_json();
         let node = a11y_node(&tree, "filters-preset-trigger").expect("missing preset trigger");

@@ -118,12 +118,9 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn same_scope(&self, next: &Backend) -> bool {
-        self.backend.as_ref().is_some_and(|prev| {
-            prev.base == next.base
-                && prev.workspace == next.workspace
-                && prev.session == next.session
-                && prev.client.same_connection(&next.client)
-        })
+        self.backend
+            .as_ref()
+            .is_some_and(|prev| prev.same_session_scope(next))
     }
 
     pub(crate) fn online(&mut self, online: bool) {

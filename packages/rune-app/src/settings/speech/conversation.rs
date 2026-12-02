@@ -1,4 +1,4 @@
-//! Preferences → Voice → Conversation card (Gemini Live / OpenAI Realtime, `PR27`).
+//! Preferences → Voice → Conversation card (Gemini Live / OpenAI Realtime).
 use super::{CapState, Picker, Speech};
 use crate::{
     platform,

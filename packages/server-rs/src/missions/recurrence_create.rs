@@ -6,12 +6,13 @@
 use crate::{
     App, Shared,
     auth::Principal,
-    worktrees::linked::native,
+    files,
     missions::recurrence::{Refused, Scope, rpc, scope, still},
     missions::recurrence_contract::{self as contract, canonical, clock, nid, rid, schedule_id, units},
     missions::recurrence_control::{git_root, profile, signed},
     missions::recurrence_holds::now,
-    files,
+    shared::js_trim,
+    worktrees::linked::native,
 };
 use axum::{
     Extension, Json,
@@ -39,10 +40,6 @@ fn roles(template: &str) -> &'static [&'static str] {
 }
 fn all_roles() -> impl Iterator<Item = &'static str> {
     TEMPLATES.iter().flat_map(|t| roles(t).iter().copied())
-}
-/// JavaScript `String.prototype.trim` (Unicode whitespace and the BOM).
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 fn fail(status: Status, text: &str) -> Response {
     (status, Json(json!({ "error": text }))).into_response()

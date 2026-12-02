@@ -208,7 +208,7 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     assert_eq!(locale_node["role"], "combo-box");
     assert_eq!(locale_node["value"], "Français");
 
-    // PR2 / PR20: memory scope is a dropdown picker, Tidy + info tip sit inline on the same
+    // Memory scope is a dropdown picker, Tidy + info tip sit inline on the same
     // row to the right of the scope picker, and disclosure carries sr-only "Entrées" + 3/200 +
     // Nouveau / Modifié / À vérifier badges.
     let scope_picker = node(&tree, "memory-scope-trigger").expect("memory-scope-trigger");
@@ -223,11 +223,11 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     let info_cy = info_b[1].as_f64().unwrap() + info_b[3].as_f64().unwrap() * 0.5;
     assert!(
         (scope_cy - tidy_cy).abs() <= 4.0 && (tidy_cy - info_cy).abs() <= 4.0,
-        "PR20 memory Tidy button and info icon must stay inline with scope selector: scope={scope_b:?} tidy={tidy_b:?} info={info_b:?}"
+        "memory Tidy button and info icon must stay inline with scope selector: scope={scope_b:?} tidy={tidy_b:?} info={info_b:?}"
     );
     assert!(
         tidy_b[0].as_f64().unwrap() > scope_b[0].as_f64().unwrap() + scope_b[2].as_f64().unwrap(),
-        "PR20 memory Tidy button must sit to the right of scope selector: scope={scope_b:?} tidy={tidy_b:?}"
+        "memory Tidy button must sit to the right of scope selector: scope={scope_b:?} tidy={tidy_b:?}"
     );
     let mem_disclosure = node(&tree, "memory-entries-disclosure")
         .expect("memory-entries-disclosure")
@@ -268,7 +268,7 @@ fn all_pr1_pr5_i18n_keys_resolve_in_catalog() {
     use codenomad_client::settings::servers::ServerError;
 
     let keys = [
-        // PR1: Servers section & editor
+        // Servers section & editor
         "settings.nav.servers",
         "folderSelection.servers.title",
         "folderSelection.servers.empty.title",
@@ -409,7 +409,7 @@ fn pr36_pr37_info_ignores_tauri_meta_releases_and_uses_card_title_scale() {
     let tree = rt.accessibility_json();
     let serialized = tree.to_string();
 
-    // PR36: Tauri release metadata in `/api/meta` must never surface as a Rune update offer,
+    // Tauri release metadata in `/api/meta` must never surface as a Rune update offer,
     // while `uiSource: bundled`, Refresh, and feed picker stay intact.
     let download_label =
         crate::strings::with_locale("fr", || crate::strings::t("settings.info.updates.download"));
@@ -417,26 +417,26 @@ fn pr36_pr37_info_ignores_tauri_meta_releases_and_uses_card_title_scale() {
         crate::strings::with_locale("fr", || crate::strings::t("settings.info.updates.refresh"));
     assert!(
         !serialized.contains("1.2.0-dev-20261129-fe2abf08"),
-        "PR36 Tauri version from /api/meta must never appear in Rune Info: {serialized}"
+        "Tauri version from /api/meta must never appear in Rune Info: {serialized}"
     );
     assert!(
         !serialized.contains(download_label),
-        "PR36 Download update button for Tauri release must never appear in Rune Info: {serialized}"
+        "Download update button for Tauri release must never appear in Rune Info: {serialized}"
     );
     assert!(
         serialized.contains("bundled"),
-        "PR36 uiSource: bundled must stay displayed: {serialized}"
+        "uiSource: bundled must stay displayed: {serialized}"
     );
     assert!(
         serialized.contains(refresh_label),
-        "PR36 Refresh action must remain visible: {serialized}"
+        "Refresh action must remain visible: {serialized}"
     );
     assert!(
         node(&tree, "info-update-feed-trigger").is_some(),
-        "PR36 update feed selector must remain mounted"
+        "update feed selector must remain mounted"
     );
 
-    // PR37: Info card headings must use the card-title scale (`<=` section heading height).
+    // Info card headings must use the card-title scale (`<=` section heading height).
     let mut headings = Vec::new();
     fn collect_headings(node: &serde_json::Value, out: &mut Vec<(String, f64)>) {
         if node["role"] == "heading"
@@ -469,6 +469,6 @@ fn pr36_pr37_info_ignores_tauri_meta_releases_and_uses_card_title_scale() {
         .unwrap_or_else(|| panic!("missing card heading {about_title:?} in {headings:?}"));
     assert!(
         about_h <= section_h,
-        "PR37 card heading ({about_title} h={about_h}) must not be larger than section heading ({section_title} h={section_h})"
+        "card heading ({about_title} h={about_h}) must not be larger than section heading ({section_title} h={section_h})"
     );
 }

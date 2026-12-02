@@ -226,7 +226,7 @@ pub fn startup_state_card_with_profiles(
         .children(profiles)
 }
 
-/// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge` (`PR20`).
+/// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge`.
 pub fn memory_badge(label: &str, _warning: bool) -> El {
     let t = tokens(layout::dark());
     let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
@@ -238,7 +238,7 @@ pub fn memory_badge(label: &str, _warning: bool) -> El {
 }
 
 /// Inline Tidy button + info icon group sized to content so it stays on the same toolbar row
-/// as the scope selector and wraps cleanly on narrow widths (`PR20`, matching Solid `.agent-memory-tidy`).
+/// as the scope selector and wraps cleanly on narrow widths (matching Solid `.agent-memory-tidy`).
 pub fn memory_tidy_group(button: El, info: El) -> El {
     row()
         .center_y()
@@ -247,7 +247,7 @@ pub fn memory_tidy_group(button: El, info: El) -> El {
         .child(info)
 }
 
-/// Memory toolbar: scope selector on the left, Tidy button + info icon aligned to the right (`PR20`).
+/// Memory toolbar: scope selector on the left, Tidy button + info icon aligned to the right.
 pub fn memory_toolbar(left: El, right: El) -> El {
     row()
         .full_width()
@@ -260,7 +260,7 @@ pub fn memory_toolbar(left: El, right: El) -> El {
         .child(right)
 }
 
-/// Top toolbar for Config Files: file selector on the left, status + icon buttons on the right (`PR34`).
+/// Top toolbar for Config Files: file selector on the left, status + icon buttons on the right.
 pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload_btn: El) -> El {
     row()
         .full_width()
@@ -280,7 +280,7 @@ pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload
         )
 }
 
-/// Multi-line scrollable monospace code editor for Config Files (`PR34`).
+/// Multi-line scrollable monospace code editor for Config Files.
 /// Never clamps to 1 line (`auto_grow(1, 1)` is never applied here).
 pub fn code_editor<S: 'static>(
     edit: &rune::TextEdit,

@@ -537,19 +537,23 @@ fn tauri_scope_lock_dir(roots: &Roots, dir_name: &str) -> Option<PathBuf> {
 }
 
 fn rune_scope_status(roots: &Roots, name: &str) -> ProfileStatus {
-    let base = roots.rune_state_root();
     #[cfg(not(target_os = "android"))]
-    let status = lock_status(crate::host::presence_in_use(&presence::lock_path(
-        &base, name,
-    )));
+    {
+        let base = roots.rune_state_root();
+        combine_status(
+            lock_status(crate::host::presence_in_use(&presence::lock_path(
+                &base, name,
+            ))),
+            lock_status(crate::host::desktop_scope_in_use(
+                &base.join(format!("{name}.host.lock")),
+            )),
+        )
+    }
     #[cfg(target_os = "android")]
-    let status = ProfileStatus::Available;
-    combine_status(
-        status,
-        lock_status(crate::host::desktop_scope_in_use(
-            &base.join(format!("{name}.host.lock")),
-        )),
-    )
+    {
+        let _ = (roots, name);
+        ProfileStatus::Available
+    }
 }
 
 fn matches_scope(scope: Option<&str>, name: &str) -> bool {
@@ -866,6 +870,7 @@ pub(super) fn cancel_relaunch() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn relaunch(expected: &str) -> bool {
     let Ok(profile) = active() else {
         return false;

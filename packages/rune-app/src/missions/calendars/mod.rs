@@ -1,6 +1,6 @@
 //! Programmed Missions ("calendars") state and async controller owned by `missions::Panel`.
-//! Consumes `codenomad_client::missions::{calendars, launch, model}` for post-#1791 schedules,
-//! pre-first-launch matching (#1803), and repeated-passage history (#1802).
+//! Consumes `codenomad_client::missions::{calendars, launch, model}` for scheduled launch criteria,
+//! pre-first-launch matching, and repeated-passage history.
 mod coordinator;
 mod editor;
 mod editor_view;
@@ -192,7 +192,7 @@ impl Calendars {
 
     /// Returns `(ui_changed, mutated_successfully)` so `Panel::poll` can also
     /// refresh one-time `summaries` when a calendar `PUT`/delete updates the
-    /// prepared Mission line (#1803).
+    /// prepared Mission line.
     pub(crate) fn poll(
         &mut self,
         visible: bool,

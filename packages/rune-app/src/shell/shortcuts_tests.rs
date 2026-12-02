@@ -270,7 +270,7 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
             assert_eq!(workspace::active_session(&rt.state), Some(id));
         }
 
-        // BA53: in-flight prompt send no longer blocks session-new; it creates and binds immediately.
+        // In-flight prompt send keeps session-new enabled; it creates and binds immediately.
         let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
         rt.update(|state, tx| {
             state.phase = Phase::Ready;
