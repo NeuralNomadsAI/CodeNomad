@@ -192,6 +192,7 @@ impl Owner {
         check()?;
         let _owned = Owned::create(folder.join(format!("{nonce}.json")), &content).map_err(|e| e.to_string())?;
         let ack_file = folder.join(format!("{nonce}.ack"));
+        let mut attempt = 0u32;
         loop {
             check()?;
             if !live_lease(&self.lease) {
@@ -214,10 +215,17 @@ impl Owner {
                     return Ok(ack);
                 }
             }
-            if now_ms() >= expires {
+            let remaining = expires_at.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() || now_ms() >= expires {
                 return Err(UNSUPPORTED.into());
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let delay = match attempt {
+                0..=3 => Duration::from_millis(25),
+                4..=7 => Duration::from_millis(50),
+                _ => Duration::from_millis(100),
+            };
+            attempt = attempt.saturating_add(1);
+            tokio::time::sleep(delay.min(remaining)).await;
         }
     }
 

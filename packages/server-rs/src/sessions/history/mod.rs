@@ -2,6 +2,8 @@
 //! session-pruning plugin, schema-checked both ways.
 mod payload;
 mod placement;
+#[cfg(test)]
+mod readiness_tests;
 
 use super::{media, user_files};
 use crate::{App, Error, Shared, auth::Principal, error, unavailable};
@@ -174,7 +176,7 @@ pub async fn handle(
             Ok(workspace) => workspace,
             Err(_) => return blocked("unavailable"),
         };
-        let slot = {
+        let acquire_slot = || async {
             let workspace_closed = async {
                 loop {
                     let notified = app.workspace_closed.notified();
@@ -189,12 +191,13 @@ pub async fn handle(
             };
             tokio::select! {
                 biased;
-                _ = workspace_closed => return blocked("unavailable"),
-                permit = slots.acquire() => match permit {
-                    Ok(permit) => permit,
-                    Err(_) => return blocked("unavailable"),
-                }
+                _ = workspace_closed => None,
+                permit = slots.acquire() => permit.ok(),
             }
+        };
+        let capture_slot = match acquire_slot().await {
+            Some(permit) => permit,
+            None => return blocked("unavailable"),
         };
         // Always capture deletion fences for history navigation (TS `session-navigation.ts:48-55`).
         let flight = app.history_placements.flight(&id, session);
@@ -203,13 +206,25 @@ pub async fn handle(
             Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
             Err(_) => return blocked("unavailable"),
         };
+        // Release the heavy-memory slot across plugin/readiness waiting so slow cold worktrees
+        // never starve warm sessions waiting on `WINDOW_SLOTS` / `OUTLINE_SLOTS`.
+        drop(capture_slot);
         let work = async {
-            // Revalidate after admission while holding the navigation slot.
-            let directory = match placement.ready(&app, &id, session).await {
+            let directory = match placement.prepare_readiness(&app, &id).await {
                 Ok(directory) => directory,
                 Err(Recheck::Conflict) => return blocked("conflict"),
                 Err(_) => return blocked("unavailable"),
             };
+            let slot = match acquire_slot().await {
+                Some(permit) => permit,
+                None => return blocked("unavailable"),
+            };
+            // Revalidate after readiness while holding the navigation slot.
+            match placement.current(&app, &id, session).await {
+                Recheck::Current => {}
+                Recheck::Conflict => return blocked("conflict"),
+                Recheck::Unavailable => return blocked("unavailable"),
+            }
             if !placement.operation_current(&app, &id).await {
                 return blocked("unavailable");
             }

@@ -26,8 +26,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.status_services.invalidate_mcp();
         }
         WorkspaceEvent::ServicesConfigChanged { .. } => {
-            s.status_services.invalidate_plugins(None);
-            s.status_services.invalidate_mcp();
+            s.status_services.invalidate_services_config();
         }
         WorkspaceEvent::ComposerCataloguesChanged => {
             s.composer.picker.commands_changed(&s.reads, &s.wake);

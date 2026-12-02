@@ -122,6 +122,19 @@ impl Panel {
         self.dirty = true;
     }
 
+    pub(super) fn invalidate_for_directory(&mut self, directory: Option<&str>) {
+        if let Some(dir) = directory
+            && let Some(session_dir) = self
+                .backend
+                .as_ref()
+                .and_then(|backend| backend.session_directory.as_deref())
+            && !codenomad_client::plugins::location_matches(session_dir, dir)
+        {
+            return;
+        }
+        self.invalidate();
+    }
+
     pub(super) fn location_moved(&mut self) {
         self.goal = None;
         self.hide();
@@ -603,6 +616,60 @@ mod tests {
             run(&mut s, "goal-id", Action::Clear);
             assert!(input.try_recv().is_err());
             settled.try_send(Ok(())).unwrap();
+            poll(&mut s, true);
+            assert!(http.accept().await.header.contains("/ses_goal/goal "));
+        });
+    }
+
+    #[test]
+    fn unrelated_directory_plugins_changed_and_config_changes_do_not_retrigger_goal_read() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session = "ses_goal".into();
+            backend.session_directory = Some("/repo/current".into());
+            let attestation = {
+                let backend = backend.clone();
+                tokio::spawn(async move { backend.attest_server().await })
+            };
+            http.accept()
+                .await
+                .reply(
+                    200,
+                    json!({
+                        "serverId":"fixture","apiContract":1,"capabilities":[CAPABILITY]
+                    }),
+                )
+                .await;
+            attestation.await.unwrap().unwrap();
+
+            let mut s = crate::init();
+            s.status_services.goal.bind(Some(&backend));
+            s.status_services.goal.online(true);
+            s.reader = Some(crate::chat::reader::Reader::open().0);
+            s.reader.as_mut().unwrap().install(false);
+            poll(&mut s, true);
+            http.accept()
+                .await
+                .reply(200, json!({"status":"unavailable"}))
+                .await;
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while s.status_services.goal.read.is_some() {
+                    poll(&mut s, true);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // Unrelated worktree plugin updates and MCP/config updates must not re-read goal.
+            s.status_services.invalidate_plugins(Some("/repo/other"));
+            s.status_services.invalidate_services_config();
+            poll(&mut s, true);
+            http.quiet().await;
+
+            // Matching directory plugin update does re-read goal.
+            s.status_services.invalidate_plugins(Some("/repo/current"));
             poll(&mut s, true);
             assert!(http.accept().await.header.contains("/ses_goal/goal "));
         });
