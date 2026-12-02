@@ -45,7 +45,8 @@ pub(super) fn body(
 ) -> Option<El> {
     let prompt = string(&tool.input, &["prompt"]);
     let parent = parent_child(message);
-    let child_id = (ancestors.len() < MAX_DEPTH)
+    let preview = crate::launcher::pending_selection(s).is_some();
+    let child_id = (!preview && ancestors.len() < MAX_DEPTH)
         .then(|| watched_child(tool))
         .flatten()
         .filter(|id| !ancestors.contains(id));
@@ -288,6 +289,12 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
     let Some(id) = watched_child(tool) else {
         return card;
     };
+    if crate::launcher::pending_selection(s).is_some() {
+        return col()
+            .full_width()
+            .key(format!("{key}-watch-{id}"))
+            .child(card);
+    }
     let lease = s.transcript_display.children.lease(parent, id, key);
     let drawn = Rc::new(DrawnRect::new([0.0; 4]));
     let clip = s.transcript_display.tool_clock.current_clip();
@@ -312,7 +319,7 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
         .drawn_rect_into(&drawn)
         .child(card)
         .on_drawn_layout_tx(move |s: &mut State, _, tx| {
-            if s.current_scope(&layout_scope) {
+            if s.current_scope(&layout_scope) && crate::launcher::pending_selection(s).is_none() {
                 let rect = layout_drawn.get();
                 if rect[2] > 0.0 && rect[3] > 0.0 {
                     let bounds = s.tool_diff_preferences.history_bounds.get();
@@ -333,7 +340,7 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
             tx.live_only();
         })
         .on_visible(move |s: &mut State, visible, tx| {
-            if s.current_scope(&scope) {
+            if s.current_scope(&scope) && crate::launcher::pending_selection(s).is_none() {
                 let rect = visible_drawn.get();
                 let effective = visible
                     && (rect[2] <= 0.0

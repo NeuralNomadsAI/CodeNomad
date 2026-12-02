@@ -153,7 +153,7 @@ impl Groups {
     }
 
     pub(super) fn project_preview(s: &State, rows: &[Row]) -> Rc<Self> {
-        Rc::new(Self::project_with_steps(s, rows, true, None))
+        Rc::new(Self::project_with_steps(s, rows, false, None))
     }
 
     pub(super) fn project_with_steps(
@@ -411,6 +411,9 @@ impl Groups {
 }
 
 fn waiting(s: &State, rows: &[Row]) -> HashMap<String, HashSet<String>> {
+    if crate::launcher::pending_selection(s).is_some() {
+        return HashMap::new();
+    }
     let Some(agent) = &s.agent else {
         return HashMap::new();
     };

@@ -979,7 +979,8 @@ pub(super) fn prepare(
     conversation: Conversation<'_>,
 ) -> Plan {
     let clip = s.transcript_display.tool_clock.current_clip();
-    if matches!(conversation, Conversation::None) {
+    if matches!(conversation, Conversation::None) || crate::launcher::pending_selection(s).is_some()
+    {
         return Plan::empty(clip);
     }
     let lifted = markdown::prose_lifted_images(shown, truncated);

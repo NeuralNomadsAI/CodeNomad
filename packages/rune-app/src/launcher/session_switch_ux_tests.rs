@@ -121,6 +121,9 @@ async fn ux_fixture(
                 {
                     let outline = path.ends_with("/outline");
                     let id = request.body["sessionID"].as_str().unwrap();
+                    if id == "ses-obs-child" {
+                        gates.record("child-read");
+                    }
                     if !outline {
                         gates.record("window");
                         let gate = gates.window.lock().unwrap().clone();
@@ -182,6 +185,94 @@ async fn ux_fixture(
                                 "tokens": { "input": 123, "output": 45, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
                                 "content": [
                                     { "type": "text", "text": "Incoming warm assistant reply" }
+                                ]
+                            }),
+                        ],
+                        "ses-obs-a" => vec![
+                            json!({
+                                "id": "oa-00",
+                                "type": "user",
+                                "time": { "created": 1_700_000_000_000u64 },
+                                "text": "Departing session with image tool output"
+                            }),
+                            json!({
+                                "id": "oa-01",
+                                "type": "assistant",
+                                "agent": "build",
+                                "model": { "providerID": "fixture", "id": "fixture" },
+                                "time": { "created": 1_700_000_001_000u64, "completed": 1_700_000_001_500u64 },
+                                "content": [
+                                    {
+                                        "type": "tool",
+                                        "id": "depart-img",
+                                        "name": "mcp",
+                                        "state": {
+                                            "status": "completed",
+                                            "content": [
+                                                {
+                                                    "type": "file",
+                                                    "name": "shot.png",
+                                                    "mime": "image/png",
+                                                    "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    { "type": "text", "text": "Departing session output ready" }
+                                ]
+                            }),
+                        ],
+                        "ses-obs-b" => vec![
+                            json!({
+                                "id": "ob-00",
+                                "type": "user",
+                                "time": { "created": 1_700_000_002_000u64 },
+                                "text": "Incoming warm prompt with attachment",
+                                "content": [
+                                    { "type": "text", "text": "Incoming warm prompt with attachment" },
+                                    {
+                                        "type": "file",
+                                        "id": "img-ob-00",
+                                        "filename": "attach.png",
+                                        "mime": "image/png",
+                                        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                                    }
+                                ]
+                            }),
+                            json!({
+                                "id": "ob-01",
+                                "type": "assistant",
+                                "agent": "build",
+                                "model": { "providerID": "fixture", "id": "fixture" },
+                                "time": { "created": 1_700_000_003_000u64, "completed": 1_700_000_003_500u64 },
+                                "content": [
+                                    {
+                                        "type": "tool",
+                                        "id": "task-ob",
+                                        "name": "task",
+                                        "state": {
+                                            "status": "running",
+                                            "input": { "prompt": "Inspect warm child" },
+                                            "metadata": { "sessionId": "ses-obs-child", "status": "running" },
+                                            "time": { "start": 1_700_000_003_100u64 }
+                                        }
+                                    },
+                                    {
+                                        "type": "tool",
+                                        "id": "r0",
+                                        "name": "read",
+                                        "state": { "status": "completed", "input": { "filePath": "a.rs" } }
+                                    },
+                                    {
+                                        "type": "tool",
+                                        "id": "r1",
+                                        "name": "read",
+                                        "state": { "status": "completed", "input": { "filePath": "b.rs" } }
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": "Preview prose referencing local image:\n\n![shot](shot.png)"
+                                    }
                                 ]
                             }),
                         ],
@@ -274,6 +365,8 @@ async fn ux_fixture(
                         "ses-cold",
                         "ses-usage-a",
                         "ses-usage-b",
+                        "ses-obs-a",
+                        "ses-obs-b",
                     ]
                     .map(session_record);
                     json!({
@@ -284,6 +377,9 @@ async fn ux_fixture(
                     && !id.contains('/')
                     && id.starts_with("ses-")
                 {
+                    if id == "ses-obs-child" {
+                        gates.record("child-read");
+                    }
                     if header.contains("x-codenomad-session-placement: 1") {
                         gates.record("placement");
                         let gate = gates.placement.lock().unwrap().clone();
@@ -339,6 +435,8 @@ fn ux_state(backend: &Backend) -> (State, Backend) {
         "ses-cold",
         "ses-usage-a",
         "ses-usage-b",
+        "ses-obs-a",
+        "ses-obs-b",
     ]
     .into_iter()
     .map(|id| Session {
@@ -1075,6 +1173,124 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
             rt.scroll_at_bottom("history"),
             Some(false),
             "choose_mission_conversation must restore warm mid-history bookmark on Frame 0"
+        );
+    });
+}
+
+#[test]
+fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_permissions() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::settings::fixture_transcript(
+            &mut state,
+            json!({"toolGroupVisibility": "collapsed"}),
+        );
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+
+        // Warm ses-obs-b (task card, image attachment, read group, local-image prose),
+        // then settle on departing ses-obs-a (tool output carrying shot.png).
+        for id in ["ses-obs-b", "ses-obs-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Re-apply collapsed tool group visibility and inject a departing pending permission
+        // on ses-obs-a that collides with ses-obs-b's (ob-01, r1) tool call.
+        crate::settings::fixture_transcript(
+            &mut rt.state,
+            json!({"toolGroupVisibility": "collapsed"}),
+        );
+        rt.state.transcript_display.clear_passive_observers();
+        let departing_agent = rt.state.agent.as_mut().expect("departing agent live");
+        departing_agent.permissions = crate::agent_api::permissions(
+            &json!({"data": [{
+                "id": "perm-depart",
+                "sessionID": "ses-obs-a",
+                "action": "read",
+                "resources": [],
+                "source": { "type": "tool", "id": "r1", "messageID": "ob-01" }
+            }]}),
+            "ses-obs-a",
+        )
+        .unwrap();
+
+        let (children_before, pictures_before, clock_visible_before, clock_shown_before) =
+            rt.state.transcript_display.passive_observer_counts();
+        let before_switch = Instant::now();
+
+        // Gate placement and switch to warm ses-obs-b; render and poll Frame 0.
+        let (_release_placement, placement_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        rt.update(|s, tx| super::choose(s, "ses-obs-b".into(), tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        rt.frame(1.0 / 60.0);
+        pump(&mut rt);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        pump(&mut rt);
+
+        // 1. Frame-0 passive observers must not mutate departing Children, Pictures, or tool_clock,
+        //    nor issue departing-backend child fetches.
+        let (children_after, pictures_after, clock_visible_after, clock_shown_after) =
+            rt.state.transcript_display.passive_observer_counts();
+        assert_eq!(
+            children_after, children_before,
+            "Frame-0 warm preview task card must not mutate departing Children"
+        );
+        assert_eq!(
+            gates.count_after("child-read", before_switch),
+            0,
+            "Frame-0 warm preview task card must not fetch child sessions on departing backend"
+        );
+        assert_eq!(
+            pictures_after, pictures_before,
+            "Frame-0 warm preview media/local-images must not mutate departing Pictures"
+        );
+        assert_eq!(
+            clock_visible_after, clock_visible_before,
+            "Frame-0 warm preview running tool must not register in departing tool_clock.visible"
+        );
+        assert_eq!(
+            clock_shown_after, clock_shown_before,
+            "Frame-0 warm preview running tool must not write to departing tool_clock.shown"
+        );
+
+        // 2. local_images::prepare must not resolve shot.png from departing ses-obs-a's messages,
+        //    and Groups::project_preview must ignore departing ses-obs-a's pending permission so
+        //    r0 + r1 stay collapsed as one group.
+        let elements = rt.elements();
+        let keys: Vec<Option<&str>> = elements.iter().map(|el| el.key.as_deref()).collect();
+        assert!(
+            !keys
+                .iter()
+                .any(|k| k.is_some_and(|k| k.contains("-local-image-"))),
+            "Frame-0 warm preview must not lift local images from departing s.messages; keys={keys:?}"
+        );
+        assert!(
+            keys.iter()
+                .any(|k| k.is_some_and(|k| k.starts_with("group-") && k.contains("r0"))),
+            "Frame-0 warm preview must keep r0+r1 grouped and ignore departing session permissions; keys={keys:?}"
         );
     });
 }

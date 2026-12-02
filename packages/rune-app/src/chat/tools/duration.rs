@@ -154,6 +154,16 @@ impl Clock {
     }
 
     #[cfg(test)]
+    pub(crate) fn visible_count(&self) -> usize {
+        self.visible.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shown_count(&self) -> usize {
+        self.shown.borrow().len()
+    }
+
+    #[cfg(test)]
     pub(in crate::chat) fn with_clip<T>(
         &self,
         clip: &Rc<DrawnRect>,
@@ -255,6 +265,14 @@ pub(in crate::chat) fn view(
     timing: Option<(u64, Option<u64>)>,
     status: El,
 ) -> El {
+    if crate::launcher::pending_selection(s).is_some() {
+        let Some((start, end)) = timing else {
+            return status;
+        };
+        let now = end.unwrap_or_else(unix_millis);
+        let label = caption(now.saturating_sub(start), end.is_none());
+        return transcript::duration_row(status, label);
+    }
     let entry_key = format!("{key}-duration");
     let retire = || {
         let clock = &s.transcript_display.tool_clock;
@@ -355,6 +373,7 @@ pub(in crate::chat) fn view(
         .on_drawn_layout_tx(move |s: &mut State, _, tx| {
             let clock = &s.transcript_display.tool_clock;
             if s.current_scope(&layout_scope)
+                && crate::launcher::pending_selection(s).is_none()
                 && !s.history_detached
                 && online(&s.phase)
                 && !clock.paused
@@ -372,7 +391,7 @@ pub(in crate::chat) fn view(
             tx.live_only();
         })
         .on_visible(move |s: &mut State, visible, tx| {
-            if s.current_scope(&scope) {
+            if s.current_scope(&scope) && crate::launcher::pending_selection(s).is_none() {
                 let bounds = s.tool_diff_preferences.history_bounds.get();
                 let clock = &mut s.transcript_display.tool_clock;
                 clock
