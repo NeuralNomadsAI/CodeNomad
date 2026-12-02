@@ -10,7 +10,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Key, KeyEvent, Mods, TextStyle, Tx, col, el, row, text};
+use rune::{El, KeyEvent, TextStyle, Tx, col, el, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -36,28 +36,25 @@ pub mod icons {
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 4-5 4"/><path d="M13 16h6"/></g>"#,
     };
 
+    pub const CHEVRON_DOWN: Icon =
+        crate::icons::lucide_24("composer-chevron-down", crate::icons::svg::CHEVRON_DOWN);
+
+    pub const MIC: Icon = crate::icons::lucide_24("composer-mic", crate::icons::svg::MIC);
+
+    pub const COPY: Icon = crate::icons::lucide_24("composer-copy", crate::icons::svg::COPY);
+
+    pub const PAPERCLIP: Icon =
+        crate::icons::lucide_24("composer-paperclip", crate::icons::svg::PAPERCLIP);
+
+    pub const CHECK_SQUARE: Icon =
+        crate::icons::lucide_24("composer-check-square", crate::icons::svg::CHECK_SQUARE);
+
+    pub const SQUARE: Icon = crate::icons::lucide_24("composer-square", crate::icons::svg::SQUARE);
+
     pub const MORE_HORIZONTAL: Icon = Icon {
         name: "composer-more-horizontal",
         view: 24.0,
         body: r#"<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>"#,
-    };
-
-    pub const CHEVRON_DOWN: Icon = Icon {
-        name: "composer-chevron-down",
-        view: 24.0,
-        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/>"#,
-    };
-
-    pub const MIC: Icon = Icon {
-        name: "composer-mic",
-        view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></g>"#,
-    };
-
-    pub const COPY: Icon = Icon {
-        name: "composer-copy",
-        view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"#,
     };
 
     pub const SCROLL_TO_FIRST: Icon = Icon {
@@ -70,12 +67,6 @@ pub mod icons {
         name: "composer-scroll-latest",
         view: 10.0,
         body: r#"<path fill="currentColor" stroke="none" d="M0 8.4h10V10H0zM5 7 0 0h10z"/>"#,
-    };
-
-    pub const PAPERCLIP: Icon = Icon {
-        name: "composer-paperclip",
-        view: 24.0,
-        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>"#,
     };
 
     pub const ARROW_UP: Icon = Icon {
@@ -94,18 +85,6 @@ pub mod icons {
         name: "composer-close-x",
         view: 24.0,
         body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 6 6 18M6 6l12 12"/>"#,
-    };
-
-    pub const CHECK_SQUARE: Icon = Icon {
-        name: "composer-check-square",
-        view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></g>"#,
-    };
-
-    pub const SQUARE: Icon = Icon {
-        name: "composer-square",
-        view: 24.0,
-        body: r#"<rect fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" x="3" y="3" rx="2"/>"#,
     };
 }
 
@@ -557,86 +536,16 @@ pub fn scroll_corner<S: 'static>(
     latest_reached: bool,
     on_latest: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let h = bar_height();
-    let corner_button = |key: &'static str,
-                         label: &'static str,
-                         icon: &'static rune::Icon,
-                         reached: bool,
-                         disabled: bool,
-                         pad_left: f32,
-                         pad_right: f32,
-                         action: Action<S>| {
-        let click = action.clone();
-        let ink = if reached {
-            t.color("text-muted")
-        } else {
-            t.color("accent-primary")
-        };
-        let mut button = el()
-            .key(key)
-            .role("button")
-            .label(label)
-            .help(label)
-            .disabled(disabled)
-            .focusable(!disabled)
-            .w(20.0)
-            .h(h)
-            .center()
-            .pl(pad_left)
-            .pr(pad_right)
-            .fill(rune::Color::TRANSPARENT)
-            .motion(rune::Spring::NONE)
-            .child(
-                rune::icon(icon, 9.0)
-                    .color(ink)
-                    .motion(rune::Spring::NONE)
-                    .a11y_hidden(),
-            );
-        if reached {
-            button = button.opacity(0.25);
-        } else if disabled {
-            button = button.opacity(disabled_opacity());
-        } else {
-            button = button.hover(t.color("surface-hover-overlay"));
-        }
-        if !disabled {
-            button = button
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(icon_action_key(action));
-        }
-        button.focus_ring(1.0, -1.0, kit.c.border_focus)
-    };
-    row()
-        .key("composer-scroll-corner")
-        .center_y()
-        .w(40.0)
-        .h(h + 1.0)
-        .pt(1.0)
-        .fill(t.color("surface-chrome"))
-        .border_sides([1.0, 0.0, 0.0, 1.0], t.color("border-divider"))
-        .child(corner_button(
-            "composer-scroll-first",
-            first_label,
-            &icons::SCROLL_TO_FIRST,
-            first_reached,
-            first_disabled,
-            0.0,
-            2.0,
-            Rc::new(on_first),
-        ))
-        .child(corner_button(
-            "composer-scroll-latest",
-            latest_label,
-            &icons::SCROLL_TO_LATEST,
-            latest_reached,
-            false,
-            2.0,
-            0.0,
-            Rc::new(on_latest),
-        ))
+    crate::primitives::scroll_corner(
+        crate::primitives::ScrollCornerLayout::Centered { width: 40.0 },
+        first_label,
+        first_reached,
+        first_disabled,
+        on_first,
+        latest_label,
+        latest_reached,
+        on_latest,
+    )
 }
 
 /// Trailing footer actions block: optional status badge, optional voice button, `…` menu, divider, Stop, divider, Send, optional scroll corner.
@@ -671,19 +580,7 @@ pub fn trailing_actions(
 fn icon_action_key<S: 'static>(
     action: Action<S>,
 ) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
-    move |s, event, tx| {
-        if event.mods != Mods::default() {
-            return false;
-        }
-        let activate = event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " ");
-        if activate {
-            if !tx.key_repeat() {
-                action(s, tx);
-            }
-            return true;
-        }
-        false
-    }
+    crate::primitives::enter_or_space_action(action)
 }
 
 /// Square red Stop icon button (`■`), always present beside Send (disabled opacity when idle).

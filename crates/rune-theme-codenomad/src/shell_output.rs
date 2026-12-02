@@ -3,40 +3,18 @@
 //! and `output-window.tsx`.
 
 use crate::{
-    Space, TextRole, ansi, kit,
+    Space, TextRole, ansi,
+    icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
+    kit,
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
 const COMPACT_ICON_BTN: f32 = 24.0;
-
-static CHECK: Icon = Icon {
-    name: "lucide-shell-check",
-    view: 24.0,
-    body: r#"<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-static MINUS: Icon = Icon {
-    name: "lucide-shell-minus",
-    view: 24.0,
-    body: r#"<path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-static X_MARK: Icon = Icon {
-    name: "lucide-shell-x",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"#,
-};
-
-static REFRESH_CW: Icon = Icon {
-    name: "lucide-shell-refresh-cw",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></g>"#,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellRowState {

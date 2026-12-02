@@ -269,99 +269,16 @@ pub fn scroll_corner<S: 'static>(
     latest_reached: bool,
     on_latest: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let half = RAIL_WIDTH * 0.5;
-    let h = crate::composer::bar_height();
-    let disabled_opacity = t.metric("actionMenuDisabled", "opacity").px();
-    type CornerAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
-    let corner_button = |key: &'static str,
-                         label: &'static str,
-                         icon_glyph: &'static Icon,
-                         reached: bool,
-                         disabled: bool,
-                         align_end: bool,
-                         action: CornerAction<S>| {
-        let click = action.clone();
-        let ink = if reached {
-            t.color("text-muted")
-        } else {
-            t.color("accent-primary")
-        };
-        let mut button = rune::row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .help(label)
-            .disabled(disabled)
-            .focusable(!disabled)
-            .w(half)
-            .h(h)
-            .items_center()
-            .fill(rune::Color::TRANSPARENT)
-            .motion(rune::Spring::NONE)
-            .child(
-                rune::icon(icon_glyph, 9.0)
-                    .color(ink)
-                    .motion(rune::Spring::NONE)
-                    .a11y_hidden(),
-            );
-        button = if align_end {
-            button.justify_end().pr(2.0)
-        } else {
-            button.justify_start().pl(2.0)
-        };
-        if reached {
-            button = button.opacity(0.25);
-        } else if disabled {
-            button = button.opacity(disabled_opacity);
-        } else {
-            button = button.hover(t.color("surface-hover-overlay"));
-        }
-        if !disabled {
-            button = button
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(move |s, event, tx| {
-                    let activate = event.key == rune::Key::Enter
-                        || matches!(&event.key, rune::Key::Text(ch) if ch == " ");
-                    if !activate || event.mods != rune::Mods::default() {
-                        return false;
-                    }
-                    if !tx.key_repeat() {
-                        action(s, tx);
-                    }
-                    true
-                });
-        }
-        button.focus_ring(1.0, -1.0, kit.c.border_focus)
-    };
-    rune::row()
-        .key("composer-scroll-corner")
-        .center_y()
-        .w(RAIL_WIDTH)
-        .h(h + 1.0)
-        .pt(1.0)
-        .fill(t.color("surface-chrome"))
-        .border_sides([1.0, 0.0, 0.0, 1.0], t.color("border-divider"))
-        .child(corner_button(
-            "composer-scroll-first",
-            first_label,
-            &crate::composer::icons::SCROLL_TO_FIRST,
-            first_reached,
-            first_disabled,
-            true,
-            Rc::new(on_first),
-        ))
-        .child(corner_button(
-            "composer-scroll-latest",
-            latest_label,
-            &crate::composer::icons::SCROLL_TO_LATEST,
-            latest_reached,
-            false,
-            false,
-            Rc::new(on_latest),
-        ))
+    crate::primitives::scroll_corner(
+        crate::primitives::ScrollCornerLayout::SplitTowardCenter { width: RAIL_WIDTH },
+        first_label,
+        first_reached,
+        first_disabled,
+        on_first,
+        latest_label,
+        latest_reached,
+        on_latest,
+    )
 }
 
 /// Horizontal split placing the full-height timeline rail column at the inline end of the session stack.

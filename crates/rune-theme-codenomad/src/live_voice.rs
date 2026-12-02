@@ -6,7 +6,7 @@ use crate::{
     layout::{self, Layout},
     tokens, window_control,
 };
-use rune::{El, Icon, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -38,11 +38,8 @@ pub mod icons {
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g>"#,
     };
 
-    pub const PAUSE: Icon = Icon {
-        name: "classic-voice-pause",
-        view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></g>"#,
-    };
+    pub const PAUSE: Icon =
+        crate::icons::lucide_24("classic-voice-pause", crate::icons::svg::PAUSE);
 }
 
 pub struct TranscriptItem<'a> {
@@ -99,21 +96,11 @@ pub struct ClassicBarProps<'a> {
 }
 
 fn label_style() -> TextStyle {
-    let t = tokens(layout::dark());
-    TextStyle::new(
-        t.number("font-size-sm").px(),
-        t.number("font-weight-regular").px(),
-    )
-    .lh(t.metric("secondary", "lineHeight").px())
+    crate::primitives::secondary_label_style()
 }
 
 fn title_style() -> TextStyle {
-    let t = tokens(layout::dark());
-    TextStyle::new(
-        t.number("font-size-sm").px(),
-        t.number("font-weight-semibold").px(),
-    )
-    .lh(t.metric("secondary", "lineHeight").px())
+    crate::primitives::secondary_title_style()
 }
 
 fn small_style() -> TextStyle {
@@ -126,35 +113,14 @@ fn small_style() -> TextStyle {
 }
 
 fn divider() -> El {
-    let t = tokens(layout::dark());
-    el().w_full().h(1.0).fill(t.color("border-divider"))
+    crate::primitives::horizontal_divider()
 }
 
 fn activate_key<S: 'static>(
     action: Action<S>,
     close: Option<Action<S>>,
 ) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
-    move |s, event, tx| {
-        if event.mods != Mods::default() {
-            return false;
-        }
-        if event.key == Key::Escape
-            && let Some(on_close) = &close
-        {
-            if !tx.key_repeat() {
-                on_close(s, tx);
-            }
-            return true;
-        }
-        let activate = event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " ");
-        if activate {
-            if !tx.key_repeat() {
-                action(s, tx);
-            }
-            return true;
-        }
-        false
-    }
+    crate::primitives::enter_space_or_escape_action(action, close)
 }
 
 fn text_action<S: 'static>(

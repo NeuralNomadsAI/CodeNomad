@@ -1,4 +1,9 @@
 use super::*;
+pub use crate::icons::PAPERCLIP;
+use crate::{
+    icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY, X_MARK as CLOSE},
+    primitives::{BorderedIconButtonSpec, bordered_icon_button},
+};
 use rune::{TextEdit, Tx};
 use std::rc::Rc;
 
@@ -8,40 +13,10 @@ const WRAP: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h15a3 3 0 1 1 0 6h-4m2-2-2 2 2 2M3 18h7"/></g>"#,
 };
-const COPY: Icon = Icon {
-    name: "lucide-copy",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"#,
-};
-const CHECK: Icon = Icon {
-    name: "lucide-check",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></g>"#,
-};
 const SEARCH: Icon = Icon {
     name: "lucide-search",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g>"#,
-};
-const CHEVRON_UP: Icon = Icon {
-    name: "lucide-chevron-up",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></g>"#,
-};
-const CHEVRON_DOWN: Icon = Icon {
-    name: "lucide-chevron-down",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
-};
-const CLOSE: Icon = Icon {
-    name: "lucide-x",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>"#,
-};
-pub static PAPERCLIP: Icon = Icon {
-    name: "lucide-paperclip",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></g>"#,
 };
 
 fn header_icon_button<S: 'static>(
@@ -54,63 +29,21 @@ fn header_icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
-    let side = t.length(Length::IconButton).px();
-    let outline = t.metric("windowIconFocus", "outlineWidth").px();
-    let pressed = active == Some(true) && !disabled;
-    let (fill, hover) = if pressed {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color("surface-canvas"), t.color("surface-hover"))
-    };
-    let ink = t.color(if let Some(role) = ink_role {
-        role
-    } else if pressed {
-        "text-primary"
-    } else {
-        "icon-button-color"
-    });
-    let mut button = rune::row()
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .fill(fill)
-        .border(outline, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            outline,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(
-            rune::icon(glyph, t.length(Length::Icon).px())
-                .color(ink)
-                .a11y_hidden(),
-        );
-    if let Some(checked) = active {
-        button = button.checked(checked);
-    }
-    if disabled {
-        button.opacity(0.55)
-    } else {
-        let press = Rc::new(press);
-        let enter = press.clone();
-        button
-            .hover(hover)
-            .on_key(move |s: &mut S, key, tx| {
-                if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    enter(s, tx);
-                }
-                true
-            })
-            .on_press_tx(move |s, tx| press(s, tx))
-    }
+    bordered_icon_button(
+        glyph,
+        label,
+        BorderedIconButtonSpec {
+            dark,
+            side: t.length(Length::IconButton).px(),
+            glyph_size: t.length(Length::Icon).px(),
+            border_width: t.metric("windowIconFocus", "outlineWidth").px(),
+            idle_fill_role: "surface-canvas",
+            ink_role,
+            active,
+            disabled,
+        },
+        press,
+    )
 }
 
 pub fn copy_button<S: 'static>(

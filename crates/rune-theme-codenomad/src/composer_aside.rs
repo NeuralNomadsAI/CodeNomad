@@ -7,9 +7,7 @@ use crate::{
     layout::{self, Layout},
     tokens, window_control,
 };
-use rune::{
-    El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, el, row, text,
-};
+use rune::{El, KeyEvent, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -38,42 +36,19 @@ pub struct Props<'a> {
 fn button_key<S: 'static>(
     action: Action<S>,
 ) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
-    move |s, event, tx| {
-        if event.mods != Mods::default() {
-            return false;
-        }
-        let activate = event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " ");
-        if activate {
-            if !tx.key_repeat() {
-                action(s, tx);
-            }
-            return true;
-        }
-        false
-    }
+    crate::primitives::enter_or_space_action(action)
 }
 
 fn label_style() -> TextStyle {
-    let t = tokens(layout::dark());
-    TextStyle::new(
-        t.number("font-size-sm").px(),
-        t.number("font-weight-regular").px(),
-    )
-    .lh(t.metric("secondary", "lineHeight").px())
+    crate::primitives::secondary_label_style()
 }
 
 fn title_style() -> TextStyle {
-    let t = tokens(layout::dark());
-    TextStyle::new(
-        t.number("font-size-sm").px(),
-        t.number("font-weight-semibold").px(),
-    )
-    .lh(t.metric("secondary", "lineHeight").px())
+    crate::primitives::secondary_title_style()
 }
 
 fn divider() -> El {
-    let t = tokens(layout::dark());
-    el().w_full().h(1.0).fill(t.color("border-divider"))
+    crate::primitives::horizontal_divider()
 }
 
 fn window_action<S: 'static>(

@@ -239,17 +239,7 @@ const POPOVER_MAX_WIDTH: f32 = 608.0; // Solid message-section.css:297 max-width
 const RESULTS_MAX_HEIGHT: f32 = 288.0; // Solid history-search.css:11 max-height: 18rem.
 const PREVIEW_MAX_HEIGHT: f32 = 256.0; // Solid history-search.css:111 max-height: 16rem.
 
-static CHEVRON_UP: rune::Icon = rune::Icon {
-    name: "lucide-chevron-up",
-    view: 24.0,
-    body: r#"<path d="m18 15-6-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-static CHEVRON_DOWN: rune::Icon = rune::Icon {
-    name: "lucide-chevron-down",
-    view: 24.0,
-    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
+use crate::icons::{CHEVRON_DOWN, CHEVRON_UP};
 
 pub fn panel() -> El {
     let dark = layout::dark();

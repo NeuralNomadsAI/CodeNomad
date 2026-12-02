@@ -502,12 +502,6 @@ pub fn header_two_row(
         )
 }
 
-static MORE_HORIZONTAL: Icon = Icon {
-    name: "lucide-ellipsis",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"#,
-};
-
 pub(crate) fn icon_toggle_kit(dark: bool, active: bool) -> rune_kit::Kit {
     let mut k = kit(dark).clone();
     if active {
@@ -532,7 +526,7 @@ pub fn header_overflow_trigger<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let k = icon_toggle_kit(dark, open);
-    control(&MORE_HORIZONTAL, label, touch)
+    control(&crate::icons::MORE_HORIZONTAL, label, touch)
         .help(label)
         .expanded(open)
         .on_press_tx(move |s, tx| {

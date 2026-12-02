@@ -11,7 +11,7 @@ pub use controls::*;
 
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 #[path = "git_panel_icons.rs"]
-mod icons;
+pub(crate) mod icons;
 pub use icons::{
     ARROW_LEFT, COLUMNS, FOLD_VERTICAL, GIT_BRANCH as BRANCH, GIT_COMMIT_HORIZONTAL as COMMIT,
     MINUS, MORE_HORIZONTAL, PLUS, ROWS, UNFOLD_VERTICAL, WRAP_TEXT,
@@ -551,63 +551,23 @@ pub fn header_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
-    let side = t.length(crate::Length::IconButton).px();
-    let border = t.metric("gitContext", "borderBottomWidth").px();
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
-    let is_active = active == Some(true) && !disabled;
-    let (fill, hover) = if is_active {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color("surface-canvas"), t.color("surface-hover"))
-    };
-    let name = name.into();
-    let mut button = row()
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(name.clone())
-        .help(name)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .fill(fill)
-        .border(border, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            focus_width,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(
-            icon(glyph, t.length(crate::Length::Icon).px())
-                .color(t.color(if is_active {
-                    "text-primary"
-                } else {
-                    "icon-button-color"
-                }))
-                .a11y_hidden(),
-        );
-    if let Some(on) = active {
-        button = button.checked(on);
-    }
-    if disabled {
-        button.opacity(0.55)
-    } else {
-        let press = Rc::new(press);
-        let key_press = press.clone();
-        button
-            .hover(hover)
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(move |s: &mut S, key, tx| {
-                if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    key_press(s, tx);
-                }
-                true
-            })
-    }
+    let dark = dark();
+    let t = tokens(dark);
+    crate::primitives::bordered_icon_button(
+        glyph,
+        name,
+        crate::primitives::BorderedIconButtonSpec {
+            dark,
+            side: t.length(crate::Length::IconButton).px(),
+            glyph_size: t.length(crate::Length::Icon).px(),
+            border_width: t.metric("gitContext", "borderBottomWidth").px(),
+            idle_fill_role: "surface-canvas",
+            ink_role: None,
+            active,
+            disabled,
+        },
+        press,
+    )
 }
 
 pub fn diff_close_button<S: 'static>(
