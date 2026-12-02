@@ -1,0 +1,390 @@
+use super::{Launcher, saved_server};
+use crate::State;
+use codenomad_client::bounded;
+use rune::Tx;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionRowFocus {
+    Main,
+    Copy,
+    Reload,
+    Overflow,
+}
+
+pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRowFocus)> {
+    if let Some(id) = focused.strip_prefix("session-copy-") {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Copy));
+    }
+    if let Some(id) = focused.strip_prefix("session-reload-") {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Reload));
+    }
+    if let Some(rest) = focused.strip_prefix("session-actions-")
+        && let Some(id) = rest.strip_suffix(":trigger")
+    {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Overflow));
+    }
+    if let Some(id) = focused.strip_prefix("session-") {
+        if id.is_empty()
+            || matches!(
+                focused,
+                "session-new"
+                    | "session-search"
+                    | "session-search-toggle"
+                    | "session-search-bar"
+                    | "session-select-all"
+                    | "session-bulk-delete"
+                    | "session-selection-clear"
+                    | "session-selection-actions"
+                    | "session-title"
+                    | "session-create"
+                    | "session-create-form"
+                    | "session-list"
+                    | "session-header"
+                    | "session-stack"
+            )
+            || focused.starts_with("session-row-")
+            || focused.starts_with("session-status-")
+            || focused.starts_with("session-archived-")
+            || focused.starts_with("session-select-")
+            || focused.starts_with("session-archive-filter")
+            || focused.starts_with("session-sort-filter")
+            || focused.starts_with("session-worktree-filter")
+            || focused.starts_with("session-filter-")
+            || focused.starts_with("session-actions-")
+        {
+            return None;
+        }
+        return Some((id, SessionRowFocus::Main));
+    }
+    None
+}
+
+fn session_menu_state(
+    s: &mut State,
+) -> Option<&mut rune_theme_codenomad::action_menu::State<State>> {
+    s.screen.launcher_mut().map(|l| &mut l.session_menu)
+}
+
+fn has_known_session(l: &Launcher, id: &str) -> bool {
+    l.sessions.iter().any(|r| r.id == id)
+        || l.linked.rows.iter().any(|r| r.id == id)
+        || l.linked
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.rows.iter().any(|r| r.id == id))
+        || l.search_results.rows.iter().any(|r| r.id == id)
+        || l.connection
+            .as_ref()
+            .zip(l.project.as_ref())
+            .is_some_and(|(backend, project)| backend.session_parent_id(project, id).is_some())
+}
+
+pub(super) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
+    let focused_row = tx
+        .focused()
+        .and_then(|key| parse_session_row_focus(key).map(|(id, _)| id))
+        .filter(|id| {
+            s.screen
+                .launcher()
+                .is_some_and(|l| has_known_session(l, id))
+        })
+        .map(str::to_owned);
+    let mut changed = false;
+    if let Some(l) = s.screen.launcher_mut() {
+        if l.focused_session_row != focused_row {
+            l.focused_session_row = focused_row;
+            changed = true;
+        }
+        if l.hovered_session_row
+            .as_deref()
+            .is_some_and(|id| !has_known_session(l, id))
+        {
+            l.hovered_session_row = None;
+            changed = true;
+        }
+    }
+    let open = s
+        .screen
+        .launcher()
+        .and_then(|l| l.open_session_menu.clone());
+    if let Some((id, opened_on_touch, opened_row_compact)) = open {
+        let compact =
+            opened_on_touch || opened_row_compact || s.shell.floating_sessions().is_some();
+        let keep = s.shell.visible(0)
+            && compact
+            && s.screen.launcher().is_some_and(|l| {
+                l.connection.is_some()
+                    && !l.authentication_required
+                    && l.project.is_some()
+                    && has_known_session(l, &id)
+            });
+        if !keep {
+            rune_theme_codenomad::action_menu::clear(
+                s,
+                session_menu_state,
+                &format!("session-actions-{id}"),
+                tx,
+            );
+            if let Some(l) = s.screen.launcher_mut() {
+                l.open_session_menu = None;
+            }
+            changed = true;
+        }
+    }
+    changed | rune_theme_codenomad::action_menu::poll(s, session_menu_state, tx)
+}
+
+pub(crate) fn recent_menu_state(
+    s: &mut State,
+) -> Option<&mut rune_theme_codenomad::launcher::menu::State<State>> {
+    s.screen.launcher_mut().map(|l| &mut l.recent_menu)
+}
+
+pub(crate) fn recent_menu_open(s: &State) -> bool {
+    s.screen
+        .launcher()
+        .is_some_and(|l| l.open_recent_menu.is_some())
+}
+
+pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
+    let open = s.screen.launcher().and_then(|l| l.open_recent_menu.clone());
+    if let Some(key) = open {
+        rune_theme_codenomad::launcher::menu::clear(s, recent_menu_state, &key, tx);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.open_recent_menu = None;
+        }
+    }
+}
+
+pub(super) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
+    let l = s.screen.launcher()?;
+    l.last_patched_recents
+        .clone()
+        .or_else(|| match &l.saved_server {
+            Some(server) => server.recent_folders.clone(),
+            None => crate::settings::recent_folders_raw(s),
+        })
+}
+
+fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    let Some(backend) = l.connection.clone() else {
+        return;
+    };
+    let generation = l.connection_generation;
+    let remote_rows = l
+        .saved_server
+        .as_ref()
+        .and_then(|server| server.recent_folders.clone());
+    let wake = l.wake.clone();
+    let (tx, rx) = bounded(1);
+    l.recent_save_job = Some((generation, rx));
+    let patch = serde_json::json!({ "recentFolders": next_rows });
+    crate::platform::spawn(async move {
+        let owner = codenomad_client::settings::Owner::State;
+        let outcome = if let Some(expected) = remote_rows {
+            match owner.read(&backend).await {
+                Ok(current)
+                    if current["recentFolders"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        != expected =>
+                {
+                    codenomad_client::settings::PatchOutcome::Applied(current)
+                }
+                Ok(_) => owner.patch(&backend, &patch, false).await,
+                Err(_) => codenomad_client::settings::PatchOutcome::Uncertain,
+            }
+        } else {
+            owner.patch(&backend, &patch, false).await
+        };
+        let _ = tx.send(outcome).await;
+        wake();
+    });
+}
+
+fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if l.connection.is_none() {
+        return;
+    }
+    l.last_patched_recents = Some(next_rows.clone());
+    if l.recent_save_job.is_some() {
+        l.pending_recent_save = Some(next_rows);
+    } else {
+        spawn_recent_folders_patch(s, next_rows);
+    }
+}
+
+pub(crate) fn persist_recent_name(s: &mut State, folder: &str, custom_name: Option<&str>) {
+    let trimmed = custom_name.map(str::trim).filter(|n| !n.is_empty());
+    if folder.trim().is_empty()
+        || s.screen
+            .launcher()
+            .is_some_and(saved_server::saving_recents)
+    {
+        return;
+    }
+    if let Some(l) = s.screen.launcher_mut() {
+        l.custom_names
+            .retain(|(path, _)| !codenomad_client::same_server_path(path, folder));
+        if let Some(name) = trimmed {
+            l.custom_names.push((folder.to_owned(), name.to_owned()));
+        }
+    }
+    if let Some(mut rows) = current_recent_rows(s) {
+        let mut updated = false;
+        for row in &mut rows {
+            if row
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| codenomad_client::same_server_path(path, folder))
+                && let Some(obj) = row.as_object_mut()
+            {
+                match trimmed {
+                    Some(name) => {
+                        let next = serde_json::Value::String(name.to_owned());
+                        if obj.get("projectName") != Some(&next) {
+                            obj.insert("projectName".into(), next);
+                            updated = true;
+                        }
+                    }
+                    None => {
+                        if obj.remove("projectName").is_some() {
+                            updated = true;
+                        }
+                    }
+                }
+            }
+        }
+        if updated {
+            queue_recent_folders_patch(s, rows);
+        }
+    }
+}
+
+pub(crate) fn rename_recent(s: &mut State, folder: &str, raw_name: &str) {
+    let trimmed = raw_name.trim();
+    if folder.trim().is_empty() || trimmed.is_empty() {
+        return;
+    }
+    crate::workspace::rename_folder(s, folder, trimmed);
+    persist_recent_name(s, folder, Some(trimmed));
+}
+
+pub(crate) fn remove_recent(s: &mut State, folder: &str, tx: &mut Tx) {
+    if s.screen
+        .launcher()
+        .is_some_and(saved_server::saving_recents)
+    {
+        return;
+    }
+    dismiss_recent_menu(s, tx);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.custom_names
+            .retain(|(path, _)| !codenomad_client::same_server_path(path, folder));
+        if !l
+            .removed_recents
+            .iter()
+            .any(|path| codenomad_client::same_server_path(path, folder))
+        {
+            l.removed_recents.push(folder.to_owned());
+        }
+    }
+    crate::workspace::remove_closed_recent(s, folder);
+    if let Some(mut rows) = current_recent_rows(s) {
+        let before = rows.len();
+        rows.retain(|row| {
+            !row.get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| codenomad_client::same_server_path(path, folder))
+        });
+        if rows.len() != before {
+            queue_recent_folders_patch(s, rows);
+        }
+    }
+    tx.instant();
+}
+
+pub(super) fn poll_recent_save(s: &mut State) -> bool {
+    let save_outcome = s.screen.launcher_mut().and_then(|l| {
+        let (generation, rx) = l.recent_save_job.as_ref()?;
+        let outcome = rx.try_recv().ok()?;
+        let current = l.connection_generation;
+        let same_gen = *generation == current;
+        l.recent_save_job = None;
+        same_gen.then_some(outcome)
+    });
+    let save_changed = save_outcome.is_some();
+    if let Some(outcome) = save_outcome {
+        match outcome {
+            codenomad_client::settings::PatchOutcome::Applied(value) => {
+                if let Some(server) = s
+                    .screen
+                    .launcher_mut()
+                    .and_then(|l| l.saved_server.as_mut())
+                {
+                    server.recent_folders = Some(
+                        value["recentFolders"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
+                let next_queued = s
+                    .screen
+                    .launcher_mut()
+                    .and_then(|l| l.pending_recent_save.take());
+                if let Some(next_rows) = next_queued {
+                    spawn_recent_folders_patch(s, next_rows);
+                } else {
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.custom_names.clear();
+                        l.removed_recents.clear();
+                        l.last_patched_recents = None;
+                    }
+                    if s.screen
+                        .launcher()
+                        .is_some_and(|l| l.saved_server.is_none())
+                    {
+                        crate::settings::apply_recent_folders_snapshot(s, &value);
+                    }
+                }
+            }
+            codenomad_client::settings::PatchOutcome::Rejected
+            | codenomad_client::settings::PatchOutcome::Uncertain => {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.pending_recent_save = None;
+                    l.last_patched_recents = None;
+                    l.custom_names.clear();
+                    l.removed_recents.clear();
+                    if let Some(server) = &mut l.saved_server {
+                        server.recent_folders = None;
+                    }
+                }
+                if s.screen
+                    .launcher()
+                    .is_some_and(|l| l.saved_server.is_none())
+                {
+                    crate::settings::invalidate_state_snapshot(s);
+                }
+                let loc = crate::settings::app_locale(s);
+                crate::strings::with_locale(loc, || {
+                    crate::shell::notifications::emit_outcome(
+                        s,
+                        crate::shell::notifications::Category::Settings,
+                        None,
+                        crate::strings::t("settings.preferenceSaveFailed"),
+                        true,
+                    );
+                });
+            }
+        }
+    }
+    save_changed
+}

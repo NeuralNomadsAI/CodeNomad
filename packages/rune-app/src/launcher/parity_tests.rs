@@ -1,4 +1,4 @@
-//! Parity tests for Domaine 1 (SH-P95-2): A5, A6, A10, A14, A16, A17, Clone & Disconnected modal.
+//! Home launcher parity tests for recent folders, badges, Clone, and Disconnected modals.
 use crate::{
     State,
     backend::Backend,
@@ -168,8 +168,8 @@ fn recents_deduplicate_open_elsewhere_and_exclude_temporary_projects() {
         );
 
         let entries = recent::collect_recent_entries(&s);
-        // A14: unregistered server project ("synthetic") must NOT appear in recents.
-        // A16: duplicate "beta" entries / server instances must collapse into one row.
+        // Unregistered server project ("synthetic") must NOT appear in recents.
+        // Duplicate "beta" entries / server instances must collapse into one row.
         assert_eq!(entries.len(), 2, "entries={entries:?}");
         assert!(
             !entries.iter().any(|e| e.path.contains("synthetic")),
@@ -204,7 +204,7 @@ fn recents_deduplicate_open_elsewhere_and_exclude_temporary_projects() {
                 .unwrap_or_else(|| panic!("missing element {key}"))
         };
 
-        // A10: OUVERT badge renders inline on line 1 right after project name for current-window tab only.
+        // OUVERT badge renders inline on line 1 right after project name for current-window tab only.
         let alpha_name = find_el("project-p-alpha-name");
         let alpha_badge = find_el(&recent::open_badge_key("/Users/alice/work/alpha"));
         assert!(
@@ -821,7 +821,7 @@ fn version_meta_hides_missing_ui_source_in_pill() {
         assert_eq!(bundled_ui.ui_source.as_deref(), Some("bundled"));
         assert!(
             bundled_ui.update.is_none() && !bundled_ui.update_pending,
-            "PR36 launcher must ignore Tauri /api/meta releases until Rune feed is wired"
+            "launcher must ignore Tauri /api/meta releases until Rune feed is wired"
         );
     });
 }
