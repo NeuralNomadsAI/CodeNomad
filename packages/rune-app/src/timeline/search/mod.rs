@@ -142,7 +142,7 @@ pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> 
 }
 
 /// Returns whether `marker` matches the active history search in the current session, and whether
-/// it is the currently selected match (`BA72`).
+/// it is the currently selected match.
 pub(super) fn marker_match(
     s: &State,
     marker: &super::Marker,
@@ -241,7 +241,7 @@ pub(crate) fn available(s: &State) -> bool {
     visible(s)
 }
 
-/// Whether the header Search icon is shown (`BA49`): stays visible even while a file, Git diff,
+/// Whether the header Search icon is shown: stays visible even while a file, Git diff,
 /// or mission summary preview covers the transcript, matching Solid `instance-shell2.tsx`.
 pub(crate) fn header_visible(s: &State) -> bool {
     !s.screen.is_launcher() && s.transcript_display.timeline.backend.is_some()

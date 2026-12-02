@@ -1,0 +1,333 @@
+use super::{Job, Result, Ui, view};
+#[cfg(test)]
+use crate::agent_api::{FormsSnapshot, Snapshot};
+use crate::agent_forms;
+
+impl Ui {
+    pub fn refresh(&mut self, catalog: bool) {
+        self.refresh_session(catalog);
+        self.refresh_permissions();
+        self.refresh_forms();
+    }
+    pub(crate) fn refresh_session(&mut self, catalog: bool) {
+        if self.scope_missing {
+            return;
+        }
+        if self.reading || self.busy {
+            self.trailing = Some(self.trailing.unwrap_or(false) || catalog);
+            return;
+        }
+        if self
+            .handle
+            .jobs
+            .try_send(Job::Read(catalog, self.model_generation))
+            .is_ok()
+        {
+            self.reading = true
+        }
+    }
+
+    #[cfg(test)]
+    fn snapshot(&mut self, mut s: Snapshot, generation: u64) {
+        let permissions = s.permissions.take();
+        let forms = s.forms.take().map(FormsSnapshot::complete);
+        self.apply_session(s, generation);
+        self.apply_permissions(permissions);
+        self.apply_forms(forms, None);
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let result = self.handle.results.try_recv().ok().or_else(|| {
+                let catalog = self.reused_catalog_results.as_ref()?;
+                // This mailbox belonged to the departed session. Only directory-scoped replies
+                // may cross the switch; old permission, form and model selections are discarded.
+                while let Ok(result) = catalog.try_recv() {
+                    if matches!(
+                        result,
+                        Result::Catalog(..) | Result::AgentCatalog(..) | Result::ProviderNames(..)
+                    ) {
+                        return Some(result);
+                    }
+                }
+                None
+            });
+            let Some(result) = result else { break };
+            match result {
+                #[cfg(test)]
+                Result::Read(s, catalog, generation) => {
+                    self.reading = false;
+                    self.permissions_lane.reading = false;
+                    self.forms_lane.reading = false;
+                    self.session_error |= !s.session_known;
+                    self.permissions_lane.error |= s.permissions.is_none();
+                    self.forms_lane.error |= s.forms.is_none();
+                    self.catalog_error |= catalog && s.models.is_none();
+                    self.sync_error();
+                    self.snapshot(s, generation)
+                }
+                Result::Session(s, catalog_dir, catalog, generation) => {
+                    self.reading = false;
+                    if !self.scope_missing {
+                        let session_known = s.session_known;
+                        self.session_error |= !session_known;
+                        self.sync_error();
+                        self.apply_session(s, generation);
+                        self.sync_catalog_scope(session_known, catalog_dir, catalog);
+                    }
+                }
+                Result::Permissions(permissions, generation) => {
+                    self.permissions_lane.reading = false;
+                    if !self.scope_missing && generation == self.permissions_lane.generation {
+                        if permissions.is_some() {
+                            self.permissions_lane.reconciling = false;
+                        }
+                        self.permissions_lane.error |= permissions.is_none();
+                        self.sync_error();
+                        self.apply_permissions(permissions);
+                    }
+                }
+                Result::PermissionDetail(id, generation, detail) => {
+                    self.apply_permission_detail(id, generation, detail);
+                }
+                Result::SessionForms(session_forms, generation) => {
+                    self.session_forms_reading = false;
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        self.forms_lane.known = session_forms.is_some();
+                        self.sync_pending_known();
+                        self.forms_lane.error |= session_forms.is_none();
+                        self.sync_error();
+                        if let Some(mut fresh_session) = session_forms {
+                            self.forms_lane.reconciling = false;
+                            self.confirmed_forms_generation = self.forms_lane.generation;
+                            let current_requests =
+                                !std::mem::take(&mut self.forms_lane.hint_during_job);
+                            fresh_session.retain(|f| !self.settled_requests.contains(true, &f.id));
+                            let mut seen: std::collections::HashSet<String> =
+                                fresh_session.iter().map(|f| f.id.clone()).collect();
+                            for existing in &self.forms {
+                                if fresh_session.len() >= 128 {
+                                    break;
+                                }
+                                if !matches!(existing.owner, crate::agent_api::FormOwner::Session)
+                                    && !self.settled_requests.contains(true, &existing.id)
+                                    && seen.insert(existing.id.clone())
+                                {
+                                    fresh_session.push(existing.clone());
+                                }
+                            }
+                            if self.online {
+                                self.attention.observe_kind(
+                                    1,
+                                    fresh_session
+                                        .iter()
+                                        .filter(|f| {
+                                            matches!(f.owner, crate::agent_api::FormOwner::Session)
+                                        })
+                                        .map(|f| f.id.clone()),
+                                    current_requests,
+                                );
+                            }
+                            self.drafts.retain(|(id, _), _| {
+                                !self.forms.iter().any(|form| {
+                                    form.id == *id
+                                        && matches!(
+                                            form.owner,
+                                            crate::agent_api::FormOwner::Session
+                                        )
+                                }) || fresh_session.iter().any(|form| form.id == *id)
+                            });
+                            self.forms = fresh_session;
+                            agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, false);
+                            self.own_forms_rev = if self.session_forms_started == 0 {
+                                codenomad_client::stream::pending_observation()
+                            } else {
+                                self.session_forms_started
+                            };
+                            self.reconcile_selected();
+                            self.reconcile_mission_question(
+                                true,
+                                current_requests && self.forms_lane.known,
+                            );
+                        }
+                    }
+                }
+                Result::GlobalForms(snapshot, generation) => {
+                    self.forms_lane.reading = false;
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        self.apply_forms_with_authority(Some(snapshot), None, false);
+                    }
+                }
+                Result::Forms(forms, generation) => {
+                    // `forms_lane.reading` exclusively owns the background `handle.forms` worker,
+                    // so every `Result::Forms` releases it even when superseded mid-reconciliation.
+                    self.forms_lane.reading = false;
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        if forms.is_some() {
+                            self.forms_lane.reconciling = false;
+                        }
+                        self.forms_lane.error |= forms.is_none();
+                        self.sync_error();
+                        self.apply_forms(forms, None);
+                    }
+                }
+                Result::Catalog(models, directory, generation) => {
+                    self.catalog_reading = false;
+                    if !self.scope_missing
+                        && generation == self.catalog_generation
+                        && self.catalog_directory.as_deref() == Some(directory.as_str())
+                    {
+                        self.catalog_error = models.is_none();
+                        self.sync_error();
+                        if let Some(models) = models {
+                            self.models = models;
+                            self.models_directory = Some(directory);
+                            if self.picker {
+                                self.request_providers();
+                            }
+                        }
+                    }
+                }
+                Result::AgentCatalog(agents, directory, generation) => {
+                    self.agents_reading = false;
+                    if !self.scope_missing
+                        && generation == self.catalog_generation
+                        && self.catalog_directory.as_deref() == Some(directory.as_str())
+                    {
+                        if let Some(agents) = agents {
+                            self.agents = agents;
+                            self.agents_directory = Some(directory);
+                            self.agents_eager_done = true;
+                            self.agents_eager_failed = false;
+                            self.agents_eager_retry_at = None;
+                        } else {
+                            // Transient read failure: reopen eager fetch for bounded deferred retry.
+                            self.agents_eager_done = false;
+                            self.agents_eager_failed = true;
+                            self.agents_eager_retry_at = None;
+                        }
+                    }
+                }
+                Result::ProviderNames(names, directory, _generation) => {
+                    self.providers_reading = false;
+                    if !self.scope_missing
+                        && self.catalog_directory.as_deref() == Some(directory.as_str())
+                        && !names.is_empty()
+                    {
+                        self.provider_names = names;
+                        self.providers_directory = Some(directory);
+                    }
+                }
+                Result::Act(ok, s, catalog_dir, generation) => {
+                    self.busy = false;
+                    if !ok {
+                        self.model_pick = false;
+                    }
+                    if !self.scope_missing {
+                        let session_known = s.session_known;
+                        self.session_error = !ok || !session_known;
+                        self.sync_error();
+                        self.apply_session(s, generation);
+                        self.sync_catalog_scope(session_known, catalog_dir, false);
+                    }
+                }
+                Result::ActPermission(ok, external_id, permissions, generation) => {
+                    self.permissions_lane.busy = false;
+                    if self.scope_missing {
+                        self.permissions_lane.reconciling = false;
+                    } else {
+                        let fresh = generation == self.permissions_lane.generation;
+                        let settled_external = ok.then_some(external_id.as_deref()).flatten();
+                        self.permissions_lane.error = !ok || (fresh && permissions.is_none());
+                        self.sync_error();
+                        if fresh {
+                            self.permissions_lane.reconciling = permissions.is_none();
+                            self.apply_permissions_with_settled(permissions, settled_external);
+                        } else {
+                            if let Some(id) = settled_external {
+                                self.forget_pending_request(false, id);
+                            }
+                            self.permissions_lane.reconciling = true;
+                            self.permissions_lane.trailing = true;
+                        }
+                        if external_id.is_some() {
+                            self.refresh_forms();
+                        }
+                    }
+                }
+                Result::ActForm(outcome, settled_id, forms, generation) => {
+                    self.handle_act_form_outcome(outcome, generation, false);
+                    self.handle_act_form_snapshot(forms, settled_id.as_deref(), generation);
+                }
+                Result::ActFormOutcome(outcome, generation) => {
+                    self.handle_act_form_outcome(outcome, generation, true);
+                }
+                Result::ActFormSnapshot(forms, generation) => {
+                    self.handle_act_form_snapshot(forms, None, generation);
+                }
+                Result::Stop(ok) => {
+                    self.stopping = false;
+                    if !self.scope_missing {
+                        self.stop_error = !ok;
+                        self.sync_error();
+                        self.refresh(false)
+                    }
+                }
+                Result::VerifiedIdle(idle, inactive) => {
+                    if !self.scope_missing {
+                        self.attention
+                            .confirm_idle(idle, inactive && self.online && !self.running);
+                    }
+                }
+            }
+            changed = true;
+        }
+        if !self.scope_missing {
+            if !self.reading && !self.busy {
+                if let Some(catalog) = self.trailing.take() {
+                    self.refresh_session(catalog)
+                } else if let Some((id, directory)) = self.attention.verify_idle() {
+                    let _ = self.handle.jobs.try_send(Job::VerifyIdle(id, directory));
+                }
+            }
+            if !self.permissions_lane.reading
+                && !self.permissions_lane.busy
+                && std::mem::take(&mut self.permissions_lane.trailing)
+            {
+                self.dispatch_permissions_read(self.permissions_lane.generation);
+            }
+            if !self.session_forms_reading
+                && !self.forms_lane.busy
+                && !self.forms_mutation_reading
+                && std::mem::take(&mut self.session_forms_trailing)
+            {
+                self.dispatch_session_forms_read(self.forms_lane.generation);
+            }
+            if !self.forms_lane.reading
+                && !self.forms_lane.busy
+                && !self.forms_mutation_reading
+                && std::mem::take(&mut self.forms_lane.trailing)
+            {
+                self.dispatch_forms_read(self.forms_lane.generation);
+            }
+            if !self.catalog_reading
+                && let Some(directory) = self.catalog_trailing.take()
+            {
+                self.dispatch_catalog_read(directory, self.catalog_generation);
+            }
+        }
+        for draft in self.drafts.values_mut() {
+            changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.edit);
+            changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.custom);
+        }
+        for reason in self.reasons.values_mut() {
+            changed |= rune_theme_codenomad::form_controls::clamp_text_edit_utf16(
+                reason,
+                view::PERMISSION_REJECT_REASON_MAX_LENGTH,
+            );
+        }
+        self.request_permission_detail();
+        changed
+    }
+}

@@ -301,13 +301,13 @@ pub(super) fn check(mut rt: Runtime<State>, expected_offset: f32) -> Runtime<Sta
     );
     assert!(
         (offset_after_locked_banner - offset_before_locked_banner).abs() <= 0.5,
-        "BA20 full-height rail stays stable when outline_error appears above history: before={offset_before_locked_banner}, after={offset_after_locked_banner}"
+        "full-height rail stays stable when outline_error appears above history: before={offset_before_locked_banner}, after={offset_after_locked_banner}"
     );
     assert!(
         has_rail_marker(&locked_snap, "row-26"),
         "showing outline_error above history must keep locked row-26 fully visible in the full-height rail"
     );
-    // Shrinking the viewport height actually shrinks the BA20 full-height rail and must scroll to
+    // Shrinking the viewport height actually shrinks the full-height rail and must scroll to
     // re-reveal bottom-edge locked row-26.
     rt.set_viewport((800.0, 500.0), 1.0);
     settle(&mut rt);

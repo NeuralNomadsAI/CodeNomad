@@ -68,12 +68,12 @@ fn has_state(node: &Value, state: &str) -> bool {
 }
 
 #[test]
-fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
+fn question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
     let form = Form {
         tool: None,
         infer_websearch: false,
         owner: crate::agent_api::FormOwner::Session,
-        id: "form-ba22".into(),
+        id: "form-single-choice".into(),
         title: "Questions".into(),
         fields: vec![json!({
             "key": "choice",
@@ -95,13 +95,13 @@ fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_cus
     let tree = rt.accessibility_json();
     assert!(
         find_node(&tree, "form-eyebrow").is_none(),
-        "BA22 session question form must omit redundant Question eyebrow"
+        "session question form must omit redundant Question eyebrow"
     );
     let elements = rt.elements();
     let texts: Vec<&str> = elements.iter().filter_map(|e| e.text.as_deref()).collect();
     assert!(
         !texts.contains(&"Questions"),
-        "BA22 generic 'Questions' title must not stack above single field title: {texts:?}"
+        "generic 'Questions' title must not stack above single field title: {texts:?}"
     );
     assert_eq!(
         texts
@@ -109,14 +109,14 @@ fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_cus
             .filter(|&&t| t == "Essai de formulaire")
             .count(),
         1,
-        "BA22 single field title must appear once as header: {texts:?}"
+        "single field title must appear once as header: {texts:?}"
     );
     let clear_key = agent_forms::clear_option_key("choice");
     assert!(
         elements
             .iter()
             .all(|e| e.key.as_deref() != Some(clear_key.as_str())),
-        "BA22 optional radio question must not render a Clear button"
+        "optional radio question must not render a Clear button"
     );
     let custom_key = agent_forms::custom_editor_key("choice");
     let custom_el = elements
@@ -125,7 +125,7 @@ fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_cus
         .expect("custom input");
     assert!(
         custom_el.rect[3] <= 48.0,
-        "BA22 custom input must be compact single-line instead of tall textarea: {:?}",
+        "custom input must be compact single-line instead of tall textarea: {:?}",
         custom_el.rect
     );
     let (ix, iy) = rt.find(&custom_key).expect("custom input must mount");
@@ -138,12 +138,15 @@ fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_cus
         .state
         .agent
         .as_ref()
-        .and_then(|a| a.drafts.get(&("form-ba22".to_owned(), "choice".to_owned())))
+        .and_then(|a| {
+            a.drafts
+                .get(&("form-single-choice".to_owned(), "choice".to_owned()))
+        })
         .map(|d| d.custom.text.clone())
         .unwrap_or_default();
     assert_eq!(
         pasted_text, "alpha beta gamma",
-        "BA22 compact single-line custom input must flatten pasted newlines"
+        "compact single-line custom input must flatten pasted newlines"
     );
 }
 
@@ -709,11 +712,11 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
         assert_eq!(answer["choice"], json!("internal_choice_key"));
         assert_eq!(answer["tags"], json!(["", "alpha"]));
 
-        // Optional closed choice renders no Clear button (BA22) and clearing its draft omits it.
+        // Optional closed choice renders no Clear button and clearing its draft omits it.
         let clear_key = agent_forms::clear_option_key("choice");
         assert!(
             find_node(&post_tree, &clear_key).is_none(),
-            "BA22 optional choice must not render a Clear button"
+            "optional choice must not render a Clear button"
         );
         rt.update(|s, _| {
             s.agent
@@ -2603,7 +2606,7 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         let clear_nav_tree = crt.accessibility_json();
         assert!(
             find_node(&clear_nav_tree, &mid_clear).is_none(),
-            "BA22 optional radio must not add an extra Clear tab stop"
+            "optional radio must not add an extra Clear tab stop"
         );
         crt.update(|_, tx| tx.focus(mid_a.clone(), true));
         crt.frame(1.0 / 60.0);
@@ -3327,7 +3330,7 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
         );
         assert!(
             find_node(&etree, &agent_forms::clear_option_key("mode")).is_none(),
-            "BA22 optional radio must not render Clear button"
+            "optional radio must not render Clear button"
         );
         ert.update(|s, _| {
             let a = s.agent.as_mut().unwrap();
@@ -6016,7 +6019,7 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         let before_clear_tree = ert.accessibility_json();
         assert!(
             find_node(&before_clear_tree, &clear_key).is_none(),
-            "BA22 optional radio with choices must not render a Clear button"
+            "optional radio with choices must not render a Clear button"
         );
         let before_ans = agent_forms::answer(
             &ert.state.agent.as_ref().unwrap().forms[0],

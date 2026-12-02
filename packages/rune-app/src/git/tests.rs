@@ -2229,13 +2229,13 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
-        .expect("BA38: single selected row must render Stage file · <path> button");
+        .expect("single selected row must render Stage file · <path> button");
     assert!(
         single_stage
             .label
             .as_deref()
             .is_some_and(|label| label.contains(" · ")),
-        "BA38: single-row stage bar must include file path: {:?}",
+        "single-row stage bar must include file path: {:?}",
         single_stage.label
     );
     let row_id = &owner.changes.action_rows(Section::Unstaged)[0].id;
@@ -2243,17 +2243,17 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
     assert!(
         els.iter()
             .any(|el| el.key.as_deref() == Some(&row_id.action_key("preview"))),
-        "BA52: Changes row must expose Preview action"
+        "Changes row must expose Preview action"
     );
     assert!(
         els.iter()
             .any(|el| el.key.as_deref() == Some(&row_id.action_key("stage"))),
-        "BA52: Changes row must expose Stage action"
+        "Changes row must expose Stage action"
     );
     let menu_trigger = format!("{}:trigger", row_id.action_key("menu"));
     assert!(
         els.iter()
             .any(|el| el.key.as_deref() == Some(menu_trigger.as_str())),
-        "BA52: Changes row must expose More actions menu trigger"
+        "Changes row must expose More actions menu trigger"
     );
 }

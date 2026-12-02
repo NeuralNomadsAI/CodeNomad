@@ -6,7 +6,7 @@ use rune::{Env, Runtime};
 #[test]
 fn amend_toggle_hidden_without_staged_prefills_when_staged_and_disables_on_unborn_repo() {
     let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".to_owned();
-    // FG10: when nothing is staged and amend is OFF, the amend checkbox is not rendered.
+    // When nothing is staged and amend is OFF, the amend checkbox is not rendered.
     let unstaged_only = make_state(
         dummy_backend(),
         std::sync::Arc::new(|| {}),
@@ -30,7 +30,7 @@ fn amend_toggle_hidden_without_staged_prefills_when_staged_and_disables_on_unbor
     let tree = rt.accessibility_json();
     assert!(
         find_node(&tree, "git-commit-amend").is_none(),
-        "FG10: amend checkbox must not appear when nothing is staged"
+        "amend checkbox must not appear when nothing is staged"
     );
 
     // With at least one staged change, the amend checkbox appears and pre-fills HEAD's subject.

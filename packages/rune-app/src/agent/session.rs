@@ -1,0 +1,553 @@
+use super::{CatalogJob, Handle, Job, NEXT_AGENT_INSTANCE_ID, Ui, worker::start_with_catalog};
+#[cfg(test)]
+use crate::agent_api::{Form, FormsSnapshot};
+use crate::{
+    agent_api::{Action, Snapshot},
+    backend::Backend,
+};
+use codenomad_client::{Receiver, bounded};
+
+impl Ui {
+    pub(crate) fn mark_offline(&mut self) {
+        self.online = false;
+        self.permissions_lane.known = false;
+        self.forms_lane.known = false;
+        self.sync_pending_known();
+    }
+
+    pub(crate) fn is_scope_missing(&self) -> bool {
+        self.scope_missing
+    }
+
+    pub(crate) fn mark_scope_missing(&mut self) {
+        self.permission_reviews.clear();
+        self.permission_detail_job = None;
+        self.permission_detail_loaded = None;
+        self.permission_detail_failed = None;
+        self.model_pick = false;
+        self.departed_model_pick = false;
+        self.scope_missing = true;
+        self.online = false;
+        self.known = false;
+        self.trailing = None;
+        self.catalog_trailing = None;
+        self.catalog_generation = self.catalog_generation.wrapping_add(1);
+        self.session_error = false;
+        self.catalog_error = false;
+        self.stop_error = false;
+        self.permissions_lane.bump();
+        self.permissions_lane.known = false;
+        self.permissions_lane.reconciling = false;
+        self.permissions_lane.trailing = false;
+        self.permissions_lane.error = false;
+        self.forms_lane.bump();
+        self.forms_lane.known = false;
+        self.forms_lane.reconciling = false;
+        self.forms_lane.trailing = false;
+        self.forms_lane.error = false;
+        self.session_forms_reading = false;
+        self.session_forms_trailing = false;
+        self.forms_mutation_reading = false;
+        self.pending_form_mutation_id = None;
+        self.reset_forms_followup();
+        self.pending_deferred_submission = None;
+        self.pending_field_rejection = None;
+        self.attention.disconnected();
+        self.sync_error();
+        self.sync_pending_known();
+    }
+
+    pub(crate) fn workspace_stopped(&mut self, workspace_id: &str) -> bool {
+        if self.handle.workspace_id.as_deref() == Some(workspace_id) {
+            self.mark_scope_missing();
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_pending_known(&mut self) {
+        self.permissions_lane.known = true;
+        self.forms_lane.known = true;
+        self.sync_pending_known();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_apply_forms(&mut self, forms: Vec<Form>) {
+        self.apply_forms(Some(FormsSnapshot::complete(forms)), None);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_mark_ready(&mut self) {
+        self.reading = false;
+        self.known = true;
+        self.online = true;
+        self.mark_pending_known();
+    }
+
+    pub fn rebind(&mut self, handle: Handle) {
+        self.permissions.clear();
+        self.forms.clear();
+        self.permission_reviews.clear();
+        self.permission_detail_job = None;
+        self.permission_detail_loaded = None;
+        self.permission_detail_failed = None;
+        self.handle = Box::new(handle);
+        self.reused_catalog_results = None;
+        self.skip_initial_catalog_refresh = false;
+        self.models.clear();
+        self.agents.clear();
+        self.provider_names.clear();
+        self.models_directory = None;
+        self.agents_directory = None;
+        self.providers_directory = None;
+        self.current = None;
+        self.model_pick = false;
+        self.departed_model_pick = false;
+        self.current_agent = None;
+        self.is_child = false;
+        self.directory = None;
+        self.reading = false;
+        self.catalog_reading = false;
+        self.agents_reading = false;
+        self.providers_reading = false;
+        self.catalog_generation = self.catalog_generation.wrapping_add(1);
+        self.catalog_directory = None;
+        self.permissions_lane.reset();
+        self.forms_lane.reset();
+        self.settled_requests = Box::default();
+        self.external_permissions_complete = false;
+        self.external_permissions_complete_rev = 0;
+        self.forms_complete_rev = 0;
+        self.own_permissions_rev = 0;
+        self.own_forms_rev = 0;
+        self.external_requests_rev = 0;
+        self.external_request_dirs.clear();
+        self.external_form_ids.clear();
+        self.external_form_ids_known = false;
+        self.external_permission_ids.clear();
+        self.external_permission_ids_known = false;
+        self.forms_dir_coverage.clear();
+        self.forms_session_coverage.clear();
+        self.external_perms_dir_coverage.clear();
+        self.instance_id =
+            NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.descendant_sessions.clear();
+        self.selected.clear();
+        self.selected_explicit = false;
+        self.dock_collapsed = false;
+        self.clear_form_editor_focus();
+        self.session_forms_reading = false;
+        self.session_forms_trailing = false;
+        self.session_forms_started = 0;
+        self.forms_mutation_reading = false;
+        self.pending_form_mutation_id = None;
+        self.pending_deferred_submission = None;
+        self.pending_field_rejection = None;
+        self.activity_during_job = false;
+        self.usage_during_job = false;
+        self.trailing = None;
+        self.catalog_trailing = None;
+        self.busy = false;
+        self.stopping = false;
+        self.session_error = false;
+        self.catalog_error = false;
+        self.stop_error = false;
+        self.sync_error();
+        self.running = false;
+        self.known = false;
+        self.sync_pending_known();
+        self.online = false;
+        self.scope_missing = false;
+        self.refresh(true);
+    }
+    pub(crate) fn uses_connection(&self, backend: &Backend) -> bool {
+        self.handle
+            .connection
+            .as_ref()
+            .is_none_or(|previous| previous.same_connection(&backend.client))
+    }
+
+    pub(crate) fn reauthenticate(&mut self, handle: Handle) {
+        let mut replacement = Self::new(handle);
+        replacement.drafts = std::mem::take(&mut self.drafts);
+        replacement.reasons = std::mem::take(&mut self.reasons);
+        replacement.settled_requests = std::mem::take(&mut self.settled_requests);
+        replacement.attention = std::mem::take(&mut self.attention);
+        *self = replacement;
+    }
+
+    pub(crate) fn switch_session(&mut self, backend: Backend, wake: rune::Waker) {
+        let handle = start_with_catalog(backend, wake, Some(self.handle.catalog.clone()));
+        let mut next = Self::new_session(handle, false);
+        next.reused_catalog_results = self
+            .reused_catalog_results
+            .take()
+            .or_else(|| Some(self.handle.results.clone()));
+        next.skip_initial_catalog_refresh = true;
+        next.models = std::mem::take(&mut self.models);
+        next.agents = std::mem::take(&mut self.agents);
+        next.provider_names = std::mem::take(&mut self.provider_names);
+        next.catalog_directory = self.catalog_directory.take();
+        next.models_directory = self.models_directory.take();
+        next.agents_directory = self.agents_directory.take();
+        next.providers_directory = self.providers_directory.take();
+        next.recent_models = std::mem::take(&mut self.recent_models);
+        next.catalog_generation = self.catalog_generation;
+        next.catalog_reading = self.catalog_reading;
+        next.agents_reading = self.agents_reading;
+        next.providers_reading = self.providers_reading;
+        next.catalog_trailing = self.catalog_trailing.take();
+        next.agents_eager_scope = self.agents_eager_scope.take();
+        next.agents_eager_done = self.agents_eager_done;
+        next.agents_eager_attempts = self.agents_eager_attempts;
+        next.agents_eager_failed = self.agents_eager_failed;
+        next.agents_eager_retry_at = self.agents_eager_retry_at.take();
+        next.catalog_error = self.catalog_error;
+        next.sync_error();
+        *self = next;
+    }
+
+    pub(crate) fn stream_opened(&mut self) {
+        let was_online = self.online;
+        self.online = true;
+        let refresh_catalog =
+            !std::mem::take(&mut self.skip_initial_catalog_refresh) && !was_online;
+        self.refresh(refresh_catalog);
+    }
+
+    pub fn toggle_picker(&mut self) {
+        self.picker = !self.picker;
+        if self.picker {
+            self.request_providers();
+            self.refresh(true)
+        }
+    }
+    pub fn refresh_controls(&mut self) {
+        self.session_error = false;
+        self.permissions_lane.error = false;
+        self.forms_lane.error = false;
+        self.catalog_error = false;
+        self.stop_error = false;
+        self.agents_directory = None;
+        self.providers_directory = None;
+        self.sync_error();
+        self.refresh(true)
+    }
+    pub fn record_recent_model(&mut self, reference: &serde_json::Value) {
+        const MAX_RECENT_MODELS: usize = 8;
+        let Some((provider, id)) = reference
+            .get("providerID")
+            .and_then(|v| v.as_str())
+            .zip(reference.get("id").and_then(|v| v.as_str()))
+        else {
+            return;
+        };
+        if provider.is_empty() || id.is_empty() {
+            return;
+        }
+        if self.recent_models.first().is_some_and(|head| {
+            head.get("providerID").and_then(|v| v.as_str()) == Some(provider)
+                && head.get("id").and_then(|v| v.as_str()) == Some(id)
+        }) {
+            return;
+        }
+        self.recent_models.retain(|existing| {
+            existing.get("providerID").and_then(|v| v.as_str()) != Some(provider)
+                || existing.get("id").and_then(|v| v.as_str()) != Some(id)
+        });
+        self.recent_models.insert(0, reference.clone());
+        if self.recent_models.len() > MAX_RECENT_MODELS {
+            self.recent_models.drain(MAX_RECENT_MODELS..);
+        }
+    }
+    fn can_choose_model(&self, reference: &serde_json::Value) -> bool {
+        !self.model_locked()
+            && self
+                .models
+                .iter()
+                .any(|model| &model.reference == reference)
+    }
+
+    pub fn choose_model(&mut self, reference: serde_json::Value) {
+        if !self.can_choose_model(&reference) {
+            return;
+        }
+        self.synced_thinking = None;
+        self.act(Action::Model(reference));
+        self.picker = false;
+    }
+
+    pub(crate) fn pick_model(&mut self, reference: serde_json::Value) -> Option<Receiver<bool>> {
+        if !self.can_choose_model(&reference) {
+            return None;
+        }
+        let (receipt, result) = bounded(1);
+        if !self.dispatch_session_job(Job::PickModel(reference, self.model_generation, receipt)) {
+            return None;
+        }
+        self.model_pick = true;
+        self.synced_thinking = None;
+        Some(result)
+    }
+
+    pub(crate) fn model_pick_pending(&self) -> bool {
+        self.model_pick
+            && (self.busy
+                || self.reading
+                || self.model_generation != self.confirmed_model_generation)
+    }
+
+    pub(crate) fn observe_departed_model_pick(&mut self, waiting: bool) -> bool {
+        let next = waiting && !self.model_pick;
+        if self.departed_model_pick == next {
+            return false;
+        }
+        self.departed_model_pick = next;
+        if !next {
+            self.refresh_session(false);
+            self.model_pick = true;
+        }
+        true
+    }
+    pub fn selectable_agents_for(
+        &self,
+        is_child: bool,
+    ) -> Vec<&codenomad_client::prompt_catalogue::Named> {
+        let current = self.current_agent.as_deref();
+        self.agents
+            .iter()
+            .filter(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
+            .collect()
+    }
+    pub fn selectable_agents(&self) -> Vec<&codenomad_client::prompt_catalogue::Named> {
+        self.selectable_agents_for(self.is_child)
+    }
+    pub fn choose_agent_with_model(&mut self, id: String, model: Option<serde_json::Value>) {
+        if self.model_locked() {
+            return;
+        }
+        if !self.selectable_agents().iter().any(|entry| entry.id == id) {
+            return;
+        }
+        if self.current_agent.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let valid_model =
+            model.filter(|reference| self.models.iter().any(|m| &m.reference == reference));
+        match valid_model {
+            Some(reference) => {
+                self.synced_thinking = None;
+                self.act(Action::AgentModel(id, reference));
+            }
+            None => self.act(Action::Agent(id)),
+        }
+    }
+
+    pub(super) fn dispatch_catalog_read(&mut self, directory: String, generation: u64) {
+        if self
+            .handle
+            .catalog
+            .try_send(CatalogJob::Models(directory, generation))
+            .is_ok()
+        {
+            self.catalog_reading = true;
+        }
+    }
+    pub(crate) fn request_agents_once(&mut self, now: f64, tx: &mut rune::Tx) {
+        const MAX_EAGER_AGENT_ATTEMPTS: u8 = 3;
+        const EAGER_RETRY_DELAY_SECS: f64 = 1.5;
+
+        if self.scope_missing || !self.online || self.agents_reading {
+            return;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return;
+        };
+        let key = (directory, self.catalog_generation);
+        if self.agents_eager_scope.as_ref() != Some(&key) {
+            self.agents_eager_scope = Some(key);
+            self.agents_eager_done = false;
+            self.agents_eager_attempts = 0;
+            self.agents_eager_failed = false;
+            self.agents_eager_retry_at = None;
+        }
+        if self.agents_eager_done || self.agents_eager_attempts >= MAX_EAGER_AGENT_ATTEMPTS {
+            return;
+        }
+        if self.agents_eager_failed {
+            let retry_at = *self
+                .agents_eager_retry_at
+                .get_or_insert(now + EAGER_RETRY_DELAY_SECS);
+            if now < retry_at {
+                tx.wake_after(std::time::Duration::from_secs_f64(
+                    (retry_at - now).max(0.05),
+                ));
+                return;
+            }
+            self.agents_eager_failed = false;
+            self.agents_eager_retry_at = None;
+        }
+        if self.try_request_agents() {
+            self.agents_eager_done = true;
+            self.agents_eager_attempts = self.agents_eager_attempts.saturating_add(1);
+        }
+    }
+
+    pub fn request_agents(&mut self) {
+        let _ = self.try_request_agents();
+    }
+
+    pub(super) fn try_request_agents(&mut self) -> bool {
+        if self.scope_missing || !self.online || self.agents_reading {
+            return false;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return false;
+        };
+        if self.agents_directory.as_deref() == Some(directory.as_str()) && !self.agents.is_empty() {
+            return false;
+        }
+        if self
+            .handle
+            .catalog
+            .try_send(CatalogJob::Agents(directory, self.catalog_generation))
+            .is_ok()
+        {
+            self.agents_reading = true;
+            return true;
+        }
+        false
+    }
+    pub fn request_providers(&mut self) {
+        if self.scope_missing || !self.online || self.providers_reading {
+            return;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return;
+        };
+        if self.providers_directory.as_deref() == Some(directory.as_str())
+            && !self.provider_names.is_empty()
+        {
+            return;
+        }
+        if self
+            .handle
+            .catalog
+            .try_send(CatalogJob::Providers(directory, self.catalog_generation))
+            .is_ok()
+        {
+            self.providers_reading = true;
+        }
+    }
+    pub(super) fn refresh_catalog(&mut self, directory: String) {
+        self.catalog_generation = self.catalog_generation.wrapping_add(1);
+        self.catalog_directory = Some(directory.clone());
+        if self.catalog_reading {
+            self.catalog_trailing = Some(directory);
+            return;
+        }
+        self.dispatch_catalog_read(directory, self.catalog_generation);
+    }
+    pub(super) fn sync_catalog_scope(
+        &mut self,
+        session_known: bool,
+        catalog_dir: Option<String>,
+        force_refresh: bool,
+    ) {
+        if !session_known {
+            if force_refresh {
+                self.catalog_error = true;
+                self.sync_error();
+            }
+            return;
+        }
+        let dir_changed = self.catalog_directory != catalog_dir;
+        if dir_changed {
+            self.models.clear();
+            self.agents.clear();
+            self.provider_names.clear();
+            self.models_directory = None;
+            self.agents_directory = None;
+            self.providers_directory = None;
+            self.catalog_generation = self.catalog_generation.wrapping_add(1);
+            self.catalog_trailing = None;
+            self.catalog_directory = catalog_dir.clone();
+        }
+        if let Some(dir) = catalog_dir {
+            if force_refresh || dir_changed {
+                self.refresh_catalog(dir);
+            }
+            if self.picker {
+                self.request_providers();
+            }
+        } else if force_refresh {
+            self.catalog_error = true;
+            self.sync_error();
+        }
+    }
+
+    pub(crate) fn refresh_usage_model(&mut self, generation: u64) {
+        if generation != self.model_generation {
+            self.model_generation = generation;
+            self.refresh_session(false);
+        }
+    }
+
+    pub(crate) fn usage_model(&self, generation: u64) -> Option<(&str, &serde_json::Value)> {
+        (generation == self.confirmed_model_generation).then_some(())?;
+        self.directory.as_deref().zip(self.current.as_ref())
+    }
+
+    pub(crate) fn observe_running(&mut self, running: bool) {
+        let refresh = !self.known || self.running != running;
+        self.running = running;
+        self.activity_during_job |= self.reading || self.busy;
+        if refresh {
+            self.refresh_session(false);
+        }
+    }
+
+    pub(crate) fn observe_usage(&mut self, usage: crate::content::Usage) {
+        self.usage = Some(usage);
+        self.usage_during_job |= self.reading || self.busy;
+    }
+
+    pub(super) fn apply_session(&mut self, s: Snapshot, generation: u64) {
+        let current_activity = !std::mem::take(&mut self.activity_during_job);
+        let current_usage = !std::mem::take(&mut self.usage_during_job);
+        if self.online {
+            self.attention
+                .observe_session(s.session_known, s.root_directory.as_deref());
+        }
+        self.known = s.session_known;
+        if generation == self.model_generation {
+            self.directory = s.directory;
+            if s.session_known {
+                if !self.busy && self.trailing.is_none() {
+                    self.model_pick = false;
+                }
+                if let Some(ref current) = s.current {
+                    self.record_recent_model(current);
+                }
+                self.current = s.current;
+                self.current_agent = s.agent;
+                self.is_child = s.is_child;
+                self.confirmed_model_generation = generation;
+            }
+        }
+        if s.session_known {
+            if current_usage {
+                self.usage = s.usage;
+            }
+            if current_activity {
+                self.running = s.running;
+            }
+        }
+        if let Some(models) = s.models {
+            self.models = models;
+            self.models_directory = self.catalog_directory.clone();
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Regression tests for Git worktree menu & Changes staging parity (`BA69`, `BA70`).
+//! Behavioral tests for Git worktree menu and Changes staging.
 use super::{Lane, Mode, Ui, Value};
 use crate::{State, backend::Backend, platform::reads::Reads};
 use codenomad_client::{
@@ -90,7 +90,7 @@ fn unstaged(path: &str) -> Status {
 }
 
 #[test]
-fn ba69_worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
+fn worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
     assert_eq!(
         super::view::relative_worktree_path("D:\\CodeNomad", "D:\\CodeNomad"),
         "."
@@ -206,7 +206,7 @@ fn ba69_worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions
     // Order: root -> alpha -> zeta.
     assert!(
         row_root.rect[1] < row_a.rect[1] && row_a.rect[1] < row_z.rect[1],
-        "BA69: worktrees must sort root first then alphabetical by label"
+        "worktrees must sort root first then alphabetical by label"
     );
     assert!(row_root.rect[3] >= 59.0 && row_a.rect[3] >= 59.0 && row_z.rect[3] >= 59.0);
 
@@ -234,7 +234,7 @@ fn ba69_worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions
         .expect("copy button for alpha");
     assert!(
         del_a.rect[1] < copy_a.rect[1] && (del_a.rect[0] - copy_a.rect[0]).abs() < 2.0,
-        "BA69: delete must be stacked directly above copy (del={:?}, copy={:?})",
+        "delete must be stacked directly above copy (del={:?}, copy={:?})",
         del_a.rect,
         copy_a.rect
     );
@@ -242,12 +242,12 @@ fn ba69_worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions
     assert_eq!(
         clipboard.text().as_deref().map(String::as_str),
         Some("D:\\CodeNomad-worktrees\\alpha"),
-        "BA69: copy action must copy the full absolute path"
+        "copy action must copy the full absolute path"
     );
 }
 
 #[test]
-fn ba70_stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() {
+fn stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() {
     let mut s = crate::init();
     let owner = sample_owner(
         vec![Worktree {
@@ -285,17 +285,17 @@ fn ba70_stage_buttons_stay_enabled_during_background_refreshes_and_after_row_cli
     let stage_bar = find_node(&tree, "git-bulk-unstaged").expect("Stage file bar");
     assert!(
         !has_state(stage_bar, "disabled"),
-        "BA70: Stage file bar must remain enabled after row click and during background refreshes"
+        "Stage file bar must remain enabled after row click and during background refreshes"
     );
     let inline_plus =
         find_node(&tree, "git-row-unstaged:stage:src/b.rs").expect("inline stage button");
     assert!(
         !has_state(inline_plus, "disabled"),
-        "BA70: inline + stage button must remain enabled during background refreshes"
+        "inline + stage button must remain enabled during background refreshes"
     );
     assert!(
         !rt.state.git.owner.as_ref().unwrap().can_commit(),
-        "BA70: commit safety must still wait for fresh index state"
+        "commit safety must still wait for fresh index state"
     );
 
     // Stage bar renders without dark framed background or border.

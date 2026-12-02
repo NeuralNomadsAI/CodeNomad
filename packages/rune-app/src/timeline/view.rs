@@ -111,7 +111,7 @@ fn directed_delta(
 
 #[cfg(test)]
 #[test]
-fn ba44_shell_tools_use_terminal_icon_in_timeline() {
+fn shell_tools_use_terminal_icon_in_timeline() {
     for name in [
         "bash",
         "shell",

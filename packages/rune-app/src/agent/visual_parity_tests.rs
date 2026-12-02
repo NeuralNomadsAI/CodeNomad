@@ -349,7 +349,7 @@ fn global_form_uses_project_request_eyebrow_and_model_picker_highlights_active_m
 }
 
 #[test]
-fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
+fn question_dock_header_hierarchy_actions_and_transcript_visibility() {
     let mut s = ready_state();
     s.chat_title = "Vérification question".into();
     let row = crate::history::decode_message(&json!({
@@ -392,7 +392,7 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
     .expect("decode question row");
     s.messages.push(row.into());
     let ui = s.agent.as_mut().unwrap();
-    ui.selected = "form-ba22".into();
+    ui.selected = "form-question-dock".into();
     ui.forms.push(Form {
         tool: Some(crate::agent_api::ToolSource {
             message: "msg-q".into(),
@@ -400,7 +400,7 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
         }),
         infer_websearch: false,
         owner: FormOwner::Session,
-        id: "form-ba22".into(),
+        id: "form-question-dock".into(),
         title: "Questions".into(),
         fields: vec![
             json!({
@@ -485,7 +485,7 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
             && submit_el.fill.b > 0.4
             && submit_el.fill.b > submit_el.fill.r * 4.0
             && submit_el.fill.b > submit_el.fill.g * 2.0,
-        "BA22: Submit button must use vivid primary accent blue fill (not grey): {:?}",
+        "Submit button must use vivid primary accent blue fill (not grey): {:?}",
         submit_el.fill
     );
     let header_el = elements
@@ -505,7 +505,7 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
         .expect("interruption dock header container");
     assert!(
         dock_header_el.fill.b < 0.06,
-        "BA22: interruption dock header must use dark neutral sRGB mix, not saturated linear blue: {:?}",
+        "interruption dock header must use dark neutral sRGB mix, not saturated linear blue: {:?}",
         dock_header_el.fill
     );
     assert!(
@@ -550,10 +550,10 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
 }
 
 #[test]
-fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_build() {
+fn streaming_session_with_pending_question_requests_agents_and_displays_build() {
     let mut s = ready_state();
     s.phase = Phase::Streaming;
-    // Empty models catalog: agent catalog fetch must remain independent of models (BA88).
+    // Empty models catalog: agent catalog fetch remains independent of models.
     let (full_tx, _full_rx) = bounded(1);
     full_tx
         .try_send(CatalogJob::Models("/project".into(), 0))
@@ -562,12 +562,12 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
     ui.handle.catalog = full_tx;
     ui.catalog_directory = Some("/project".into());
     ui.models.clear();
-    ui.selected = "form-ba88".into();
+    ui.selected = "form-streaming-question".into();
     ui.forms.push(Form {
         tool: None,
         infer_websearch: false,
         owner: FormOwner::Session,
-        id: "form-ba88".into(),
+        id: "form-streaming-question".into(),
         title: "Question".into(),
         fields: vec![json!({
             "key": "choice",
@@ -590,7 +590,7 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
     rt.frame(0.02);
     assert!(
         !rt.state.agent.as_ref().unwrap().agents_reading,
-        "BA88: failed enqueue must not mark agents_reading"
+        "failed enqueue must not mark agents_reading"
     );
 
     // Once channel capacity is available, the next poll enqueues Agents even with empty models.
@@ -605,11 +605,11 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
 
     assert!(
         matches!(catalog_rx.try_recv(), Ok(CatalogJob::Agents(dir, _)) if dir == "/project"),
-        "BA88: returning to a Streaming session with a pending question and empty models must request agents"
+        "returning to a Streaming session with a pending question and empty models must request agents"
     );
     assert!(
         rt.state.agent.as_ref().unwrap().agents_reading,
-        "BA88: agents_reading must be marked in-flight"
+        "agents_reading must be marked in-flight"
     );
 
     // Transient fetch failure triggers a bounded deferred retry after the backoff window.
@@ -620,12 +620,12 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
     rt.frame(0.06);
     assert!(
         catalog_rx.try_recv().is_err(),
-        "BA88: transient failure must wait for retry backoff before re-requesting"
+        "transient failure must wait for retry backoff before re-requesting"
     );
     rt.frame(2.0);
     assert!(
         matches!(catalog_rx.try_recv(), Ok(CatalogJob::Agents(dir, _)) if dir == "/project"),
-        "BA88: deferred retry must re-request agents after backoff"
+        "deferred retry must re-request agents after backoff"
     );
 
     results_tx
@@ -647,7 +647,7 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
     let label = agent_btn["name"].as_str().unwrap_or_default();
     assert!(
         label.contains("Build") && !label.contains("Aucun"),
-        "BA88: composer agent selector must display Build (not Aucun): {label}"
+        "composer agent selector must display Build (not Aucun): {label}"
     );
 }
 

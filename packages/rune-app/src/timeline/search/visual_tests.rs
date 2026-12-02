@@ -82,7 +82,7 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         assert!(panel.fill.a > 0.0, "history-search must paint overlay fill");
         assert!(
             panel.border_color.is_some(),
-            "BA43 history-search window must have a visible border (dark={dark})"
+            "history-search window must have a visible border (dark={dark})"
         );
         let overlay_fill = panel.fill;
 
@@ -96,21 +96,21 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
             .expect("history-search-row mounted");
         assert_eq!(
             toolbar.fill, overlay_fill,
-            "BA43 history-search toolbar must use surface-overlay fill (dark={dark})"
+            "history-search toolbar must use surface-overlay fill (dark={dark})"
         );
         assert!(
             toolbar.border_color.is_some(),
-            "BA43 history-search toolbar must separate rows with a horizontal hairline (dark={dark})"
+            "history-search toolbar must separate rows with a horizontal hairline (dark={dark})"
         );
         let search_row_fill = search_row.fill;
         assert_ne!(
             search_row_fill, overlay_fill,
-            "BA43 history-search row must paint surface-field distinct from overlay surface (dark={dark})"
+            "history-search row must paint surface-field distinct from overlay surface (dark={dark})"
         );
         let two_row_height = toolbar.rect[3] + search_row.rect[3];
         assert!(
             (98.0..=116.0).contains(&two_row_height),
-            "BA43 two-row history search height must stay near ~100-110px (dark={dark}), got {two_row_height}"
+            "two-row history search height must stay near ~100-110px (dark={dark}), got {two_row_height}"
         );
 
         let query_field = elements
@@ -119,11 +119,11 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
             .expect("query field mounted");
         assert_eq!(
             query_field.border_color, None,
-            "BA43 history-search input must be borderless inside the field row (dark={dark})"
+            "history-search input must be borderless inside the field row (dark={dark})"
         );
         assert!(
             query_field.rect[2] < search_row.rect[2] && query_field.rect[3] >= 20.0,
-            "BA43 search query input must sit inside the search row beside the icon (dark={dark}): field={:?} row={:?}",
+            "search query input must sit inside the search row beside the icon (dark={dark}): field={:?} row={:?}",
             query_field.rect,
             search_row.rect
         );
@@ -140,24 +140,24 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         if dark {
             assert!(
                 tech_ink.r > 0.55 && tech_ink.g > 0.55 && tech_ink.b > 0.55,
-                "BA43 checkbox label must be white in dark mode: {tech_ink:?}"
+                "checkbox label must be white in dark mode: {tech_ink:?}"
             );
         } else {
             assert!(
                 tech_ink.r < 0.25 && tech_ink.g < 0.25 && tech_ink.b < 0.25,
-                "BA43 checkbox label must use primary dark ink in light mode: {tech_ink:?}"
+                "checkbox label must use primary dark ink in light mode: {tech_ink:?}"
             );
         }
         assert!(
             tech_label.rect[3] >= 18.0,
-            "BA43 checkbox label line height must match 14px text (dark={dark}): {:?}",
+            "checkbox label line height must match 14px text (dark={dark}): {:?}",
             tech_label.rect
         );
         let query_field_fill = search_row_fill;
 
         assert!(
             panel.rect[0] <= 16.0,
-            "BA72 history-search window must align to the left of the transcript (dark={dark}): {:?}",
+            "history-search window must align to the left of the transcript (dark={dark}): {:?}",
             panel.rect
         );
 
@@ -168,11 +168,11 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         assert_eq!(count.role, "status");
         assert_eq!(
             count.radius, 0.0,
-            "BA72 match counter must be plain text, not a pill badge"
+            "match counter must be plain text, not a pill badge"
         );
         assert_eq!(
             count.fill.a, 0.0,
-            "BA72 match counter must not paint a blue pill background"
+            "match counter must not paint a blue pill background"
         );
         assert_eq!(
             count.text.as_deref(),
@@ -216,7 +216,7 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         "field surface must adapt across themes"
     );
 
-    // BA72: matching timeline markers map to Active (selected hit) / Match (other hits) / None.
+    // Matching timeline markers map to Active (selected hit) / Match (other hits) / None.
     let (mut s, _) = connected_state();
     let mk = |message: &str, kind: codenomad_client::timeline::MarkerKind| super::super::Marker {
         id: format!("{message}:{kind:?}:0:false"),
