@@ -199,46 +199,62 @@ fn assemble_status(
 }
 const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 const MAX_UNTRACKED_COUNT_BYTES: usize = TWO_MIB;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 /// Pure-Rust equivalent of `git diff --numstat --no-index -- /dev/null <file>` for untracked
-/// working-tree files. Verifies every path component stays strictly inside `base` with no
-/// symlinks, junctions/reparse points, or special files, caps reads at `max_bytes`, detects
-/// binary files via a NUL byte in the first 8 KiB, and counts lines identically to Git.
+/// working-tree files. Validates `rel` lexically first, walks every path component with
+/// `symlink_metadata` rejecting symlinks and Windows reparse points before any canonicalization
+/// or open, opens without following links, caps reads at `max_bytes`, detects binary files via
+/// a NUL byte in the first 8 KiB, and counts lines identically to Git.
 fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Counts> {
     use std::io::Read;
 
-    crate::files::links::guard(base, rel).ok()?;
+    let rel = crate::files::relative(rel, false).ok()?;
     let mut cur = base.to_path_buf();
-    let mut components = Path::new(rel).components().peekable();
+    let mut components = Path::new(&rel).components().peekable();
+    let mut has_leaf = false;
+    #[cfg(unix)]
+    let mut leaf_id = None;
     while let Some(comp) = components.next() {
         match comp {
             std::path::Component::Normal(part) => cur.push(part),
             _ => return None,
         }
         let meta = std::fs::symlink_metadata(&cur).ok()?;
-        let is_reparse = {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-                meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return None;
             }
-            #[cfg(not(windows))]
-            {
-                false
-            }
-        };
-        if meta.file_type().is_symlink() || is_reparse {
+        }
+        if meta.file_type().is_symlink() {
             return None;
         }
         if components.peek().is_some() {
             if !meta.is_dir() {
                 return None;
             }
-        } else if !meta.is_file() || meta.len() > max_bytes as u64 {
-            return None;
+        } else {
+            if !meta.is_file() || meta.len() > max_bytes as u64 {
+                return None;
+            }
+            has_leaf = true;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                leaf_id = Some((meta.dev(), meta.ino()));
+            }
         }
     }
+    if !has_leaf {
+        return None;
+    }
+
+    crate::files::links::guard(base, &rel).ok()?;
     let real = dunce::canonicalize(&cur).ok()?;
     if !real.starts_with(base) || real == base {
         return None;
@@ -251,8 +267,27 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let mut file = opts.open(&cur).ok()?;
     let file_meta = file.metadata().ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if file_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if Some((file_meta.dev(), file_meta.ino())) != leaf_id {
+            return None;
+        }
+    }
     if !file_meta.is_file() || file_meta.len() > max_bytes as u64 {
         return None;
     }
@@ -285,6 +320,22 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
     }
     let lines = newlines + u64::from(last_byte != b'\n');
     Some((lines, 0, false))
+}
+
+/// Runs unstaged numstat first, then (when enabled) starts the fail-open `--ignore-all-space`
+/// query strictly after unstaged numstat resolves (`dev-docs/FILES_PANEL.md`).
+async fn read_unstaged_and_whitespace<UcFut, WsFut>(
+    hide_whitespace: bool,
+    read_uc: impl FnOnce() -> UcFut,
+    read_ws: impl FnOnce() -> WsFut,
+) -> Result<(PrefixText, Option<PrefixText>), Error>
+where
+    UcFut: std::future::Future<Output = Result<PrefixText, Error>>,
+    WsFut: std::future::Future<Output = Result<PrefixText, Error>>,
+{
+    let uc = read_uc().await?;
+    let ws = if hide_whitespace { read_ws().await.ok() } else { None };
+    Ok((uc, ws))
 }
 
 async fn new_file(dir: &Path, filter_flags: &[String], p: &str) -> Result<Counts, Error> {
@@ -332,11 +383,12 @@ pub(super) async fn status_with_limits(
     let u = read(&["--name-status", "-z", "--find-renames", "--find-copies"]);
     let n = status_metadata(p, &["ls-files", "--others", "--exclude-standard", "-z"], max_bytes);
     let sc = read(&["--numstat", "-z", "--cached", "--find-renames", "--find-copies"]);
-    let uc = read(&["--numstat", "-z", "--find-renames", "--find-copies"]);
-    let ws = async {
-        if hide_whitespace { Ok(read(&["--numstat", "-z", "--ignore-all-space"]).await.ok()) } else { Ok(None) }
-    };
-    let (s, u, n, sc, uc, ws) = tokio::try_join!(s, u, n, sc, uc, ws)?;
+    let uc_and_ws = read_unstaged_and_whitespace(
+        hide_whitespace,
+        || read(&["--numstat", "-z", "--find-renames", "--find-copies"]),
+        || read(&["--numstat", "-z", "--ignore-all-space"]),
+    );
+    let (s, u, n, sc, (uc, ws)) = tokio::try_join!(s, u, n, sc, uc_and_ws)?;
     let (mut map, truncated) = assemble_status(&s, &u, &n, &sc, &uc, ws.as_ref(), max_entries);
     // Keep large untracked inventories usable without spawning a git subprocess per row,
     // and keep filesystem reads off the Tokio async worker threads.
@@ -594,8 +646,12 @@ mod tests {
         assert_eq!(count_untracked_file(&base, "oversized.txt", 32), None);
         assert_eq!(count_untracked_file(&base, "sub", MAX_UNTRACKED_COUNT_BYTES), None);
         assert_eq!(count_untracked_file(&base, "../outside/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        std::fs::write(base.join(".git/config"), b"[core]\n").unwrap();
+        assert_eq!(count_untracked_file(&base, ".git/config", MAX_UNTRACKED_COUNT_BYTES), None);
 
-        // Symlink / junction escape must be rejected without reading outside the repository.
+        // Symlink / junction escape pointing outside the repository (and broken/missing targets)
+        // must be rejected before canonicalization or open.
         #[cfg(windows)]
         {
             let junction = base.join("out-junction");
@@ -606,7 +662,23 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(status.status.success(), "mklink /J failed");
+            assert_eq!(count_untracked_file(&base, "out-junction", MAX_UNTRACKED_COUNT_BYTES), None);
             assert_eq!(count_untracked_file(&base, "out-junction/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+
+            // Junction pointing to a removed external directory (dangling reparse point) is rejected cleanly.
+            let gone = top.join("gone-outside");
+            std::fs::create_dir_all(&gone).unwrap();
+            let dangling_junction = base.join("dangling-junction");
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&dangling_junction)
+                .arg(&gone)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "mklink /J dangling failed");
+            std::fs::remove_dir(&gone).unwrap();
+            assert_eq!(count_untracked_file(&base, "dangling-junction/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+
             if std::os::windows::fs::symlink_file(outside.join("secret.txt"), base.join("sym.txt")).is_ok() {
                 assert_eq!(count_untracked_file(&base, "sym.txt", MAX_UNTRACKED_COUNT_BYTES), None);
             }
@@ -615,10 +687,88 @@ mod tests {
         {
             std::os::unix::fs::symlink(outside.join("secret.txt"), base.join("sym.txt")).unwrap();
             std::os::unix::fs::symlink(&outside, base.join("sym-dir")).unwrap();
+            std::os::unix::fs::symlink(top.join("nonexistent-outside/file.txt"), base.join("dangling.txt")).unwrap();
             assert_eq!(count_untracked_file(&base, "sym.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+            assert_eq!(count_untracked_file(&base, "sym-dir", MAX_UNTRACKED_COUNT_BYTES), None);
             assert_eq!(count_untracked_file(&base, "sym-dir/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+            assert_eq!(count_untracked_file(&base, "dangling.txt", MAX_UNTRACKED_COUNT_BYTES), None);
         }
 
         let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[tokio::test]
+    async fn whitespace_query_starts_after_unstaged_numstat_and_fails_open() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        // 1. With hide_whitespace=true, ws must start only after uc has resolved.
+        let uc_done = Arc::new(AtomicBool::new(false));
+        let ws_ran = Arc::new(AtomicBool::new(false));
+        let uc_done_uc = Arc::clone(&uc_done);
+        let uc_done_ws = Arc::clone(&uc_done);
+        let ws_ran_ws = Arc::clone(&ws_ran);
+        let (uc, ws) = read_unstaged_and_whitespace(
+            true,
+            || async move {
+                tokio::task::yield_now().await;
+                uc_done_uc.store(true, Ordering::SeqCst);
+                Ok(pt("1\t0\ta.rs\0", false))
+            },
+            || async move {
+                assert!(uc_done_ws.load(Ordering::SeqCst), "ws must start strictly after uc resolves");
+                ws_ran_ws.store(true, Ordering::SeqCst);
+                Ok(pt("1\t0\ta.rs\0", false))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(ws_ran.load(Ordering::SeqCst));
+        assert_eq!(uc.text, "1\t0\ta.rs\0");
+        assert_eq!(ws.unwrap().text, "1\t0\ta.rs\0");
+
+        // 2. When ws errors, read_unstaged_and_whitespace fails open (Ok((uc, None))).
+        let (uc, ws) = read_unstaged_and_whitespace(
+            true,
+            || async { Ok(pt("2\t1\tb.rs\0", false)) },
+            || async { Err(bad("simulated ws failure")) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(uc.text, "2\t1\tb.rs\0");
+        assert!(ws.is_none(), "whitespace query error must fail open");
+
+        // 3. When hide_whitespace=false, ws is never invoked.
+        let ws_called = Arc::new(AtomicBool::new(false));
+        let ws_called_ws = Arc::clone(&ws_called);
+        let (_, ws) = read_unstaged_and_whitespace(
+            false,
+            || async { Ok(pt("", false)) },
+            || async move {
+                ws_called_ws.store(true, Ordering::SeqCst);
+                Ok(pt("", false))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!ws_called.load(Ordering::SeqCst));
+        assert!(ws.is_none());
+
+        // 4. When uc errors, ws is never invoked and the error propagates.
+        let ws_called = Arc::new(AtomicBool::new(false));
+        let ws_called_ws = Arc::clone(&ws_called);
+        let err = read_unstaged_and_whitespace(
+            true,
+            || async { Err(bad("uc failed")) },
+            || async move {
+                ws_called_ws.store(true, Ordering::SeqCst);
+                Ok(pt("", false))
+            },
+        )
+        .await;
+        assert!(err.is_err());
+        assert!(!ws_called.load(Ordering::SeqCst));
     }
 }
