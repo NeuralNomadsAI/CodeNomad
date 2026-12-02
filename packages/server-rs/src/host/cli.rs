@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Bind, Launch, ui};
+use super::{Bind, Launch, log_file, ui};
 use crate::{
     auth,
     settings::document::{self, Location, destination},
@@ -67,10 +67,33 @@ pub fn serves(args: &[String]) -> bool {
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    parse_with_policy(args, super::native_parent::available(), env::var_os("CODENOMAD_LOCKED_HOST").as_deref())
+    parse_with_env(
+        args,
+        super::native_parent::available(),
+        env::var_os("CODENOMAD_LOCKED_HOST").as_deref(),
+        env::var_os("CLI_LOG_DESTINATION").as_deref(),
+        env::var("CLI_LOG_LEVEL").ok().as_deref(),
+    )
 }
 
+#[cfg(test)]
 fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr>) -> Result<Command, String> {
+    parse_with_env(
+        args,
+        native_parent,
+        locked,
+        env::var_os("CLI_LOG_DESTINATION").as_deref(),
+        env::var("CLI_LOG_LEVEL").ok().as_deref(),
+    )
+}
+
+fn parse_with_env(
+    args: &[String],
+    native_parent: bool,
+    locked: Option<&OsStr>,
+    log_destination_env: Option<&OsStr>,
+    log_level_env: Option<&str>,
+) -> Result<Command, String> {
     let mut given: HashMap<&str, Option<String>> = HashMap::new();
     let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
@@ -135,6 +158,15 @@ fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr
     let unrestricted = flag("unrestricted-root")?;
     let settings = Location::resolve(&value("config").unwrap_or_default());
     let (base, yaml) = (settings.base.clone(), settings.config.clone());
+    let raw_log_destination = given
+        .get("log-destination")
+        .cloned()
+        .flatten()
+        .map(OsString::from)
+        .or_else(|| log_destination_env.map(OsStr::to_os_string));
+    let log_destination = log_file::resolve_destination(raw_log_destination.as_deref(), &base);
+    let raw_log_level = given.get("log-level").cloned().flatten().or_else(|| log_level_env.map(str::to_owned));
+    let log_level = log_file::Level::parse(raw_log_level.as_deref());
 
     let host = if let Some(locked) = locked_host {
         locked
@@ -192,6 +224,8 @@ fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
         data: base,
         settings,
+        log_destination,
+        log_level,
         unrestricted,
         // No saved selection is read yet: the default OpenCode installation.
         binary: PathBuf::new(),
@@ -437,5 +471,43 @@ mod tests {
         assert_eq!(parse_locked_host(" LOCALHOST "), Ok(Some("127.0.0.1".into())));
         assert_eq!(parse_locked_host("10.20.0.7"), Ok(Some("10.20.0.7".into())));
         assert!(parse_locked_host("fe80::1%eth0").unwrap_err().contains("CODENOMAD_LOCKED_HOST"));
+    }
+
+    #[test]
+    fn log_destination_and_level_follow_flag_env_and_default_precedence() {
+        let parse_log = |args: &[&str], env_dest: Option<&str>, env_level: Option<&str>| {
+            let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let Command::Serve(launch) =
+                parse_with_env(&owned, false, None, env_dest.map(OsStr::new), env_level).unwrap()
+            else {
+                panic!("expected serve launch");
+            };
+            (launch.data, launch.log_destination, launch.log_level)
+        };
+
+        let (base, dest, level) = parse_log(&["--config", "cfg/custom.yml"], None, None);
+        assert_eq!(dest, log_file::Destination::Default(base.join("logs").join("server.log")));
+        assert_eq!(level, log_file::Level::Info);
+
+        let (_, dest, level) = parse_log(&["--config", "cfg"], Some("env/out.log"), Some("debug"));
+        assert_eq!(dest, log_file::Destination::File(PathBuf::from("env/out.log")));
+        assert_eq!(level, log_file::Level::Debug);
+
+        let (_, dest, level) = parse_log(
+            &["--config", "cfg", "--log-destination", "flag/out.log", "--log-level", "warn"],
+            Some("env/out.log"),
+            Some("debug"),
+        );
+        assert_eq!(dest, log_file::Destination::File(PathBuf::from("flag/out.log")));
+        assert_eq!(level, log_file::Level::Warn);
+
+        let (_, dest, _) = parse_log(&["--config", "cfg"], Some("stdout"), None);
+        assert_eq!(dest, log_file::Destination::Stdout);
+
+        let (_, dest, _) = parse_log(&["--config", "cfg", "--log-destination", "stdout"], Some("env/out.log"), None);
+        assert_eq!(dest, log_file::Destination::Stdout);
+
+        let (base, dest, _) = parse_log(&["--config", "cfg", "--log-destination", ""], Some("env/out.log"), None);
+        assert_eq!(dest, log_file::Destination::Default(base.join("logs").join("server.log")));
     }
 }

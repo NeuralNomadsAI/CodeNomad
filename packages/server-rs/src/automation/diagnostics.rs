@@ -13,6 +13,7 @@ const TEXT: usize = 2048;
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 fn record(text: String) {
+    crate::host::log_file::error("app", &text);
     let text = match text.char_indices().nth(TEXT - 3) {
         Some((at, _)) if text.chars().count() > TEXT => format!("{}...", &text[..at]),
         _ => text,
