@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 type ToggleFn = Box<dyn Fn(El) -> El>;
 type CloseFn = Box<dyn Fn(El) -> El>;
-type ChooseFn = Box<dyn Fn(String) -> Box<dyn Fn(El) -> El>>;
-type StepFn = Box<dyn Fn(El, Vec<(String, bool)>, Option<String>) -> El>;
+type ChooseFn = Box<dyn Fn(usize, String) -> Box<dyn Fn(El) -> El>>;
+type StepFn = Box<dyn Fn(El, Vec<(String, bool)>, Option<usize>, Option<String>) -> El>;
 
 pub trait SettingsPicker {
     fn build_picker_el(self, fill_stacked: bool, layers: &mut Vec<El>) -> El;
@@ -42,6 +42,7 @@ pub struct SettingsSelect {
     placeholder: String,
     options: Vec<(String, bool)>,
     current: Option<String>,
+    selected_index: Option<usize>,
     width: f32,
     height: f32,
     centered: bool,
@@ -66,6 +67,7 @@ impl SettingsSelect {
             placeholder: String::new(),
             options: options.iter().map(|&o| (o.to_owned(), false)).collect(),
             current: None,
+            selected_index: None,
             width: 196.0,
             height: 30.0,
             centered: false,
@@ -110,6 +112,17 @@ impl SettingsSelect {
 
     pub fn current(mut self, current: Option<&str>) -> Self {
         self.current = current.map(str::to_owned);
+        self
+    }
+
+    pub fn selected_index(mut self, index: Option<usize>) -> Self {
+        self.selected_index = index;
+        if let Some(label) = index
+            .and_then(|idx| self.options.get(idx))
+            .map(|(label, _)| label.clone())
+        {
+            self.current = Some(label);
+        }
         self
     }
 
@@ -242,17 +255,24 @@ impl SettingsSelect {
         self
     }
 
-    pub fn on_choose<S: 'static>(mut self, f: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
+    pub fn on_choose<S: 'static>(self, f: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
+        self.on_choose_index(move |s, _, label, tx| f(s, label, tx))
+    }
+
+    pub fn on_choose_index<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, usize, &str, &mut Tx) + 'static,
+    ) -> Self {
         let f = Rc::new(f);
         let pick = f.clone();
-        self.choose = Some(Box::new(move |value| {
+        self.choose = Some(Box::new(move |index, value| {
             let pick = pick.clone();
             Box::new(move |el| {
                 let click = pick.clone();
                 let key = pick.clone();
                 let click_val = value.clone();
                 let key_val = value.clone();
-                el.on_press_tx(move |s: &mut S, tx| click(s, &click_val, tx))
+                el.on_press_tx(move |s: &mut S, tx| click(s, index, &click_val, tx))
                     .on_key(move |s: &mut S, event, tx| {
                         if event.mods != Mods::default() {
                             return false;
@@ -260,13 +280,13 @@ impl SettingsSelect {
                         match event.key {
                             Key::Enter => {
                                 if !tx.key_repeat() {
-                                    key(s, &key_val, tx);
+                                    key(s, index, &key_val, tx);
                                 }
                                 true
                             }
                             Key::Text(ref ch) if ch == " " => {
                                 if !tx.key_repeat() {
-                                    key(s, &key_val, tx);
+                                    key(s, index, &key_val, tx);
                                 }
                                 true
                             }
@@ -275,7 +295,7 @@ impl SettingsSelect {
                     })
             })
         }));
-        self.step_key = Some(Box::new(move |el, options, current| {
+        self.step_key = Some(Box::new(move |el, options, selected_index, current| {
             let step = f.clone();
             el.on_key(move |s: &mut S, event, tx| {
                 if event.mods != Mods::default() || tx.key_repeat() {
@@ -286,24 +306,34 @@ impl SettingsSelect {
                     Key::Up => -1isize,
                     _ => return false,
                 };
-                let enabled: Vec<&str> = options
+                let enabled: Vec<(usize, &str)> = options
                     .iter()
-                    .filter(|(_, dis)| !*dis)
-                    .map(|(label, _)| label.as_str())
+                    .enumerate()
+                    .filter(|(_, (_, dis))| !*dis)
+                    .map(|(i, (label, _))| (i, label.as_str()))
                     .collect();
                 if enabled.is_empty() {
                     return true;
                 }
-                let idx = current
-                    .as_deref()
-                    .and_then(|c| enabled.iter().position(|o| *o == c));
+                let idx = selected_index
+                    .and_then(|sel| enabled.iter().position(|(i, _)| *i == sel))
+                    .or_else(|| {
+                        current
+                            .as_deref()
+                            .and_then(|c| enabled.iter().position(|(_, o)| *o == c))
+                    });
                 let next = match idx {
                     Some(i) => (i as isize + delta).clamp(0, (enabled.len() - 1) as isize) as usize,
                     None if delta > 0 => 0,
                     None => enabled.len() - 1,
                 };
-                if current.as_deref() != Some(enabled[next]) {
-                    step(s, enabled[next], tx);
+                let (next_index, next_label) = enabled[next];
+                let unchanged = selected_index.map_or_else(
+                    || current.as_deref() == Some(next_label),
+                    |sel| sel == next_index,
+                );
+                if !unchanged {
+                    step(s, next_index, next_label, tx);
                 }
                 true
             })
@@ -391,14 +421,21 @@ impl SettingsPicker for SettingsSelect {
             .map(|(i, _)| format!("option{i}"))
             .collect();
         let selected_key = self
-            .current
-            .as_deref()
-            .and_then(|cur| {
+            .selected_index
+            .and_then(|sel| {
                 self.options
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (o, dis))| !*dis && o == cur)
-                    .map(|(i, _)| format!("option{i}"))
+                    .get(sel)
+                    .filter(|(_, dis)| !*dis)
+                    .map(|_| format!("option{sel}"))
+            })
+            .or_else(|| {
+                self.current.as_deref().and_then(|cur| {
+                    self.options
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (o, dis))| !*dis && o == cur)
+                        .map(|(i, _)| format!("option{i}"))
+                })
             })
             .or_else(|| enabled_keys.first().cloned());
 
@@ -437,7 +474,12 @@ impl SettingsPicker for SettingsSelect {
                 && !open
                 && let Some(step) = self.step_key.take()
             {
-                step(wrapper, self.options.clone(), self.current.clone())
+                step(
+                    wrapper,
+                    self.options.clone(),
+                    self.selected_index,
+                    self.current.clone(),
+                )
             } else {
                 wrapper
             };
@@ -447,7 +489,10 @@ impl SettingsPicker for SettingsSelect {
             let count = self.options.len();
             let mut list = col().key("rows").padding(4.0).items_stretch();
             for (i, (opt, opt_disabled)) in self.options.iter().enumerate() {
-                let selected = self.current.as_deref() == Some(opt.as_str());
+                let selected = self.selected_index.map_or_else(
+                    || self.current.as_deref() == Some(opt.as_str()),
+                    |sel| sel == i,
+                );
                 let fill = if selected {
                     t.color("menu-item-selected-bg")
                 } else {
@@ -498,7 +543,7 @@ impl SettingsPicker for SettingsSelect {
                         kit.c.border_focus,
                     );
                     if let Some(choose) = &self.choose {
-                        item = choose(opt.clone())(item);
+                        item = choose(i, opt.clone())(item);
                     }
                 }
                 list = list.child(item);

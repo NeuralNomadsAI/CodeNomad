@@ -1,5 +1,5 @@
 use super::super::Preferences;
-use crate::{history::Result, platform, strings::t};
+use crate::{backend::Backend, history::Result, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::{LoginStartError, LoginStartState, opencode_login_start, set_opencode_login_start},
@@ -68,14 +68,21 @@ impl State {
         self.unconfirmed = unconfirmed;
     }
 
+    #[cfg(test)]
     pub(super) fn poll(&mut self, prefs: &Preferences, wake: &rune::Waker) -> bool {
+        let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
         let transport = prefs.opencode_transport_generation();
+        self.poll_target(backend, transport, wake)
+    }
+
+    pub(super) fn poll_target(
+        &mut self,
+        backend: Option<&Backend>,
+        transport: Option<(String, u64)>,
+        wake: &rune::Waker,
+    ) -> bool {
         let epoch = transport.as_ref().map(|(_, epoch)| *epoch);
-        let authority = prefs
-            .backend
-            .as_ref()
-            .filter(|_| prefs.can_retry())
-            .map(|backend| backend.client_id.as_str());
+        let authority = backend.map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
             #[cfg(target_os = "android")]
@@ -137,7 +144,7 @@ impl State {
                             let _ = dispatched;
                             // Reload actual host state after a refused change; keep the cause unless
                             // reading the host state also fails.
-                            if self.start_read(prefs, wake) {
+                            if self.start_read_target(backend, transport.is_some(), wake) {
                                 self.pending_write_error = Some(error);
                                 self.needs_reload = false;
                             } else {
@@ -189,7 +196,7 @@ impl State {
             && !self.busy()
             && self.read_flight.is_none()
             && (self.needs_reload || (self.status.is_none() && self.failure.is_none()))
-            && self.start_read(prefs, wake)
+            && self.start_read_target(backend, true, wake)
         {
             self.needs_reload = false;
             changed = true;
@@ -197,7 +204,12 @@ impl State {
         changed
     }
 
-    pub(super) fn reload(&mut self, prefs: &Preferences, wake: Option<&rune::Waker>) {
+    pub(super) fn reload_target(
+        &mut self,
+        backend: Option<&Backend>,
+        online: bool,
+        wake: Option<&rune::Waker>,
+    ) {
         if self.busy() || self.read_flight.is_some() {
             return;
         }
@@ -205,16 +217,21 @@ impl State {
             return;
         };
         self.pending_write_error = None;
-        if self.start_read(prefs, wake) {
+        if self.start_read_target(backend, online, wake) {
             self.needs_reload = false;
         }
     }
 
-    fn start_read(&mut self, prefs: &Preferences, wake: &rune::Waker) -> bool {
-        if prefs.opencode_transport_generation().is_none() {
+    fn start_read_target(
+        &mut self,
+        backend: Option<&Backend>,
+        online: bool,
+        wake: &rune::Waker,
+    ) -> bool {
+        if !online {
             return false;
         }
-        let Some(backend) = prefs.backend.clone() else {
+        let Some(backend) = backend.cloned() else {
             return false;
         };
         self.sequence = self.sequence.wrapping_add(1);
@@ -234,17 +251,30 @@ impl State {
         true
     }
 
+    #[cfg(test)]
     fn toggle(&mut self, prefs: &Preferences, wake: Option<rune::Waker>, enabled: bool) {
+        let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
+        let online = prefs.opencode_transport_generation().is_some();
+        self.toggle_target(backend, online, wake, enabled);
+    }
+
+    pub(super) fn toggle_target(
+        &mut self,
+        backend: Option<&Backend>,
+        online: bool,
+        wake: Option<rune::Waker>,
+        enabled: bool,
+    ) {
         if self.busy()
             || self.read_flight.is_some()
             || self.needs_reload
             || self.status.is_none()
             || self.status == Some(LoginStartState::Unavailable)
-            || prefs.opencode_transport_generation().is_none()
+            || !online
         {
             return;
         }
-        let (Some(backend), Some(wake)) = (prefs.backend.clone(), wake) else {
+        let (Some(backend), Some(wake)) = (backend.cloned(), wake) else {
             return;
         };
         self.sequence = self.sequence.wrapping_add(1);
@@ -275,11 +305,22 @@ impl State {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn has_status_on(&self) -> bool {
+        self.status == Some(LoginStartState::On) && !self.busy()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_status_off(&self) -> bool {
+        self.status == Some(LoginStartState::Off) && !self.busy()
+    }
+
     fn busy(&self) -> bool {
         self.write_flight.is_some()
             || (self.pending_write_error.is_some() && self.read_flight.is_some())
     }
 
+    #[cfg(test)]
     pub(super) fn view<S: 'static>(
         &self,
         prefs: &Preferences,
@@ -287,10 +328,24 @@ impl State {
         wake: Option<rune::Waker>,
         access: fn(&mut S) -> &mut super::Status,
     ) -> El {
+        self.view_target(
+            prefs.opencode_transport_generation().is_some(),
+            shared,
+            wake,
+            access,
+        )
+    }
+
+    pub(super) fn view_target<S: 'static>(
+        &self,
+        online: bool,
+        shared: &Rc<RefCell<Preferences>>,
+        wake: Option<rune::Waker>,
+        access: fn(&mut S) -> &mut super::Status,
+    ) -> El {
         let title = t("settings.loginStart.title");
         let unavailable = self.status == Some(LoginStartState::Unavailable);
         let checked = self.status == Some(LoginStartState::On);
-        let online = prefs.opencode_transport_generation().is_some();
         let disabled = self.busy()
             || self.read_flight.is_some()
             || self.needs_reload
@@ -301,9 +356,7 @@ impl State {
         let toggle_wake = wake.clone();
         let switch = chrome::setting_switch(title, checked, disabled, move |s: &mut S| {
             let prefs = toggle_shared.borrow();
-            access(s)
-                .login_start
-                .toggle(&prefs, toggle_wake.clone(), !checked);
+            access(s).toggle_login_start(&prefs, toggle_wake.clone(), !checked);
         })
         .key("opencode-login-start-switch");
         let info = chrome::info_tip(
@@ -344,7 +397,7 @@ impl State {
                         self.read_flight.is_some() || !online,
                         move |s: &mut S| {
                             let prefs = retry_shared.borrow();
-                            access(s).login_start.reload(&prefs, retry_wake.as_ref());
+                            access(s).reload_login_start(&prefs, retry_wake.as_ref());
                         },
                     )
                     .key("opencode-login-start-retry"),

@@ -441,6 +441,7 @@ impl Window {
             self.confirm_close = Some(CloseConfirm::Memory);
         } else {
             self.closing = true;
+            self.opencode.close();
             use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
             close_secondary(SETTINGS_WINDOW_ID);
             tx.close_window();
@@ -656,18 +657,25 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::OpenCode => {
                     let wake = prefs.window_wake.clone();
-                    let logs_action = opencode::logs_action_view(
+                    let servers_usable = s.servers_usable(&prefs);
+                    let selector = opencode::server_selector_view(
                         &s.opencode,
                         &prefs,
-                        &s.shared,
-                        wake.clone(),
+                        servers_usable,
                         &mut layers,
                         |s: &mut Window| &mut *s.opencode,
                     );
-                    (
-                        "opencode",
-                        col()
-                            .full_width()
+                    let mut body = col().full_width().children(selector);
+                    if s.opencode.is_local() {
+                        let logs_action = opencode::logs_action_view(
+                            &s.opencode,
+                            &prefs,
+                            &s.shared,
+                            wake.clone(),
+                            &mut layers,
+                            |s: &mut Window| &mut *s.opencode,
+                        );
+                        body = body
                             .child(opencode::view(
                                 &s.opencode,
                                 &prefs,
@@ -694,8 +702,31 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &mut layers,
                                 logs_action,
                                 |s: &mut Window| &mut *s.logging,
-                            )),
-                    )
+                            ));
+                    } else if s.opencode.remote_ready() {
+                        body = body
+                            .child(opencode::view(
+                                &s.opencode,
+                                &prefs,
+                                Window::start_opencode_install,
+                                |s: &mut Window| s.check_opencode(Some(true)),
+                                |s| &mut *s.opencode,
+                            ))
+                            .child(opencode::login_start_view(
+                                &s.opencode,
+                                &prefs,
+                                &s.shared,
+                                wake,
+                                |s: &mut Window| &mut *s.opencode,
+                            ));
+                    } else {
+                        body = body.child(opencode::remote_status_view(
+                            &s.opencode,
+                            &prefs,
+                            |s: &mut Window| &mut *s.opencode,
+                        ));
+                    }
+                    ("opencode", body)
                 }
                 Section::Conversation => {
                     if !prefs.transcript_ready() {

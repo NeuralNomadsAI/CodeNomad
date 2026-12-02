@@ -2,7 +2,7 @@ use crate::{backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::{
-        LegacyReplacement, OpenCodeStatus, install_opencode, local_opencode_offer, opencode_status,
+        LegacyReplacement, OpenCodeStatus, install_opencode, opencode_offer, opencode_status,
     },
 };
 
@@ -81,7 +81,7 @@ impl Install {
         let backend = backend.clone();
         platform::spawn(async move {
             if let Some(status) =
-                platform::reads::cancellable(&cancelled, local_opencode_offer(&backend)).await
+                platform::reads::cancellable(&cancelled, opencode_offer(&backend)).await
                 && out.send(status.ok()).await.is_ok()
             {
                 wake();

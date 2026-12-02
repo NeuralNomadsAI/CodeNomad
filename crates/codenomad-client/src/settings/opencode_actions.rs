@@ -12,6 +12,15 @@ pub async fn local_opencode_offer(
     super::opencode_status(backend, false).await
 }
 
+pub async fn opencode_offer(backend: &Backend) -> crate::history::Result<super::OpenCodeStatus> {
+    if backend.client.relayed() {
+        backend.attest_server().await?;
+        super::opencode_status(backend, false).await
+    } else {
+        local_opencode_offer(backend).await
+    }
+}
+
 pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
     let request = backend.client.get(format!("{}api/meta", backend.base));
     #[cfg(target_arch = "wasm32")]

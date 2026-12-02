@@ -88,6 +88,8 @@ pub struct Http(
 struct RelayAuthority {
     base: String,
     proof: reqwest::header::HeaderValue,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_origin: Option<reqwest::header::HeaderValue>,
 }
 struct Identity {
     server: String,
@@ -103,7 +105,19 @@ impl Http {
             #[cfg(not(target_arch = "wasm32"))]
             self.6.cookies.clone(),
         );
-        relay.8 = Some(Arc::new(RelayAuthority { base, proof }));
+        #[cfg(not(target_arch = "wasm32"))]
+        let local_origin = is_loopback_http_url(&base)
+            .then(|| reqwest::Url::parse(&base).ok())
+            .flatten()
+            .and_then(|url| {
+                reqwest::header::HeaderValue::from_str(&url.origin().ascii_serialization()).ok()
+            });
+        relay.8 = Some(Arc::new(RelayAuthority {
+            base,
+            proof,
+            #[cfg(not(target_arch = "wasm32"))]
+            local_origin,
+        }));
         relay
     }
 
@@ -141,9 +155,16 @@ impl Http {
             return client.request(method, "about:blank");
         };
         if url.as_str().starts_with(&relay.base) {
-            client
+            let request = client
                 .request(method, url)
-                .header("x-codenomad-backend-authority", relay.proof.clone())
+                .header("x-codenomad-backend-authority", relay.proof.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            let request = if let Some(origin) = &relay.local_origin {
+                request.header(reqwest::header::ORIGIN, origin.clone())
+            } else {
+                request
+            };
+            request
         } else {
             client.request(method, url)
         }

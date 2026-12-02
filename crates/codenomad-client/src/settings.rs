@@ -22,7 +22,7 @@ use crate::{
 };
 pub use opencode_actions::{
     BinaryValidation, LoginStartError, LoginStartState, OpenCodeLogs, install_opencode,
-    local_opencode_offer, opencode_local, opencode_login_start, opencode_logs,
+    local_opencode_offer, opencode_local, opencode_login_start, opencode_logs, opencode_offer,
     set_opencode_login_start, validate_opencode_binary,
 };
 pub use providers::{Provider, providers};

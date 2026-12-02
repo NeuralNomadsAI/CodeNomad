@@ -151,11 +151,14 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         || t("settings.title"),
                     ));
                 }
+                let servers_usable = s.servers_usable(&prefs);
                 let status_changed = s.section == Section::OpenCode
                     && s.confirm_close.is_none()
                     && !s.closing
                     && prefs.window_wake.clone().is_some_and(|wake| {
-                        prefs.show_opencode() | s.opencode.step(&mut prefs, &wake)
+                        prefs.show_opencode()
+                            | s.opencode
+                                .step_with_servers(&mut prefs, servers_usable, &wake)
                     });
                 let remote_changed = s.section == Section::Remote
                     && s.confirm_close.is_none()
@@ -278,7 +281,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.pending_section.take().is_some() || s.general.dismiss_overlay() {
             } else if event.mods == rune::Mods::default()
                 && s.section == Section::OpenCode
-                && s.opencode.dismiss_logs()
+                && s.opencode.dismiss_overlays()
             {
             } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
             } else if s.memory_editor.shown() {
