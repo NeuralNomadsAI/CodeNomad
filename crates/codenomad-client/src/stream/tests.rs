@@ -1149,3 +1149,171 @@ fn valid_frame_preceding_invalid_utf8_in_same_chunk_is_delivered() {
             assert!(result.is_err(), "invalid UTF-8 line must fail the stream");
         });
 }
+
+#[test]
+fn goal_changed_emits_for_non_active_and_detached_workspace_sessions() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            backend.workspace = "ws_1".into();
+            backend.session = "ses_other".into();
+            backend.session_directory = Some("/active-worktree".into());
+            backend
+                .client
+                .attest("srv_1", vec![crate::session_goal::CAPABILITY.into()]);
+            let (out, rx) = crate::bounded(8);
+            let state = State::default();
+
+            // 1. Coordinator session goal change is emitted even while another session is active.
+            let coord_event = json!({
+                "type": "instance.event",
+                "instanceId": "ws_1",
+                "event": {
+                    "type": crate::session_goal::CHANGED_EVENT,
+                    "location": {"directory": "/coord-worktree"},
+                    "data": {
+                        "sessionID": "ses_coord_goal",
+                        "goal": {
+                            "id": "goal_1",
+                            "objective": "Ship parity",
+                            "status": "active",
+                            "rounds": 2,
+                            "maxRounds": 10,
+                            "updatedAt": 1700000000000.0
+                        }
+                    }
+                }
+            });
+            routing::dispatch(
+                &backend,
+                1,
+                &out,
+                &state,
+                "conn-1",
+                "message",
+                &coord_event.to_string(),
+            )
+            .await
+            .unwrap();
+            match rx.try_recv().unwrap() {
+                Input::Workspace(
+                    1,
+                    WorkspaceEvent::SessionGoalChanged {
+                        workspace_id,
+                        session_id,
+                        snapshot: crate::session_goal::Snapshot::Goal(Some(goal)),
+                    },
+                ) => {
+                    assert_eq!(workspace_id, "ws_1");
+                    assert_eq!(session_id, "ses_coord_goal");
+                    assert_eq!(goal.id, "goal_1");
+                    assert_eq!(goal.objective, "Ship parity");
+                }
+                _ => panic!("expected SessionGoalChanged for coordinator"),
+            }
+
+            // 2. Active session goal change still verifies b.session_directory and degrades on mismatch.
+            let active_mismatch = json!({
+                "type": "instance.event",
+                "instanceId": "ws_1",
+                "event": {
+                    "type": crate::session_goal::CHANGED_EVENT,
+                    "location": {"directory": "/wrong-worktree"},
+                    "data": {
+                        "sessionID": "ses_other",
+                        "goal": {
+                            "id": "goal_2",
+                            "objective": "Wrong dir",
+                            "status": "active",
+                            "rounds": 1,
+                            "maxRounds": 5,
+                            "updatedAt": 1700000000001.0
+                        }
+                    }
+                }
+            });
+            routing::dispatch(
+                &backend,
+                1,
+                &out,
+                &state,
+                "conn-1",
+                "message",
+                &active_mismatch.to_string(),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                Input::Workspace(
+                    1,
+                    WorkspaceEvent::SessionGoalChanged {
+                        workspace_id,
+                        session_id,
+                        snapshot: crate::session_goal::Snapshot::Unavailable,
+                    }
+                ) if workspace_id == "ws_1" && session_id == "ses_other"
+            ));
+
+            // 3. PreferencesWatch-shaped backend (empty session) also receives coordinator goal updates.
+            while rx.try_recv().is_ok() {}
+            backend.session.clear();
+            backend.session_directory = None;
+            routing::dispatch(
+                &backend,
+                1,
+                &out,
+                &state,
+                "conn-1",
+                "message",
+                &coord_event.to_string(),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                Input::Workspace(
+                    1,
+                    WorkspaceEvent::SessionGoalChanged {
+                        workspace_id,
+                        session_id,
+                        snapshot: crate::session_goal::Snapshot::Goal(Some(_)),
+                    }
+                ) if workspace_id == "ws_1" && session_id == "ses_coord_goal"
+            ));
+
+            // 4. Detached Launcher parser decodes rpc.opencode.goal.changed and gates workspaceID.
+            match routing::parse_detached_workspace_event(&coord_event) {
+                Some(WorkspaceEvent::SessionGoalChanged {
+                    workspace_id,
+                    session_id,
+                    snapshot: crate::session_goal::Snapshot::Goal(Some(goal)),
+                }) => {
+                    assert_eq!(workspace_id, "ws_1");
+                    assert_eq!(session_id, "ses_coord_goal");
+                    assert_eq!(goal.id, "goal_1");
+                }
+                other => panic!("expected detached SessionGoalChanged, got {other:?}"),
+            }
+            let with_workspace_id = json!({
+                "type": "instance.event",
+                "instanceId": "ws_1",
+                "event": {
+                    "type": crate::session_goal::CHANGED_EVENT,
+                    "location": {"directory": "/coord-worktree", "workspaceID": "remote_ws"},
+                    "data": {"sessionID": "ses_coord_goal", "goal": null}
+                }
+            });
+            assert!(matches!(
+                routing::parse_detached_workspace_event(&with_workspace_id),
+                Some(WorkspaceEvent::SessionGoalChanged {
+                    workspace_id,
+                    session_id,
+                    snapshot: crate::session_goal::Snapshot::Unavailable,
+                }) if workspace_id == "ws_1" && session_id == "ses_coord_goal"
+            ));
+        });
+}

@@ -29,7 +29,7 @@ pub use customize::{
 pub use extensions::{
     extension_note, extension_removal, extension_review, extension_row, extension_toolbar,
 };
-pub use goal::{GoalLine, goal_line};
+pub use goal::{GoalLine, goal_line, goal_line_with_prefix};
 pub use overlays::{Hints, collect_overlays, info_tip};
 use plugins::compact_ghost_button;
 pub use plugins::{

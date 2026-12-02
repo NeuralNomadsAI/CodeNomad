@@ -273,6 +273,21 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         | "credential.switched" => Some(WorkspaceEvent::McpStatusChanged {
             workspace_id: Some(id.into()),
         }),
+        crate::session_goal::CHANGED_EVENT => {
+            let sid = value["event"]["data"]["sessionID"]
+                .as_str()
+                .filter(|sid| crate::session_goal::valid_session(sid))?;
+            let snapshot = if value["event"]["location"].get("workspaceID").is_none() {
+                crate::session_goal::goal_snapshot(value["event"]["data"].get("goal"))
+            } else {
+                crate::session_goal::Snapshot::Unavailable
+            };
+            Some(WorkspaceEvent::SessionGoalChanged {
+                workspace_id: id.into(),
+                session_id: sid.to_owned(),
+                snapshot,
+            })
+        }
         kind if crate::settings::integrations::is_integration_refresh_event(kind) => {
             Some(WorkspaceEvent::IntegrationsChanged {
                 workspace_id: id.into(),

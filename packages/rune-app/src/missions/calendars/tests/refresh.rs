@@ -271,3 +271,113 @@ fn passive_refresh_does_not_flicker_loading_and_recovers_after_transient_first_e
     );
     recovering.calendars.cancel();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn passive_calendar_read_refreshes_summaries_only_for_unseen_mission_id() {
+    crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.workspace = "ws_1".into();
+        let (wake_tx, _wake_rx) = bounded(16);
+        let mut panel = Panel::new(
+            backend,
+            Some("proj_1".into()),
+            Reads::default(),
+            Arc::new(move || {
+                let _ = wake_tx.try_send(());
+            }),
+        );
+        panel.fixture_seed_summaries(
+            "proj_1",
+            vec![summary("msn_existing", Status::Active, None)],
+        );
+        http.quiet().await;
+
+        // 1. Passive calendar read reporting an already-known missionID must NOT refresh summaries.
+        panel.calendars.active_read = Some((10, CancelToken::new().0));
+        panel
+            .calendars
+            .out
+            .try_send(Completion {
+                kind: OpKind::Read,
+                serial: 10,
+                outcome: Ok(CalendarOutcome::Ok(vec![decode_calendar(calendar_json(
+                    "cal_a",
+                    "Known launch",
+                    false,
+                    Some("msn_existing"),
+                    None,
+                    None,
+                ))])),
+            })
+            .unwrap();
+        assert!(panel.poll());
+        assert!(
+            !panel.busy(crate::missions::directory::Kind::Summaries),
+            "passive read whose missionID is already in summaries must not refresh summaries"
+        );
+        http.quiet().await;
+
+        // 2. Passive calendar read discovering a new missionID absent from summaries MUST refresh summaries.
+        panel.calendars.active_read = Some((11, CancelToken::new().0));
+        panel
+            .calendars
+            .out
+            .try_send(Completion {
+                kind: OpKind::Read,
+                serial: 11,
+                outcome: Ok(CalendarOutcome::Ok(vec![decode_calendar(calendar_json(
+                    "cal_a",
+                    "New launch",
+                    false,
+                    Some("msn_new_launch"),
+                    None,
+                    None,
+                ))])),
+            })
+            .unwrap();
+        assert!(panel.poll());
+        assert!(
+            panel.busy(crate::missions::directory::Kind::Summaries),
+            "passive read discovering a new missionID must refresh summaries"
+        );
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("POST /api/workspaces/ws_1/missions/panel-page"),
+            "expected summaries refresh request, got: {}",
+            req.header
+        );
+
+        // 3. A repeat passive calendar read reporting the exact same missionID must NOT loop-refresh summaries.
+        panel.fixture_seed_summaries(
+            "proj_1",
+            vec![summary("msn_existing", Status::Active, None)],
+        );
+        req.disconnected().await;
+        panel.calendars.active_read = Some((12, CancelToken::new().0));
+        panel
+            .calendars
+            .out
+            .try_send(Completion {
+                kind: OpKind::Read,
+                serial: 12,
+                outcome: Ok(CalendarOutcome::Ok(vec![decode_calendar(calendar_json(
+                    "cal_a",
+                    "New launch",
+                    false,
+                    Some("msn_new_launch"),
+                    None,
+                    None,
+                ))])),
+            })
+            .unwrap();
+        assert!(panel.poll());
+        assert!(
+            !panel.busy(crate::missions::directory::Kind::Summaries),
+            "unchanged passive calendar read must not loop-refresh summaries"
+        );
+        http.quiet().await;
+    });
+}

@@ -241,6 +241,7 @@ impl Panel {
         if include_detail {
             self.detail.mark_cancel();
             self.observation.mark_cancel();
+            self.reader.mark_cancel_goal();
         }
         if include_control {
             self.control_fields.mark_cancel();
@@ -292,6 +293,15 @@ impl Panel {
 
     pub(crate) fn has_reader(&self) -> bool {
         self.reader.is_open()
+    }
+
+    pub(crate) fn on_goal_changed(
+        &mut self,
+        workspace: &str,
+        session: &str,
+        snapshot: &codenomad_client::session_goal::Snapshot,
+    ) {
+        self.reader.on_goal_changed(workspace, session, snapshot);
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -380,9 +390,39 @@ impl Panel {
             .or_else(|| self.one_time.take_auth_expired())
     }
 
+    pub(crate) fn take_goal_errors(&mut self) -> Vec<(Backend, String)> {
+        self.reader.take_goal_errors()
+    }
+
     #[cfg(test)]
     pub(super) fn fixture_set_visible(&mut self, visible: bool) {
         self.visible = visible;
+    }
+
+    #[cfg(test)]
+    pub(in crate::missions) fn fixture_seed_summaries(
+        &mut self,
+        project: &str,
+        rows: Vec<Summary>,
+    ) {
+        self.supported = Some(true);
+        self.probe_attempted = true;
+        self.visible = true;
+        self.project = Some(project.to_owned());
+        let total = rows.len() as u64;
+        self.summaries = rows;
+        let lane = &mut self.lanes[Kind::Summaries as usize];
+        if let Some((_, cancel)) = lane.active.take() {
+            cancel.cancel();
+        }
+        lane.owed = false;
+        lane.failed = None;
+        lane.window = Some(Window {
+            order: "order-1".into(),
+            offset: 0,
+            end: total,
+            total,
+        });
     }
 
     #[cfg(test)]

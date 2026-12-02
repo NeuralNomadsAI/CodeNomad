@@ -1,4 +1,4 @@
-use super::git_discovery::{shares_common_directory, shares_common_directory_strict};
+use super::git_discovery::{read_common_directory, shares_common_directory, shares_common_directory_strict};
 use super::*;
 
 #[test]
@@ -66,5 +66,45 @@ async fn strict_common_directory_rejects_incomplete_nested_git_dir() {
     assert_eq!(shares_common_directory_strict(&repo, &sub).await, Ok(true));
     std::fs::create_dir_all(sub.join(".git")).unwrap();
     assert_eq!(shares_common_directory_strict(&repo, &sub).await, Err(()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn non_git_directory_returns_none_without_spawning_git() {
+    use crate::worktrees::fence_test_trace::{REQUEST, Trace};
+    let base = crate::shared::test_dir("non-git-no-spawn");
+    let repo = base.join("repo");
+    let plain = base.join("plain folder");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&plain).unwrap();
+    let init = crate::git::run(&repo, &["init", "--quiet"], 4096).await.unwrap();
+    assert_eq!(init.code, 0);
+
+    let trace = Trace::default();
+    let (plain_common, shared) = REQUEST
+        .scope(("probe", trace.clone()), async {
+            let plain_common = read_common_directory(&plain).await;
+            let shared = shares_common_directory(&repo, &plain).await;
+            (plain_common, shared)
+        })
+        .await;
+    assert_eq!(plain_common, Ok(None));
+    assert_eq!(shared, Ok(false));
+    assert!(
+        trace.lock().unwrap().iter().all(|entry| !entry.contains("git command")),
+        "verified non-Git directory must not spawn git, got: {:?}",
+        trace.lock().unwrap()
+    );
+
+    // An ambiguous `.git` pointer still falls back to `git rev-parse`.
+    std::fs::write(plain.join(".git"), "gitdir: missing").unwrap();
+    let fallback_trace = Trace::default();
+    let ambiguous = REQUEST.scope(("fallback", fallback_trace.clone()), read_common_directory(&plain)).await;
+    assert_eq!(ambiguous, Err(()));
+    assert!(
+        fallback_trace.lock().unwrap().iter().any(|entry| entry.contains("git command rev-parse")),
+        "ambiguous layout must fall back to git rev-parse, got: {:?}",
+        fallback_trace.lock().unwrap()
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

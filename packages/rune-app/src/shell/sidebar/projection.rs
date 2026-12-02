@@ -7,7 +7,7 @@ use crate::{
     strings::t,
     workspace::{self, SessionRowStatus},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MAX_TREE_DEPTH: usize = 8;
 
@@ -196,19 +196,41 @@ pub(super) fn worktree_matches_dir(opt: &WorktreeOption, dir: &str) -> bool {
                 .is_some_and(|svc| codenomad_client::same_server_path(dir, svc)))
 }
 
-fn worktree_label_for_dir(
+fn worktree_dir_key(path: &str) -> Option<(bool, String)> {
+    codenomad_client::server_path_comparison_key(path)
+        .map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
+fn build_worktree_label_map(
     options: &[WorktreeOption],
     project_path: Option<&str>,
-    dir: &str,
-) -> String {
-    if let Some(opt) = options.iter().find(|opt| worktree_matches_dir(opt, dir)) {
-        return opt.label.clone();
+) -> HashMap<(bool, String), String> {
+    let mut labels = HashMap::with_capacity(options.len().saturating_mul(2) + 1);
+    for opt in options {
+        if let Some(key) = worktree_dir_key(&opt.host_directory) {
+            labels.entry(key).or_insert_with(|| opt.label.clone());
+        }
+        if let Some(svc) = opt.service_directory.as_deref()
+            && let Some(key) = worktree_dir_key(svc)
+        {
+            labels.entry(key).or_insert_with(|| opt.label.clone());
+        }
     }
     if let Some(root) = project_path
-        && !dir.is_empty()
-        && codenomad_client::same_server_path(dir, root)
+        && let Some(key) = worktree_dir_key(root)
     {
-        return t("sessionList.worktree.workspace").to_owned();
+        labels
+            .entry(key)
+            .or_insert_with(|| t("sessionList.worktree.workspace").to_owned());
+    }
+    labels
+}
+
+fn worktree_label_for_dir(worktree_labels: &HashMap<(bool, String), String>, dir: &str) -> String {
+    if let Some(key) = worktree_dir_key(dir)
+        && let Some(label) = worktree_labels.get(&key)
+    {
+        return label.clone();
     }
     dir.to_owned()
 }
@@ -229,7 +251,7 @@ fn collect_filter_candidates(
     s: &State,
     backend: Option<&Backend>,
     project: Option<&Project>,
-    worktree_options: &[WorktreeOption],
+    worktree_labels: &HashMap<(bool, String), String>,
     active_worktree: Option<&WorktreeOption>,
     archive_filter: ArchiveFilter,
     favorites_only: bool,
@@ -297,11 +319,7 @@ fn collect_filter_candidates(
         } else {
             0
         };
-        let worktree_label = worktree_label_for_dir(
-            worktree_options,
-            project.map(|p| p.path.as_str()),
-            &directory,
-        );
+        let worktree_label = worktree_label_for_dir(worktree_labels, &directory);
         let index = out.len();
         out.push(FilterCandidate {
             id: id.clone(),
@@ -323,7 +341,7 @@ fn collect_filter_candidates(
                 s,
                 Some(b),
                 Some(p),
-                worktree_options,
+                worktree_labels,
                 active_worktree,
                 archive_filter,
                 favorites_only,
@@ -423,6 +441,8 @@ pub(super) fn visible_rows_with_options(
         .flatten()
         .map(|row| row.id.as_str())
         .collect();
+    let worktree_labels =
+        build_worktree_label_map(worktree_options, project.map(|p| p.path.as_str()));
     let mut remote_visited = HashSet::new();
     let mut local_visited = HashSet::new();
     let mut matches = Vec::new();
@@ -432,7 +452,7 @@ pub(super) fn visible_rows_with_options(
             s,
             backend,
             project,
-            worktree_options,
+            &worktree_labels,
             active_worktree,
             archive_filter,
             favorites_only,
@@ -537,4 +557,48 @@ pub(in crate::shell) fn visible_session_titles(
         .into_iter()
         .map(|row| (row.id, row.title))
         .collect()
+}
+
+#[cfg(test)]
+mod worktree_label_tests {
+    use super::*;
+
+    #[test]
+    fn worktree_label_map_matches_host_service_root_and_preserves_precedence() {
+        crate::strings::with_locale("en", || {
+            let options = vec![
+                WorktreeOption {
+                    value: r"D:\Repo\wt-a".into(),
+                    host_directory: r"D:\Repo\wt-a".into(),
+                    service_directory: Some("/mnt/wt-a".into()),
+                    label: "Feature A".into(),
+                },
+                WorktreeOption {
+                    value: r"D:\Repo\wt-b".into(),
+                    host_directory: r"d:/repo/wt-a/".into(),
+                    service_directory: Some(r"\\Server\Share\wt-b".into()),
+                    label: "Duplicate A".into(),
+                },
+            ];
+            let map = build_worktree_label_map(&options, Some(r"D:\Repo"));
+
+            // Matches host directory case/slash-insensitively on Windows paths, keeping first option.
+            assert_eq!(worktree_label_for_dir(&map, r"d:/repo/WT-A/"), "Feature A");
+            // Matches service directory on POSIX paths.
+            assert_eq!(worktree_label_for_dir(&map, "/mnt/wt-a/"), "Feature A");
+            // Windows UNC and POSIX double-slash remain distinct.
+            assert_eq!(
+                worktree_label_for_dir(&map, r"\\server\SHARE\wt-b\"),
+                "Duplicate A"
+            );
+            assert_eq!(
+                worktree_label_for_dir(&map, "//server/share/wt-b"),
+                "//server/share/wt-b"
+            );
+            // Falls back to Workspace label for project root, and raw dir for unknown paths.
+            assert_eq!(worktree_label_for_dir(&map, r"d:/repo/"), "Workspace");
+            assert_eq!(worktree_label_for_dir(&map, "/other/dir"), "/other/dir");
+            assert_eq!(worktree_label_for_dir(&map, ""), "");
+        });
+    }
 }

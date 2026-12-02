@@ -431,6 +431,9 @@ impl PreferencesWatch {
                                         | crate::transport::WorkspaceEvent::MissionsReconnected { .. }
                                         | crate::transport::WorkspaceEvent::MissionActivityChanged {
                                             ..
+                                        }
+                                        | crate::transport::WorkspaceEvent::SessionGoalChanged {
+                                            ..
                                         }),
                                     ) => {
                                         let mut batch = mission_notices.lock().unwrap();

@@ -18,9 +18,12 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.status_services.invalidate_plugins(directory.as_deref());
         }
         event @ (WorkspaceEvent::IntegrationsChanged { .. }
-        | WorkspaceEvent::SessionGoalChanged { .. }
         | WorkspaceEvent::IntegrationCatalogChanged { .. }) => {
             s.status_services.event(&event);
+        }
+        event @ WorkspaceEvent::SessionGoalChanged { .. } => {
+            s.status_services.event(&event);
+            workspace::mission_event(s, Some(&event));
         }
         WorkspaceEvent::McpStatusChanged { .. } => {
             s.status_services.invalidate_mcp();

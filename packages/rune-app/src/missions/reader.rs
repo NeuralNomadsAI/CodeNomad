@@ -1,5 +1,6 @@
 mod body_cache;
 mod compare_view;
+mod coordinator_goal;
 mod overview_view;
 mod playbook_view;
 mod reports;
@@ -73,6 +74,7 @@ pub(crate) struct Reader {
     playbook_flight: Option<(TaskMode, CancelToken)>,
     playbook_out: Sender<(TaskMode, Result<PlaybookDetails, ()>)>,
     playbook_in: Receiver<(TaskMode, Result<PlaybookDetails, ()>)>,
+    coordinator_goal: coordinator_goal::CoordinatorGoal,
 }
 
 impl Default for Reader {
@@ -97,6 +99,7 @@ impl Default for Reader {
             playbook_flight: None,
             playbook_out,
             playbook_in,
+            coordinator_goal: coordinator_goal::CoordinatorGoal::default(),
         }
     }
 }
@@ -293,10 +296,12 @@ impl Reader {
         self.lookup_failed = None;
         self.focus_close_pending = false;
         self.cache.evict_unused(&HashSet::new());
+        self.coordinator_goal.clear();
     }
 
     pub(crate) fn suspend(&mut self) {
         self.cache.suspend();
+        self.coordinator_goal.suspend();
         self.pending_copy = None;
         self.ready_copy = None;
     }
@@ -336,6 +341,7 @@ impl Reader {
             cancel.cancel();
         }
         self.playbook_failed.clear();
+        self.coordinator_goal.invalidate();
     }
 
     pub(super) fn cancel_pending_lookup(&mut self) {
@@ -429,7 +435,17 @@ impl Reader {
     }
 
     pub(crate) fn take_auth_expired(&mut self) -> Option<Backend> {
-        self.cache.take_auth_expired()
+        self.cache
+            .take_auth_expired()
+            .or_else(|| self.coordinator_goal.take_auth_expired())
+    }
+
+    pub(super) fn take_goal_errors(&mut self) -> Vec<(Backend, String)> {
+        self.coordinator_goal.take_errors()
+    }
+
+    pub(super) fn mark_cancel_goal(&self) {
+        self.coordinator_goal.mark_cancel();
     }
 
     pub(super) fn body_view(
@@ -519,6 +535,9 @@ impl Reader {
         }
 
         changed |= self.cache.poll_flights(backend);
+        changed |= self
+            .coordinator_goal
+            .poll(backend, self.target.as_ref(), snapshot, reads, wake);
 
         let Some((target, project_id, snapshot)) = active_snap else {
             self.pending_copy = None;
@@ -779,5 +798,14 @@ impl Reader {
             ReaderTarget::Playbook { .. } => {}
         }
         out
+    }
+
+    pub(super) fn on_goal_changed(
+        &mut self,
+        workspace: &str,
+        session: &str,
+        snapshot: &codenomad_client::session_goal::Snapshot,
+    ) {
+        self.coordinator_goal.changed(workspace, session, snapshot);
     }
 }

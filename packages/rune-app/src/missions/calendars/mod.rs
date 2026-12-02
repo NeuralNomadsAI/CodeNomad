@@ -103,6 +103,10 @@ impl Calendars {
         self.auth_expired.take()
     }
 
+    pub(in crate::missions) fn has_incoming(&self) -> bool {
+        !self.incoming.is_empty()
+    }
+
     pub(super) fn take_creation_refusal(&mut self) -> bool {
         std::mem::take(&mut self.creation_refused)
     }

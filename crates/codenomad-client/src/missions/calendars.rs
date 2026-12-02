@@ -106,6 +106,7 @@ pub enum CalendarLastOutcome {
     Launched,
     Waiting,
     Idle,
+    Unread,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

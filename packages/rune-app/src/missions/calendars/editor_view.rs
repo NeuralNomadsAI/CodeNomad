@@ -99,6 +99,21 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     )
     .key("mission-calendar-edit-goal");
 
+    let goal_hint_owner = owner.clone();
+    let goal_info = chrome::info_tip(
+        goal_label,
+        t("missions.scheduling.coordinatorGoalHint"),
+        editor.coordinator_goal_hint_open,
+        move |state: &mut S| {
+            if let Some(panel) = goal_hint_owner.get(state).0
+                && let Some(ed) = panel.calendars.editor.as_mut()
+            {
+                ed.coordinator_goal_hint_open = !ed.coordinator_goal_hint_open;
+            }
+        },
+    )
+    .key("mission-calendar-edit-goal-info");
+
     let mut form = col()
         .full_width()
         .pad(Space::Sm)
@@ -116,7 +131,7 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
         .child(notes_field)
         .child(chrome::setting_row_with_info(
             goal_label,
-            None,
+            Some(goal_info),
             goal_checkbox,
         ))
         .child(schedule_view(&editor.schedule, busy, owner.clone()));
