@@ -1077,7 +1077,7 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
     super::state::settle_prompt_receipts_for_finish(s);
     super::capture_files_mode(s);
     super::capture(s);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     crate::settings::startup_state::wait_for_flight(s, std::time::Duration::from_secs(5));
     if let Some(mut ui) = s.workspace.take() {
         ui.openings.close();
@@ -1103,7 +1103,7 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn release_window_store(s: &mut crate::State) {
     if let Some(ui) = s.workspace.as_mut() {
         ui.persistence.store = None;

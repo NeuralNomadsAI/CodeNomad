@@ -8,7 +8,7 @@ mod tests;
 mod visibility;
 mod websearch;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use super::view::Window;
 use crate::{State, backend::Backend};
 use codenomad_client::stream::{CatalogueChanges, ProviderMoves, SessionCatalogueChanges};
@@ -467,6 +467,12 @@ impl Default for Catalog {
 }
 
 impl Catalog {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_writes(&self) -> bool {
+        self.manager.has_unresolved_write()
+            || self.visibility.has_unresolved_write()
+            || write_barrier::has_unresolved_writes()
+    }
     pub fn poll<S: 'static>(
         &mut self,
         target: Option<&Target>,
@@ -519,7 +525,7 @@ impl Catalog {
         changed || had_key
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub fn websearch_target_current(&self, target: &Target) -> bool {
         self.websearch.borrow().matches_scope(target)
     }
@@ -546,7 +552,7 @@ impl Catalog {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn view(s: &Window, available: bool, layers: &mut Vec<El>) -> El {
     content(
         &s.providers,
@@ -649,6 +655,8 @@ pub(super) mod write_barrier {
         settled_id: u64,
         results: VecDeque<(u64, bool)>,
         unseen_errors: HashSet<String>,
+        #[cfg(target_os = "android")]
+        unconfirmed: HashSet<String>,
     }
 
     pub(in crate::settings::providers) struct Observation {
@@ -785,6 +793,25 @@ pub(super) mod write_barrier {
         }
     }
 
+    #[cfg(target_os = "android")]
+    pub(in crate::settings::providers) fn clear_unconfirmed(
+        domain: Domain,
+        base: &str,
+        workspace: &str,
+    ) {
+        let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = map.get_mut(&(domain, base.to_owned())) {
+            entry.unconfirmed.remove(workspace);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::settings::providers) fn has_unresolved_writes() -> bool {
+        let map = registry().lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .any(|entry| entry.in_flight.is_some() || !entry.unconfirmed.is_empty())
+    }
+
     fn complete(domain: Domain, base: &str, id: u64, ok: bool) {
         let waiters: Vec<Waker> = {
             let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
@@ -805,7 +832,11 @@ pub(super) mod write_barrier {
             entry.results.push_back((id, ok));
             if ok {
                 entry.unseen_errors.remove(&active.workspace);
+                #[cfg(target_os = "android")]
+                entry.unconfirmed.remove(&active.workspace);
             } else {
+                #[cfg(target_os = "android")]
+                entry.unconfirmed.insert(active.workspace.clone());
                 entry.unseen_errors.insert(active.workspace);
             }
             active.waiters.into_values().collect()

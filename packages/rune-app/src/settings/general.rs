@@ -218,7 +218,7 @@ impl Controls {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn discard_palette(&self) {
         self.palette_choice.set(None);
     }
@@ -664,6 +664,7 @@ impl Controls {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(not(target_os = "android"))]
     pub(super) fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -673,6 +674,32 @@ impl Controls {
         actions_width: f32,
         coarse: bool,
         layers: &mut Vec<El>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> El {
+        self.view_in(
+            shared,
+            system_dark,
+            system_more,
+            workbench_width,
+            actions_width,
+            coarse,
+            layers,
+            None,
+            access,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn view_in<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        system_dark: bool,
+        system_more: bool,
+        workbench_width: f32,
+        actions_width: f32,
+        coarse: bool,
+        layers: &mut Vec<El>,
+        anchor_bounds: Option<&str>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
@@ -692,6 +719,7 @@ impl Controls {
                 .map(|(_, label)| *label),
             !prefs.locale_ready(),
             layers,
+            anchor_bounds,
             access,
             move |_, value| {
                 if let Some((id, _)) = LANGUAGE_NAMES.iter().find(|(_, label)| *label == value) {
@@ -791,6 +819,7 @@ impl Controls {
             current_label,
             !prefs.palette_ready() || saving,
             layers,
+            anchor_bounds,
             access,
             move |s, value| {
                 if let Some((_, key)) = choose_pairs.iter().find(|(label, _)| label == value) {
@@ -1156,6 +1185,7 @@ impl Controls {
         current: Option<&str>,
         disabled: bool,
         layers: &mut Vec<El>,
+        anchor_bounds: Option<&str>,
         access: fn(&mut S) -> &mut Self,
         choose: impl FnOnce(&mut S, &str) + Clone + 'static,
     ) -> El {
@@ -1167,7 +1197,7 @@ impl Controls {
         let trigger = match picker {
             Picker::Locale => {
                 let open = self.picker.get() == Some(picker);
-                chrome::build_language_picker(
+                chrome::build_language_picker_in(
                     picker.key(),
                     label,
                     options,
@@ -1175,6 +1205,7 @@ impl Controls {
                     open,
                     disabled,
                     layers,
+                    anchor_bounds,
                     move |s: &mut S| access(s).toggle_picker(picker),
                     move |s: &mut S| access(s).picker.set(None),
                     move |s: &mut S, value| {
@@ -1190,6 +1221,7 @@ impl Controls {
                     .current(current)
                     .disabled(disabled)
                     .open(self.picker.get() == Some(picker))
+                    .anchor_bounds(anchor_bounds)
                     .on_toggle(move |s: &mut S| access(s).toggle_picker(picker))
                     .on_close(move |s: &mut S| access(s).picker.set(None))
                     .on_choose(move |s: &mut S, value, _| {

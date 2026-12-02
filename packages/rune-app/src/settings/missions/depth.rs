@@ -467,8 +467,17 @@ impl State {
         self.error = false;
         self.saved = false;
         self.save_flight = Some(inbox);
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let result = if !send_authority.authorize_send(&backend).await {
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let result = if !marker_ok || !send_authority.authorize_send(&backend).await {
                 Err(SubagentDepthError::Failed)
             } else {
                 #[cfg(test)]

@@ -14,7 +14,7 @@ mod state;
 mod tauri_import;
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use persistence::finish;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use persistence::release_window_store;
 pub(crate) use state::active_workspace;
 pub(crate) use state::contains_project;
@@ -46,9 +46,9 @@ pub(crate) use state::{
     auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound, bound_with_adopt,
     can_close_active, can_new, can_switch_tabs, capture, capture_files_mode,
     check_restored_draft_sessions, clear_temporary_mark, close, close_after_keep, close_ordinary,
-    confirm_unconfirmed, connected, conversation_stream_clients, detach_dead_temporary,
+    confirm_unconfirmed, connected, conversation_stream_clients_for, detach_dead_temporary,
     detach_stopped_temporary, draft_changed, file_draft_status, file_wrap, files_tab,
-    finish_discarded, finish_saved_command, has_conversation_stream, has_temporary_tabs,
+    finish_discarded, finish_saved_command, has_conversation_stream_for, has_temporary_tabs,
     has_unconfirmed, input_ready, matches_saved_command, new_tab,
     note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
     open_tab_for_folder, opened, panel_width, pasted_draft_admissible, pending_prompt_ids, poll,
@@ -76,6 +76,8 @@ pub(crate) use state::{
     restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
     stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
+#[cfg(test)]
+pub(crate) use state::{conversation_stream_clients, has_conversation_stream};
 pub(crate) use state::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
 
 use crate::composer::draft_storage::SavedParts;

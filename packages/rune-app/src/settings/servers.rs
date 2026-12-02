@@ -54,12 +54,17 @@ enum FlightResult {
         tls_url: Option<String>,
         server_name: Option<String>,
         snapshot: Option<serde_json::Value>,
+        uncertain: bool,
     },
     EditorFailed {
         error: ServerError,
         snapshot: Option<serde_json::Value>,
+        uncertain: bool,
     },
-    RowRemoved(Result<serde_json::Value, ServerError>),
+    RowRemoved {
+        outcome: Result<serde_json::Value, ServerError>,
+        uncertain: bool,
+    },
 }
 
 #[derive(Default)]
@@ -71,6 +76,7 @@ pub(super) struct Servers {
     add_skip_tls: bool,
     row_error: Option<&'static str>,
     busy: bool,
+    unconfirmed: bool,
     editor_open: bool,
     editor: ServerEditorDraft,
     confirm_remove: Option<RemoteServerProfile>,
@@ -82,6 +88,11 @@ pub(super) struct Servers {
 }
 
 impl Servers {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.busy || self.unconfirmed
+    }
+
     pub(super) fn dismiss_overlay(&mut self) -> bool {
         if self.editor.ssh_aliases.is_open() {
             self.editor.ssh_aliases.close();
@@ -199,6 +210,7 @@ impl Servers {
                                 self.add_skip_tls = false;
                             }
                             self.row_error = None;
+                            self.unconfirmed = false;
                             prefs.apply_remote_servers_snapshot(snapshot);
                         }
                         FlightResult::InlineFailed {
@@ -206,11 +218,15 @@ impl Servers {
                             tls_url,
                             server_name,
                             snapshot,
+                            uncertain,
                         } => {
                             if let Some(snapshot) = snapshot {
                                 prefs.apply_remote_servers_snapshot(snapshot);
-                            } else if error == ServerError::Save {
+                            } else if uncertain {
                                 prefs.invalidate_remote_servers();
+                            }
+                            if uncertain {
+                                self.unconfirmed = true;
                             }
                             if active {
                                 self.add_error = Some(error.error_key());
@@ -221,11 +237,18 @@ impl Servers {
                                 }
                             }
                         }
-                        FlightResult::EditorFailed { error, snapshot } => {
+                        FlightResult::EditorFailed {
+                            error,
+                            snapshot,
+                            uncertain,
+                        } => {
                             if let Some(snapshot) = snapshot {
                                 prefs.apply_remote_servers_snapshot(snapshot);
-                            } else if error == ServerError::Save {
+                            } else if uncertain {
                                 prefs.invalidate_remote_servers();
+                            }
+                            if uncertain {
+                                self.unconfirmed = true;
                             }
                             if active {
                                 if self.editor_open {
@@ -236,15 +259,17 @@ impl Servers {
                                 }
                             }
                         }
-                        FlightResult::RowRemoved(outcome) => match outcome {
+                        FlightResult::RowRemoved { outcome, uncertain } => match outcome {
                             Ok(snapshot) => {
                                 self.confirm_remove = None;
                                 self.row_error = None;
+                                self.unconfirmed = false;
                                 prefs.apply_remote_servers_snapshot(snapshot);
                             }
                             Err(err) => {
                                 self.confirm_remove = None;
-                                if err == ServerError::Save {
+                                if uncertain {
+                                    self.unconfirmed = true;
                                     prefs.invalidate_remote_servers();
                                 }
                                 if active {
@@ -258,6 +283,7 @@ impl Servers {
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
                     self.busy = false;
+                    self.unconfirmed = true;
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Empty) => {}
@@ -266,7 +292,7 @@ impl Servers {
         changed
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(super) fn take_opened(&mut self) -> bool {
         std::mem::take(&mut self.opened)
     }
@@ -396,6 +422,8 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
                 let normalized = match servers::probe(&backend, &base_url, skip_tls_verify).await {
@@ -409,9 +437,23 @@ impl Servers {
                                 .as_ref()
                                 .map(|_| link_default_name(&base_url)),
                             snapshot: None,
+                            uncertain: false,
                         };
                     }
                 };
+                #[cfg(target_os = "android")]
+                if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_err()
+                {
+                    return FlightResult::InlineFailed {
+                        error: ServerError::Save,
+                        tls_url: None,
+                        server_name: None,
+                        snapshot: None,
+                        uncertain: false,
+                    };
+                }
                 let mut saved_id = id.clone();
                 let snapshot = match servers::mutate_profiles(&backend, |profiles| {
                     let current = profiles
@@ -459,6 +501,7 @@ impl Servers {
                     Ok(snapshot) => snapshot,
                     Err(err) => {
                         return FlightResult::InlineFailed {
+                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
                             error: err,
                             tls_url: None,
                             server_name: None,
@@ -472,6 +515,7 @@ impl Servers {
                         connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
                     {
                         return FlightResult::InlineFailed {
+                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
                             error: err,
                             tls_url: None,
                             server_name: Some(link_default_name(&normalized)),
@@ -624,6 +668,8 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
                 let normalized = if needs_probe {
@@ -633,12 +679,24 @@ impl Servers {
                             return FlightResult::EditorFailed {
                                 error: err,
                                 snapshot: None,
+                                uncertain: false,
                             };
                         }
                     }
                 } else {
                     base_url
                 };
+                #[cfg(target_os = "android")]
+                if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_err()
+                {
+                    return FlightResult::EditorFailed {
+                        error: ServerError::Save,
+                        snapshot: None,
+                        uncertain: false,
+                    };
+                }
                 let mut saved_id = id.clone();
                 let snapshot = match servers::mutate_profiles(&backend, |profiles| {
                     let current = match &editing_id {
@@ -696,6 +754,7 @@ impl Servers {
                     Ok(snapshot) => snapshot,
                     Err(err) => {
                         return FlightResult::EditorFailed {
+                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
                             error: err,
                             snapshot: None,
                         };
@@ -707,6 +766,7 @@ impl Servers {
                         connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
                     {
                         return FlightResult::EditorFailed {
+                            uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
                             error: err,
                             snapshot: Some(snapshot),
                         };
@@ -749,18 +809,39 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let outcome = async {
+            let (outcome, uncertain) = async {
+                #[cfg(target_os = "android")]
+                if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_err()
+                {
+                    return (Err(ServerError::Save), false);
+                }
                 // Never delete the profile if forgetting its stored credentials fails (B3).
-                servers::forget(&backend, &profile.id).await?;
-                servers::mutate_profiles(&backend, |profiles| {
+                if let Err(err) = servers::forget(&backend, &profile.id).await {
+                    let uncertain = matches!(err, ServerError::Save | ServerError::Unreachable);
+                    return (Err(err), uncertain);
+                }
+                match servers::mutate_profiles(&backend, |profiles| {
                     profiles.retain(|s| s.id != profile.id);
                     Ok(())
                 })
                 .await
+                {
+                    Ok(snapshot) => (Ok(snapshot), false),
+                    Err(err) => {
+                        let uncertain = matches!(err, ServerError::Save | ServerError::Unreachable);
+                        (Err(err), uncertain)
+                    }
+                }
             }
             .await;
-            let _ = tx.send(FlightResult::RowRemoved(outcome)).await;
+            let _ = tx
+                .send(FlightResult::RowRemoved { outcome, uncertain })
+                .await;
             if let Some(wake) = wake {
                 wake();
             }
@@ -787,7 +868,10 @@ impl Servers {
             return col().full_width();
         }
         let prefs = shared.borrow();
-        let wake = prefs.window_wake.clone();
+        let wake = prefs
+            .window_wake
+            .clone()
+            .or_else(|| prefs.main_wake.clone());
         let state_loaded = prefs.saved(Owner::State).is_some();
         #[cfg(any(test, feature = "test-support"))]
         let selection_available = selection_available || self.fixture_manageable;

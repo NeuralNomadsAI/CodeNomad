@@ -481,6 +481,12 @@ impl Launcher {
             .is_some_and(|backend| backend.client.is_paired_device())
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn renew_managed_host(
+        &self,
+    ) -> Option<codenomad_client::Receiver<crate::platform::ManagedRenewal>> {
+        self.host.as_ref()?.renew_managed_session()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn pairing_store_dir(&self) -> Option<std::path::PathBuf> {
         #[cfg(all(test, feature = "test-support"))]
         {

@@ -75,6 +75,11 @@ impl ProviderDraft {
         self.voice = TextEdit::new(voice);
     }
 
+    fn clear_secrets(&mut self) {
+        self.api_key = TextEdit::default();
+        self.clear_key = false;
+    }
+
     fn to_draft(&self) -> VoiceConversationDraft {
         let api_key = if self.clear_key {
             Some(None)
@@ -105,6 +110,8 @@ pub(in crate::settings) struct VoiceConversation {
     engine_read_failed: bool,
     engine_save_failed: bool,
     changing_engine: bool,
+    #[cfg(target_os = "android")]
+    unconfirmed_engine: bool,
     scope_origin: Option<String>,
     flight: Option<Receiver<EngineReply>>,
     gemini: ProviderDraft,
@@ -114,6 +121,15 @@ pub(in crate::settings) struct VoiceConversation {
 }
 
 impl VoiceConversation {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.changing_engine || self.unconfirmed_engine
+    }
+    pub(super) fn clear_secrets(&mut self) {
+        self.gemini.clear_secrets();
+        self.openai.clear_secrets();
+    }
+
     fn draft(&self, provider: VoiceConversationProvider) -> &ProviderDraft {
         match provider {
             VoiceConversationProvider::GeminiLive => &self.gemini,
@@ -166,6 +182,10 @@ impl VoiceConversation {
                     self.engine = engine;
                     self.engine_loaded = true;
                     self.engine_read_failed = false;
+                    #[cfg(target_os = "android")]
+                    {
+                        self.unconfirmed_engine = false;
+                    }
                     changed = true;
                 }
                 Ok(EngineReply::Loaded(None)) => {
@@ -176,6 +196,10 @@ impl VoiceConversation {
                 Ok(EngineReply::Saved(Some(engine))) => {
                     self.flight = None;
                     self.changing_engine = false;
+                    #[cfg(target_os = "android")]
+                    {
+                        self.unconfirmed_engine = false;
+                    }
                     self.engine = engine;
                     self.engine_loaded = true;
                     self.engine_save_failed = false;
@@ -185,11 +209,19 @@ impl VoiceConversation {
                 Ok(EngineReply::Saved(None)) => {
                     self.flight = None;
                     self.changing_engine = false;
+                    #[cfg(target_os = "android")]
+                    {
+                        self.unconfirmed_engine = true;
+                    }
                     self.engine_save_failed = true;
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
+                    #[cfg(target_os = "android")]
+                    if self.changing_engine {
+                        self.unconfirmed_engine = true;
+                    }
                     self.changing_engine = false;
                     changed = true;
                 }
@@ -284,7 +316,20 @@ impl VoiceConversation {
         self.flight = Some(rx);
         self.changing_engine = true;
         let wake = wake.cloned();
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
+            #[cfg(target_os = "android")]
+            let saved =
+                if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_err()
+                {
+                    None
+                } else {
+                    set_desktop_voice_conversation_engine(&backend, engine).await
+                };
+            #[cfg(not(target_os = "android"))]
             let saved = set_desktop_voice_conversation_engine(&backend, engine).await;
             let _ = tx.send(EngineReply::Saved(saved)).await;
             if let Some(wake) = wake {
@@ -943,5 +988,33 @@ mod tests {
             VoiceConversationEngine::OpenAiRealtime
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_secrets_wipes_provider_keys_and_clear_markers_while_keeping_model_and_voice() {
+        let mut conv = VoiceConversation::default();
+        conv.gemini.api_key = TextEdit::new("gemini-secret");
+        conv.gemini.clear_key = true;
+        conv.gemini.model = TextEdit::new("gemini-2.5-flash");
+        conv.gemini.model_edited = true;
+        conv.gemini.voice = TextEdit::new("Kore");
+        conv.gemini.voice_edited = true;
+        conv.openai.api_key = TextEdit::new("openai-secret");
+        conv.openai.clear_key = true;
+        conv.openai.model = TextEdit::new("gpt-realtime");
+        conv.openai.model_edited = true;
+        conv.openai.voice = TextEdit::new("verse");
+        conv.openai.voice_edited = true;
+
+        conv.clear_secrets();
+
+        assert!(conv.gemini.api_key.text.is_empty());
+        assert!(!conv.gemini.clear_key);
+        assert_eq!(conv.gemini.model.text, "gemini-2.5-flash");
+        assert_eq!(conv.gemini.voice.text, "Kore");
+        assert!(conv.openai.api_key.text.is_empty());
+        assert!(!conv.openai.clear_key);
+        assert_eq!(conv.openai.model.text, "gpt-realtime");
+        assert_eq!(conv.openai.voice.text, "verse");
     }
 }

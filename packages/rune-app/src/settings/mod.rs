@@ -4,7 +4,7 @@ mod behavior;
 mod config_files;
 mod contrast;
 mod conversation;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod data_profiles;
 mod general;
 mod host_support;
@@ -211,14 +211,16 @@ pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {
 pub(crate) fn fixture_state(s: &mut crate::State, value: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_state(value);
 }
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod view;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 pub(crate) use view::automation_window_fixture;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android", test))]
 mod web;
 #[cfg(target_arch = "wasm32")]
 mod web_contrast;
+#[cfg(test)]
+mod web_tests;
 
 mod appearance;
 mod connection;
@@ -229,9 +231,11 @@ mod window;
 use appearance::awaiting_appearance;
 #[cfg(test)]
 use appearance::effective_contrast;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use appearance::render_with;
 pub(crate) use appearance::{app_locale, render};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::rebind_home_server;
 pub(crate) use connection::{
     authentication_required, bound_backend, connected, connection_event,
     conversation_authentication, invalidate, stop_before_conversation, tab_activated,
@@ -246,7 +250,10 @@ pub(crate) use delivery::{
 pub(crate) use shortcuts::{
     matches_shortcut, shortcut_label, with_shortcut_label, with_shortcut_label_excluding,
 };
-#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "test-support",
+    not(any(target_arch = "wasm32", target_os = "android"))
+))]
 pub(crate) use window::gallery;
 #[cfg(windows)]
 pub(crate) use window::request_quit;
@@ -267,8 +274,49 @@ pub(crate) use window::{
 
 pub(crate) fn take_pending_sidecar_open(
     s: &mut State,
-) -> Option<codenomad_client::sidecars::SideCar> {
-    s.settings.shared.borrow_mut().sidecars.take_pending_open()
+) -> Option<(codenomad_client::sidecars::SideCar, Backend)> {
+    let mut prefs = s.settings.shared.borrow_mut();
+    let pending = prefs.sidecars.take_pending_open()?;
+    let preview_allowed = s.settings.sidecar_host_support.sidecars_allowed(&prefs) || {
+        #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+        {
+            s.settings.web.sidecars_allowed(&prefs)
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+        {
+            false
+        }
+    };
+    if !preview_allowed
+        || prefs.authentication_required()
+        || !prefs.can_retry()
+        || prefs.transport_lost()
+        || pending.binding_epoch != prefs.binding_epoch()
+        || !pending.owner.verified_for_write(&pending.backend)
+        || pending.backend.client.drop_generation() != pending.drop_generation
+        || pending.backend.client.stream_drop_epoch() != pending.stream_drop_epoch
+        || prefs.sidecars.owner() != Some(pending.backend.client_id.as_str())
+        || prefs.sidecars_backend().is_none_or(|backend| {
+            backend.client_id != pending.backend.client_id
+                || !pending.owner.verified_for_write(backend)
+        })
+    {
+        return None;
+    }
+    let live = prefs
+        .sidecars
+        .items()
+        .iter()
+        .find(|item| item.id == pending.sidecar.id && item.status.is_running())?
+        .clone();
+    Some((live, pending.backend))
+}
+
+pub(crate) fn finish_sidecar_open(s: &mut State) {
+    #[cfg(target_os = "android")]
+    web::finish_server_open(s);
+    #[cfg(not(target_os = "android"))]
+    let _ = s;
 }
 
 pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
@@ -362,12 +410,12 @@ pub(crate) fn apply_sidecar_event(
     }
     changed
 }
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use window::{launch_preferences, settle_close, warn_save_failed};
 
 use crate::{State, backend::Backend, strings};
 use preferences::Preferences;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use std::cell::Cell;
 use std::{cell::RefCell, rc::Rc};
 
@@ -452,16 +500,42 @@ impl ServerOwner {
     }
 }
 
+#[cfg(target_os = "android")]
+enum UnconfirmedStartupCheck {
+    Idle {
+        generation: u64,
+    },
+    Pending {
+        generation: u64,
+        rx: codenomad_client::Receiver<bool>,
+    },
+    WaitingForNotificationSource {
+        generation: u64,
+    },
+    Done,
+}
+
+#[cfg(target_os = "android")]
+impl Default for UnconfirmedStartupCheck {
+    fn default() -> Self {
+        Self::Idle {
+            generation: crate::platform::storage::begin_android_startup_check(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     opener: Option<rune::WindowHandle>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     web: web::Panel,
+    #[cfg(target_os = "android")]
+    unconfirmed_startup: UnconfirmedStartupCheck,
     #[cfg(target_arch = "wasm32")]
     contrast: Option<web_contrast::Watch>,
     #[cfg(target_arch = "wasm32")]
@@ -491,9 +565,9 @@ pub(crate) fn match_shortcut<T>(
 pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
     let awaiting = awaiting_appearance(s, &s.settings.shared.borrow());
     let preset = s.settings.transcript_filters.preset_is_open(&s.input_scope);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     return awaiting || preset || s.settings.web.shown();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
     {
         awaiting || preset
     }
@@ -548,11 +622,11 @@ pub(crate) fn fixture_config_doc(s: &mut State, doc: serde_json::Value) {
 
 #[cfg(test)]
 pub(crate) fn has_window(s: &State) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         s.settings.window.is_some()
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
         s.settings.web.shown()
     }
@@ -580,15 +654,15 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
         | memory::cleanup::poll(s, tx)
         | poll_server_open(s, tx)
         | restore_saved_server(s);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     return changed
         | s.settings.web.poll_window_actions(
             &s.settings.shared.borrow(),
             s.settings.transcript_filters.is_open(&s.input_scope),
-            !crate::platform::pairing::required(s),
+            !web::pairing_required(s),
             tx,
         );
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     changed
 }
 
@@ -617,7 +691,7 @@ fn restore_saved_server(s: &mut State) -> bool {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn register_opener(s: &mut State, handle: rune::WindowHandle) {
     s.settings.opener = Some(handle);
 }
@@ -647,19 +721,19 @@ fn poll_server_open(s: &mut State, tx: &mut rune::Tx) -> bool {
         wake();
     }
     if accepted {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         if let Some(opener) = &s.settings.opener {
             opener.focus();
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         web::finish_server_open(s);
     }
     true
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(crate) fn poll_stats(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
-    let paired = !crate::platform::pairing::required(s);
+    let paired = !web::pairing_required(s);
     let mut shared = s.settings.shared.borrow_mut();
     let language = shared.locale().unwrap_or_else(strings::locale);
     strings::with_locale(language, || {
@@ -675,7 +749,7 @@ pub(crate) fn refresh(s: &State) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     if let Some(exit) = s
         .settings
         .window
@@ -685,7 +759,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         window::finish_main_exit(s, exit, tx);
         return true;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     if let Some((request, editor)) = s.settings.window.as_ref().and_then(|(_, _, request)| {
         let editor = request.reopen.borrow_mut().take();
         (editor.is_some()
@@ -706,26 +780,66 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let bound = s.screen.launcher().is_some_and(|launcher| {
         shared.bind(crate::launcher::saved_server::host(launcher).cloned())
     });
-    let expired = shared.observe_authentication();
+    let expired_backend = shared.observe_authentication_backend();
+    let expired_sidecar_owner = expired_backend.as_ref().map(|b| b.client_id.clone());
+    let mut expired = false;
     let mut renewing = false;
-    if expired {
-        let expired_backend = shared.backend.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut direct_auth_expired: Option<Backend> = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut home_auth_expired: Option<Backend> = None;
+    if let Some(expired_backend) = expired_backend {
         if let Some(launcher) = s.screen.launcher_mut() {
-            launcher.authentication_required = true;
-            if let Some(expired_backend) = &expired_backend {
-                renewing = launcher.start_managed_renewal(expired_backend);
+            if launcher
+                .connection
+                .as_ref()
+                .is_some_and(|c| c.client.same_connection(&expired_backend.client))
+            {
+                expired = true;
+                launcher.authentication_required = true;
+                #[cfg(not(target_arch = "wasm32"))]
+                if expired_backend.client.is_paired_device() {
+                    let store_dir = launcher.pairing_store_dir();
+                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                    launcher.saved_pairing_origin = None;
+                    launcher.error = Some("remoteBrowse.pairingExpired");
+                }
+                renewing = launcher.start_managed_renewal(&expired_backend);
+            } else if launcher.saved_server.is_some()
+                && crate::launcher::saved_server::host(launcher)
+                    .is_some_and(|h| h.client.same_connection(&expired_backend.client))
+            {
+                // Recover home server A in place without touching saved server B's connection
+                // or active project.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if expired_backend.client.is_paired_device() {
+                        let store_dir = launcher.pairing_store_dir();
+                        let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                        launcher.saved_pairing_origin = None;
+                    }
+                    home_auth_expired = Some(expired_backend);
+                }
+            }
+        } else {
+            expired = true;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                direct_auth_expired = Some(expired_backend);
             }
         }
-        s.phase = if renewing {
-            crate::Phase::Reconnecting
-        } else {
-            crate::Phase::Failed
-        };
-        s.workspace_open.cancel();
-        s.command_palette.dismiss();
-        s.tab_rename.dismiss();
-        s.temporary.cancel_for_auth();
-        s.blank_cleanup.cancel();
+        if expired {
+            s.phase = if renewing {
+                crate::Phase::Reconnecting
+            } else {
+                crate::Phase::Failed
+            };
+            s.workspace_open.cancel();
+            s.command_palette.dismiss();
+            s.tab_rename.dismiss();
+            s.temporary.cancel_for_auth();
+            s.blank_cleanup.cancel();
+        }
     }
     {
         let watch = s.screen.launcher().and_then(|l| l.catalogue_watch.as_ref());
@@ -823,23 +937,70 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
     }
-    let stream_clients = crate::workspace::conversation_stream_clients(s);
+    let stream_clients = shared
+        .backend
+        .as_ref()
+        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .unwrap_or_default();
     shared.observe_conversation_clients(&stream_clients);
-    if s.screen
-        .launcher()
-        .is_some_and(|launcher| launcher.authentication_required)
-    {
+    let same_conn_stream = shared
+        .backend
+        .as_ref()
+        .is_some_and(|b| crate::workspace::has_conversation_stream_for(s, b));
+    let launcher_auth_blocks_settings = s.screen.launcher().is_some_and(|launcher| {
+        launcher.authentication_required
+            && shared.backend.as_ref().is_none_or(|bound| {
+                launcher
+                    .connection
+                    .as_ref()
+                    .is_some_and(|conn| conn.client.same_connection(&bound.client))
+            })
+    });
+    let mission_project = crate::workspace::mission_observation_project(s).filter(|_| {
+        s.screen
+            .launcher()
+            .and_then(|l| l.connection.as_ref())
+            .zip(shared.backend.as_ref())
+            .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
+    });
+    let keep_sidecar_watch = crate::preview::sidecar_preview_owner(s).is_some_and(|owner| {
+        shared
+            .backend
+            .as_ref()
+            .is_some_and(|b| b.client_id == owner)
+            && !stream_clients.iter().any(|(id, _)| id == owner)
+    });
+    if launcher_auth_blocks_settings {
         shared.unwatch();
-    } else if let Some(project) = crate::workspace::mission_observation_project(s) {
+    } else if let Some(project) = mission_project {
         shared.watch_project(Some(project), &s.wake);
-    } else if crate::workspace::has_conversation_stream(s) {
+    } else if same_conn_stream && !keep_sidecar_watch {
         shared.unwatch();
     } else {
         shared.watch(&s.wake);
     }
-    let preferences_changed = bound | shared.poll();
+    #[cfg(not(target_arch = "wasm32"))]
+    let home_reopen_available = crate::chat::authentication::can_reopen_home_server(s);
+    #[cfg(target_arch = "wasm32")]
+    let home_reopen_available = false;
+    let home_reopen_changed = shared.set_home_auth_reopen_available(home_reopen_available);
+    let reopen_home_auth = shared.take_home_auth_reopen_requested();
+    #[cfg(target_os = "android")]
+    let drain_active = s.settings.web.is_closing();
+    #[cfg(not(target_os = "android"))]
+    let drain_active = false;
+    let preferences_changed = if drain_active {
+        bound | home_reopen_changed
+    } else {
+        bound | home_reopen_changed | shared.poll()
+    };
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let settings_open = s.settings.window.is_some();
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let settings_open = s.settings.web.shown();
     let sidecar_demand = shared.sidecars_backend().is_some()
-        && (crate::shell::new_instance_launcher::is_open(s)
+        && (settings_open
+            || crate::shell::new_instance_launcher::is_open(s)
             || crate::workspace::sidecar_tab_active(s));
     let sidecar_support_changed =
         s.settings
@@ -879,20 +1040,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.revision += 1;
     }
     #[cfg(target_arch = "wasm32")]
-    let changed = {
+    let contrast_changed = {
         let more = s
             .settings
             .contrast
             .as_ref()
             .is_some_and(web_contrast::Watch::more);
-        let contrast_changed = std::mem::replace(&mut s.settings.last_contrast, more) != more;
-        let paired = !crate::platform::pairing::required(s);
+        std::mem::replace(&mut s.settings.last_contrast, more) != more
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let contrast_changed = false;
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let changed = {
+        let paired = !web::pairing_required(s);
         contrast_changed
             | s.settings.web.poll(&mut shared, &s.wake, paired)
             | (s.settings.web.shown() && preferences_changed)
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let changed = false;
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let changed = contrast_changed;
     let revision_changed =
         shared.revision != std::mem::replace(&mut s.settings.last_revision, shared.revision);
     let (reconnected, missions) = shared.mission_changes();
@@ -901,7 +1067,30 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let split_diff = shared.general_toggle(preferences::behavior::GeneralToggle::DiffViewMode);
     let update = shared.notification_update.take();
     let startup_notice = shared.startup.take_notice();
+    let sidecar_preview_events = shared.take_sidecar_preview_events();
     drop(shared);
+    if let Some(owner) = expired_sidecar_owner {
+        crate::preview::close_sidecar_for_owner(s, &owner);
+    }
+    #[cfg(target_os = "android")]
+    let previous_exit_unconfirmed = poll_android_unconfirmed_startup(s, locale);
+    #[cfg(not(target_os = "android"))]
+    let previous_exit_unconfirmed = false;
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    let hidden_sidecar_failure = s.settings.web.take_sidecar_hidden_failure();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+    let hidden_sidecar_failure: Option<String> = None;
+    for (owner, event) in sidecar_preview_events {
+        match event {
+            codenomad_client::transport::WorkspaceEvent::SidecarUpdated(sidecar) => {
+                crate::preview::on_sidecar_updated(s, Some(&owner), &sidecar);
+            }
+            codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
+                crate::preview::on_sidecar_removed(s, Some(&owner), &id);
+            }
+            _ => {}
+        }
+    }
     let diff_changed = crate::chat::ToolDiffPreferences::sync_default(s, split_diff);
     let startup_changed = startup_state::StartupState::poll_main(s);
     let startup_notice =
@@ -917,6 +1106,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 true,
             );
         }
+        if let Some(message) = hidden_sidecar_failure {
+            emit_outcome(s, Category::Settings, None, message, true);
+        }
         if let Some((key, failed)) = startup_notice {
             emit_outcome(s, Category::Settings, None, strings::t(key), failed);
         }
@@ -929,12 +1121,38 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             );
         }
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    if reopen_home_auth {
+        crate::chat::authentication::reopen_home_server(s);
+        #[cfg(not(target_os = "android"))]
+        if let Some(opener) = &s.settings.opener {
+            opener.focus();
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = reopen_home_auth;
     if expired {
         if !renewing {
             s.show_launcher();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(expired_backend) = direct_auth_expired
+            && !crate::chat::authentication::active(s)
+        {
+            crate::chat::authentication::expired(
+                s,
+                codenomad_client::transport::Authentication {
+                    backend: expired_backend,
+                    confirmed: true,
+                },
+            );
+        }
         crate::workspace::suspend_missions(s);
     } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(expired_backend) = home_auth_expired {
+            crate::chat::authentication::expired_home_server(s, expired_backend);
+        }
         if keep_passage || diff_changed {
             crate::chat::reading::keep_passage(s, tx);
         }
@@ -959,6 +1177,100 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | transcript_changed
         | diff_changed
         | display_changed
+        | previous_exit_unconfirmed
+}
+
+#[cfg(target_os = "android")]
+fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static str) -> bool {
+    let Some(source) = s.settings.shared.borrow().backend.clone() else {
+        return false;
+    };
+    strings::with_locale(locale, || {
+        crate::shell::notifications::deliver_error_now(
+            s,
+            &source,
+            crate::shell::notifications::Category::Settings,
+            strings::t("settings.preferenceSaveFailed"),
+        )
+    })
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn sync_android_unconfirmed(s: &State) {
+    let prefs = s.settings.shared.borrow();
+    let unresolved = prefs.has_unconfirmed_writes()
+        || prefs.memory.has_pending_entry_write()
+        || s.settings.web.has_unresolved_writes(&prefs);
+    drop(prefs);
+    if !unresolved {
+        crate::platform::storage::clear_unconfirmed_preference_writes();
+    }
+}
+
+#[cfg(target_os = "android")]
+fn poll_android_unconfirmed_startup(s: &mut State, locale: &'static str) -> bool {
+    if !s.settings.shared.borrow().memory.has_seen_store()
+        && let Some(store) = crate::workspace::native_window_store(s)
+    {
+        s.settings.shared.borrow_mut().memory.bind_seen(Some(store));
+    }
+    match &s.settings.unconfirmed_startup {
+        UnconfirmedStartupCheck::Done => {
+            sync_android_unconfirmed(s);
+            false
+        }
+        UnconfirmedStartupCheck::WaitingForNotificationSource { generation } => {
+            let generation = *generation;
+            if deliver_android_startup_unconfirmed_warning(s, locale) {
+                s.settings.unconfirmed_startup = UnconfirmedStartupCheck::Done;
+                crate::platform::storage::acknowledge_startup_unconfirmed_warning(generation);
+                sync_android_unconfirmed(s);
+                true
+            } else {
+                false
+            }
+        }
+        UnconfirmedStartupCheck::Idle { generation } => {
+            let generation = *generation;
+            let (out, rx) = codenomad_client::bounded(1);
+            let wake = s.wake.clone();
+            s.settings.unconfirmed_startup = UnconfirmedStartupCheck::Pending { generation, rx };
+            crate::platform::spawn(async move {
+                let unconfirmed =
+                    crate::platform::storage::peek_unconfirmed_preference_writes_async(generation)
+                        .await;
+                let _ = out.send(unconfirmed).await;
+                wake();
+            });
+            false
+        }
+        UnconfirmedStartupCheck::Pending { generation, rx } => {
+            let generation = *generation;
+            match rx.try_recv() {
+                Ok(true) => {
+                    if deliver_android_startup_unconfirmed_warning(s, locale) {
+                        s.settings.unconfirmed_startup = UnconfirmedStartupCheck::Done;
+                        crate::platform::storage::acknowledge_startup_unconfirmed_warning(
+                            generation,
+                        );
+                        sync_android_unconfirmed(s);
+                        true
+                    } else {
+                        s.settings.unconfirmed_startup =
+                            UnconfirmedStartupCheck::WaitingForNotificationSource { generation };
+                        false
+                    }
+                }
+                Ok(false) | Err(codenomad_client::TryRecvError::Closed) => {
+                    s.settings.unconfirmed_startup = UnconfirmedStartupCheck::Done;
+                    crate::platform::storage::acknowledge_startup_unconfirmed_warning(generation);
+                    sync_android_unconfirmed(s);
+                    false
+                }
+                Err(codenomad_client::TryRecvError::Empty) => false,
+            }
+        }
+    }
 }
 
 pub(crate) fn queues_follow_ups(s: &State) -> bool {

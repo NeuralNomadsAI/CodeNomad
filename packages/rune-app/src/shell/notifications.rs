@@ -23,6 +23,8 @@ pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
     measure as measure_notices, open_history, tick as poll_app_notices,
 };
+#[cfg(any(target_os = "android", test))]
+pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use messages::{DesktopNotice, desktop_notice};
 pub(crate) use messages::{emit, emit_from, emit_outcome};

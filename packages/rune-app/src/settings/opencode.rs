@@ -33,6 +33,8 @@ pub(super) struct Status {
     extras: Option<SetupExtras>,
     flight: Option<(bool, Sender<()>, Receiver<Option<ParsedStatus>>)>,
     service_flight: Option<ServiceFlight>,
+    #[cfg(target_os = "android")]
+    service_unconfirmed: bool,
     queued_action: Option<ServiceAction>,
     confirm: Option<ConfirmState>,
     action_error: bool,
@@ -48,6 +50,26 @@ pub(super) struct Status {
 }
 
 impl Status {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_writes(&self) -> bool {
+        self.login_start.has_unresolved_write()
+            || self.service_flight.is_some()
+            || self.service_unconfirmed
+    }
+
+    pub(super) fn suspend(&mut self) {
+        #[cfg(target_os = "android")]
+        let login_unconfirmed = self.login_start.has_unresolved_write();
+        #[cfg(target_os = "android")]
+        let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
+        *self = Self::default();
+        #[cfg(target_os = "android")]
+        {
+            self.login_start.set_unconfirmed(login_unconfirmed);
+            self.service_unconfirmed = service_unconfirmed;
+        }
+    }
+
     pub(super) fn dismiss_logs(&mut self) -> bool {
         self.logs.dismiss()
     }
@@ -89,10 +111,18 @@ impl Status {
         let authority = backend.map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
+            #[cfg(target_os = "android")]
+            let login_unconfirmed = self.login_start.has_unresolved_write();
+            #[cfg(target_os = "android")]
+            let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
             *self = Self {
                 authority: authority.map(str::to_owned),
+                #[cfg(target_os = "android")]
+                service_unconfirmed,
                 ..Self::default()
             };
+            #[cfg(target_os = "android")]
+            self.login_start.set_unconfirmed(login_unconfirmed);
         }
         if let Some(recheck) = refresh {
             if recheck {
@@ -160,6 +190,10 @@ impl Status {
                     }
                 }
                 None => {
+                    #[cfg(target_os = "android")]
+                    {
+                        self.service_unconfirmed = true;
+                    }
                     self.action_error = true;
                     self.feedback = None;
                     self.trailing = Some(false);
@@ -173,6 +207,10 @@ impl Status {
     fn set_legacy_status(&mut self, reply: Option<OpenCodeStatus>) {
         self.failed = reply.is_none();
         if let Some(reply) = reply {
+            #[cfg(target_os = "android")]
+            {
+                self.service_unconfirmed = false;
+            }
             self.value = Some(reply);
             self.extras = None;
         }
@@ -181,6 +219,10 @@ impl Status {
     fn set_parsed_status(&mut self, reply: Option<ParsedStatus>, explicit_recheck: bool) {
         self.failed = reply.is_none();
         if let Some(parsed) = reply {
+            #[cfg(target_os = "android")]
+            {
+                self.service_unconfirmed = false;
+            }
             let clean = explicit_recheck
                 && !parsed.status.check_failed
                 && parsed.extras.raw_state != "error"
@@ -255,7 +297,19 @@ impl Status {
         });
         let backend = backend.clone();
         let wake = wake.clone();
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
+            #[cfg(target_os = "android")]
+            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                .await
+                .is_err()
+            {
+                if sender.send(None).await.is_ok() {
+                    wake();
+                }
+                return;
+            }
             if let Some(result) = platform::reads::cancellable(
                 &cancelled,
                 service::run_service_action(&backend, action),
@@ -278,10 +332,18 @@ impl Status {
             .map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
+            #[cfg(target_os = "android")]
+            let login_unconfirmed = self.login_start.has_unresolved_write();
+            #[cfg(target_os = "android")]
+            let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
             *self = Self {
                 authority: authority.map(str::to_owned),
+                #[cfg(target_os = "android")]
+                service_unconfirmed,
                 ..Self::default()
             };
+            #[cfg(target_os = "android")]
+            self.login_start.set_unconfirmed(login_unconfirmed);
         }
         let admitted = prefs.opencode_install.admit(
             prefs.backend.as_ref().filter(|_| allowed),

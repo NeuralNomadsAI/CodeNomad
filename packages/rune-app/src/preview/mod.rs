@@ -184,6 +184,21 @@ pub(crate) fn is_active_sidecar(s: &State) -> bool {
     s.preview.active_sidecar.is_some()
 }
 
+pub(crate) fn sidecar_preview_owner(s: &State) -> Option<&str> {
+    s.preview
+        .active_sidecar
+        .as_ref()
+        .map(|sc| sc.backend.client_id.as_str())
+}
+
+#[cfg(test)]
+pub(crate) fn active_sidecar_backend_and_url(s: &State) -> Option<(&str, &str)> {
+    s.preview
+        .active_sidecar
+        .as_ref()
+        .map(|sc| (sc.backend.base.as_str(), sc.current_url.as_str()))
+}
+
 pub(crate) fn is_showing_for_active_session(s: &State) -> bool {
     let Some(session_id) = active_session_id(s) else {
         return false;
@@ -441,11 +456,21 @@ pub(crate) fn focus_active_owner(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) {
-    crate::timeline::search::close(s);
+pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) -> bool {
     let Some(backend) = active_backend(s) else {
-        return;
+        return false;
     };
+    open_sidecar_with_backend(s, sidecar, backend, tx);
+    true
+}
+
+pub(crate) fn open_sidecar_with_backend(
+    s: &mut State,
+    sidecar: SideCar,
+    backend: Backend,
+    tx: &mut Tx,
+) {
+    crate::timeline::search::close(s);
     let preview = SideCarPreview::new(sidecar, backend);
     let url = preview.current_url.clone();
     let key = preview.platform_key();
@@ -803,19 +828,38 @@ pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
     sync(s);
 }
 
-pub(crate) fn on_sidecar_updated(s: &mut State, updated: &SideCar) {
+pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &SideCar) {
+    let Some(owner) = owner else {
+        return;
+    };
     if let Some(active) = &mut s.preview.active_sidecar
+        && active.backend.client_id == owner
         && active.sidecar.id == updated.id
     {
         active.sidecar = updated.clone();
     }
 }
 
-pub(crate) fn on_sidecar_removed(s: &mut State, id: &str) {
+pub(crate) fn on_sidecar_removed(s: &mut State, owner: Option<&str>, id: &str) {
+    let Some(owner) = owner else {
+        return;
+    };
     if s.preview
         .active_sidecar
         .as_ref()
-        .is_some_and(|active| active.sidecar.id == id)
+        .is_some_and(|active| active.backend.client_id == owner && active.sidecar.id == id)
+    {
+        s.preview.active_sidecar = None;
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+    }
+}
+
+pub(crate) fn close_sidecar_for_owner(s: &mut State, owner: &str) {
+    if s.preview
+        .active_sidecar
+        .as_ref()
+        .is_some_and(|active| active.backend.client_id == owner)
     {
         s.preview.active_sidecar = None;
         s.preview.viewport_bounds = None;

@@ -123,6 +123,10 @@ impl TextDraft {
         }
     }
 
+    fn clear_implicit_pin(&mut self) {
+        self.pinned = None;
+    }
+
     fn has_local_edit(&self) -> bool {
         self.edited || self.pinned.is_some() || self.edit.text != self.baseline
     }
@@ -199,6 +203,15 @@ pub(super) struct Drafts {
 }
 
 impl Drafts {
+    pub(super) fn clear_secrets(&mut self) {
+        self.shared_key.reset();
+        self.stt_key.reset();
+        self.tts_key.reset();
+        self.shared_base_url.clear_implicit_pin();
+        self.stt_base_url.clear_implicit_pin();
+        self.tts_base_url.clear_implicit_pin();
+    }
+
     pub(super) fn on_key_change(&mut self, dir: Direction) {
         let (key, url) = match dir {
             Direction::Shared => (&mut self.shared_key, &mut self.shared_base_url),
@@ -497,6 +510,7 @@ impl Default for TestPlaybackPhase {
 #[derive(Default)]
 pub(super) struct Speech {
     owner: Option<String>,
+    binding_epoch: Option<u64>,
     cap_state: CapState,
     cached_caps: Option<SpeechCapabilities>,
     cap_error: bool,
@@ -521,6 +535,11 @@ pub(super) struct Speech {
 }
 
 impl Speech {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.conversation.has_unresolved_write()
+    }
+
     pub fn close(&mut self) {
         self.open_picker = None;
         self.info_open = None;
@@ -529,6 +548,19 @@ impl Speech {
         self.device.close();
         self.stop_test_input();
         self.stop_test_playback();
+    }
+
+    fn clear_auth_credentials(&mut self) {
+        self.submitted = None;
+        self.drafts.clear_secrets();
+        self.conversation.clear_secrets();
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    pub(super) fn suspend_for_auth(&mut self) {
+        self.close();
+        self.owner = None;
+        self.clear_auth_credentials();
     }
 
     pub(super) fn stop_test_input(&mut self) {
@@ -932,18 +964,45 @@ impl Speech {
             .as_ref()
             .filter(|_| prefs.can_retry())
             .map(|b| b.client_id.as_str());
+        let epoch = prefs.binding_epoch();
         if owner != self.owner.as_deref() {
-            let open = self.credentials_open;
-            let device = self.device.clone();
-            *self = Self {
-                owner: owner.map(str::to_owned),
-                credentials_open: open,
-                seen_saved_generation: prefs.speech.saved_generation(),
-                device,
-                wake: Some(wake.clone()),
-                ..Self::default()
-            };
-            changed = true;
+            match owner {
+                None => {
+                    // Auth expired or temporarily offline: clear secrets, submitted key copies,
+                    // and implicit URL pins, and cancel in-flight reads/tests, while keeping
+                    // explicitly edited non-secret drafts for same-server sign-in recovery.
+                    self.owner = None;
+                    self.cancel_cap_flight();
+                    self.cap_seen_key = None;
+                    self.stop_test_input();
+                    self.stop_test_playback();
+                    self.clear_auth_credentials();
+                    changed = true;
+                }
+                Some(new_owner) if self.binding_epoch == Some(epoch) => {
+                    // Same verified server re-authenticated: keep explicitly edited non-secret
+                    // drafts while ensuring stale credential state is cleared.
+                    self.owner = Some(new_owner.to_owned());
+                    self.cancel_cap_flight();
+                    self.cap_seen_key = None;
+                    self.clear_auth_credentials();
+                    changed = true;
+                }
+                Some(new_owner) => {
+                    let open = self.credentials_open;
+                    let device = self.device.clone();
+                    *self = Self {
+                        owner: Some(new_owner.to_owned()),
+                        binding_epoch: Some(epoch),
+                        credentials_open: open,
+                        seen_saved_generation: prefs.speech.saved_generation(),
+                        device,
+                        wake: Some(wake.clone()),
+                        ..Self::default()
+                    };
+                    changed = true;
+                }
+            }
         }
 
         let writes_changed = prefs.poll_speech_writes();

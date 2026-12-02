@@ -612,8 +612,13 @@ fn drain_chat(
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::SidecarUpdated(
                 sidecar,
             )) => {
-                let owner = crate::preview::active_backend(s).map(|b| b.client_id);
-                crate::preview::on_sidecar_updated(s, &sidecar);
+                let owner = s
+                    .transcript_display
+                    .messages
+                    .backend()
+                    .map(|b| b.client_id.clone())
+                    .or_else(|| crate::preview::active_backend(s).map(|b| b.client_id));
+                crate::preview::on_sidecar_updated(s, owner.as_deref(), &sidecar);
                 settings::apply_sidecar_event(
                     s,
                     owner.as_deref(),
@@ -623,8 +628,13 @@ fn drain_chat(
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::SidecarRemoved {
                 id,
             }) => {
-                let owner = crate::preview::active_backend(s).map(|b| b.client_id);
-                crate::preview::on_sidecar_removed(s, &id);
+                let owner = s
+                    .transcript_display
+                    .messages
+                    .backend()
+                    .map(|b| b.client_id.clone())
+                    .or_else(|| crate::preview::active_backend(s).map(|b| b.client_id));
+                crate::preview::on_sidecar_removed(s, owner.as_deref(), &id);
                 settings::apply_sidecar_event(
                     s,
                     owner.as_deref(),

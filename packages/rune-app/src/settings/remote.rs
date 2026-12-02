@@ -66,6 +66,8 @@ pub(super) struct Remote {
     explicit_refresh: bool,
     needs_read: bool,
     unconfirmed: Option<Mutation>,
+    #[cfg(target_os = "android")]
+    suspended_unconfirmed: bool,
     disabled_info_open: bool,
     previews_info_open: bool,
     copy: pairing_view::Copy,
@@ -181,11 +183,29 @@ async fn snapshot(backend: &Backend) -> Result<SnapshotRead, remote::Error> {
 }
 
 impl Remote {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.unconfirmed.is_some()
+            || self.suspended_unconfirmed
+            || self.starting.is_some()
+            || !self.detached_mutations.is_empty()
+            || matches!(self.flight, Some((_, None, _)))
+            || self.direct.has_unresolved_write()
+    }
+
     pub fn close(&mut self) {
+        #[cfg(target_os = "android")]
+        let suspended_unconfirmed = self.unconfirmed.is_some()
+            || self.suspended_unconfirmed
+            || self.starting.is_some()
+            || !self.detached_mutations.is_empty()
+            || matches!(self.flight, Some((_, None, _)));
         self.direct.close();
         let direct = std::mem::take(&mut self.direct);
         *self = Self {
             direct,
+            #[cfg(target_os = "android")]
+            suspended_unconfirmed,
             ..Self::default()
         };
     }
@@ -454,6 +474,10 @@ impl Remote {
                 self.needs_read = matches!(self.unconfirmed, Some(Mutation::Revoke(_, _)))
                     && (read.devices_error.is_some() || devices.is_none());
                 self.snapshot_verified = !self.needs_read;
+                #[cfg(target_os = "android")]
+                if self.snapshot_verified && self.devices_verified {
+                    self.suspended_unconfirmed = false;
+                }
                 if self.needs_read {
                     let stored = self
                         .mutation_error
@@ -838,6 +862,8 @@ impl Remote {
             Action::Revoke(id) => self.unconfirmed = Some(Mutation::Revoke(id.clone(), None)),
             Action::Refresh { .. } => {}
         }
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_ok = || {
                 prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
@@ -854,6 +880,16 @@ impl Remote {
                         || backend.attest_server().await.is_ok())
                     && still_ok()
             };
+            #[cfg(target_os = "android")]
+            let marker_ok = if matches!(action, Action::Refresh { .. }) {
+                true
+            } else {
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok()
+            };
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
             let attest_ref = &attest;
             let sanitize_err = |err: remote::Error| async move {
                 match err {
@@ -862,117 +898,42 @@ impl Remote {
                     other => other,
                 }
             };
-            let result = match action {
-                Action::Refresh { .. } => {
-                    let task = async {
-                        if !attest().await {
-                            return Err(remote::Error::Transport);
-                        }
-                        match snapshot(&backend).await {
-                            Ok(mut read) => {
-                                read.verified = attest().await;
-                                if read.verified && verify_start {
-                                    // The final status ties the active link to the attested server.
-                                    read.status = remote::status(&backend)
-                                        .await
-                                        .map_err(|_| remote::Error::Transport)?;
-                                    read.verified = still_ok()
-                                        && expected_server.as_deref().is_none_or(|expected| {
-                                            read.status.server_id.as_deref().map_or(
-                                                read.status.tunnel_pairing_id.is_none(),
-                                                |server| server == expected,
-                                            )
-                                        });
-                                }
-                                if !read.verified {
-                                    read.devices_error =
-                                        read.devices_error.map(|_| remote::Error::Transport);
-                                }
-                                Ok(read)
-                            }
-                            Err(err) => Err(sanitize_err(err).await),
-                        }
-                    };
-                    let Some(result) = platform::reads::cancellable(&cancelled, task).await else {
-                        return;
-                    };
-                    Reply::Snapshot(result, None)
-                }
-                Action::Start => {
-                    if let Some(id) = start_id.filter(|_| still_ok())
-                        && attest().await
-                    {
-                        match remote::start(&backend, &id).await {
-                            Ok(started) if attest().await => Reply::Started(Ok(started)),
-                            Ok(_) => Reply::Started(Err(remote::Error::Transport)),
-                            Err(err) => Reply::Started(Err(sanitize_err(err).await)),
-                        }
-                    } else {
-                        Reply::Started(Err(remote::Error::Transport))
-                    }
-                }
-                action @ (Action::Stop | Action::CancelStart(..)) => {
-                    let result = if !attest().await {
-                        Err(remote::Error::Transport)
-                    } else if let Action::CancelStart(id) = action {
-                        remote::cancel_start(&backend, &id).await
-                    } else {
-                        remote::stop(&backend).await
-                    };
-                    match result {
-                        Ok(status) if attest().await => Reply::Status(Ok(status)),
-                        Ok(_) => Reply::Status(Err(remote::Error::Transport)),
-                        Err(err) => Reply::Status(Err(sanitize_err(err).await)),
-                    }
-                }
-                Action::SetPreviews(enabled) => {
-                    if !attest().await {
+            let result = if !marker_ok {
+                match action {
+                    Action::Start => Reply::Started(Err(remote::Error::Transport)),
+                    Action::Stop | Action::CancelStart(..) | Action::SetPreviews(_) => {
                         Reply::Status(Err(remote::Error::Transport))
-                    } else {
-                        match remote::set_previews(&backend, enabled).await {
-                            Ok(status) if attest().await => Reply::Status(Ok(status)),
-                            Ok(_) => Reply::Status(Err(remote::Error::Transport)),
-                            Err(err) => Reply::Status(Err(sanitize_err(err).await)),
-                        }
                     }
-                }
-                Action::PairTunnel => {
-                    if !attest().await {
+                    Action::PairTunnel | Action::PairDirect(_) => {
                         Reply::Pairing(Err(remote::Error::Transport))
-                    } else {
-                        match tunnel_origin {
-                            Some(origin) => match remote::pairing(&backend, None, &origin).await {
-                                Ok(p) if attest().await => Reply::Pairing(Ok((p, false))),
-                                Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
-                                Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
-                            },
-                            None => Reply::Pairing(Err(remote::Error::InvalidResponse)),
-                        }
                     }
-                }
-                Action::PairDirect(origin) => {
-                    if !attest().await {
-                        Reply::Pairing(Err(remote::Error::Transport))
-                    } else {
-                        match remote::pairing(&backend, Some(&origin), &origin).await {
-                            Ok(p) if attest().await => Reply::Pairing(Ok((p, true))),
-                            Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
-                            Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
-                        }
-                    }
-                }
-                Action::Revoke(id) => {
-                    if !attest().await {
+                    Action::Revoke(_) | Action::Refresh { .. } => {
                         Reply::Snapshot(Err(remote::Error::Transport), None)
-                    } else {
-                        let revoke_err = match remote::revoke(&backend, &id).await {
-                            Ok(()) => None,
-                            Err(err) => Some(sanitize_err(err).await),
-                        };
-                        let snap = if attest().await {
+                    }
+                }
+            } else {
+                match action {
+                    Action::Refresh { .. } => {
+                        let task = async {
+                            if !attest().await {
+                                return Err(remote::Error::Transport);
+                            }
                             match snapshot(&backend).await {
                                 Ok(mut read) => {
                                     read.verified = attest().await;
+                                    if read.verified && verify_start {
+                                        // The final status ties the active link to the attested server.
+                                        read.status = remote::status(&backend)
+                                            .await
+                                            .map_err(|_| remote::Error::Transport)?;
+                                        read.verified = still_ok()
+                                            && expected_server.as_deref().is_none_or(|expected| {
+                                                read.status.server_id.as_deref().map_or(
+                                                    read.status.tunnel_pairing_id.is_none(),
+                                                    |server| server == expected,
+                                                )
+                                            });
+                                    }
                                     if !read.verified {
                                         read.devices_error =
                                             read.devices_error.map(|_| remote::Error::Transport);
@@ -981,10 +942,104 @@ impl Remote {
                                 }
                                 Err(err) => Err(sanitize_err(err).await),
                             }
-                        } else {
-                            Err(remote::Error::Transport)
                         };
-                        Reply::Snapshot(snap, revoke_err)
+                        let Some(result) = platform::reads::cancellable(&cancelled, task).await
+                        else {
+                            return;
+                        };
+                        Reply::Snapshot(result, None)
+                    }
+                    Action::Start => {
+                        if let Some(id) = start_id.filter(|_| still_ok())
+                            && attest().await
+                        {
+                            match remote::start(&backend, &id).await {
+                                Ok(started) if attest().await => Reply::Started(Ok(started)),
+                                Ok(_) => Reply::Started(Err(remote::Error::Transport)),
+                                Err(err) => Reply::Started(Err(sanitize_err(err).await)),
+                            }
+                        } else {
+                            Reply::Started(Err(remote::Error::Transport))
+                        }
+                    }
+                    action @ (Action::Stop | Action::CancelStart(..)) => {
+                        let result = if !attest().await {
+                            Err(remote::Error::Transport)
+                        } else if let Action::CancelStart(id) = action {
+                            remote::cancel_start(&backend, &id).await
+                        } else {
+                            remote::stop(&backend).await
+                        };
+                        match result {
+                            Ok(status) if attest().await => Reply::Status(Ok(status)),
+                            Ok(_) => Reply::Status(Err(remote::Error::Transport)),
+                            Err(err) => Reply::Status(Err(sanitize_err(err).await)),
+                        }
+                    }
+                    Action::SetPreviews(enabled) => {
+                        if !attest().await {
+                            Reply::Status(Err(remote::Error::Transport))
+                        } else {
+                            match remote::set_previews(&backend, enabled).await {
+                                Ok(status) if attest().await => Reply::Status(Ok(status)),
+                                Ok(_) => Reply::Status(Err(remote::Error::Transport)),
+                                Err(err) => Reply::Status(Err(sanitize_err(err).await)),
+                            }
+                        }
+                    }
+                    Action::PairTunnel => {
+                        if !attest().await {
+                            Reply::Pairing(Err(remote::Error::Transport))
+                        } else {
+                            match tunnel_origin {
+                                Some(origin) => {
+                                    match remote::pairing(&backend, None, &origin).await {
+                                        Ok(p) if attest().await => Reply::Pairing(Ok((p, false))),
+                                        Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
+                                        Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
+                                    }
+                                }
+                                None => Reply::Pairing(Err(remote::Error::InvalidResponse)),
+                            }
+                        }
+                    }
+                    Action::PairDirect(origin) => {
+                        if !attest().await {
+                            Reply::Pairing(Err(remote::Error::Transport))
+                        } else {
+                            match remote::pairing(&backend, Some(&origin), &origin).await {
+                                Ok(p) if attest().await => Reply::Pairing(Ok((p, true))),
+                                Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
+                                Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
+                            }
+                        }
+                    }
+                    Action::Revoke(id) => {
+                        if !attest().await {
+                            Reply::Snapshot(Err(remote::Error::Transport), None)
+                        } else {
+                            let revoke_err = match remote::revoke(&backend, &id).await {
+                                Ok(()) => None,
+                                Err(err) => Some(sanitize_err(err).await),
+                            };
+                            let snap = if attest().await {
+                                match snapshot(&backend).await {
+                                    Ok(mut read) => {
+                                        read.verified = attest().await;
+                                        if !read.verified {
+                                            read.devices_error = read
+                                                .devices_error
+                                                .map(|_| remote::Error::Transport);
+                                        }
+                                        Ok(read)
+                                    }
+                                    Err(err) => Err(sanitize_err(err).await),
+                                }
+                            } else {
+                                Err(remote::Error::Transport)
+                            };
+                            Reply::Snapshot(snap, revoke_err)
+                        }
                     }
                 }
             };
@@ -1003,7 +1058,7 @@ impl Remote {
         });
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,

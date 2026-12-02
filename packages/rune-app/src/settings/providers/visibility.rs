@@ -35,10 +35,16 @@ pub(super) struct Visibility {
     pending_patch: Option<BTreeMap<String, Vec<String>>>,
     flight: Option<Receiver<Reply>>,
     saving: bool,
+    unconfirmed_owner: Option<String>,
     save_failed: bool,
 }
 
 impl Visibility {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.saving || self.unconfirmed_owner.is_some()
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.provider_id.is_some()
     }
@@ -62,6 +68,9 @@ impl Visibility {
 
     pub(super) fn suspend(&mut self) {
         self.close();
+        if self.saving {
+            self.unconfirmed_owner = self.owner.clone().or_else(|| Some(String::new()));
+        }
         self.flight = None;
         self.saving = false;
         self.pending_patch = None;
@@ -119,6 +128,9 @@ impl Visibility {
         let owner = backend.client_id.as_str();
         let mut changed = false;
         if self.owner.as_deref() != Some(owner) {
+            if self.saving {
+                self.unconfirmed_owner = self.owner.clone().or_else(|| Some(String::new()));
+            }
             self.owner = Some(owner.to_owned());
             self.loaded = false;
             self.load_failed = false;
@@ -134,6 +146,10 @@ impl Visibility {
             match rx.try_recv() {
                 Ok(Reply::Loaded(Ok(doc))) => {
                     self.flight = None;
+                    if matches!(self.unconfirmed_owner.as_deref(), Some(u) if u.is_empty() || u == owner)
+                    {
+                        self.unconfirmed_owner = None;
+                    }
                     self.apply_config(&doc);
                     changed = true;
                 }
@@ -146,6 +162,10 @@ impl Visibility {
                 Ok(Reply::Saved(PatchOutcome::Applied(doc))) => {
                     self.flight = None;
                     self.saving = false;
+                    if matches!(self.unconfirmed_owner.as_deref(), Some(u) if u.is_empty() || u == owner)
+                    {
+                        self.unconfirmed_owner = None;
+                    }
                     self.save_failed = false;
                     self.apply_config(&doc);
                     changed = true;
@@ -157,6 +177,7 @@ impl Visibility {
                 }
                 Ok(Reply::Saved(PatchOutcome::Uncertain)) => {
                     self.flight = None;
+                    self.unconfirmed_owner = Some(owner.to_owned());
                     self.rollback_failed_save();
                     // Re-read authoritative server state since an uncertain PATCH may have landed.
                     self.loaded = false;
@@ -165,6 +186,7 @@ impl Visibility {
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
                     if self.saving {
+                        self.unconfirmed_owner = Some(owner.to_owned());
                         self.rollback_failed_save();
                         self.loaded = false;
                     } else if !self.loaded {
@@ -190,8 +212,21 @@ impl Visibility {
             self.saving = true;
             let backend = backend.clone();
             let wake = wake.cloned();
+            #[cfg(target_os = "android")]
+            let marker_gen = crate::platform::storage::android_startup_generation();
             platform::spawn(async move {
-                let outcome = Owner::Config.patch(&backend, &patch, false).await;
+                #[cfg(target_os = "android")]
+                let marker_ok =
+                    crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                        .await
+                        .is_ok();
+                #[cfg(not(target_os = "android"))]
+                let marker_ok = true;
+                let outcome = if !marker_ok {
+                    PatchOutcome::Rejected
+                } else {
+                    Owner::Config.patch(&backend, &patch, false).await
+                };
                 let _ = tx.send(Reply::Saved(outcome)).await;
                 if let Some(wake) = wake {
                     wake();

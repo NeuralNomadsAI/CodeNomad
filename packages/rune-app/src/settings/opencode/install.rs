@@ -10,6 +10,8 @@ const FAILED: &str = "settings.opencode.setup.actionFailed";
 pub(in crate::settings) struct Install {
     check: Option<Check>,
     write: Option<(String, Receiver<Completion>)>,
+    #[cfg(target_os = "android")]
+    unconfirmed: bool,
     completion: Option<(String, Option<&'static str>, Option<Diagnostic>)>,
 }
 
@@ -87,6 +89,11 @@ impl Install {
         self.check.is_some() || self.write.is_some()
     }
 
+    #[cfg(target_os = "android")]
+    pub fn has_unresolved_write(&self) -> bool {
+        self.write.is_some() || self.unconfirmed
+    }
+
     pub fn cancel_check(&mut self) {
         self.check = None;
     }
@@ -147,9 +154,23 @@ impl Install {
         let (out, input) = bounded(1);
         let backend = backend.clone();
         self.write = Some((backend.client_id.clone(), input));
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let error = install_opencode(&backend).await.err();
-            let status = opencode_status(&backend, true).await.ok();
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let (error, status) = if !marker_ok {
+                (Some(FAILED), None)
+            } else {
+                let error = install_opencode(&backend).await.err();
+                let status = opencode_status(&backend, true).await.ok();
+                (error, status)
+            };
             let _ = out.send(Completion { error, status }).await;
             for wake in main.into_iter().chain([window]) {
                 wake();
@@ -171,6 +192,10 @@ impl Install {
             Err(_) => return false,
         };
         let (owner, _) = self.write.take().unwrap();
+        #[cfg(target_os = "android")]
+        {
+            self.unconfirmed = completion.error.is_some() && completion.status.is_none();
+        }
         self.record(owner, completion);
         true
     }

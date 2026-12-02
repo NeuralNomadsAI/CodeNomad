@@ -139,7 +139,11 @@ fn launch(
         }
     };
     let wake = s.wake.clone();
-    let previous = crate::settings::stop_before_conversation(s);
+    let target_backend = match &startup {
+        Startup::Bound(backend) => Some(backend),
+        Startup::Configured { .. } => None,
+    };
+    let previous = crate::settings::stop_before_conversation(s, target_backend);
     crate::platform::spawn(async move {
         goal_drain.wait().await;
         if let Some(previous) = previous {

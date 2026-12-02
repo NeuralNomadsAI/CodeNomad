@@ -161,20 +161,36 @@ impl Shared {
         let (out, inbox) = bounded(1);
         let wake = wake.clone();
         self.flight = Some(inbox);
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let stale_doc = inv_guard.load(Ordering::Acquire) != expected_inv
-                || expected_server_rev
-                    .is_some_and(|rev| backend.client.preferences_revision(Owner::Server) != rev);
-            let revoked = stale_doc
-                || epoch_guard.load(Ordering::Acquire) != expected_epoch
-                || backend.client.drop_generation() != expected_drop_gen
-                || backend.client.attestation_revoked()
-                || backend.client.has_unattested_stream_drop()
-                || backend.client.is_in_outage(&expected_client_id);
-            let outcome = if revoked {
+            let is_revoked = || {
+                let stale_doc = inv_guard.load(Ordering::Acquire) != expected_inv
+                    || expected_server_rev.is_some_and(|rev| {
+                        backend.client.preferences_revision(Owner::Server) != rev
+                    });
+                stale_doc
+                    || epoch_guard.load(Ordering::Acquire) != expected_epoch
+                    || backend.client.drop_generation() != expected_drop_gen
+                    || backend.client.attestation_revoked()
+                    || backend.client.has_unattested_stream_drop()
+                    || backend.client.is_in_outage(&expected_client_id)
+            };
+            let outcome = if is_revoked() {
                 PatchOutcome::Rejected
             } else {
-                Owner::Server.patch(&backend, &patch, false).await
+                #[cfg(target_os = "android")]
+                let marker_ok =
+                    crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                        .await
+                        .is_ok();
+                #[cfg(not(target_os = "android"))]
+                let marker_ok = true;
+                if !marker_ok || is_revoked() {
+                    PatchOutcome::Rejected
+                } else {
+                    Owner::Server.patch(&backend, &patch, false).await
+                }
             };
             if out.send(Reply::Patch { outcome, guard }).await.is_ok() {
                 wake();

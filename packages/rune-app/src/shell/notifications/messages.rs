@@ -86,6 +86,42 @@ pub(crate) fn emit_from(
     );
 }
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn deliver_error_now(
+    s: &mut State,
+    source: &Backend,
+    category: Category,
+    body: impl Into<String>,
+) -> bool {
+    let (mut route, allow_focused) = match settings::notification_route(s, source, category) {
+        ConfirmedRoute::Missing => (
+            crate::settings::notification_routing::Route {
+                screen: true,
+                history: true,
+                system: false,
+            },
+            false,
+        ),
+        ConfirmedRoute::Ready(route, allow_focused) => (route, allow_focused),
+        ConfirmedRoute::Unavailable | ConfirmedRoute::Refreshing => return false,
+    };
+    route.screen = true;
+    route.history = true;
+    let body = body.into();
+    let title = crate::strings::t("window.title.main");
+    publish_with_variant(
+        s,
+        title,
+        &body,
+        Variant::Error,
+        None,
+        route,
+        allow_focused,
+        BubbleOptions::Default,
+    );
+    true
+}
+
 pub(super) fn enqueue(
     s: &mut State,
     source: Backend,

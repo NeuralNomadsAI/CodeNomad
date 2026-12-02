@@ -192,7 +192,7 @@ impl WebSearch {
             && self.authority == target.provider_authority()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub fn matches_scope(&self, target: &Target) -> bool {
         self.expanded
             && self.same_scope(target)
@@ -313,6 +313,12 @@ impl WebSearch {
                     if !self.trailing && !self.write_active {
                         match result {
                             Some(snapshot) => {
+                                #[cfg(target_os = "android")]
+                                write_barrier::clear_unconfirmed(
+                                    Domain::WebSearch,
+                                    &target.backend.base,
+                                    &target.workspace,
+                                );
                                 let moved = self.snapshot.as_ref().is_some_and(|previous| {
                                     !codenomad_client::same_server_path(
                                         &previous.directory,
@@ -431,7 +437,17 @@ impl WebSearch {
             id: guard.id(),
             kind,
         });
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
+            #[cfg(target_os = "android")]
+            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                .await
+                .is_err()
+            {
+                guard.finish(false);
+                return;
+            }
             let ok = match op {
                 WriteOp::Connect {
                     integration_id,

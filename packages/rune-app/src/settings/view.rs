@@ -408,7 +408,7 @@ impl Window {
     }
 
     fn request_close(&mut self, tx: &mut rune::Tx) {
-        if self.config_files.busy() {
+        if self.config_files.busy() || self.sidecars.busy() {
             return;
         }
         {
@@ -467,6 +467,7 @@ impl Window {
                 && (self.memory_editor.has_unsaved()
                     || self.config_files.dirty()
                     || self.config_files.busy()
+                    || self.sidecars.busy()
                     || self.general.dirty()
                     || self.general.busy(prefs));
             request.guard_close.set(guarded);
@@ -591,6 +592,22 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let (key, status, controls) = {
             let status = if initial_connecting {
                 text(t("rune.loading")).role("status")
+            } else if prefs.can_reopen_home_auth() {
+                let mut notice = col()
+                    .full_width()
+                    .separate(rune_theme_codenomad::Space::Xs)
+                    .child(text(t("authRecovery.title")).role("alert"));
+                if let Some(origin) = prefs.backend.as_ref().map(|b| b.base.trim_end_matches('/'))
+                    && !origin.is_empty()
+                {
+                    notice = notice.child(text(origin).wrap().key("settings-reopen-home-origin"));
+                }
+                layout::action_row().child(notice).child(
+                    layout::button(t("authRecovery.signIn"), false, |s: &mut Window| {
+                        s.shared.borrow_mut().request_home_auth_reopen();
+                    })
+                    .key("settings-reopen-home-auth"),
+                )
             } else if let Some(error) = match s.section {
                 Section::General => prefs.general_error(),
                 Section::Conversation => prefs.transcript_error(),
@@ -783,6 +800,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.sidecars.view(
                             &s.shared,
                             s.host_support.is_local(&prefs),
+                            s.host_support.sidecars_allowed(&prefs),
                             |s: &mut Window| &mut s.sidecars,
                         )
                     }),

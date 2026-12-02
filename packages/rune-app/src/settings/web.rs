@@ -4,17 +4,18 @@ use super::{
     remote,
     responsive::{NarrowState, Section, resolve_requested_section},
 };
-use crate::{State, platform, screen, strings::t};
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
+use crate::{State, screen, strings::t};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
     settings as chrome,
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::cell::RefCell;
+#[cfg(target_arch = "wasm32")]
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AfterPaletteSave {
@@ -24,13 +25,13 @@ enum AfterPaletteSave {
 
 #[derive(Default)]
 pub(super) struct Panel {
-    shown: bool,
-    section: Section,
-    narrow: NarrowState,
-    deferred_open: Option<Section>,
-    pending_section: Option<Section>,
+    pub(super) shown: bool,
+    pub(super) section: Section,
+    pub(super) narrow: NarrowState,
+    pub(super) deferred_open: Option<Section>,
+    pub(super) pending_section: Option<Section>,
     after_palette_save: Option<(u64, AfterPaletteSave)>,
-    general: super::general::Controls,
+    pub(super) general: super::general::Controls,
     behavior: super::behavior::General,
     memory_help: super::ExternalLink,
     memory_editor: super::memory::editor::Editor,
@@ -38,18 +39,21 @@ pub(super) struct Panel {
     announced_transcript_error: Option<&'static str>,
     catalog: Catalog,
     missions: super::missions::Missions,
-    speech: super::speech::Speech,
+    pub(super) speech: super::speech::Speech,
     servers: super::servers::Servers,
     sidecars: super::sidecars::SideCarsSection,
     scope: super::host_support::HostSupport,
-    config_files: super::config_files::Editor,
+    pub(super) config_files: super::config_files::Editor,
     environment: super::advanced::environment::Editor,
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
     notification_sweep: notification_settings::RoutingSweep,
-    confirm_config_close: bool,
-    confirm_palette_close: bool,
+    pub(super) confirm_config_close: bool,
+    pub(super) confirm_palette_close: bool,
     confirm_memory_close: bool,
+    pub(super) save_warning: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) closing_drain: Option<super::preferences::CloseDrain>,
     stats: super::stats::Dashboard,
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
@@ -58,9 +62,11 @@ pub(super) struct Panel {
     recording_shortcut: bool,
     shortcut_capture: super::shortcuts::editor::Capture,
     shortcut_filter: rune::TextEdit,
+    #[cfg(target_arch = "wasm32")]
     notification_permission: Rc<Cell<PermissionRequest>>,
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PermissionRequest {
     Idle,
@@ -69,9 +75,23 @@ enum PermissionRequest {
     Refused,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Default for PermissionRequest {
     fn default() -> Self {
         Self::Idle
+    }
+}
+
+pub(super) fn pairing_required(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        platform::pairing::required(s)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        s.screen
+            .launcher()
+            .is_some_and(|launcher| launcher.authentication_required)
     }
 }
 
@@ -99,6 +119,22 @@ impl Panel {
         paired: bool,
         tx: &mut rune::Tx,
     ) -> bool {
+        #[cfg(target_os = "android")]
+        let apk_changed = paired
+            && self.shown
+            && !self.is_closing()
+            && !self.save_warning
+            && self.section == Section::Info
+            && self.info.poll_apk_open(prefs, tx, |s: &mut State| {
+                let panel = &mut s.settings.web;
+                (panel.shown
+                    && !panel.is_closing()
+                    && !panel.save_warning
+                    && panel.section == Section::Info)
+                    .then_some(&mut panel.info)
+            });
+        #[cfg(not(target_os = "android"))]
+        let apk_changed = false;
         if paired && self.shown && self.section == Section::Info {
             self.info.announce(prefs, tx);
         }
@@ -113,11 +149,12 @@ impl Panel {
                 crate::strings::with_locale(locale, || layout::announce_alert(tx, t(error)));
             }
         }
-        self.shown
-            && self.section == Section::Shortcuts
-            && self
-                .shortcut_capture
-                .poll(&mut self.recording_shortcut, prefs, tx)
+        apk_changed
+            | (self.shown
+                && self.section == Section::Shortcuts
+                && self
+                    .shortcut_capture
+                    .poll(&mut self.recording_shortcut, prefs, tx))
     }
 
     pub fn poll_stats(
@@ -176,8 +213,72 @@ impl Panel {
         self.shown
     }
 
+    pub(super) fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
+        self.scope.sidecars_allowed(prefs)
+    }
+
+    pub(super) fn take_sidecar_hidden_failure(&mut self) -> Option<String> {
+        self.sidecars.take_hidden_failure()
+    }
+
+    pub(super) fn is_closing(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.closing_drain.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_writes(&self, prefs: &Preferences) -> bool {
+        self.sidecars.busy()
+            || prefs.sidecars.has_unconfirmed()
+            || self.memory_editor.busy()
+            || self.config_files.busy()
+            || self.config_files.has_unconfirmed_write()
+            || self.general.busy(prefs)
+            || self.catalog.has_unresolved_writes()
+            || self.servers.has_unresolved_write()
+            || self.opencode.has_unresolved_writes()
+            || self.speech.has_unresolved_write()
+            || self.remote.has_unresolved_write()
+    }
+
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &rune::Waker, paired: bool) -> bool {
         let mut picker_closed = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut drain_settled = false;
+        #[cfg(target_arch = "wasm32")]
+        let drain_settled = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(mut drain) = self.closing_drain.take() {
+            let (still_draining, drain_changed) = prefs.step_close_drain(&mut drain);
+            drain_settled |= drain_changed;
+            if still_draining {
+                self.closing_drain = Some(drain);
+            } else if self.config_files.busy()
+                || self.memory_editor.busy()
+                || self.sidecars.busy()
+                || self.general.busy(prefs)
+                || prefs.memory.has_pending_entry_write()
+                || self.config_files.dirty()
+                || self.general.dirty()
+                || self.memory_editor.has_unsaved()
+            {
+                // Recheck dirty/busy guards before clearing drafts.
+                request_close_panel(self, prefs);
+            } else if prefs.has_unconfirmed_writes()
+                || prefs.sidecars.has_unacknowledged_unconfirmed()
+                || self.config_files.has_unconfirmed_write()
+            {
+                self.save_warning = true;
+            } else {
+                close_panel(self, prefs);
+            }
+        }
         if !paired {
             self.general.close();
             self.behavior.close();
@@ -190,7 +291,11 @@ impl Panel {
             prefs,
             self.shown && paired && self.section == Section::Advanced,
         );
-        let opencode = if self.section == Section::OpenCode && self.local(prefs) {
+        let opencode = if self.shown
+            && paired
+            && self.section == Section::OpenCode
+            && self.opencode_ready(prefs)
+        {
             prefs.show_opencode() | self.opencode.step(prefs, wake)
         } else {
             false
@@ -203,11 +308,13 @@ impl Panel {
             wake,
             self.shown && paired && self.section == Section::Missions,
         );
-        let speech = self.speech.poll(
-            prefs,
-            wake,
-            self.shown && paired && self.section == Section::Voice,
-        );
+        let speech = if paired {
+            self.speech
+                .poll(prefs, wake, self.shown && self.section == Section::Voice)
+        } else {
+            self.speech.suspend_for_auth();
+            false
+        };
         let mut palette_settled = self.general.settle_save(prefs);
         if !self.general.dirty() {
             if self.confirm_palette_close || self.pending_section.is_some() {
@@ -257,6 +364,7 @@ impl Panel {
             }
         }
         picker_closed
+            | drain_settled
             | editor
             | palette_settled
             | scope_changed
@@ -266,21 +374,28 @@ impl Panel {
             | speech
             | self.poll_notification_permission()
             | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))
-            | (self.section == Section::Remote
-                && self.local(prefs)
+            | (self.shown
+                && paired
+                && self.section == Section::Remote
+                && self.remote_ready(prefs)
                 && self.remote.poll(prefs, wake))
     }
 
     fn poll_notification_permission(&self) -> bool {
-        let PermissionRequest::Finished(granted) = self.notification_permission.get() else {
-            return false;
-        };
-        self.notification_permission.set(if granted {
-            PermissionRequest::Idle
-        } else {
-            PermissionRequest::Refused
-        });
-        self.shown && self.section == Section::Notifications
+        #[cfg(target_arch = "wasm32")]
+        {
+            let PermissionRequest::Finished(granted) = self.notification_permission.get() else {
+                return false;
+            };
+            self.notification_permission.set(if granted {
+                PermissionRequest::Idle
+            } else {
+                PermissionRequest::Refused
+            });
+            self.shown && self.section == Section::Notifications
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        false
     }
 
     fn poll_scope(&mut self, prefs: &mut Preferences, wake: &rune::Waker, paired: bool) -> bool {
@@ -288,7 +403,7 @@ impl Panel {
         let mut changed = self.scope.poll(prefs, wake, shown);
         if shown && let Some(requested) = self.deferred_open {
             if self.can_open_section(prefs, requested) {
-                if !self.config_files.busy() {
+                if !self.config_files.busy() && !self.memory_editor.busy() {
                     self.deferred_open = None;
                     if requested != self.section {
                         if self.general.busy(prefs) {
@@ -310,6 +425,7 @@ impl Panel {
                 self.deferred_open = None;
             }
         }
+        #[cfg(target_arch = "wasm32")]
         if (self.section == Section::OpenCode
             && (self.scope.local_unsupported(prefs) || prefs.backend.is_none()))
             || (self.section == Section::Remote && !self.can_open_section(prefs, Section::Remote))
@@ -343,6 +459,30 @@ impl Panel {
         self.scope.local(prefs)
     }
 
+    fn opencode_ready(&self, prefs: &Preferences) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.local(prefs)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = prefs;
+            true
+        }
+    }
+
+    fn remote_ready(&self, prefs: &Preferences) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.local(prefs)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = prefs;
+            true
+        }
+    }
+
     fn websearch_key_allowed(&self, prefs: &Preferences) -> bool {
         self.shown
             && self.section == Section::Providers
@@ -357,13 +497,13 @@ impl Panel {
             Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
             Section::OpenCode => {
-                self.local(prefs)
+                self.opencode_ready(prefs)
                     || (self.section == section
                         && prefs.backend.is_some()
                         && !self.scope.local_unsupported(prefs))
             }
             Section::Remote => {
-                self.local(prefs)
+                self.remote_ready(prefs)
                     || prefs.backend.as_ref().is_some_and(|backend| {
                         backend.client.supports("remote-control")
                             || (self.section == section && !self.scope.local_unsupported(prefs))
@@ -409,20 +549,43 @@ fn open_panel(s: &mut State) {
     s.shell.leave_project();
     let target = Target::capture(s);
     let opener = super::missions::opener_directory(s);
+    #[cfg(target_os = "android")]
+    let seen_store = crate::workspace::native_window_store(s);
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.missions.capture_opener(opener, target.as_ref());
     prefs.provider_target = target;
+    #[cfg(target_os = "android")]
+    {
+        prefs.memory.bind_seen(seen_store);
+        if !s.settings.web.shown && prefs.backend.is_some() {
+            prefs.refresh();
+        }
+    }
     s.settings.web.narrow.seed_width(s.window_size[0]);
+    s.settings
+        .web
+        .narrow
+        .seed_touch(compact_touch(s.shell.touch()));
     s.settings.web.narrow.close_picker();
+    s.settings.web.save_warning = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        s.settings.web.closing_drain = None;
+    }
     prefs
         .memory
         .show(s.settings.web.section == Section::General);
+    prefs.show_sidecars(s.settings.web.section == Section::SideCars);
     s.settings.web.shown = true;
     (s.wake)();
 }
 
+fn compact_touch(touch: bool) -> bool {
+    touch && cfg!(any(target_os = "android", test))
+}
+
 fn may_enter_websearch_key(s: &State) -> bool {
-    !crate::platform::pairing::required(s)
+    !pairing_required(s)
         && s.settings
             .web
             .websearch_key_allowed(&s.settings.shared.borrow())
@@ -454,12 +617,15 @@ pub(super) fn open_notifications(s: &mut State) {
 
 fn open_section(s: &mut State, requested: Section) {
     let panel = &mut s.settings.web;
+    if panel.is_closing() {
+        return;
+    }
     panel.deferred_open = None;
-    let (allowed, defer_remote) = {
+    let (allowed, defer_local) = {
         let prefs = s.settings.shared.borrow();
         let allowed = panel.can_open_section(&prefs, requested);
         let defer = !allowed
-            && requested == Section::Remote
+            && matches!(requested, Section::Remote | Section::OpenCode)
             && prefs.backend.is_some()
             && !panel.scope.local_unsupported(&prefs)
             && !panel.scope.local_failed(&prefs);
@@ -470,8 +636,8 @@ fn open_section(s: &mut State, requested: Section) {
         open_panel(s);
         return;
     }
-    if defer_remote {
-        panel.deferred_open = Some(Section::Remote);
+    if defer_local {
+        panel.deferred_open = Some(requested);
     }
     if target != panel.section {
         let prefs = s.settings.shared.borrow();
@@ -511,7 +677,11 @@ pub(super) fn finish_server_open(s: &mut State) {
 }
 
 fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
-    if panel.config_files.busy() || panel.memory_editor.busy() {
+    if panel.config_files.busy()
+        || panel.memory_editor.busy()
+        || panel.sidecars.busy()
+        || prefs.memory.has_pending_entry_write()
+    {
         return;
     }
     panel.general.settle_save(prefs);
@@ -531,7 +701,43 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.confirm_memory_close = true;
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if panel.save_warning {
+        panel.save_warning = false;
+        prefs.memory.acknowledge_write_failure();
+        panel.config_files.acknowledge_unconfirmed_write();
+        prefs.sidecars.acknowledge_close_warning();
+        close_panel(panel, prefs);
+        return;
+    } else if panel.closing_drain.is_some() {
+        // Repeated Close/Back while settling is idempotent; wait for the bounded drain.
+        return;
+    } else if let Some(drain) = prefs.begin_close_drain(prefs.main_wake.clone()) {
+        panel.info.close();
+        panel.narrow.close_picker();
+        panel.closing_drain = Some(drain);
+        return;
+    } else if prefs.has_unconfirmed_writes()
+        || prefs.sidecars.has_unacknowledged_unconfirmed()
+        || panel.config_files.has_unconfirmed_write()
+    {
+        panel.info.close();
+        panel.save_warning = true;
+        return;
+    }
     close_panel(panel, prefs);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn acknowledge_save_warning(s: &mut State) {
+    let panel = &mut s.settings.web;
+    panel.save_warning = false;
+    panel.closing_drain = None;
+    let mut prefs = s.settings.shared.borrow_mut();
+    prefs.memory.acknowledge_write_failure();
+    panel.config_files.acknowledge_unconfirmed_write();
+    prefs.sidecars.acknowledge_close_warning();
+    close_panel(panel, &mut prefs);
 }
 
 fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
@@ -541,6 +747,11 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.confirm_config_close = false;
     panel.confirm_palette_close = false;
     panel.confirm_memory_close = false;
+    panel.save_warning = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        panel.closing_drain = None;
+    }
     panel.pending_section = None;
     panel.after_palette_save = None;
     prefs.set_palette_preview(None);
@@ -565,10 +776,11 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.speech.close();
     panel.recording_shortcut = false;
     panel.shortcut_capture = Default::default();
+    #[cfg(target_arch = "wasm32")]
     if panel.notification_permission.get() != PermissionRequest::Pending {
         panel.notification_permission.set(PermissionRequest::Idle);
     }
-    panel.opencode = opencode::Status::default();
+    panel.opencode.suspend();
     panel.scope = Default::default();
     panel.config_files = Default::default();
     if matches!(
@@ -584,28 +796,66 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.transcript_picker = None;
 }
 
-fn request_notification_permission(s: &mut State) {
-    let panel = &s.settings.web;
-    if !panel.shown
-        || panel.section != Section::Notifications
-        || panel.notification_permission.get() == PermissionRequest::Pending
+fn notification_permission() -> notification_settings::Permission {
+    #[cfg(target_arch = "wasm32")]
     {
-        return;
+        notification_settings::web_permission()
     }
-    let Some(request) = platform::notifications::request_permission() else {
-        return;
-    };
-    let state = panel.notification_permission.clone();
-    state.set(PermissionRequest::Pending);
-    let wake = s.wake.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        use notification_settings::Permission;
-        let _ = wasm_bindgen_futures::JsFuture::from(request).await;
-        state.set(PermissionRequest::Finished(
-            notification_settings::web_permission() == Permission::Granted,
-        ));
-        wake();
-    });
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        notification_settings::Permission::Unsupported
+    }
+}
+
+fn notification_permission_refused(panel: &Panel) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        panel.notification_permission.get() == PermissionRequest::Refused
+            && notification_settings::web_permission() == notification_settings::Permission::Ask
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = panel;
+        false
+    }
+}
+
+fn request_notification_permission(s: &mut State) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let panel = &s.settings.web;
+        if !panel.shown
+            || panel.section != Section::Notifications
+            || panel.notification_permission.get() == PermissionRequest::Pending
+        {
+            return;
+        }
+        let Some(request) = platform::notifications::request_permission() else {
+            return;
+        };
+        let state = panel.notification_permission.clone();
+        state.set(PermissionRequest::Pending);
+        let wake = s.wake.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            use notification_settings::Permission;
+            let _ = wasm_bindgen_futures::JsFuture::from(request).await;
+            state.set(PermissionRequest::Finished(
+                notification_settings::web_permission() == Permission::Granted,
+            ));
+            wake();
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = s;
+}
+
+fn touch_controls(s: &State, cx: &rune::Cx<State>) -> bool {
+    let _ = s;
+    #[cfg(test)]
+    if s.shell.touch_override {
+        return true;
+    }
+    cx.touch_controls()
 }
 
 pub(super) fn view(
@@ -615,13 +865,16 @@ pub(super) fn view(
     cx: &rune::Cx<State>,
 ) -> Option<El> {
     let panel = &s.settings.web;
-    if !panel.shown || crate::platform::pairing::required(s) {
+    if !panel.shown || pairing_required(s) {
         return None;
     }
     let local = panel.local(prefs);
-    let touch = cx.touch_controls();
+    let opencode_ready = panel.opencode_ready(prefs);
+    let remote_ready = panel.remote_ready(prefs);
+    let touch = touch_controls(s, cx);
+    let compact_on_touch = compact_touch(touch);
     let width = panel.narrow.effective_width(s.window_size[0]);
-    let narrow = chrome::is_narrow(width);
+    let narrow = compact_on_touch || chrome::is_narrow(width);
     let sections: Vec<_> = Section::ORDER
         .into_iter()
         .filter(|section| match section {
@@ -665,7 +918,7 @@ pub(super) fn view(
                             },
                         ))
                 }))
-                .child(panel.general.view(
+                .child(panel.general.view_in(
                     &s.settings.shared,
                     system_dark,
                     system_more,
@@ -673,6 +926,7 @@ pub(super) fn view(
                     actions_width,
                     coarse,
                     &mut layers,
+                    Some("embedded-preferences"),
                     |s: &mut State| &mut s.settings.web.general,
                 ))
                 .child(super::memory::view(
@@ -683,7 +937,7 @@ pub(super) fn view(
                         super::memory::action(&mut s.settings.shared.borrow_mut(), desired)
                     },
                     |s: &mut State| {
-                        let paired = !crate::platform::pairing::required(s);
+                        let paired = !pairing_required(s);
                         let panel = &mut s.settings.web;
                         (paired && panel.shown && panel.section == Section::General)
                             .then_some(&mut panel.memory_help)
@@ -725,9 +979,7 @@ pub(super) fn view(
             panel.scope.servers_manageable(prefs),
             panel.scope.secret_entry_allowed(prefs),
             panel.scope.saved_profile_open(prefs),
-            !crate::platform::pairing::required(s)
-                && panel.shown
-                && panel.section == Section::Servers,
+            !pairing_required(s) && panel.shown && panel.section == Section::Servers,
             &mut layers,
             |s: &mut State| &mut s.settings.web.servers,
         ),
@@ -776,18 +1028,19 @@ pub(super) fn view(
             (panel.shown && panel.section == Section::Stats).then_some(&mut panel.stats)
         }),
         Section::SideCars => chrome::with_legacy_scale(|| {
-            panel
-                .sidecars
-                .view(&s.settings.shared, local, |s: &mut State| {
-                    &mut s.settings.web.sidecars
-                })
+            panel.sidecars.view(
+                &s.settings.shared,
+                local,
+                panel.scope.sidecars_allowed(prefs),
+                |s: &mut State| &mut s.settings.web.sidecars,
+            )
         }),
         Section::Missions => panel.missions.view(
             &s.settings.shared,
             panel.shown && panel.section == Section::Missions,
             &mut layers,
             |s: &mut State| {
-                let paired = !crate::platform::pairing::required(s);
+                let paired = !pairing_required(s);
                 let panel = &mut s.settings.web;
                 (paired && panel.shown && panel.section == Section::Missions)
                     .then_some(&mut panel.missions)
@@ -803,7 +1056,7 @@ pub(super) fn view(
             .full_width()
             .child(notification_settings::view(
                 &s.settings.shared,
-                notification_settings::web_permission(),
+                notification_permission(),
                 panel.notification_info,
                 (!touch).then_some(&panel.notification_sweep),
                 |s: &mut State, dest| {
@@ -812,18 +1065,14 @@ pub(super) fn view(
                 },
                 request_notification_permission,
             ))
-            .children(
-                (panel.notification_permission.get() == PermissionRequest::Refused
-                    && notification_settings::web_permission()
-                        == notification_settings::Permission::Ask)
-                    .then(|| {
-                        text(t("settings.notifications.messages.permissionNotGranted"))
-                            .role("alert")
-                            .wrap()
-                    }),
-            ),
+            .children(notification_permission_refused(panel).then(|| {
+                text(t("settings.notifications.messages.permissionNotGranted"))
+                    .role("alert")
+                    .wrap()
+            })),
         Section::OpenCode
-            if local || (prefs.backend.is_some() && !panel.scope.local_unsupported(prefs)) =>
+            if opencode_ready
+                || (prefs.backend.is_some() && !panel.scope.local_unsupported(prefs)) =>
         {
             let transport_issue = prefs.transport_lost()
                 || !prefs.can_retry()
@@ -835,19 +1084,21 @@ pub(super) fn view(
             let mut body = col()
                 .full_width()
                 .children(
-                    (!local && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
-                        layout::action_row()
-                            .child(text(t("rune.connect_error")).role("alert").wrap())
-                            .child(layout::button(
-                                t("sessionList.loadError.retry"),
-                                !prefs.can_retry(),
-                                |s: &mut State| {
-                                    s.settings.shared.borrow_mut().retry_general();
-                                    s.settings.web.scope.retry();
-                                    (s.wake)();
-                                },
-                            ))
-                    }),
+                    (!opencode_ready && (transport_issue || panel.scope.local_failed(prefs))).then(
+                        || {
+                            layout::action_row()
+                                .child(text(t("rune.connect_error")).role("alert").wrap())
+                                .child(layout::button(
+                                    t("sessionList.loadError.retry"),
+                                    !prefs.can_retry(),
+                                    |s: &mut State| {
+                                        s.settings.shared.borrow_mut().retry_general();
+                                        s.settings.web.scope.retry();
+                                        (s.wake)();
+                                    },
+                                ))
+                        },
+                    ),
                 )
                 .child(opencode::view(
                     &panel.opencode,
@@ -855,7 +1106,9 @@ pub(super) fn view(
                     |s: &mut State| {
                         let panel = &s.settings.web;
                         let mut prefs = s.settings.shared.borrow_mut();
-                        if panel.shown && panel.section == Section::OpenCode && panel.local(&prefs)
+                        if panel.shown
+                            && panel.section == Section::OpenCode
+                            && panel.opencode_ready(&prefs)
                         {
                             panel.opencode.start(&mut prefs, Some(s.wake.clone()));
                         }
@@ -863,22 +1116,28 @@ pub(super) fn view(
                     |s: &mut State| {
                         let panel = &mut s.settings.web;
                         let mut prefs = s.settings.shared.borrow_mut();
-                        if panel.shown && panel.section == Section::OpenCode && panel.local(&prefs)
+                        if panel.shown
+                            && panel.section == Section::OpenCode
+                            && panel.opencode_ready(&prefs)
                         {
                             panel.opencode.read(&mut prefs, Some(&s.wake), Some(true));
                         }
                     },
                     |s| &mut s.settings.web.opencode,
                 ));
-            if local {
-                let logs_action = opencode::logs_action_view(
-                    &panel.opencode,
-                    prefs,
-                    &s.settings.shared,
-                    wake.clone(),
-                    &mut layers,
-                    |s: &mut State| &mut s.settings.web.opencode,
-                );
+            if opencode_ready {
+                let logs_action = if local {
+                    opencode::logs_action_view(
+                        &panel.opencode,
+                        prefs,
+                        &s.settings.shared,
+                        wake.clone(),
+                        &mut layers,
+                        |s: &mut State| &mut s.settings.web.opencode,
+                    )
+                } else {
+                    rune::el()
+                };
                 body = body
                     .child(opencode::executable_view(
                         &panel.opencode,
@@ -914,30 +1173,32 @@ pub(super) fn view(
                 .full_width()
                 .separate(Space::Sm)
                 .children(
-                    (!local && (transport_issue || panel.scope.local_failed(prefs))).then(|| {
-                        layout::action_row()
-                            .child(text(t("rune.connect_error")).role("alert").wrap())
-                            .child(layout::button(
-                                t("sessionList.loadError.retry"),
-                                !prefs.can_retry(),
-                                |s: &mut State| {
-                                    s.settings.shared.borrow_mut().retry_general();
-                                    s.settings.web.scope.retry();
-                                    (s.wake)();
-                                },
-                            ))
-                    }),
+                    (!remote_ready && (transport_issue || panel.scope.local_failed(prefs))).then(
+                        || {
+                            layout::action_row()
+                                .child(text(t("rune.connect_error")).role("alert").wrap())
+                                .child(layout::button(
+                                    t("sessionList.loadError.retry"),
+                                    !prefs.can_retry(),
+                                    |s: &mut State| {
+                                        s.settings.shared.borrow_mut().retry_general();
+                                        s.settings.web.scope.retry();
+                                        (s.wake)();
+                                    },
+                                ))
+                        },
+                    ),
                 )
                 .child(panel.remote.view_gated(
                     &s.settings.shared,
-                    local,
+                    remote_ready,
                     |s: &mut State| {
-                        let paired = !crate::platform::pairing::required(s);
+                        let paired = !pairing_required(s);
                         let panel = &mut s.settings.web;
                         (paired
                             && panel.shown
                             && panel.section == Section::Remote
-                            && panel.local(&s.settings.shared.borrow()))
+                            && panel.remote_ready(&s.settings.shared.borrow()))
                         .then_some(&mut panel.remote)
                     },
                     |s: &mut State| &mut s.settings.web.remote,
@@ -1027,14 +1288,39 @@ pub(super) fn view(
             &s.settings.shared,
             &mut layers,
             |s: &mut State| {
-                let paired = !crate::platform::pairing::required(s);
+                let paired = !pairing_required(s);
                 let panel = &mut s.settings.web;
                 (paired && panel.shown && panel.section == Section::Info).then_some(&mut panel.info)
             },
-            local.then_some(open_remote_from_info),
+            remote_ready.then_some(open_remote_from_info),
         ),
         Section::OpenCode | Section::Remote => rune::el(),
     });
+    let body = if prefs.can_reopen_home_auth() {
+        let mut notice = col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(text(t("authRecovery.title")).wrap().role("alert"));
+        if let Some(origin) = prefs.backend.as_ref().map(|b| b.base.trim_end_matches('/'))
+            && !origin.is_empty()
+        {
+            notice = notice.child(text(origin).wrap().key("settings-reopen-home-origin"));
+        }
+        col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(
+                layout::action_row().child(notice).child(
+                    layout::button(t("authRecovery.signIn"), false, |s: &mut State| {
+                        s.settings.shared.borrow_mut().request_home_auth_reopen();
+                    })
+                    .key("settings-reopen-home-auth"),
+                ),
+            )
+            .child(body)
+    } else {
+        body
+    };
     if let Some(editor) = prefs.memory.editor_view(
         &panel.memory_editor,
         |s: &mut State| &mut s.settings.web.memory_editor,
@@ -1045,12 +1331,28 @@ pub(super) fn view(
         layers.push(editor);
     }
     let palette_dirty = panel.general.dirty() && !panel.general.busy(prefs);
-    if panel.confirm_config_close {
+    if panel.is_closing() {
+        #[cfg(not(target_arch = "wasm32"))]
+        layout::dialog(
+            "settings-closing-drain",
+            t("settings.title"),
+            t("settings.close"),
+        )
+        .open(true)
+        .fit()
+        .child(
+            text(t("rune.loading"))
+                .role("status")
+                .key("settings-closing-drain-status"),
+        )
+        .on_close(|_: &mut State| {})
+        .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
+    } else if panel.confirm_config_close {
         layers.push(super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
                 s.settings.web.confirm_config_close = false;
                 if accept {
-                    s.settings.web.config_files = Default::default();
+                    s.settings.web.config_files.discard_draft();
                     let mut prefs = s.settings.shared.borrow_mut();
                     request_close_panel(&mut s.settings.web, &mut prefs);
                 }
@@ -1078,6 +1380,37 @@ pub(super) fn view(
                 }
             },
         ));
+    } else if panel.save_warning {
+        #[cfg(not(target_arch = "wasm32"))]
+        layout::dialog(
+            "settings-save-warning",
+            t("settings.title"),
+            t("alertDialog.actions.ok"),
+        )
+        .open(true)
+        .fit()
+        .child(
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(
+                    text(t("settings.preferenceSaveFailed"))
+                        .role("alert")
+                        .wrap(),
+                )
+                .child(
+                    layout::action_row().child(
+                        layout::button(
+                            t("alertDialog.actions.ok"),
+                            false,
+                            acknowledge_save_warning,
+                        )
+                        .key("settings-save-warning-ok"),
+                    ),
+                ),
+        )
+        .on_close(acknowledge_save_warning)
+        .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if let Some(next_section) = panel
         .pending_section
         .filter(|&next| palette_dirty && panel.can_open_section(prefs, next))
@@ -1105,7 +1438,7 @@ pub(super) fn view(
             .iter()
             .map(|&section| (section.nav_key(), section.label(), panel.section == section))
             .collect();
-        let bar = chrome::compact_bar(
+        let bar = chrome::compact_bar_in(
             t("settings.navigationAriaLabel"),
             panel.section.nav_key(),
             panel.section.label(),
@@ -1113,8 +1446,12 @@ pub(super) fn view(
             nav_items,
             t("settings.close"),
             touch,
+            Some("embedded-preferences"),
             &mut layers,
-            |s: &mut State, tx| s.settings.web.narrow.toggle_picker(tx),
+            move |s: &mut State, tx| {
+                s.settings.web.narrow.seed_touch(compact_on_touch);
+                s.settings.web.narrow.toggle_picker(tx);
+            },
             |s: &mut State, tx| {
                 s.settings.web.narrow.close_picker_focus(tx);
             },
@@ -1172,14 +1509,20 @@ pub(super) fn view(
             && s.settings.web.section == Section::OpenCode
             && s.settings.web.opencode.dismiss_logs()
     })
-    .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-        s.settings.web.narrow.measure(width, tx);
+    .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+        s.settings
+            .web
+            .narrow
+            .measure_with_touch(width, compact_on_touch, tx);
     });
     Some(root)
 }
 
 fn select_web_section(s: &mut State, section: Section, tx: Option<&mut rune::Tx>) {
     let panel = &mut s.settings.web;
+    if panel.is_closing() {
+        return;
+    }
     if let Some(tx) = tx {
         panel.narrow.close_picker_focus(tx);
     } else {
@@ -1188,8 +1531,10 @@ fn select_web_section(s: &mut State, section: Section, tx: Option<&mut rune::Tx>
     let mut prefs = s.settings.shared.borrow_mut();
     if !panel.shown
         || (section == Section::Stats && !super::stats::supported(&prefs))
-        || (matches!(section, Section::OpenCode | Section::Remote)
-            && !panel.can_open_section(&prefs, section))
+        || (matches!(
+            section,
+            Section::OpenCode | Section::Remote | Section::Servers
+        ) && !panel.can_open_section(&prefs, section))
         || (section == Section::ConfigFiles
             && !panel.can_open_section(&prefs, Section::ConfigFiles))
     {
@@ -1217,6 +1562,9 @@ fn select_web_section(s: &mut State, section: Section, tx: Option<&mut rune::Tx>
 
 fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool {
     let panel = &mut s.settings.web;
+    if panel.is_closing() {
+        return true;
+    }
     if let Some(tx) = tx.as_deref_mut()
         && panel.narrow.close_picker_focus(tx)
     {
@@ -1235,6 +1583,11 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if panel.confirm_memory_close {
         panel.confirm_memory_close = false;
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if panel.save_warning {
+        acknowledge_save_warning(s);
         return true;
     }
     if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
@@ -1296,7 +1649,7 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
     if section != Section::OpenCode {
         prefs.hide_opencode();
         panel.logging.close();
-        panel.opencode = opencode::Status::default();
+        panel.opencode.suspend();
     }
     if panel.section != Section::Providers {
         panel.catalog.suspend();
@@ -1335,7 +1688,11 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
 fn open_remote_from_info(s: &mut State) {
     let prefs = s.settings.shared.borrow();
     let panel = &mut s.settings.web;
-    if panel.shown && panel.section == Section::Info && panel.local(&prefs) {
+    if panel.shown
+        && !panel.is_closing()
+        && panel.section == Section::Info
+        && panel.remote_ready(&prefs)
+    {
         panel.info.close();
         panel.section = Section::Remote;
         panel.narrow.close_picker();

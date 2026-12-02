@@ -248,6 +248,7 @@ fn inspect_act_wait_and_capture_at_last_size_and_scale_when_minimized_to_zero() 
     exercise(true);
 }
 
+#[cfg(not(target_os = "android"))]
 #[test]
 fn settings_is_an_independent_offscreen_target_until_closed() {
     let main = Arc::new(AutomationBridge::default());

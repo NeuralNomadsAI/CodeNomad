@@ -45,16 +45,29 @@ fn env_theme_override() -> Option<bool> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct CloseDrain {
+    started: std::time::Instant,
+    last_progress: std::time::Instant,
+    last_revs: Option<(u64, u64, u64)>,
+    settled_ops: u32,
+    max_ops: u32,
+    stall_budget: std::time::Duration,
+    total_budget: std::time::Duration,
+    _cancel: codenomad_client::Sender<()>,
+}
+
 #[derive(Default)]
 pub(super) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) provider_target: Option<super::providers::Target>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(super) open_section: Option<super::responsive::Section>,
     pub(super) memory: super::memory::Setting,
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
     pub(crate) sidecars: super::sidecars::SharedSideCars,
+    sidecar_preview_events: Vec<(String, codenomad_client::transport::WorkspaceEvent)>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -74,9 +87,12 @@ pub(super) struct Preferences {
     pub(super) server_open: Option<super::servers::OpenRequest>,
     pub(super) revision: u64,
     stream: Option<PreferencesWatch>,
+    stream_backend: Option<Backend>,
     closing_stream: Option<codenomad_client::Receiver<()>>,
     closing_stream_client_id: Option<String>,
     authentication_required: bool,
+    home_auth_reopen_available: bool,
+    home_auth_reopen_requested: bool,
     transport_lost: bool,
     observed_clients: Vec<(String, bool)>,
     seen_drops: Vec<(String, u64)>,
@@ -583,6 +599,7 @@ impl Preferences {
         self.config.take_notification_failure()
             | self.state.take_notification_failure()
             | self.server.take_notification_failure()
+            | self.memory.take_hidden_write_failure()
     }
     #[cfg(test)]
     pub(super) fn notification_test_config(&mut self, snapshot: Option<Value>) {
@@ -693,6 +710,27 @@ impl Preferences {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_unconfirmed_writes(&self) -> bool {
+        let base = self.config.has_unconfirmed()
+            || self.state.has_unconfirmed()
+            || self.server.has_unconfirmed()
+            || self.missions.has_unconfirmed()
+            || self.speech.has_unconfirmed()
+            || self.memory.has_unconfirmed_write();
+        #[cfg(target_os = "android")]
+        {
+            base || self.opencode_install.has_unresolved_write()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            base
+        }
+    }
+
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), not(target_os = "android")),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(super) fn flush(&mut self) -> bool {
         use std::time::{Duration, Instant};
         self.missions.suspend_reads();
@@ -743,11 +781,96 @@ impl Preferences {
                 });
             }
         }
-        !self.config.has_unconfirmed()
-            && !self.state.has_unconfirmed()
-            && !self.server.has_unconfirmed()
-            && !self.missions.has_unconfirmed()
-            && !self.speech.has_unconfirmed()
+        !self.has_unconfirmed_writes()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn begin_close_drain(&mut self, wake: Option<rune::Waker>) -> Option<CloseDrain> {
+        use std::time::{Duration, Instant};
+        self.missions.suspend_reads();
+        if self.backend.is_none() || self.authentication_required {
+            return None;
+        }
+        self.observe_transport_drops();
+        self.take_invalidations();
+        let last_revs = self.preferences_revisions();
+        self.prepare_all_drains(true, true);
+        if !self.documents_draining() {
+            return None;
+        }
+        let stall_budget = codenomad_client::http::REQUEST_TIMEOUT * 3 + Duration::from_millis(100);
+        let total_budget = codenomad_client::http::REQUEST_TIMEOUT * 6 + Duration::from_millis(100);
+        let max_ops = 16u32.saturating_add(self.missions.pending_ops().saturating_mul(4));
+        let (cancel, cancelled) = codenomad_client::bounded(1);
+        if let Some(wake) = wake {
+            platform::spawn(async move {
+                while platform::reads::cancellable(
+                    &cancelled,
+                    platform::sleep(Duration::from_millis(250)),
+                )
+                .await
+                .is_some()
+                {
+                    wake();
+                }
+            });
+        }
+        let now = Instant::now();
+        Some(CloseDrain {
+            started: now,
+            last_progress: now,
+            last_revs,
+            settled_ops: 0,
+            max_ops,
+            stall_budget,
+            total_budget,
+            _cancel: cancel,
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn step_close_drain(&mut self, drain: &mut CloseDrain) -> (bool, bool) {
+        use std::time::Instant;
+        if self.backend.is_none() || self.authentication_required {
+            return (false, true);
+        }
+        if !self.documents_draining()
+            || drain.started.elapsed() >= drain.total_budget
+            || drain.last_progress.elapsed() >= drain.stall_budget
+            || drain.settled_ops >= drain.max_ops
+        {
+            return (false, true);
+        }
+        let transport_or_watch = self.observe_transport_drops() | self.take_invalidations();
+        let revs = self.preferences_revisions();
+        let rev_changed = revs != drain.last_revs;
+        drain.last_revs = revs;
+        if transport_or_watch || rev_changed {
+            self.prepare_all_drains(rev_changed, false);
+        }
+        let (doc_changed, dropped_mid_poll, settled) = self.poll_documents_inner(false);
+        if settled {
+            drain.settled_ops += 1;
+            if !rev_changed && !dropped_mid_poll {
+                drain.last_progress = Instant::now();
+            }
+        }
+        if dropped_mid_poll || settled {
+            self.prepare_all_drains(false, false);
+        }
+        let still_draining = self.documents_draining()
+            && drain.started.elapsed() < drain.total_budget
+            && drain.last_progress.elapsed() < drain.stall_budget
+            && drain.settled_ops < drain.max_ops;
+        (
+            still_draining,
+            doc_changed
+                | transport_or_watch
+                | rev_changed
+                | dropped_mid_poll
+                | settled
+                | !still_draining,
+        )
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -768,6 +891,7 @@ impl Preferences {
                 .missions
                 .draining(can_start_missions_write, config_refreshing)
             || self.speech.draining()
+            || self.memory.has_pending_write()
             || (self.speech.needs_reconciliation()
                 && !self.server.read_failed()
                 && self.server.refreshing())
@@ -807,6 +931,8 @@ impl Preferences {
             .as_ref()
             .map_or(0, |b| b.client.drop_generation());
         self.authentication_required = false;
+        self.home_auth_reopen_available = false;
+        self.home_auth_reopen_requested = false;
         self.transport_lost = same_address;
         self.observed_clients.clear();
         self.native_stream_offline.clear();
@@ -978,6 +1104,7 @@ impl Preferences {
         {
             let (watch, task) = PreferencesWatch::task(backend.clone(), project, wake.clone());
             self.stream = Some(watch);
+            self.stream_backend = Some(backend.clone());
             self.sync_drop_watch();
             platform::spawn(task);
         }
@@ -989,6 +1116,7 @@ impl Preferences {
             self.take_invalidations();
         }
         if let Some(watch) = self.stream.take() {
+            self.stream_backend = None;
             self.closing_stream_client_id = Some(watch.client_id().to_owned());
             self.closing_stream = Some(watch.stop());
             self.sync_drop_watch();
@@ -1002,8 +1130,41 @@ impl Preferences {
             .filter(|reader| !reader.is_closed())
     }
 
+    pub(super) fn take_sidecar_preview_events(
+        &mut self,
+    ) -> Vec<(String, codenomad_client::transport::WorkspaceEvent)> {
+        std::mem::take(&mut self.sidecar_preview_events)
+    }
+
     pub(super) fn authentication_required(&self) -> bool {
         self.authentication_required
+    }
+
+    pub(super) fn set_home_auth_reopen_available(&mut self, available: bool) -> bool {
+        let next = available && self.authentication_required;
+        let changed = self.home_auth_reopen_available != next;
+        self.home_auth_reopen_available = next;
+        if !next {
+            self.home_auth_reopen_requested = false;
+        }
+        changed
+    }
+
+    pub(super) fn can_reopen_home_auth(&self) -> bool {
+        self.authentication_required && self.home_auth_reopen_available
+    }
+
+    pub(super) fn request_home_auth_reopen(&mut self) {
+        if self.can_reopen_home_auth() {
+            self.home_auth_reopen_requested = true;
+            if let Some(wake) = &self.main_wake {
+                wake();
+            }
+        }
+    }
+
+    pub(super) fn take_home_auth_reopen_requested(&mut self) -> bool {
+        std::mem::take(&mut self.home_auth_reopen_requested)
     }
 
     pub(super) fn sidecars_backend(&self) -> Option<&Backend> {
@@ -1032,15 +1193,29 @@ impl Preferences {
     }
 
     pub fn observe_authentication(&mut self) -> bool {
+        self.observe_authentication_backend().is_some()
+    }
+
+    pub(super) fn observe_authentication_backend(&mut self) -> Option<Backend> {
         if self
             .stream
             .as_ref()
             .is_some_and(PreferencesWatch::take_authentication_required)
         {
-            self.require_authentication();
-            true
+            let expired = self.stream_backend.clone()?;
+            if self
+                .backend
+                .as_ref()
+                .is_some_and(|current| current.client.same_connection(&expired.client))
+            {
+                self.require_authentication();
+                Some(expired)
+            } else {
+                self.unwatch();
+                None
+            }
         } else {
-            false
+            None
         }
     }
 
@@ -1336,7 +1511,12 @@ impl Preferences {
             }
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();
             let mut sidecars_changed = false;
+            let owner = self.backend.as_ref().map(|b| b.client_id.clone());
             for event in sidecar_events {
+                if let Some(owner) = &owner {
+                    self.sidecar_preview_events
+                        .push((owner.clone(), event.clone()));
+                }
                 sidecars_changed |= self.sidecars.apply_event(event);
             }
             if sidecars_reconnect
@@ -1373,8 +1553,7 @@ impl Preferences {
 
     fn poll_documents_inner(&mut self, revalidate_idle: bool) -> (bool, bool, bool) {
         let install = self.opencode_install.poll();
-        let sidecar_owner = self.backend.as_ref().map(|b| b.client_id.as_str());
-        let sidecars_polled = self.sidecars.poll(sidecar_owner);
+        let sidecars_polled = self.sidecars.poll(self.backend.as_ref());
         if sidecars_polled {
             self.revision += 1;
         }
@@ -2272,6 +2451,12 @@ impl Preferences {
     #[cfg(test)]
     pub(super) fn fixture_state(&mut self, value: Value) {
         self.state.snapshot = Some(value);
+        self.revision += 1;
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_server(&mut self, value: Value) {
+        self.server.snapshot = Some(value);
         self.revision += 1;
     }
 

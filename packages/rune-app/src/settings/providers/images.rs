@@ -241,6 +241,12 @@ impl Images {
                     if !self.trailing && !self.write_active {
                         match outcome {
                             ReadOutcome::Snapshot(snapshot) => {
+                                #[cfg(target_os = "android")]
+                                write_barrier::clear_unconfirmed(
+                                    Domain::Images,
+                                    &target.backend.base,
+                                    &target.workspace,
+                                );
                                 self.snapshot = Some(snapshot);
                                 self.unsupported = false;
                                 self.stale_after_write = false;
@@ -360,7 +366,17 @@ impl Images {
         self.error = false;
         self.generation_picker_open = false;
         self.write_active = true;
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
+            #[cfg(target_os = "android")]
+            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                .await
+                .is_err()
+            {
+                guard.finish(false);
+                return;
+            }
             let ok = images::save(&live.backend, &live.workspace, &directory, &mutation)
                 .await
                 .is_ok();

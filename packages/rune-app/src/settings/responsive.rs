@@ -135,15 +135,16 @@ impl Section {
 #[derive(Default, Clone, Copy, Debug)]
 pub(super) struct NarrowState {
     width: f32,
+    touch: bool,
     picker_open: bool,
 }
 
 impl NarrowState {
     pub(super) fn is_narrow(self) -> bool {
-        chrome::is_narrow(self.width)
+        self.touch || chrome::is_narrow(self.width)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(super) fn width(self) -> f32 {
         if self.width > 0.0 {
             self.width
@@ -152,7 +153,7 @@ impl NarrowState {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn effective_width(self, fallback_width: f32) -> f32 {
         if self.width > 0.0 {
             self.width
@@ -161,14 +162,25 @@ impl NarrowState {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn seed_width(&mut self, width: f32) {
         if width > 0.0 {
             self.width = width;
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    pub(super) fn seed_touch(&mut self, touch: bool) {
+        self.touch = touch;
+        if !self.is_narrow() {
+            self.picker_open = false;
+        }
+    }
+
+    #[cfg(all(
+        any(test, feature = "test-support"),
+        not(any(target_arch = "wasm32", target_os = "android"))
+    ))]
     pub(super) fn open_picker_for_gallery(&mut self) {
         self.width = 411.0;
         self.picker_open = true;
@@ -203,13 +215,20 @@ impl NarrowState {
 
     /// Updates the measured viewport width. Vertical-only IME resizes leave width unchanged and
     /// preserve the picker state; widening past the breakpoint closes the compact picker.
+    #[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
     pub(super) fn measure(&mut self, width: f32, tx: &mut rune::Tx) {
-        if width <= 0.0 || (self.width - width).abs() <= 0.5 {
+        self.measure_with_touch(width, self.touch, tx);
+    }
+
+    pub(super) fn measure_with_touch(&mut self, width: f32, touch: bool, tx: &mut rune::Tx) {
+        let touch_changed = self.touch != touch;
+        if width <= 0.0 || ((self.width - width).abs() <= 0.5 && !touch_changed) {
             tx.live_only();
             return;
         }
         let was_narrow = self.is_narrow();
         self.width = width;
+        self.touch = touch;
         let now_narrow = self.is_narrow();
         if !now_narrow {
             self.picker_open = false;

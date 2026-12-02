@@ -66,6 +66,30 @@ fn plain(path: &Path, directory: bool) -> Result<()> {
 impl Files {
     // The host supplies its owned profile directory after successful bootstrap.
     pub fn open(directory: PathBuf) -> Result<Self> {
+        #[cfg(target_os = "android")]
+        {
+            // Same-process Activity recreation can briefly overlap with a trailing background
+            // store flush; wait briefly on `WouldBlock` instead of permanently stranding `Store`.
+            for attempt in 0..20 {
+                match Self::open_with_lock(directory.clone(), "state.lock", false) {
+                    Ok(files) => return Ok(files),
+                    Err(err)
+                        if attempt < 19
+                            && (err
+                                .downcast_ref::<std::fs::TryLockError>()
+                                .is_some_and(|e| {
+                                    matches!(e, std::fs::TryLockError::WouldBlock)
+                                })
+                                || err.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                                    e.kind() == std::io::ErrorKind::WouldBlock
+                                })) =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
         Self::open_with_lock(directory, "state.lock", false)
     }
 
@@ -93,6 +117,28 @@ impl Files {
     fn prepare_directory(directory: &Path) -> Result<()> {
         if !directory.is_absolute() {
             return Err("absolute state directory required".into());
+        }
+        #[cfg(target_os = "android")]
+        if let Some(app_dir) = crate::platform::paired_device::android_app_data_dir()
+            && (directory == app_dir || directory.parent() == Some(app_dir.as_path()))
+            && let Some(files_dir) = app_dir.parent()
+            && let Some(pkg_root) = files_dir.parent()
+        {
+            plain(pkg_root, true)?;
+            match fs::create_dir(files_dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+            plain(files_dir, true)?;
+            if directory != app_dir {
+                match fs::create_dir(&app_dir) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.into()),
+                }
+                plain(&app_dir, true)?;
+            }
         }
         plain(directory.parent().ok_or("missing state parent")?, true)?;
         match fs::create_dir(directory) {
@@ -383,6 +429,248 @@ pub struct Store {
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
 
+#[cfg(any(target_os = "android", test))]
+mod android_unconfirmed {
+    use super::*;
+    use std::sync::{
+        LazyLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    };
+
+    const FLAG_FILE: &str = "preferences-unconfirmed.flag";
+
+    #[derive(Default)]
+    struct MarkerState {
+        checked_gen: u64,
+        startup_warning_pending: bool,
+        durable: bool,
+    }
+
+    static GATE: LazyLock<async_lock::Mutex<MarkerState>> =
+        LazyLock::new(|| async_lock::Mutex::new(MarkerState::default()));
+    static STARTUP_GEN: AtomicU64 = AtomicU64::new(1);
+    static EPOCH: AtomicU64 = AtomicU64::new(0);
+    static DURABLE: AtomicBool = AtomicBool::new(false);
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    #[cfg(test)]
+    static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+    pub(super) fn current_generation() -> u64 {
+        STARTUP_GEN.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn begin_startup() -> u64 {
+        STARTUP_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    #[cfg(test)]
+    pub(super) fn reset_test_dir(dir: Option<PathBuf>) {
+        if let Ok(mut slot) = TEST_DIR.lock() {
+            *slot = dir;
+        }
+        EPOCH.fetch_add(1, Ordering::SeqCst);
+        DURABLE.store(false, Ordering::SeqCst);
+        if let Some(mut state) = GATE.try_lock() {
+            *state = MarkerState::default();
+        }
+    }
+
+    fn marker_dir() -> Result<PathBuf> {
+        #[cfg(test)]
+        {
+            return TEST_DIR
+                .lock()
+                .map_err(|_| "state store unavailable")?
+                .clone()
+                .ok_or_else(|| "state store unavailable".into());
+        }
+        #[cfg(all(target_os = "android", not(test)))]
+        {
+            crate::platform::paired_device::android_app_data_dir()
+                .ok_or_else(|| "state store unavailable".into())
+        }
+    }
+
+    fn read_flag_sync(dir: &Path) -> bool {
+        let path = dir.join(FLAG_FILE);
+        if plain(&path, false).is_err() {
+            return false;
+        }
+        fs::read(&path).is_ok_and(|bytes| bytes == b"1")
+    }
+
+    fn write_flag_sync(dir: &Path) -> Result<()> {
+        Files::prepare_directory(dir)?;
+        let path = dir.join(FLAG_FILE);
+        plain(&path, false)?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!("{FLAG_FILE}.{}.{seq}.tmp", std::process::id()));
+        let write = (|| -> Result<()> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+            file.write_all(b"1")?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, &path)?;
+            #[cfg(unix)]
+            if let Ok(parent) = File::open(dir) {
+                let _ = parent.sync_all();
+            }
+            Ok(())
+        })();
+        if write.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        write
+    }
+
+    fn remove_flag_sync(dir: &Path) -> Result<()> {
+        let path = dir.join(FLAG_FILE);
+        plain(&path, false)?;
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                #[cfg(unix)]
+                if let Ok(parent) = File::open(dir) {
+                    let _ = parent.sync_all();
+                }
+                Ok(())
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub(super) async fn persist(admitted_gen: u64) -> Result<()> {
+        let dir = marker_dir()?;
+        if STARTUP_GEN.load(Ordering::SeqCst) != admitted_gen {
+            return Err("activity superseded".into());
+        }
+        EPOCH.fetch_add(1, Ordering::SeqCst);
+        let mut state = GATE.lock().await;
+        if STARTUP_GEN.load(Ordering::SeqCst) != admitted_gen || admitted_gen < state.checked_gen {
+            return Err("activity superseded".into());
+        }
+        if state.checked_gen < admitted_gen {
+            let read_dir = dir.clone();
+            let present = tokio::task::spawn_blocking(move || read_flag_sync(&read_dir))
+                .await
+                .unwrap_or(false);
+            state.startup_warning_pending = present;
+            state.checked_gen = admitted_gen;
+        }
+        if !state.durable {
+            let write_dir = dir;
+            tokio::task::spawn_blocking(move || write_flag_sync(&write_dir))
+                .await
+                .map_err(|_| "state store worker cancelled")??;
+            state.durable = true;
+            DURABLE.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn peek_startup(generation: u64) -> bool {
+        let Ok(dir) = marker_dir() else {
+            return false;
+        };
+        let mut state = GATE.lock().await;
+        if generation < state.checked_gen {
+            return false;
+        }
+        if state.checked_gen < generation {
+            let present = tokio::task::spawn_blocking(move || read_flag_sync(&dir))
+                .await
+                .unwrap_or(false);
+            state.startup_warning_pending = present;
+            state.checked_gen = generation;
+            state.durable = present;
+            DURABLE.store(present, Ordering::SeqCst);
+        }
+        state.startup_warning_pending
+    }
+
+    pub(super) fn acknowledge_startup(generation: u64) {
+        crate::platform::spawn(async move {
+            let mut state = GATE.lock().await;
+            if state.checked_gen == generation {
+                state.startup_warning_pending = false;
+            }
+        });
+    }
+
+    pub(super) fn clear() {
+        if !DURABLE.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(dir) = marker_dir() else {
+            return;
+        };
+        let expected_epoch = EPOCH.load(Ordering::SeqCst);
+        let expected_gen = STARTUP_GEN.load(Ordering::SeqCst);
+        crate::platform::spawn(async move {
+            let mut state = GATE.lock().await;
+            if state.checked_gen != expected_gen
+                || STARTUP_GEN.load(Ordering::SeqCst) != expected_gen
+                || state.startup_warning_pending
+                || !state.durable
+                || EPOCH.load(Ordering::SeqCst) != expected_epoch
+            {
+                return;
+            }
+            let removed = tokio::task::spawn_blocking(move || remove_flag_sync(&dir))
+                .await
+                .ok()
+                .is_some_and(|res| res.is_ok());
+            if removed {
+                state.durable = false;
+                DURABLE.store(false, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn android_startup_generation() -> u64 {
+    android_unconfirmed::current_generation()
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn begin_android_startup_check() -> u64 {
+    android_unconfirmed::begin_startup()
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) async fn persist_unconfirmed_preference_writes(admitted_gen: u64) -> Result<()> {
+    android_unconfirmed::persist(admitted_gen).await
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) async fn peek_unconfirmed_preference_writes_async(generation: u64) -> bool {
+    android_unconfirmed::peek_startup(generation).await
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn acknowledge_startup_unconfirmed_warning(generation: u64) {
+    android_unconfirmed::acknowledge_startup(generation);
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn clear_unconfirmed_preference_writes() {
+    android_unconfirmed::clear();
+}
+
+#[cfg(test)]
+pub(crate) fn reset_android_unconfirmed_dir_for_test(dir: Option<PathBuf>) {
+    android_unconfirmed::reset_test_dir(dir);
+}
+
 #[derive(Default)]
 struct ProfileControl {
     files: Option<std::sync::Arc<Files>>,
@@ -609,7 +897,7 @@ impl Store {
                 ))
             })
             .await??;
-        Ok(Self {
+        let store = Self {
             files: std::sync::Arc::new(files),
             profile_control: std::sync::Arc::new(std::sync::Mutex::new(ProfileControl {
                 files: profile_control.map(std::sync::Arc::new),
@@ -624,7 +912,8 @@ impl Store {
             file_drafts_queue: Default::default(),
             mission_seen_write: Default::default(),
             gate: std::sync::Arc::new(std::sync::Mutex::new(WriteGate::new(restore))),
-        })
+        };
+        Ok(store)
     }
     pub async fn load(&self) -> Result<Option<Vec<u8>>> {
         let files = self.files.clone();

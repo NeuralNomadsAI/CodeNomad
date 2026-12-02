@@ -253,6 +253,8 @@ pub(super) struct Manager {
     copy_flight: Option<(u64, Receiver<bool>)>,
     pending_account: Option<AccountAction>,
     account_flight: Option<AccountFlight>,
+    #[cfg(target_os = "android")]
+    unconfirmed_write: bool,
     pub account_errors: BTreeMap<String, ErrorCopy>,
     renames: BTreeMap<(String, String), RenameDraft>,
     external_link: ExternalLink,
@@ -289,6 +291,8 @@ impl Default for Manager {
             copy_flight: None,
             pending_account: None,
             account_flight: None,
+            #[cfg(target_os = "android")]
+            unconfirmed_write: false,
             account_errors: BTreeMap::new(),
             renames: BTreeMap::new(),
             external_link: ExternalLink::default(),
@@ -303,22 +307,37 @@ impl Default for Manager {
 }
 
 impl Manager {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.auth_flight.is_some() || self.account_flight.is_some() || self.unconfirmed_write
+    }
+
     pub(super) fn toggle(&mut self) {
+        #[cfg(target_os = "android")]
+        let unconfirmed_write =
+            self.unconfirmed_write || self.auth_flight.is_some() || self.account_flight.is_some();
         self.cancel_remote_attempt();
         self.cancel_account_flight();
         let next = !self.expanded;
         *self = Self {
             expanded: next,
+            #[cfg(target_os = "android")]
+            unconfirmed_write,
             ..Self::default()
         };
     }
 
     pub(super) fn suspend(&mut self) {
+        #[cfg(target_os = "android")]
+        let unconfirmed_write =
+            self.unconfirmed_write || self.auth_flight.is_some() || self.account_flight.is_some();
         self.cancel_remote_attempt();
         self.cancel_account_flight();
         let expanded = self.expanded;
         *self = Self {
             expanded,
+            #[cfg(target_os = "android")]
+            unconfirmed_write,
             ..Self::default()
         };
     }
@@ -335,6 +354,10 @@ impl Manager {
             || self.pending_account.is_some();
         if !had_active {
             return false;
+        }
+        #[cfg(target_os = "android")]
+        if self.auth_flight.is_some() || self.account_flight.is_some() {
+            self.unconfirmed_write = true;
         }
         self.cancel_remote_attempt();
         self.cancel_account_flight();
@@ -1089,6 +1112,10 @@ impl Manager {
                 .find(|p| p.is_configurable())
                 .map(|p| p.id.clone());
         }
+        #[cfg(target_os = "android")]
+        if self.auth_flight.is_none() && self.account_flight.is_none() {
+            self.unconfirmed_write = false;
+        }
         self.snapshot = Some(snap);
     }
 
@@ -1134,6 +1161,10 @@ impl Manager {
                 }
             }
             AccountFlightOutcome::Failed(err) => {
+                #[cfg(target_os = "android")]
+                {
+                    self.unconfirmed_write = true;
+                }
                 self.account_errors
                     .insert(integration_id, account_error_copy(err));
             }
@@ -1159,8 +1190,24 @@ impl Manager {
         let (backend_cl, ws_cl, wake_cl) = (backend.clone(), workspace.to_owned(), wake.clone());
         let action_cl = action.clone();
         self.account_flight = Some((action, cancel_tx, cancel_flag, rx));
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             if cancel_cl.load(Ordering::Acquire) {
+                return;
+            }
+            #[cfg(target_os = "android")]
+            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                .await
+                .is_err()
+            {
+                if out
+                    .send(AccountFlightOutcome::Failed(AuthError::Failed))
+                    .await
+                    .is_ok()
+                {
+                    wake_cl();
+                }
                 return;
             }
             let Some(outcome) = platform::reads::cancellable(&cancelled, async {
@@ -1492,10 +1539,26 @@ impl Manager {
                 let (backend_cl, ws_cl, wake_cl) =
                     (backend.clone(), workspace.to_owned(), wake.clone());
                 self.auth_flight = Some((seq, cancel_tx, handover));
+                #[cfg(target_os = "android")]
+                let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
                     if cancelled.is_closed()
                         || matches!(*handover_cl.lock().unwrap(), AuthHandover::Cancelled)
                     {
+                        return;
+                    }
+                    #[cfg(target_os = "android")]
+                    if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                        .await
+                        .is_err()
+                    {
+                        let mut slot = handover_cl.lock().unwrap();
+                        if !matches!(*slot, AuthHandover::Cancelled) {
+                            *slot =
+                                AuthHandover::Ready(AuthFlightOutcome::Failed(AuthError::Failed));
+                            drop(slot);
+                            wake_cl();
+                        }
                         return;
                     }
                     let Some(outcome) = (match method {
@@ -1635,8 +1698,24 @@ impl Manager {
                 let (backend_cl, ws_cl, wake_cl) =
                     (backend.clone(), workspace.to_owned(), wake.clone());
                 self.auth_flight = Some((seq, cancel_tx, handover));
+                #[cfg(target_os = "android")]
+                let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
                     if matches!(*handover_cl.lock().unwrap(), AuthHandover::Cancelled) {
+                        return;
+                    }
+                    #[cfg(target_os = "android")]
+                    if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                        .await
+                        .is_err()
+                    {
+                        let mut slot = handover_cl.lock().unwrap();
+                        if !matches!(*slot, AuthHandover::Cancelled) {
+                            *slot =
+                                AuthHandover::Ready(AuthFlightOutcome::Failed(AuthError::Failed));
+                            drop(slot);
+                            wake_cl();
+                        }
                         return;
                     }
                     let Some(res) = platform::reads::cancellable(

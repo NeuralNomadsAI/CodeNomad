@@ -439,7 +439,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         timeline::filters_changed(s);
     }
     changed |= timeline::search::settle_destination(s, tx);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
         changed |= settings::poll_stats(s, now, tx);
     }
@@ -471,8 +471,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll_file_drafts(s, now, tx);
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
-    if let Some(sidecar) = settings::take_pending_sidecar_open(s) {
-        preview::open_sidecar(s, sidecar, tx);
+    if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
+        preview::open_sidecar_with_backend(s, sidecar, backend, tx);
+        settings::finish_sidecar_open(s);
         changed = true;
     }
     changed |= preview::poll(s, tx);
@@ -543,7 +544,7 @@ fn main() {
         gallery::shell::run();
         return;
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(all(feature = "test-support", not(target_os = "android")))]
     if platform::has_flag("--gallery-preferences") {
         settings::gallery();
         return;
@@ -629,14 +630,13 @@ fn run_app() {
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);
+            #[cfg(not(target_arch = "wasm32"))]
+            workspace::release_window_store(s);
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            {
-                workspace::release_window_store(s);
-                platform::window_restore::close(
-                    rune_theme_codenomad::shell::application_quitting()
-                        || platform::updater::has_pending_install(),
-                );
-            }
+            platform::window_restore::close(
+                rune_theme_codenomad::shell::application_quitting()
+                    || platform::updater::has_pending_install(),
+            );
         },
     );
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]

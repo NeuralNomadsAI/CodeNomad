@@ -153,10 +153,21 @@ pub(crate) fn suppress_unbacked_warning() -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::PathBuf> {
-    if cfg!(any(test, feature = "test-support")) || suppress_unbacked_warning() {
+    if cfg!(any(test, feature = "test-support")) {
         return None;
     }
-    crate::host::standalone_state_directory(backend_base)
+    #[cfg(target_os = "android")]
+    {
+        let _ = backend_base;
+        crate::platform::paired_device::android_app_data_dir().map(|dir| dir.join("state"))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if suppress_unbacked_warning() {
+            return None;
+        }
+        crate::host::standalone_state_directory(backend_base)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -165,8 +176,16 @@ mod native;
 pub use native::Store;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::draft_payloads;
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub(crate) use native::reset_android_unconfirmed_dir_for_test;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) use native::windows;
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "android", test)))]
+pub(crate) use native::{
+    acknowledge_startup_unconfirmed_warning, android_startup_generation,
+    begin_android_startup_check, clear_unconfirmed_preference_writes,
+    peek_unconfirmed_preference_writes_async, persist_unconfirmed_preference_writes,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod web;

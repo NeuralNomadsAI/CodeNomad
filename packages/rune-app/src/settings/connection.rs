@@ -1,17 +1,33 @@
 use crate::State;
 
 pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
-    let clients = crate::workspace::conversation_stream_clients(s);
     let mut prefs = s.settings.shared.borrow_mut();
     if s.screen.launcher().is_none() {
         prefs.bind(Some(backend.clone()));
     }
+    let clients = prefs
+        .backend
+        .as_ref()
+        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .unwrap_or_default();
+    prefs.observe_conversation_clients(&clients);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rebind_home_server(s: &mut State, backend: &crate::backend::Backend) {
+    let clients = crate::workspace::conversation_stream_clients_for(s, backend);
+    let mut prefs = s.settings.shared.borrow_mut();
+    prefs.bind(Some(backend.clone()));
     prefs.observe_conversation_clients(&clients);
 }
 
 pub(crate) fn tab_activated(s: &State) {
-    let clients = crate::workspace::conversation_stream_clients(s);
     let mut prefs = s.settings.shared.borrow_mut();
+    let clients = prefs
+        .backend
+        .as_ref()
+        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .unwrap_or_default();
     prefs.observe_conversation_clients(&clients);
     prefs.revalidate_transport();
 }
@@ -20,8 +36,21 @@ pub(crate) fn bound_backend(s: &State) -> Option<crate::backend::Backend> {
     s.settings.shared.borrow().backend.clone()
 }
 
-pub(crate) fn stop_before_conversation(s: &State) -> Option<codenomad_client::Receiver<()>> {
-    s.settings.shared.borrow_mut().stop_before_conversation()
+pub(crate) fn stop_before_conversation(
+    s: &State,
+    target: Option<&crate::backend::Backend>,
+) -> Option<codenomad_client::Receiver<()>> {
+    let mut prefs = s.settings.shared.borrow_mut();
+    if target.is_none_or(|backend| {
+        prefs
+            .backend
+            .as_ref()
+            .is_some_and(|bound| bound.client.same_connection(&backend.client))
+    }) {
+        prefs.stop_before_conversation()
+    } else {
+        None
+    }
 }
 
 pub(crate) fn conversation_authentication(
@@ -60,7 +89,13 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             crate::workspace::suspend_missions(s);
             return true;
         }
-        prefs.require_authentication();
+        if prefs
+            .backend
+            .as_ref()
+            .is_some_and(|bound| bound.client.same_connection(&expired.client))
+        {
+            prefs.require_authentication();
+        }
         let renewing = s.screen.launcher_mut().is_some_and(|launcher| {
             launcher.authentication_required = true;
             #[cfg(not(target_arch = "wasm32"))]
@@ -327,10 +362,18 @@ pub(crate) fn connection_event(
                     return;
                 }
                 let other_healthy =
-                    crate::workspace::conversation_stream_clients(s)
-                        .iter()
-                        .any(|(id, healthy)| {
-                            *healthy && s.conversation_client_id.as_deref() != Some(id.as_str())
+                    s.settings
+                        .shared
+                        .borrow()
+                        .backend
+                        .as_ref()
+                        .is_some_and(|bound| {
+                            crate::workspace::conversation_stream_clients_for(s, bound)
+                                .iter()
+                                .any(|(id, healthy)| {
+                                    *healthy
+                                        && s.conversation_client_id.as_deref() != Some(id.as_str())
+                                })
                         });
                 let mut prefs = s.settings.shared.borrow_mut();
                 let other_healthy = other_healthy || prefs.has_healthy_watch_stream();

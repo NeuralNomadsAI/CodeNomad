@@ -48,14 +48,26 @@ pub(super) struct State {
     read_flight: Option<(u64, Sender<()>, Receiver<Result<LoginStartState>>)>,
     write_flight: Option<(
         u64,
-        Receiver<std::result::Result<LoginStartState, LoginStartError>>,
+        Receiver<(std::result::Result<LoginStartState, LoginStartError>, bool)>,
     )>,
     pending_write_error: Option<LoginStartError>,
+    #[cfg(target_os = "android")]
+    unconfirmed: bool,
     needs_reload: bool,
     info_open: bool,
 }
 
 impl State {
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.write_flight.is_some() || self.pending_write_error.is_some() || self.unconfirmed
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn set_unconfirmed(&mut self, unconfirmed: bool) {
+        self.unconfirmed = unconfirmed;
+    }
+
     pub(super) fn poll(&mut self, prefs: &Preferences, wake: &rune::Waker) -> bool {
         let transport = prefs.opencode_transport_generation();
         let epoch = transport.as_ref().map(|(_, epoch)| *epoch);
@@ -66,9 +78,13 @@ impl State {
             .map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
+            #[cfg(target_os = "android")]
+            let unconfirmed = self.unconfirmed || self.write_flight.is_some();
             *self = Self {
                 authority: authority.map(str::to_owned),
                 transport_epoch: epoch,
+                #[cfg(target_os = "android")]
+                unconfirmed,
                 ..Self::default()
             };
         } else if epoch != self.transport_epoch {
@@ -84,38 +100,63 @@ impl State {
             self.needs_reload = true;
         }
 
-        let write_done = self
-            .write_flight
-            .as_ref()
-            .and_then(|(seq, rx)| rx.try_recv().ok().map(|res| (*seq, res)));
-        if let Some((seq, result)) = write_done {
+        let write_done = match &self.write_flight {
+            Some((seq, rx)) => match rx.try_recv() {
+                Ok(res) => Some((*seq, Ok(res))),
+                Err(codenomad_client::TryRecvError::Closed) => Some((*seq, Err(()))),
+                Err(codenomad_client::TryRecvError::Empty) => None,
+            },
+            None => None,
+        };
+        if let Some((seq, outcome)) = write_done {
             self.write_flight = None;
             changed = true;
-            if seq == self.sequence && self.transport_epoch.is_some() {
-                match result {
-                    Ok(state) => {
-                        self.status = Some(state);
-                        self.failure = None;
-                        self.pending_write_error = None;
-                        self.needs_reload = false;
-                    }
-                    Err(error) => {
-                        // Reload actual host state after a refused change; keep the cause unless
-                        // reading the host state also fails.
-                        if self.start_read(prefs, wake) {
-                            self.pending_write_error = Some(error);
+            match outcome {
+                Ok((result, dispatched))
+                    if seq == self.sequence && self.transport_epoch.is_some() =>
+                {
+                    match result {
+                        Ok(state) => {
+                            self.status = Some(state);
+                            self.failure = None;
+                            self.pending_write_error = None;
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = false;
+                            }
                             self.needs_reload = false;
-                        } else {
-                            self.failure = Some(Failure::from(error));
-                            self.needs_reload = true;
+                        }
+                        Err(error) => {
+                            #[cfg(target_os = "android")]
+                            if dispatched && error != LoginStartError::UnsupportedBinary {
+                                self.unconfirmed = true;
+                            } else {
+                                self.unconfirmed = false;
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            let _ = dispatched;
+                            // Reload actual host state after a refused change; keep the cause unless
+                            // reading the host state also fails.
+                            if self.start_read(prefs, wake) {
+                                self.pending_write_error = Some(error);
+                                self.needs_reload = false;
+                            } else {
+                                self.failure = Some(Failure::from(error));
+                                self.needs_reload = true;
+                            }
                         }
                     }
                 }
-            } else {
-                // Transport dropped or reconnected while the POST was in flight: ignore the
-                // pre-reconnect response and force an authoritative follow-up GET once online.
-                self.pending_write_error = None;
-                self.needs_reload = true;
+                _ => {
+                    // Transport dropped or reconnected while the POST was in flight: ignore the
+                    // pre-reconnect response and force an authoritative follow-up GET once online.
+                    #[cfg(target_os = "android")]
+                    {
+                        self.unconfirmed = true;
+                    }
+                    self.pending_write_error = None;
+                    self.needs_reload = true;
+                }
             }
         }
 
@@ -131,6 +172,10 @@ impl State {
                 match result {
                     Ok(state) => {
                         self.status = Some(state);
+                        #[cfg(target_os = "android")]
+                        {
+                            self.unconfirmed = false;
+                        }
                         self.failure = write_error.map(Failure::from);
                     }
                     Err(_) => {
@@ -209,9 +254,22 @@ impl State {
         self.pending_write_error = None;
         let (out, rx) = bounded(1);
         self.write_flight = Some((seq, rx));
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let result = set_opencode_login_start(&backend, enabled).await;
-            if out.send(result).await.is_ok() {
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let outcome = if !marker_ok {
+                (Err(LoginStartError::Failed), false)
+            } else {
+                (set_opencode_login_start(&backend, enabled).await, true)
+            };
+            if out.send(outcome).await.is_ok() {
                 wake();
             }
         });
