@@ -1,0 +1,272 @@
+use super::Step;
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
+use crate::{Phase, State, chat, composer, git, transport::Event};
+
+pub(super) fn handle_sync(
+    s: &mut State,
+    event: Event,
+    visible: bool,
+    stale_activity: bool,
+    clock: Option<f64>,
+) -> Step {
+    let (page, reader_version) = match event {
+        Event::Sync(page) => (page, None),
+        Event::ReaderSync { page, version } => (page, Some(version)),
+        Event::GuardedReaderSync {
+            page,
+            version,
+            fence,
+        } => {
+            if !fence.is_current() {
+                let installed = visible
+                    && install_initial_preview(
+                        s,
+                        page.rows,
+                        page.older.is_some(),
+                        fence.boundary(),
+                    );
+                if let Some(reader) = &mut s.reader {
+                    reader.refresh_stale_initial_window();
+                }
+                return if installed {
+                    Step::SkipChanged
+                } else {
+                    Step::Skip
+                };
+            }
+            if !stale_activity {
+                if let Some(reader) = &mut s.reader {
+                    reader.observed_running(page.running, version, s.phase.running());
+                }
+                if let Some(agent) = &mut s.agent {
+                    agent.observe_running(page.running);
+                }
+            }
+            (page, Some(version))
+        }
+        _ => return Step::Skip,
+    };
+    let newly_connected = !s.conversation_stream_connected;
+    s.conversation_stream_connected = true;
+    #[cfg(target_arch = "wasm32")]
+    platform::pairing::observe_conversation_authenticated(s, newly_connected);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = newly_connected;
+    if s.reader.is_none() {
+        // Direct startup also uses Reconnecting to stage a fresh transcript read.
+        s.status_permissions.synchronized();
+        s.status_services.synchronized();
+    }
+    let fallback_bookmark = match chat::reader::reconcile_bookmark_for_sync(s, &page) {
+        chat::reader::Reconcile::Refetch => return Step::Applied,
+        chat::reader::Reconcile::Keep => None,
+        chat::reader::Reconcile::FallbackBookmark(bookmark) => Some(bookmark),
+    };
+    let sync_undo = if let Some(version) = reader_version
+        && !s.messages.is_empty()
+        && s.reader
+            .as_ref()
+            .is_some_and(|reader| reader.is_resuming() && !reader.provisional())
+    {
+        let authoritative_first = s.messages.iter().find(|r| !s.composer.is_optimistic(&r.id));
+        let authoritative_last = s
+            .messages
+            .iter()
+            .rfind(|r| !s.composer.is_optimistic(&r.id));
+        let trimmed_older = page.older.is_some()
+            && authoritative_first.is_some_and(|first| !page.rows.iter().any(|r| r.id == first.id));
+        let trimmed_newer = page.newer.is_some()
+            && authoritative_last.is_some_and(|last| !page.rows.iter().any(|r| r.id == last.id));
+        (trimmed_older || trimmed_newer).then(|| {
+            let mut prev_rows = std::mem::take(&mut s.messages);
+            prev_rows.retain(|r| !s.composer.is_optimistic(&r.id));
+            (
+                version,
+                page.clone(),
+                prev_rows,
+                s.can_older,
+                s.history_detached,
+                trimmed_older,
+                trimmed_newer,
+            )
+        })
+    } else {
+        None
+    };
+    let had_sync_undo = sync_undo.is_some();
+    let saved_scroll = s.transcript_display.reading().scroll_snapshot();
+    if let Some(reader) = &mut s.reader {
+        reader.clear_sync_undo();
+        if let Some((
+            version,
+            page_copy,
+            prev_rows,
+            prev_can_older,
+            prev_detached,
+            trimmed_older,
+            trimmed_newer,
+        )) = sync_undo
+        {
+            reader.save_sync_undo(
+                page_copy,
+                version,
+                prev_rows,
+                prev_can_older,
+                prev_detached,
+                trimmed_older,
+                trimmed_newer,
+                fallback_bookmark,
+                saved_scroll,
+                clock,
+            );
+        }
+        reader.install(page.newer.is_some());
+        reader.sync_activity(stale_activity);
+    }
+    s.composer
+        .picker
+        .set_attachments_supported(page.user_file_references);
+    git::online(s, true);
+    if let Some(files) = &mut s.files {
+        files.online(true);
+    }
+    if let Some(a) = s.agent.as_mut()
+        && !a.is_scope_missing()
+        && (!a.online || a.running != page.running)
+    {
+        a.online = true;
+        if !s.composer.picker.commands_settled() {
+            s.composer.picker.refresh_commands(&s.reads, &s.wake);
+        }
+        a.refresh(false);
+    }
+    s.composer.clear_optimistic(None);
+    let previous_rows = if !had_sync_undo {
+        std::mem::take(&mut s.messages)
+    } else {
+        Vec::new()
+    };
+    if !previous_rows.is_empty() {
+        chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
+    }
+    s.messages = page.rows;
+    chat::queue::prune_committed(s);
+    s.history_detached = s.reader.is_some() && page.newer.is_some();
+    crate::timeline::restore_search(s);
+    crate::timeline::restore_locked_marker(s);
+    if s.history_detached {
+        s.transcript_display.tool_clock.pause();
+    } else {
+        s.transcript_display.tool_clock.resume();
+    }
+    composer::reconcile(s);
+    s.can_older = page.older.is_some();
+    // An earlier snapshot may already have been queued before the gesture.
+    // The page offer or its cancellation alone settles that gesture.
+    if s.transcript_display.timeline.paging.is_none() {
+        s.paging = false;
+        let keep_retry = matches!(
+            s.transcript_display.timeline.page_retry,
+            Some(crate::transport::HistoryEdge::Before | crate::transport::HistoryEdge::Oldest)
+                if page.older.is_some()
+        ) || matches!(
+            s.transcript_display.timeline.page_retry,
+            Some(crate::transport::HistoryEdge::After) if page.newer.is_some()
+        );
+        if !keep_retry {
+            s.history_error = false;
+            s.transcript_display.timeline.page_retry = None;
+        }
+    }
+    // A newer activity event can run ahead of a snapshot in the content lane.
+    let running = if stale_activity {
+        s.reader
+            .as_ref()
+            .is_some_and(|reader| !reader.independent_status() || reader.running() == Some(true))
+    } else {
+        page.running
+    };
+    s.phase = if running {
+        Phase::Streaming
+    } else {
+        Phase::Ready
+    };
+    s.loading_from_connected_workspace = false;
+    s.stream_offline = false;
+    if visible {
+        if let Some((_, old)) = s
+            .reader
+            .as_mut()
+            .and_then(|reader| reader.snapshot_scope.as_deref_mut())
+            && old.placement_current()
+            && let Some(backend) = s.transcript_display.messages.backend()
+        {
+            *old = backend.history_fence();
+        }
+        chat::session_cache::remember(s);
+    }
+    Step::Applied
+}
+
+pub(super) fn handle_revert_changed(s: &mut State) {
+    chat::session_cache::invalidate_current(s);
+    if let Some(reader) = &mut s.reader
+        && (reader.resuming_oldest() || reader.resuming_latest())
+    {
+        reader.restart_resume();
+    }
+    if let Some(reader) = &mut s.reader
+        && reader.provisional()
+    {
+        (s.messages, s.can_older) = reader.expire_preview();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+    }
+    s.transcript_display.messages.invalidate_boundary();
+}
+
+pub(super) fn install_initial_preview(
+    s: &mut State,
+    rows: Vec<crate::history::Row>,
+    can_older: bool,
+    boundary: codenomad_client::backend::HistoryFence,
+) -> bool {
+    if !s.messages.is_empty()
+        || rows.is_empty()
+        || !s
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.mark_initial_preview(boundary))
+    {
+        return false;
+    }
+    let (rows, can_older) = initial_viewport(s, rows, can_older);
+    s.messages = rows;
+    s.can_older = can_older;
+    s.transcript_display
+        .reading_mut()
+        .note_content_layout_change();
+    crate::timeline::first_window_visible(s);
+    s.revision += 1;
+    true
+}
+
+pub(super) fn initial_viewport(
+    s: &State,
+    mut rows: Vec<crate::history::Row>,
+    can_older: bool,
+) -> (Vec<crate::history::Row>, bool) {
+    let first_rows = chat::reader::FIRST_DRAW_ROWS;
+    if s.reader
+        .as_ref()
+        .is_some_and(|reader| reader.awaiting_first_draw().is_some())
+        && rows.len() > first_rows
+    {
+        rows = rows.split_off(rows.len() - first_rows);
+        return (rows, true);
+    }
+    (rows, can_older)
+}

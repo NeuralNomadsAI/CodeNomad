@@ -348,7 +348,7 @@ fn format_unknown_skips_empty_nested_arrays_instead_of_marking_too_large() {
 }
 
 #[test]
-fn ba22_split_title_requires_word_boundary_and_never_splits_questions_mid_word() {
+fn split_title_requires_word_boundary_and_never_splits_questions_mid_word() {
     assert_eq!(
         split_title("Question".into(), "Questions en cours".into()),
         ("Question".into(), Some("Questions en cours".into()))
@@ -364,10 +364,10 @@ fn ba22_split_title_requires_word_boundary_and_never_splits_questions_mid_word()
 }
 
 #[test]
-fn ba45_tool_headers_keep_lowercase_technical_id_and_title_detail() {
+fn tool_headers_keep_lowercase_technical_id_and_title_detail() {
     let decode_tool = |part: serde_json::Value| -> std::sync::Arc<Tool> {
         let msg = crate::history::decode_message(&serde_json::json!({
-            "id": "m-ba45",
+            "id": "m-header",
             "type": "assistant",
             "time": { "created": 1, "completed": 2 },
             "content": [part]

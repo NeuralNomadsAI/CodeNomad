@@ -7,7 +7,7 @@ const PNG_SAMPLE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWX
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn tr20_tool_result_images_render_for_screenshot_and_read_png() {
+fn tool_result_images_render_for_screenshot_and_read_png() {
     let row = crate::history::decode_message(&json!({
         "type": "assistant",
         "id": "m_img",
@@ -90,7 +90,7 @@ fn tr20_tool_result_images_render_for_screenshot_and_read_png() {
 }
 
 #[test]
-fn tr21_technical_tool_names_render_verbatim_without_capitalization() {
+fn technical_tool_names_render_verbatim_without_capitalization() {
     let row = crate::history::decode_message(&json!({
         "type": "assistant",
         "id": "m_names",
@@ -131,7 +131,7 @@ fn tr21_technical_tool_names_render_verbatim_without_capitalization() {
 }
 
 #[test]
-fn tr22_and_tr23_input_json_header_and_bottom_left_wrap_rail() {
+fn input_json_header_and_bottom_left_wrap_rail() {
     let row = crate::history::decode_message(&json!({
         "type": "assistant",
         "id": "m_io",
@@ -171,7 +171,7 @@ fn tr22_and_tr23_input_json_header_and_bottom_left_wrap_rail() {
     );
     rt.frame(0.0);
     let tree = rt.accessibility_json().to_string();
-    // TR22: collapsible "Entrée de l'outil" header with uppercase JSON label, body collapsed by default.
+    // Collapsible "Entrée de l'outil" header with uppercase JSON label, body collapsed by default.
     assert!(tree.contains("Entrée de l'outil"), "{tree}");
     assert!(tree.contains("\"JSON\""), "{tree}");
     assert!(
@@ -183,7 +183,7 @@ fn tr22_and_tr23_input_json_header_and_bottom_left_wrap_rail() {
         rt.find(&format!("{key}-tool_input")).is_none(),
         "default collapsed mode hides JSON body until toggled"
     );
-    // TR23: no "Sortie de l'outil" collapsible header on shared-wrap tools; wrap toggle sits bottom-left.
+    // No "Sortie de l'outil" collapsible header on shared-wrap tools; wrap toggle sits bottom-left.
     assert!(!tree.contains("Sortie de l'outil"), "{tree}");
     assert!(rt.find(&format!("toggle-{key}-tool_output")).is_none());
 
@@ -245,7 +245,7 @@ fn tr22_and_tr23_input_json_header_and_bottom_left_wrap_rail() {
 }
 
 #[test]
-fn tr24_header_actions_hidden_at_rest_on_desktop_and_visible_on_hover_focus_or_mobile() {
+fn header_actions_hidden_at_rest_on_desktop_and_visible_on_hover_focus_or_mobile() {
     let row = crate::history::decode_message(&json!({
         "type": "assistant",
         "id": "m_act",
