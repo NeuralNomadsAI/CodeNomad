@@ -1,7 +1,11 @@
 //! OpenCode service status metadata and lifecycle actions (`GET /api/opencode/update`,
 //! `POST /api/opencode/service` for Connect, Restart, and Reload configuration).
 use crate::backend::Backend;
-use codenomad_client::{backend::read_json, history::Result, settings::OpenCodeStatus};
+use codenomad_client::{
+    backend::read_json,
+    history::Result,
+    settings::{LegacyReplacement, OpenCodeStatus, parse_legacy_replacement},
+};
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
@@ -82,10 +86,11 @@ impl ServiceAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfirmKind {
     RestartTroubleshooting,
     ReloadConfig,
+    LegacyReplacement(LegacyReplacement),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +134,8 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
         ("error", _) => "error",
         _ => return Err("Invalid OpenCode status".into()),
     };
+    let legacy_present = !data["legacyReplacement"].is_null();
+    let legacy_replacement = parse_legacy_replacement(&data["legacyReplacement"]);
     let status = OpenCodeStatus {
         state,
         restart: match service {
@@ -143,7 +150,9 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
         latest: text("latestVersion"),
         update_available: data["updateAvailable"] == true,
         check_failed: data["checkError"] == "update_check_failed",
-        can_upgrade: data["canUpgrade"] == true && data["legacyReplacement"].is_null(),
+        can_upgrade: data["canUpgrade"] == true
+            && (!legacy_present || legacy_replacement.is_some()),
+        legacy_replacement,
         needs_shared_installation: data["needsSharedInstallation"] == true,
         foreign_installation: data["foreignInstallation"].is_object()
             && data["installationSource"] != "managed",
@@ -253,5 +262,46 @@ mod tests {
             Some("settings.opencode.setup.canonical_api")
         );
         assert!(incompatible.extras.needs_manual(&incompatible.status));
+    }
+
+    #[test]
+    fn preserves_legacy_replacement_and_rejects_malformed_legacy_payload() {
+        let legacy = parse_status(json!({
+            "state": "update_required",
+            "currentVersion": "1.15.1",
+            "latestVersion": "2.4.2",
+            "updateAvailable": true,
+            "canUpgrade": true,
+            "binaryPath": "/usr/local/bin/opencode",
+            "legacyReplacement": {
+                "path": "/usr/local/bin/opencode",
+                "version": "1.15.1"
+            }
+        }))
+        .unwrap();
+        assert!(legacy.status.can_upgrade);
+        assert_eq!(
+            legacy.status.legacy_replacement,
+            Some(LegacyReplacement {
+                path: "/usr/local/bin/opencode".into(),
+                version: "1.15.1".into(),
+            })
+        );
+
+        let malformed = parse_status(json!({
+            "state": "update_required",
+            "currentVersion": "1.15.1",
+            "latestVersion": "2.4.2",
+            "updateAvailable": true,
+            "canUpgrade": true,
+            "binaryPath": "/usr/local/bin/opencode",
+            "legacyReplacement": {
+                "path": "",
+                "version": "1.15.1"
+            }
+        }))
+        .unwrap();
+        assert!(!malformed.status.can_upgrade);
+        assert!(malformed.status.legacy_replacement.is_none());
     }
 }

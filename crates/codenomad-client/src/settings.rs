@@ -139,6 +139,33 @@ impl Owner {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyReplacement {
+    pub path: String,
+    pub version: String,
+}
+
+pub fn parse_legacy_replacement(value: &Value) -> Option<LegacyReplacement> {
+    let object = value.as_object()?;
+    let path = object
+        .get("path")?
+        .as_str()
+        .filter(|path| {
+            !path.is_empty()
+                && path.encode_utf16().count() <= 4096
+                && !path.contains(char::is_control)
+        })?
+        .to_owned();
+    let version = object
+        .get("version")?
+        .as_str()
+        .filter(|version| {
+            !version.is_empty() && version.len() <= 256 && !version.contains(char::is_control)
+        })?
+        .to_owned();
+    Some(LegacyReplacement { path, version })
+}
+
 pub struct OpenCodeStatus {
     pub current: Option<String>,
     pub running: Option<String>,
@@ -150,6 +177,7 @@ pub struct OpenCodeStatus {
     pub state: &'static str,
     pub restart: Option<&'static str>,
     pub can_upgrade: bool,
+    pub legacy_replacement: Option<LegacyReplacement>,
     pub needs_shared_installation: bool,
     pub foreign_installation: bool,
     pub has_installation_source: bool,
@@ -191,6 +219,8 @@ fn open_code_status(data: Value) -> Result<OpenCodeStatus> {
         (Some("error"), _) => "error",
         _ => return Err("Invalid OpenCode status".into()),
     };
+    let legacy_present = !data["legacyReplacement"].is_null();
+    let legacy_replacement = parse_legacy_replacement(&data["legacyReplacement"]);
     Ok(OpenCodeStatus {
         state,
         restart: match service {
@@ -205,7 +235,9 @@ fn open_code_status(data: Value) -> Result<OpenCodeStatus> {
         latest: text("latestVersion"),
         update_available: data["updateAvailable"] == true,
         check_failed: data["checkError"] == "update_check_failed",
-        can_upgrade: data["canUpgrade"] == true && data["legacyReplacement"].is_null(),
+        can_upgrade: data["canUpgrade"] == true
+            && (!legacy_present || legacy_replacement.is_some()),
+        legacy_replacement,
         needs_shared_installation: data["needsSharedInstallation"] == true,
         foreign_installation: data["foreignInstallation"].is_object()
             && data["installationSource"] != "managed",

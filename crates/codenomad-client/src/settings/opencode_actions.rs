@@ -25,12 +25,39 @@ pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
             .is_none_or(|id| meta["serverId"] == id))
 }
 
-pub async fn install_opencode(backend: &Backend) -> Result<(), &'static str> {
+fn install_error_key(code: Option<&str>) -> &'static str {
+    match code {
+        Some("installation_busy") => "settings.opencode.setup.installation_busy",
+        Some("installation_in_use") => "settings.opencode.setup.installation_in_use",
+        Some("legacy_replacement_required") => {
+            "settings.opencode.setup.legacy_replacement_required"
+        }
+        Some("legacy_removed_install_failed") => {
+            "settings.opencode.setup.legacy_removed_install_failed"
+        }
+        Some("legacy_partially_removed") => "settings.opencode.setup.legacy_partially_removed",
+        _ => FAILED,
+    }
+}
+
+pub async fn install_opencode(
+    backend: &Backend,
+    replace_legacy: Option<&super::LegacyReplacement>,
+) -> Result<(), &'static str> {
+    let body = match replace_legacy {
+        Some(legacy) => serde_json::json!({
+            "replaceLegacy": {
+                "path": legacy.path,
+                "version": legacy.version,
+            }
+        }),
+        None => serde_json::json!({}),
+    };
     let response = backend
         .client
         .post(format!("{}api/opencode/update", backend.base))
         .timeout(Duration::from_secs(300))
-        .json(&serde_json::json!({}))
+        .json(&body)
         .send()
         .await
         .map_err(|_| FAILED)?;
@@ -46,11 +73,7 @@ pub async fn install_opencode(backend: &Backend) -> Result<(), &'static str> {
     {
         return Ok(());
     }
-    Err(match value["error"].as_str() {
-        Some("installation_busy") => "settings.opencode.setup.installation_busy",
-        Some("installation_in_use") => "settings.opencode.setup.installation_in_use",
-        _ => FAILED,
-    })
+    Err(install_error_key(value["error"].as_str()))
 }
 
 const MAX_VALIDATION_BYTES: usize = 16 * 1024;
@@ -396,6 +419,72 @@ mod tests {
                 set_opencode_login_start(&backend, true).await,
                 Err(LoginStartError::UnsupportedBinary)
             );
+            server.await.unwrap();
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn install_opencode_maps_legacy_replacement_error_codes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let cases = [
+                (
+                    "409 Conflict",
+                    r#"{"success":false,"error":"legacy_replacement_required"}"#,
+                    "settings.opencode.setup.legacy_replacement_required",
+                ),
+                (
+                    "502 Bad Gateway",
+                    r#"{"success":false,"error":"legacy_removed_install_failed"}"#,
+                    "settings.opencode.setup.legacy_removed_install_failed",
+                ),
+                (
+                    "502 Bad Gateway",
+                    r#"{"success":false,"error":"legacy_partially_removed"}"#,
+                    "settings.opencode.setup.legacy_partially_removed",
+                ),
+                (
+                    "409 Conflict",
+                    r#"{"success":false,"error":"installation_busy"}"#,
+                    "settings.opencode.setup.installation_busy",
+                ),
+                (
+                    "409 Conflict",
+                    r#"{"success":false,"error":"installation_in_use"}"#,
+                    "settings.opencode.setup.installation_in_use",
+                ),
+                (
+                    "502 Bad Gateway",
+                    r#"{"success":false,"error":"upgrade_failed"}"#,
+                    "settings.opencode.setup.actionFailed",
+                ),
+            ];
+            let server = tokio::spawn(async move {
+                for (status, body, _) in cases {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await.unwrap();
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+
+            let backend = Backend::connect(&format!("http://{addr}"), "").await.unwrap();
+            for (_, _, expected_key) in cases {
+                assert_eq!(install_opencode(&backend, None).await, Err(expected_key));
+            }
             server.await.unwrap();
         });
     }

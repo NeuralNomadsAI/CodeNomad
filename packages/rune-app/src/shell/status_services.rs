@@ -56,6 +56,9 @@ impl Services {
     }
 
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
+        if backend.is_none_or(|next| !self.same_scope(next)) {
+            self.customize.reset_for_scope_change();
+        }
         self.mcp.attach(backend);
         self.plugins.attach(backend);
         self.automations.attach(backend);
@@ -65,6 +68,9 @@ impl Services {
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
+        if !self.same_scope(backend) {
+            self.customize.reset_for_scope_change();
+        }
         self.mcp.bind(backend);
         self.plugins.bind(backend);
         self.automations.bind(backend);
@@ -99,6 +105,7 @@ impl Services {
     }
 
     pub(crate) fn location_moved(&mut self) {
+        self.customize.reset_for_scope_change();
         self.mcp.location_moved();
         self.plugins.location_moved();
         self.automations.invalidate();
@@ -225,10 +232,17 @@ impl Services {
     }
 
     pub(crate) fn close_customization(&mut self) -> bool {
+        self.customize.confirm_disable_missions = false;
         std::mem::take(&mut self.customize.popover_open)
     }
 
     fn dismiss_customization(&mut self, tx: &mut rune::Tx) -> bool {
+        if self.customize.confirm_disable_missions {
+            self.customize.confirm_disable_missions = false;
+            tx.return_focus("customize-tab-missions", tx.focus_visible());
+            tx.instant();
+            return true;
+        }
         if !self.close_customization() {
             return false;
         }
@@ -246,6 +260,11 @@ impl Services {
             .as_ref()
             .or(self.plugins.backend.as_ref())
             .is_some_and(|backend| backend.client.supports(capability))
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(in crate::shell) fn fold_mcp(&mut self) {
+        self.mcp.expanded = false;
     }
 }
 
@@ -271,6 +290,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         .and_then(|l| l.project.as_ref())
         .map(|p| p.path.clone());
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
+    let missions_activation_changed = super::right_panel_customize::poll(s);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     if let Some((key, error)) = s
         .status_services
@@ -303,6 +323,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     customization_closed
         || mcp_changed
         || plugins_changed
+        || missions_activation_changed
         || automations_changed
         || goal_changed
         || shells_changed
