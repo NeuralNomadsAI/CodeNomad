@@ -108,24 +108,27 @@ pub fn shell(
         (
             None,
             actions.map(|bar| {
-                bar.key("launcher-home-actions")
+                bar.key(stacked::ACTIONS_KEY)
                     .px(t.space(Space::Xl).px())
                     .pin(Some(0.0), Some(t.space(Space::Lg).px()), Some(0.0), None)
             }),
         )
     } else {
-        (actions.map(|bar| bar.key("launcher-home-actions")), None)
+        (actions.map(|bar| bar.key(stacked::ACTIONS_KEY)), None)
     };
+    let hero_wrap = col().key(stacked::HERO_KEY).full_width().child(hero);
+    let status_wrap = status.map(|block| col().key(stacked::STATUS_KEY).full_width().child(block));
+    let footer_wrap = footer.map(|bar| col().key(stacked::FOOTER_KEY).full_width().child(bar));
     let inner = col()
         .key("launcher-home-shell")
         .full_width()
         .max_w(SHELL_MAX_WIDTH)
         .separate(Space::Md)
         .children(inline_actions)
-        .child(hero)
+        .child(hero_wrap)
         .child(main.grow(1.0))
-        .children(status)
-        .children(footer);
+        .children(status_wrap)
+        .children(footer_wrap);
     let container = row()
         .full_width()
         .grow(1.0)
@@ -135,6 +138,7 @@ pub fn shell(
         .child(inner)
         .children(pinned_actions);
     let scroll_body = col()
+        .key(stacked::VIEWPORT_KEY)
         .full_width()
         .remaining()
         .min_h(0.0)
@@ -384,7 +388,7 @@ pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: 
         col()
             .key(stacked::STACKED_COLUMNS_KEY)
             .full_width()
-            .min_h(stacked::STACKED_MAIN_MIN_HEIGHT)
+            .min_h(stacked::stacked_main_min_height())
             .separate(Space::Md)
             .instant_changes()
             .child(browse)

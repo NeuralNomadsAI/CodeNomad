@@ -1960,6 +1960,10 @@ fn home_stacked_compact_browse_leaves_room_for_scrollable_recents_and_wide_panel
                     first[3] < 256.0,
                     "short stacked Browse must stay compact at {width}x{height}: {first:?}"
                 );
+                assert!(
+                    second[3] <= height - first[3] + 1.0,
+                    "stacked Recent must stay bounded to viewport minus Browse at {width}x{height}: first={first:?} second={second:?}"
+                );
                 if (height - 850.0).abs() < 0.5 {
                     narrow_recent_h = second[3];
                     compact_browse_h = first[3];
@@ -1976,6 +1980,13 @@ fn home_stacked_compact_browse_leaves_room_for_scrollable_recents_and_wide_panel
                         second[3]
                     );
                 }
+                if (height - 620.0).abs() < 0.5 {
+                    assert!(
+                        second[3] < narrow_recent_h,
+                        "stacked Recent must shrink back at {width}x620 after 1319: 850->{narrow_recent_h}, 620->{}",
+                        second[3]
+                    );
+                }
             } else {
                 assert!(
                     (first[3] - second[3]).abs() <= 1.0,
@@ -1987,6 +1998,28 @@ fn home_stacked_compact_browse_leaves_room_for_scrollable_recents_and_wide_panel
                 );
             }
         }
+
+        // Returning to 390x850 restores narrow_recent_h, and showing a status banner shrinks Recent cleanly.
+        rt.set_viewport((390.0, 850.0), 1.0);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        let recent_restored = rect_of(&rt, "launcher-recent-card")[3];
+        assert!(
+            (recent_restored - narrow_recent_h).abs() <= 1.0,
+            "returning to 390x850 must restore Recent height: initial={narrow_recent_h} restored={recent_restored}"
+        );
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.error = Some("remoteBrowse.unreachable");
+            }
+        });
+        rt.frame(0.02);
+        rt.frame(0.02);
+        let recent_with_status = rect_of(&rt, "launcher-recent-card")[3];
+        assert!(
+            recent_with_status < narrow_recent_h - 10.0,
+            "status banner in stacked mode must shrink Recent instead of ratcheting: without={narrow_recent_h} with={recent_with_status}"
+        );
     });
 }
 
@@ -2039,8 +2072,8 @@ fn home_stacked_recents_collapse_to_content_for_empty_or_short_lists() {
             heights.push(recent.rect[3]);
         }
         assert!(
-            heights[2] > heights[1] + 20.0,
-            "two recent rows must be taller than one: {heights:?}"
+            heights[1] > heights[0] && heights[2] > heights[1] + 20.0,
+            "stacked Recent height must grow monotonically for 0, 1, 2 rows: {heights:?}"
         );
     });
 }
