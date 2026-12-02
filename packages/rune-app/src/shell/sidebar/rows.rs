@@ -7,7 +7,8 @@ use super::{
 use crate::{State, launcher, screen, shell::session_actions, workspace};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu, catalogue, layout,
+    action_menu, catalogue,
+    layout::{self, Layout},
     shell::{
         icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, STAR_FILLED, TRASH},
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},

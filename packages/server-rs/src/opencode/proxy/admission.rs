@@ -34,7 +34,10 @@ pub(super) fn input_proof_error(send_input: bool, err: Error) -> Error {
     if send_input && err.0.is_server_error() { pre_dispatch_unavailable() } else { err }
 }
 
-pub(super) async fn admit_location_and_session(app: &Shared, req: &ParsedRequest) -> Result<AdmittedSession, Error> {
+pub(super) async fn admit_location_and_session(
+    app: &Shared,
+    req: &mut ParsedRequest,
+) -> Result<AdmittedSession, Error> {
     let ParsedRequest {
         head,
         principal,
@@ -95,7 +98,7 @@ pub(super) async fn admit_location_and_session(app: &Shared, req: &ParsedRequest
         None
     };
     let admission_work = async {
-        for req_dir in requested_dirs {
+        for req_dir in requested_dirs.iter() {
             if message_list {
                 let Some((resolved, anchor)) =
                     resolve_media_path_async(app.scope.clone(), req_dir.clone(), list_admission_slot.clone()).await

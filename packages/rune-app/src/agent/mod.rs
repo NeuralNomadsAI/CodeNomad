@@ -15,6 +15,10 @@ mod session;
 mod shortcut_tests;
 mod string_constraints;
 mod worker;
+#[cfg(test)]
+use crate::agent_api::PermissionDiff;
+#[cfg(test)]
+use codenomad_client::bounded;
 pub(crate) use drafts::SavedDrafts;
 pub use focus::navigation_blocked;
 pub(crate) use focus::{

@@ -7,9 +7,8 @@ mod poll;
 mod tests;
 
 pub(crate) use actions::{
-    archive_disabled, cancel_delete, cancel_rename, commit_rename, confirm_delete, delete_disabled,
-    favorite_disabled, is_archived, open_rename, rename_disabled, request_bulk_delete,
-    request_delete, toggle_archive, toggle_favorite,
+    archive_disabled, delete_disabled, favorite_disabled, is_archived, open_rename,
+    rename_disabled, request_bulk_delete, request_delete, toggle_archive, toggle_favorite,
 };
 pub(crate) use dialogs::{handle_key, overlay};
 pub(crate) use filters::{

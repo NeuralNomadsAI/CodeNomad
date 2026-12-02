@@ -156,7 +156,7 @@ pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
+pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
     let l = s.screen.launcher()?;
     l.last_patched_recents
         .clone()

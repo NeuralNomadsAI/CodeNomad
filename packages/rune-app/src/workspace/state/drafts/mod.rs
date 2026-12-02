@@ -17,11 +17,15 @@ pub(super) use capture::{
     OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
 pub use capture::{capture, draft_changed, unconfirmed_drafts_full};
+#[cfg(test)]
+pub(super) use closed::peek_closed_state_for_scope;
 pub(super) use closed::{
-    ClosedBundle, ClosedState, collect_closed_bundles_for_recovery, collect_open_clear_authorities,
-    collect_open_clear_authorities_for, peek_closed_state_for_scope,
+    ClosedBundle, collect_closed_bundles_for_recovery, collect_open_clear_authorities,
+    collect_open_clear_authorities_for,
 };
-pub use deletion::{adopt_recovered_draft, session_deleted_hook};
+#[cfg(test)]
+pub use deletion::adopt_recovered_draft;
+pub use deletion::session_deleted_hook;
 pub(super) use deletion::{
     drain_window_deleted_sessions, drain_window_deleted_sessions_closing_with_uuid,
     poll_pending_deleted,
@@ -43,7 +47,7 @@ pub use receipts::{
     note_unconfirmed, pending_prompt_ids, prompt_receipts_full, reconcile_saved_shells,
 };
 pub(super) use receipts::{
-    confirm_unconfirmed_for, finish_entry_command, finish_saved_command_for, note_unconfirmed_for,
+    confirm_unconfirmed_for, finish_saved_command_for, note_unconfirmed_for,
 };
 pub use recovery::{note_session_deleted, recover_missing_session_draft};
 pub(super) use recovery::{

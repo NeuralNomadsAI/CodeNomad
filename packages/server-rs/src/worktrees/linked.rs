@@ -12,9 +12,13 @@ pub use super::inventory::{
 pub(crate) use super::inventory::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read};
 use crate::{App, Error, Workspace, error, git};
 use axum::http::{Method, StatusCode as Status};
-pub use create::{Create, create};
-pub use placement::{Move, family, place, sessions};
-pub use remove::{Removal, remove};
+#[cfg(test)]
+pub use create::Create;
+pub use create::create;
+pub use placement::place;
+#[cfg(test)]
+pub use placement::{Move, family};
+pub use remove::remove;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},

@@ -108,7 +108,7 @@ pub(super) async fn create(State(app): State<Shared>) -> Result<Response, OpErro
     Ok((Status::CREATED, Json(json!({ "path": folder, "supportsCancelAndAbandon": true }))).into_response())
 }
 
-fn create_unique_folder(root_dir: &Dir) -> Result<OsString, String> {
+pub(super) fn create_unique_folder(root_dir: &Dir) -> Result<OsString, String> {
     let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
     for _ in 0..16 {
         let mut bytes = [0u8; 4];

@@ -15,6 +15,7 @@ use super::transcript_preset::{self, Row};
 use crate::{backend::Backend, platform};
 #[cfg(not(test))]
 use appearance::env_theme_override;
+#[cfg(test)]
 pub(super) use appearance::parse_theme_override;
 pub(super) use codenomad_client::settings::Owner;
 use codenomad_client::settings::PreferencesWatch;

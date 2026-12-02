@@ -65,8 +65,8 @@ pub use connection::{connect, refresh_projects};
 pub(crate) use connection::{open_url, qr_scan_available, show_password_field, start_qr_scan};
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
-    SessionRowFocus, dismiss_recent_menu, parse_session_row_focus, persist_recent_name,
-    recent_menu_open, recent_menu_state, remove_recent, rename_recent,
+    dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state, remove_recent,
+    rename_recent,
 };
 pub(crate) use placement::place;
 use poll::apply_connected;

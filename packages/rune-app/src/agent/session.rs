@@ -1,4 +1,6 @@
-use super::{CatalogJob, Handle, Job, NEXT_AGENT_INSTANCE_ID, Ui, worker::start_with_catalog};
+#[cfg(any(target_arch = "wasm32", test))]
+use super::NEXT_AGENT_INSTANCE_ID;
+use super::{CatalogJob, Handle, Job, Ui, worker::start_with_catalog};
 #[cfg(test)]
 use crate::agent_api::{Form, FormsSnapshot};
 use crate::{

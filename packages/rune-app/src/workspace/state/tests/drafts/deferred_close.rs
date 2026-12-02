@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn deferred_close_preserves_closed_drafts_on_uuid_failure_and_multi_tab_packing() {
-    use crate::workspace::NO_SESSION_DRAFT_ID;
     let mut tx = rune::Tx::default();
 
     // Tab A (index 0, launcher) is closing while Tab B (index 1) stays open;

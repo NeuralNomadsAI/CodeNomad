@@ -297,7 +297,7 @@ impl Owner {
         }
     }
     pub fn unconfirmed_id(&self) -> Option<&str> {
-        self.unconfirmed.as_ref().map(|send| send.id.as_str())
+        self.unconfirmed.as_ref().map(|send| send.id())
     }
     pub(crate) fn unconfirmed_state(&self) -> Option<&UnconfirmedPrompt> {
         self.unconfirmed.as_ref()

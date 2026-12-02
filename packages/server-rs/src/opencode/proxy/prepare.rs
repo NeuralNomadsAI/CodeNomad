@@ -24,11 +24,11 @@ pub(super) async fn prepare_relay(
     request: Request,
     send_input_hint: bool,
 ) -> Result<PreparedRelay, Error> {
-    let req = match Box::pin(request::parse_and_acquire(&app, request, send_input_hint)).await? {
+    let mut req = match Box::pin(request::parse_and_acquire(&app, request, send_input_hint)).await? {
         IntakeOutcome::Ready(req) => req,
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
-    let admitted = Box::pin(admission::admit_location_and_session(&app, &req)).await?;
+    let admitted = Box::pin(admission::admit_location_and_session(&app, &mut req)).await?;
     let ParsedRequest {
         head,
         principal,
