@@ -61,6 +61,34 @@ fn a_late_clipboard_read_cannot_attach_to_another_conversation_in_the_same_tab()
 }
 
 #[test]
+fn an_image_pasted_from_the_field_menu_is_attached() {
+    use rune::clipboard::{ClipboardContent, ClipboardImage};
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
+    ui.entries[0].binding = Some(backend("alpha"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Ready;
+    s.composer.picker.set_attachments_supported(true);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    let png = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
+    // The Android selection toolbar's Paste hands the field the clipboard content directly.
+    rt.paste_content(ClipboardContent::default().with_image(image));
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(
+        rt.state.composer.device.busy() || !rt.state.composer.draft.attachments.is_empty(),
+        "the pasted image is read or attached"
+    );
+}
+
+#[test]
 fn switching_conversation_restores_the_exact_device_bytes() {
     let mut s = init();
     let mut ui = Ui::new();

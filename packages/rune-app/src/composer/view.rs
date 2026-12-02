@@ -905,6 +905,11 @@ fn editor(
             #[cfg(not(target_arch = "wasm32"))]
             if !content.files().is_empty() || content.image().is_some() && content.text().is_empty()
             {
+                // Ctrl+V reads the clipboard itself (`clipboard::request`); a paste from the
+                // field's edit menu (the Android selection toolbar) attaches here.
+                if s.composer.device.clipboard.is_none() {
+                    platform::device_picker::paste(s, content);
+                }
                 return true;
             }
             if super::long_paste::paste(s, content.text(), tx) {
