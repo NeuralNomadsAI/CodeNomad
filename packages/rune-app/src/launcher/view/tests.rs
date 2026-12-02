@@ -1780,7 +1780,8 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
             rt.frame(0.02);
             rt.elements()
         };
-        let check = |els: &[rune::ElementInfo], label: &str, other: &[&str]| {
+        let check = |s: State, label: &str, other: &[&str]| {
+            let els = render(s);
             let browse = els
                 .iter()
                 .find(|el| el.key.as_deref() == Some("browse"))
@@ -1815,11 +1816,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
             launcher::local_picker(&local),
             crate::platform::folder_picker_available()
         );
-        check(
-            &render(local),
-            this_computer,
-            &[remote_computer, paired_computer],
-        );
+        check(local, this_computer, &[remote_computer, paired_computer]);
 
         // A server reached from elsewhere: before its metadata (non-loopback address) and
         // once it reports localRequest: false.
@@ -1831,11 +1828,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
             );
         }
         assert!(!launcher::local_picker(&remote));
-        check(
-            &render(remote),
-            remote_computer,
-            &[this_computer, paired_computer],
-        );
+        check(remote, remote_computer, &[this_computer, paired_computer]);
         let mut remote = connected_home_state();
         if let Some(l) = remote.screen.launcher_mut() {
             l.version_meta = Some(launcher::VersionMeta {
@@ -1845,11 +1838,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
             });
         }
         assert!(!launcher::local_picker(&remote));
-        check(
-            &render(remote),
-            remote_computer,
-            &[this_computer, paired_computer],
-        );
+        check(remote, remote_computer, &[this_computer, paired_computer]);
 
         // A server that reports no localRequest keeps the address check.
         let mut remote = connected_home_state();
@@ -1906,11 +1895,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
                 l.saved_pairing_origin = Some("https://studio.tailnet.ts.net".into());
             }
             assert!(!launcher::local_picker(&paired));
-            check(
-                &render(paired),
-                paired_computer,
-                &[this_computer, remote_computer],
-            );
+            check(paired, paired_computer, &[this_computer, remote_computer]);
         }
     });
 }

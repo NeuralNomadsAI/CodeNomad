@@ -7,6 +7,7 @@ pub use icons::{
     BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
     MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, STAR, TRASH,
 };
+pub type SourceIcon = rune::Icon;
 
 use crate::{
     Length, Space, TextRole, field_kit, kit,

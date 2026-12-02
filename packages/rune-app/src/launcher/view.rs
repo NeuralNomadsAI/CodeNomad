@@ -297,7 +297,7 @@ fn hero_section(s: &State) -> El {
 /// The computer whose folders this launcher lists, as an icon and a name: a saved server
 /// profile, the computer a paired device remote-controls, a computer this client reaches
 /// from elsewhere, or this one.
-fn source_display(l: &launcher::Launcher) -> (&'static rune::Icon, &str) {
+fn source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, &str) {
     if let Some(selected) = l.saved_server.as_ref() {
         (&theme::GLOBE, &selected.profile.name)
     } else if l.is_paired_session() {

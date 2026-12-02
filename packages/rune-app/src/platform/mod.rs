@@ -94,10 +94,6 @@ impl LocalHost {
     }
 }
 
-pub fn local_server_available() -> bool {
-    cfg!(not(target_arch = "wasm32"))
-}
-
 /// Distinct desktop window title while Tauri ("CodeNomad") and Rune coexist so Task Manager
 /// and Alt+Tab clearly separate the two applications; web keeps the localized app title.
 pub(crate) fn desktop_window_title() -> &'static str {
