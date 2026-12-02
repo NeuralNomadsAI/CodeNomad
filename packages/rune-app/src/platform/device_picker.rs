@@ -53,7 +53,9 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
     }
     let name = "clipboard.png";
     if image.png().len() > MAX_FILE {
-        s.composer.device.notice = Some(device::notice(name, Error::TooLarge));
+        s.composer
+            .device
+            .raise(device::notice(name, Error::TooLarge));
     } else {
         device::enqueue(
             s,
@@ -72,7 +74,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.composer.device.choosing = true;
-    s.composer.device.notice = None;
+    s.composer.device.clear_notice();
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
@@ -93,10 +95,10 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
                         files.into_iter().take(MAX_FILES + 1).map(document_offer),
                     ),
                     Ok(None) => {}
-                    Err(_) => {
-                        s.composer.device.notice =
-                            Some(t("promptInput.attachFiles.errorTitle").into())
-                    }
+                    Err(_) => s
+                        .composer
+                        .device
+                        .raise(t("promptInput.attachFiles.errorTitle").into()),
                 }
             },
         );
@@ -108,7 +110,9 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
             Some(choice) => s.composer.device.browser = Some(choice),
             None => {
                 s.composer.device.choosing = false;
-                s.composer.device.notice = Some(t("promptInput.attachFiles.errorTitle").into());
+                s.composer
+                    .device
+                    .raise(t("promptInput.attachFiles.errorTitle").into());
             }
         }
     }

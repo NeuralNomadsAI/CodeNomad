@@ -799,7 +799,7 @@ pub fn view(
                 "composer-device-notice-dismiss",
                 t("toolCall.question.actions.dismiss"),
                 screen::action_tx(&scope, |s, tx| {
-                    s.composer.device.notice = None;
+                    s.composer.device.clear_notice();
                     tx.focus("composer", false);
                 }),
             )
@@ -900,13 +900,23 @@ fn editor(
             }
             // Native Ctrl+V reads the clipboard itself (`clipboard::request`); this hook hears the
             // field's edit-menu paste (the Android selection toolbar) and every web paste.
-            if platform::device_picker::paste(s, content) {
+            let (consumed, notice) = super::device::paste(s, content);
+            if consumed {
                 return true;
             }
+            // A refused image's notice outlives the edits that land the text beside it.
             if super::long_paste::paste(s, content.text(), tx) {
+                super::device::hold_notice(s, notice);
                 return true;
             }
-            false
+            if notice.is_none() {
+                return false;
+            }
+            // Paste here so the notice is held against the real result; Rune reports the edit
+            // through `on_input_change` when the text changed.
+            s.draft.paste(content.text());
+            super::device::hold_notice(s, notice);
+            true
         });
     #[cfg(not(target_arch = "wasm32"))]
     let input = {
@@ -1234,7 +1244,9 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
-    s.composer.device.notice = None;
+    if s.composer.device.keep_notice.as_ref() != Some(&s.draft.text) {
+        s.composer.device.clear_notice();
+    }
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();
