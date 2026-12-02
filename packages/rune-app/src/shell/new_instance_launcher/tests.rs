@@ -1,7 +1,11 @@
 use super::*;
 use crate::{
-    State, backend::Backend, catalog::Project, gallery::shell::fixture, init, platform, shell,
-    strings, workspace,
+    State,
+    backend::Backend,
+    catalog::Project,
+    gallery::shell::fixture,
+    init, platform, shell, strings,
+    workspace::{self, Tab},
 };
 use codenomad_client::bounded;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
