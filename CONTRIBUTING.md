@@ -21,7 +21,7 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`codenomad-rune` and `codenomad-rs` build into separate target directories (`target/debug/` and `packages/server-rs/target/debug/`), and the desktop client auto-launches only a sibling `codenomad-rs` binary. Copy `codenomad-rs` beside `codenomad-rune` to launch locally, or start `codenomad-rs serve --https=false --http=true --generate-token` separately and pass `RUNE_BACKEND=http://127.0.0.1:<port>`.
+`codenomad-rune` and `codenomad-rs` build into separate target directories (`target/debug/` and `packages/server-rs/target/debug/`), and the desktop client auto-launches only a sibling `codenomad-rs` binary. Copy `codenomad-rs` beside `codenomad-rune` to launch locally, or start `CODENOMAD_SERVER_PASSWORD="dev-password" codenomad-rs serve --https=false --http=true` separately, launch `codenomad-rune` with `RUNE_BACKEND=http://127.0.0.1:<port>`, and sign in with that password.
 
 ## Finding Issues to Work On
 

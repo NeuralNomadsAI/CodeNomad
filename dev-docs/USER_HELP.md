@@ -55,8 +55,8 @@ entry has `id`, `platform` (`windows`/`macos`/`linux`), `host` (`tauri`/`electro
 without its `v`). Templates must match the real asset names of a published release.
 The help download table and `scripts/resolve-help-release.mjs` currently resolve
 `vMAJOR.MINOR.PATCH` Tauri/Electron releases; Rune desktop and Android packages
-publish separately under `rune-v…` tags with `make_latest=false`
-(`.github/workflows/reusable-rune-release.yml`).
+publish separately under stable `rune-v…` tags and alpha `v<version>-alpha-<date>-<sha>`
+tags with `make_latest=false` (`.github/workflows/reusable-rune-release.yml`).
 
 `[label](release:<id>)` links to that asset. With release data the link is the
 exact download URL followed by `<span class="download-size">`, decimal megabytes

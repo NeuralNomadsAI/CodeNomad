@@ -8,7 +8,7 @@ CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for 
 
 ![CodeNomad workspace with project tabs, nested sessions, a conversation timeline, and the Status panel](docs/screenshots/workspace-0.20.png)
 
-*Workspace interface rendered with demonstration data. [Browse CodeNomad Rune releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) (`rune-v…` tags).*
+*Workspace interface rendered with demonstration data. [Browse CodeNomad Rune releases](https://github.com/NeuralNomadsAI/CodeNomad/releases) (stable `rune-v…` and alpha `v…-alpha-…` tags).*
 
 ▶️ [Watch the 90-second tour of CodeNomad](https://youtu.be/IGuOApJ6-Kc)
 
@@ -36,7 +36,7 @@ CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for 
 
 ### 🖥️ Desktop and Android Apps
 
-Download the package for your platform from a `rune-v…` release on [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).
+Download the package for your platform from a stable `rune-v…` or alpha `v…-alpha-…` release on [Releases](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 
 | Platform | Package | Architectures | Notes |
 | --- | --- | --- | --- |
@@ -68,11 +68,11 @@ Run `codenomad-rs` on your development machine and connect from a browser, the A
 codenomad-rs serve --generate-token
 ```
 
-Startup prints the **Local Connection URL**, **Remote Connection URL**, and a one-use `CODENOMAD_BOOTSTRAP_TOKEN`. Open the **Local Connection URL** on the host to complete bootstrap and save a persistent server password; on subsequent starts, omit `--generate-token` or supply `CODENOMAD_SERVER_PASSWORD`.
+Startup prints the **Local Connection URL**, **Remote Connection URL**, and a one-use `CODENOMAD_BOOTSTRAP_TOKEN`. Open `/auth/token` at the printed **Local Connection URL** on the host to redeem the token and save a persistent server password; on subsequent starts, omit `--generate-token` or supply `CODENOMAD_SERVER_PASSWORD`.
 
 The server binds to `127.0.0.1` by default (HTTPS prefers port `9898`; HTTP prefers port `9899`). For direct LAN HTTPS access, add `--host 0.0.0.0` (HTTP stays on `127.0.0.1` only). Remote devices on the HTTPS listener or over OpenTunnel authenticate with a one-time pairing link generated from **Preferences → Remote Access** or `/api/remote-control/pairings` (unpaired requests receive `pairingRequired`).
 
-> **Self-signed certificate:** With HTTPS enabled (the default), the server generates a local self-signed certificate automatically. Accept the browser warning or configure your own certificate with `--tls-cert` and `--tls-key`. For loopback-only HTTP, pass `--https=false --http=true`.
+> **TLS certificates:** With HTTPS enabled (the default), the server generates a local self-signed CA that signs its server certificate. Binding `--host 0.0.0.0` does not add client-facing LAN hostnames or IPs automatically: pass them via `--tlsSANs` and trust the generated CA on each client device ([Use the generated local CA](docs/help/en/remote-access.md#generated-certificates)), or supply a trusted certificate covering those names with `--tls-cert` and `--tls-key`. For loopback-only HTTP, pass `--https=false --http=true`.
 
 See the [standalone server guide](docs/help/en/server.md) for CLI flags, environment variables, and TLS configuration, and [`packages/server-rs/install/README.md`](packages/server-rs/install/README.md) for signed unattended user-service installations on Linux (`systemd --user`) and Windows.
 
@@ -190,7 +190,7 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-The client and server compile into separate Cargo target directories (`target/debug/` and `packages/server-rs/target/debug/`), and `codenomad-rune` auto-launches only a sibling `codenomad-rs` binary. To run locally, either copy `codenomad-rs` beside `codenomad-rune` and launch `codenomad-rune`, or start `codenomad-rs serve --https=false --http=true --generate-token` in one terminal and point the client at its **Local Connection URL** with `RUNE_BACKEND=http://127.0.0.1:<port>`.
+The client and server compile into separate Cargo target directories (`target/debug/` and `packages/server-rs/target/debug/`), and `codenomad-rune` auto-launches only a sibling `codenomad-rs` binary. To run locally, either copy `codenomad-rs` beside `codenomad-rune` and launch `codenomad-rune`, or start `CODENOMAD_SERVER_PASSWORD="dev-password" codenomad-rs serve --https=false --http=true` in one terminal, launch `codenomad-rune` with `RUNE_BACKEND=http://127.0.0.1:<port>`, and sign in with that password.
 
 Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly, and Android packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 
