@@ -1,0 +1,364 @@
+use super::{Launcher, disconnected};
+use crate::State;
+use codenomad_client::bounded;
+use rune::Tx;
+use std::collections::HashSet;
+
+const MAX_RECONCILE_ATTEMPTS: usize = 5;
+
+pub(super) fn spawn_detached_reconcile(l: &mut Launcher, generation: u64) {
+    spawn_detached_reconcile_with(l, generation, HashSet::new());
+}
+
+pub(super) fn spawn_detached_reconcile_with(
+    l: &mut Launcher,
+    generation: u64,
+    opened_after: HashSet<String>,
+) {
+    let Some(backend) = l.connection.clone() else {
+        return;
+    };
+    let (out, input) = bounded(1);
+    l.detached_reconcile = Some((generation, opened_after, input));
+    l.detached_reconcile_trailing = false;
+    l.failed_detached_workspaces.clear();
+    let wake = l.wake.clone();
+    crate::platform::spawn(async move {
+        let mut delay_ms = 1_000u64;
+        for attempt in 0..MAX_RECONCILE_ATTEMPTS {
+            match codenomad_client::runtime::until_closed(&out, backend.projects()).await {
+                None => return,
+                Some(Ok(projects)) => {
+                    let _ = out.send(Some(projects)).await;
+                    wake();
+                    return;
+                }
+                Some(Err(_)) => {
+                    if attempt + 1 == MAX_RECONCILE_ATTEMPTS {
+                        let _ = out.send(None).await;
+                        wake();
+                        return;
+                    }
+                    if codenomad_client::runtime::until_closed(
+                        &out,
+                        crate::platform::sleep(std::time::Duration::from_millis(delay_ms)),
+                    )
+                    .await
+                    .is_none()
+                    {
+                        return;
+                    }
+                    delay_ms = (delay_ms * 2).min(8_000);
+                }
+            }
+        }
+    });
+}
+
+pub(crate) fn can_retry_detached_workspace(s: &State, workspace_id: &str) -> bool {
+    crate::workspace::has_detached_panels(s)
+        && s.screen.launcher().is_some_and(|l| {
+            l.failed_detached_workspaces.contains(workspace_id)
+                && l.detached_reconcile.is_none()
+                && !l.authentication_required
+                && l.workspace_stream_generation % 2 == 1
+        })
+}
+
+pub(crate) fn retry_detached_reconcile(s: &mut State) {
+    if !crate::workspace::has_detached_panels(s) {
+        return;
+    }
+    if let Some(l) = s.screen.launcher_mut()
+        && !l.failed_detached_workspaces.is_empty()
+        && l.detached_reconcile.is_none()
+        && !l.authentication_required
+        && l.workspace_stream_generation % 2 == 1
+    {
+        let generation = l.workspace_stream_generation;
+        spawn_detached_reconcile(l, generation);
+    }
+}
+
+pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
+    let stream_update = s.screen.launcher_mut().and_then(|l| {
+        let watch = l.catalogue_watch.as_ref()?;
+        let unauthorized = watch.take_authentication_required();
+        let disconnected = watch.take_disconnect();
+        let (generation, overflow, events) = watch.take_workspace_events();
+        let temporary_folders = watch.take_temporary_folders();
+        let previous = l.workspace_stream_generation;
+        l.workspace_stream_generation = generation;
+        let expired = unauthorized.then(|| l.connection.clone()).flatten();
+        Some((
+            previous,
+            generation,
+            overflow,
+            disconnected,
+            events,
+            temporary_folders,
+            expired,
+        ))
+    });
+    let mut relayed = false;
+    if let Some((
+        previous,
+        generation,
+        overflow,
+        disconnected,
+        events,
+        temporary_folders,
+        expired,
+    )) = stream_update
+    {
+        let mut stopped = Vec::new();
+        let mut stopped_ids = HashSet::new();
+        let mut other = Vec::new();
+        for event in events {
+            if let codenomad_client::transport::WorkspaceEvent::Stopped { workspace_id, .. } =
+                &event
+            {
+                stopped_ids.insert(workspace_id.clone());
+                stopped.push(event);
+            } else {
+                other.push(event);
+            }
+        }
+        if !stopped_ids.is_empty() {
+            other.retain(|event| {
+                crate::workspace::event_workspace_id(event)
+                    .is_none_or(|id| !stopped_ids.contains(id))
+            });
+        }
+        if (s.incoming.is_none() && generation % 2 == 1 && (generation != previous || overflow)
+            || other.contains(&codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged))
+            && let Some(connection) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+        {
+            s.panel_scripts.revalidate_from(connection);
+        }
+        if overflow
+            && let Some(l) = s.screen.launcher_mut()
+            && l.pending
+        {
+            l.stopped_during_pending_overflow = true;
+        }
+        if !stopped.is_empty() {
+            if let Some(l) = s.screen.launcher_mut() {
+                for event in &stopped {
+                    if let codenomad_client::transport::WorkspaceEvent::Stopped {
+                        workspace_id,
+                        deleted,
+                        temporary_retained,
+                    } = event
+                    {
+                        if l.pending {
+                            if l.stopped_during_pending.len() < 128
+                                || l.stopped_during_pending.contains_key(workspace_id)
+                            {
+                                l.stopped_during_pending
+                                    .insert(workspace_id.clone(), (*deleted, *temporary_retained));
+                            } else {
+                                l.stopped_during_pending_overflow = true;
+                            }
+                        }
+                        if let Some((_, opened_after, _)) = &mut l.detached_reconcile {
+                            opened_after.remove(workspace_id);
+                        }
+                    }
+                }
+            }
+            for event in &stopped {
+                if let codenomad_client::transport::WorkspaceEvent::Stopped {
+                    workspace_id,
+                    deleted,
+                    temporary_retained,
+                } = event
+                {
+                    let active_non_temp = if !crate::shell::launcher_replaces_project(s) {
+                        s.screen
+                            .launcher()
+                            .and_then(|l| l.project.as_ref())
+                            .filter(|p| p.id == *workspace_id && !p.temporary)
+                            .map(|p| {
+                                (
+                                    p.path.clone(),
+                                    crate::workspace::open_tab_for_folder(s, &p.path),
+                                )
+                            })
+                    } else {
+                        None
+                    };
+                    relayed |= crate::workspace::detach_stopped_temporary(
+                        s,
+                        workspace_id,
+                        *deleted,
+                        *temporary_retained,
+                        tx,
+                    );
+                    if let Some((folder, tab_key)) = active_non_temp {
+                        disconnected::show(
+                            s,
+                            workspace_id.clone(),
+                            tab_key,
+                            Some(folder),
+                            None,
+                            tx,
+                        );
+                        relayed = true;
+                    }
+                }
+            }
+            relayed |= crate::workspace::deliver_detached_events(s, &stopped);
+        }
+        let relayed_server = s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.saved_server.is_some());
+        if let Some(folders) = temporary_folders
+            && !relayed_server
+        {
+            crate::shell::temporary::bump_reconcile_epoch(s);
+            relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if disconnected && !relayed_server && !crate::platform::pairing::required(s) {
+            crate::platform::pairing::observe(s);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = disconnected;
+        let mut start_reconcile = None;
+        let mut overflow_reconcile = false;
+        let mut reconcile_temporary = false;
+        if generation != previous {
+            if generation > 0 && generation % 2 == 0 {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.detached_reconcile = None;
+                    l.detached_reconcile_trailing = false;
+                    l.failed_detached_workspaces.clear();
+                }
+                relayed |= crate::workspace::set_detached_online(s, false);
+            } else if generation % 2 == 1 {
+                reconcile_temporary = true;
+                #[cfg(target_arch = "wasm32")]
+                crate::platform::pairing::observe_launcher_authenticated(s, generation);
+                relayed |= crate::workspace::set_detached_online(s, false);
+                if crate::workspace::has_detached_panels(s) {
+                    start_reconcile = Some(generation);
+                }
+            }
+        } else if overflow && generation % 2 == 1 {
+            reconcile_temporary = true;
+            relayed |= crate::workspace::set_detached_online(s, false);
+            if crate::workspace::has_detached_panels(s) {
+                start_reconcile = Some(generation);
+                overflow_reconcile = true;
+            }
+        }
+        if reconcile_temporary && !relayed_server {
+            crate::shell::temporary::trigger_reconnect_reconcile(s);
+        }
+        if let Some(reconcile_generation) = start_reconcile
+            && crate::workspace::has_detached_panels(s)
+            && let Some(l) = s.screen.launcher_mut()
+            && !l.authentication_required
+        {
+            if overflow_reconcile
+                && l.detached_reconcile
+                    .as_ref()
+                    .is_some_and(|(active_gen, _, _)| *active_gen == reconcile_generation)
+            {
+                l.detached_reconcile_trailing = true;
+            } else {
+                spawn_detached_reconcile(l, reconcile_generation);
+            }
+        }
+        if !other.is_empty() {
+            relayed |= crate::workspace::deliver_detached_events(s, &other);
+        }
+        if let Some(expired) = expired {
+            relayed |= crate::settings::authentication_required(s, &expired);
+        }
+    }
+    let cancel_reconcile = s.screen.launcher().and_then(|l| {
+        let (_, opened_after, _) = l.detached_reconcile.as_ref()?;
+        if l.authentication_required {
+            Some(false)
+        } else if !l.detached_reconcile_trailing
+            && !crate::workspace::has_unopened_detached_panels(s, opened_after)
+        {
+            Some(!opened_after.is_empty())
+        } else {
+            None
+        }
+    });
+    if let Some(bring_opened_online) = cancel_reconcile {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.detached_reconcile = None;
+            l.detached_reconcile_trailing = false;
+        }
+        if bring_opened_online {
+            relayed |= crate::workspace::set_detached_online(s, true);
+        }
+    }
+    let reconciled = s.screen.launcher_mut().and_then(|l| {
+        let (reconcile_generation, _, rx) = l.detached_reconcile.as_ref()?;
+        let result = rx.try_recv().ok()?;
+        let current = l.workspace_stream_generation;
+        let reconcile_generation = *reconcile_generation;
+        let trailing = std::mem::take(&mut l.detached_reconcile_trailing);
+        let opened_after = l
+            .detached_reconcile
+            .take()
+            .map(|(_, opened_after, _)| opened_after)?;
+        (reconcile_generation == current).then_some((current, trailing, opened_after, result))
+    });
+    if let Some((current, trailing, opened_after, result)) = reconciled {
+        if trailing {
+            if let Some(projects) = &result {
+                let mut live: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
+                for id in &opened_after {
+                    live.insert(id.as_str());
+                }
+                relayed |= crate::workspace::stop_unlisted_detached(s, &live);
+            }
+            if crate::workspace::has_detached_panels(s)
+                && let Some(l) = s.screen.launcher_mut()
+                && !l.authentication_required
+            {
+                spawn_detached_reconcile(l, current);
+            }
+        } else {
+            match result {
+                Some(projects) => {
+                    let live: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
+                    relayed |=
+                        crate::workspace::reconcile_detached_online(s, &opened_after, Some(&live));
+                }
+                None => {
+                    let failed: HashSet<String> = crate::workspace::detached_workspace_ids(s)
+                        .into_iter()
+                        .filter(|id| !opened_after.contains(id))
+                        .collect();
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.failed_detached_workspaces.extend(failed);
+                    }
+                    if !opened_after.is_empty() {
+                        relayed |=
+                            crate::workspace::reconcile_detached_online(s, &opened_after, None);
+                    }
+                }
+            }
+        }
+    }
+    if s.screen
+        .launcher()
+        .is_some_and(|l| !l.failed_detached_workspaces.is_empty())
+    {
+        let active_detached = crate::workspace::detached_workspace_ids(s);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.failed_detached_workspaces
+                .retain(|id| active_detached.contains(id));
+        }
+    }
+    relayed
+}

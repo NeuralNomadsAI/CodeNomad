@@ -1,4 +1,4 @@
-//! Clone repository dialog and destination suggestion for the Home launcher (A6).
+//! Clone repository dialog and destination suggestion for the Home launcher.
 //! Mirrors `packages/ui/src/lib/clone-destination.ts` and `new-instance-dialogs.tsx`.
 use crate::{
     State,

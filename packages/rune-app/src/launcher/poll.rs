@@ -1,0 +1,388 @@
+use super::{
+    Reply, can_change_session, choose_destination, clone, connection, disconnected, folders,
+    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
+    stream, visits,
+};
+use crate::{Phase, State, backend::Backend, catalog::Project};
+use rune::{Tx, edit::TextEdit};
+use std::collections::HashSet;
+
+pub(crate) fn session_loaded(s: &State) -> bool {
+    s.files.is_some()
+        || s.agent.is_some()
+        || s.commands.is_some()
+        || s.incoming.is_some()
+        || s.composer.pending()
+        || s.status_permissions.writing()
+}
+
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let meta_changed = meta::poll(s);
+    let menu_unavailable = !crate::shell::launcher_replaces_project(s)
+        || s.screen
+            .launcher()
+            .is_none_or(|l| l.connection.is_none() || l.authentication_required);
+    if menu_unavailable && menus::recent_menu_open(s) {
+        menus::dismiss_recent_menu(s, tx);
+    }
+    let sidecars_started = if !menu_unavailable
+        || s.screen
+            .launcher()
+            .is_some_and(|l| l.connection.is_none() || l.authentication_required)
+    {
+        crate::settings::ensure_sidecars_loaded(s)
+    } else {
+        false
+    };
+    let menu_changed = meta_changed
+        | rune_theme_codenomad::launcher::menu::poll(s, menus::recent_menu_state, tx)
+        | clone::poll(s, tx)
+        | disconnected::poll(s, tx)
+        | sidecars_started;
+    let save_changed = menus::poll_recent_save(s);
+    let session_menu_changed = menus::poll_session_menu(s, tx);
+    let search_changed = search::poll(s);
+    if search_changed {
+        crate::shell::session_actions::prune_filtered_selection(s);
+    }
+    let browser_changed = menu_changed
+        | session_menu_changed
+        | save_changed
+        | search_changed
+        | (cfg!(target_arch = "wasm32") && linked::poll(s));
+    let selected = crate::workspace::active_session(s).map(str::to_owned);
+    let mut relayed = stream::poll_catalogue_stream(s, tx);
+    let loaded = session_loaded(s);
+    let deferred_rebind = s.screen.launcher().and_then(|l| {
+        let id = l.rebind_after_send.as_ref()?;
+        if l.authentication_required
+            || (loaded && s.screen.is_launcher())
+            || crate::workspace::active_session(s) != Some(id.as_str())
+        {
+            return Some(None);
+        }
+        if !s.composer.pending() && !l.pending && !s.status_permissions.writing() {
+            return Some(Some(id.clone()));
+        }
+        None
+    });
+    let mut started_deferred_rebind = false;
+    if let Some(action) = deferred_rebind {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.rebind_after_send = None;
+        }
+        if let Some(id) = action {
+            s.incoming = None;
+            if loaded {
+                s.phase = Phase::Failed;
+            }
+            choose_destination(s, id, None, tx);
+            started_deferred_rebind = s.screen.launcher().is_some_and(|l| l.pending);
+            relayed = true;
+        }
+    }
+    if connection::poll_managed_renewal(s, selected.clone(), tx) {
+        tx.instant();
+        return true;
+    }
+    let stars_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| l.github_stars.poll());
+    #[cfg(not(target_arch = "wasm32"))]
+    if connection::poll_qr_scan(s) {
+        relayed = true;
+    }
+    if connection::poll_projects_refresh(s) | folders::poll(s) | server_add::poll(s) | stars_changed
+    {
+        relayed = true;
+    }
+    let blocked = !can_change_session(s)
+        || s.screen
+            .launcher()
+            .is_some_and(|l| l.authentication_required);
+    let checked = {
+        let Some(l) = s.screen.launcher_mut() else {
+            return relayed | browser_changed;
+        };
+        if !l.pending {
+            l.visits.poll_checks()
+        } else {
+            visits::PollChecks {
+                changed: false,
+                deleted: Vec::new(),
+            }
+        }
+    };
+    for id in &checked.deleted {
+        crate::workspace::recover_missing_session_draft(s, id);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let pairing_required = crate::platform::pairing::required(s);
+    let Some(l) = s.screen.launcher_mut() else {
+        return relayed | browser_changed;
+    };
+    let mut changed = relayed | browser_changed | checked.changed;
+    let boot_changed = connection::poll_boot(l);
+    changed |= boot_changed;
+    if boot_changed {
+        crate::workspace::connected(s);
+    }
+    let Some(l) = s.screen.launcher_mut() else {
+        if changed {
+            tx.instant();
+        }
+        return changed;
+    };
+    let Some(result) = (!started_deferred_rebind)
+        .then(|| l.result.as_ref().and_then(|rx| rx.try_recv().ok()))
+        .flatten()
+    else {
+        if changed {
+            tx.instant();
+        }
+        return changed;
+    };
+    let protected_ids = if matches!(result, Ok(Reply::Opened(..) | Reply::Listed(..))) {
+        protected_session_ids(s)
+    } else {
+        HashSet::new()
+    };
+    let mission_stale = s
+        .screen
+        .launcher()
+        .and_then(|l| l.mission_navigation.as_ref())
+        .is_some_and(|navigation| {
+            !crate::workspace::mission_navigation_still_valid(
+                s,
+                navigation.epoch,
+                &navigation.session_id,
+                navigation.question.as_ref(),
+            )
+        });
+    let Some(l) = s.screen.launcher_mut() else {
+        return changed;
+    };
+    l.result = None;
+    l.pending = false;
+    l.listing = false;
+    l.saved_server_connecting = false;
+    l.pending_restore_intent = None;
+    let temporary_cleanup = l.pending_temporary_cleanup.take();
+    let stale_connection = l.pending_connection_generation != l.connection_generation;
+    let pending_stream_generation = l.pending_stream_generation;
+    let stopped_during_pending = std::mem::take(&mut l.stopped_during_pending);
+    let stopped_during_pending_overflow = std::mem::take(&mut l.stopped_during_pending_overflow);
+    let close_mission_reader = std::mem::take(&mut l.close_mission_reader_on_bind);
+    let mission_navigation = l.mission_navigation.take();
+    let rebinding_failed = std::mem::take(&mut l.rebinding_failed);
+    let cold_selection = l.cold_selection.take();
+    let selection_ticket = l.selection_ticket.take();
+    let ticket_stale =
+        selection_ticket.is_some_and(|ticket| ticket != s.notifications.navigation_ticket());
+    if ticket_stale || mission_stale {
+        l.adopt_recovered_for = None;
+        if rebinding_failed && s.phase == Phase::Reconnecting {
+            s.phase = Phase::Failed;
+        }
+        if std::mem::take(&mut l.resume_after_job)
+            && !l.authentication_required
+            && l.project.is_none()
+        {
+            crate::workspace::resume(s, tx);
+        }
+        if let Some((backend, path, req_id)) = temporary_cleanup {
+            crate::shell::temporary::queue_abandon(s, backend, path, req_id);
+        }
+        tx.instant();
+        return true;
+    }
+    let ctx = reply::ReplyContext {
+        selected,
+        blocked,
+        #[cfg(target_arch = "wasm32")]
+        pairing_required,
+        protected_ids,
+        temporary_cleanup,
+        stale_connection,
+        pending_stream_generation,
+        stopped_during_pending,
+        stopped_during_pending_overflow,
+        close_mission_reader,
+        mission_navigation,
+        rebinding_failed,
+        cold_selection,
+        selection_ticket,
+    };
+    if reply::apply(s, result, ctx, tx) {
+        return true;
+    }
+    if s.screen.launcher_mut().is_some_and(|l| {
+        !l.pending
+            && !l.authentication_required
+            && std::mem::take(&mut l.resume_after_job)
+            && l.project.is_none()
+    }) {
+        crate::workspace::resume(s, tx);
+    }
+    let post_missing = if let Some(l) = s.screen.launcher_mut()
+        && !l.pending
+    {
+        l.visits.poll_checks().deleted
+    } else {
+        Vec::new()
+    };
+    for id in &post_missing {
+        crate::workspace::recover_missing_session_draft(s, id);
+    }
+    tx.instant();
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn apply_connected_for_test(s: &mut State, b: Backend, server_id: String, tx: &mut Tx) {
+    apply_connected(s, b, None, server_id, None, tx);
+}
+
+pub(super) fn apply_connected(
+    s: &mut State,
+    b: Backend,
+    projects: Option<Vec<Project>>,
+    server_id: String,
+    selected: Option<String>,
+    tx: &mut Tx,
+) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    let reauthenticated = std::mem::take(&mut l.authentication_required);
+    let live_ids: Option<HashSet<String>> = if reauthenticated {
+        projects
+            .as_ref()
+            .map(|list| list.iter().map(|p| p.id.clone()).collect())
+    } else {
+        None
+    };
+    l.catalogue_watch = None;
+    l.workspace_stream_generation = 0;
+    l.detached_reconcile = None;
+    l.detached_reconcile_trailing = false;
+    l.failed_detached_workspaces.clear();
+    l.rebind_after_send = None;
+    l.resume_after_job = false;
+    l.managed_renewal = None;
+    l.managed_renewal_failed_for = None;
+    l.managed_renewal_attempts = 0;
+    l.projects_refresh = None;
+    l.folders = Default::default();
+    let connection_changed = !reauthenticated
+        && l.connection
+            .as_ref()
+            .is_some_and(|prev| !prev.client.same_connection(&b.client));
+    if connection_changed {
+        l.custom_names.clear();
+        l.removed_recents.clear();
+        l.recent_save_job = None;
+        l.pending_recent_save = None;
+        l.last_patched_recents = None;
+        l.version_meta = None;
+        l.server_add.reset();
+        l.clone.reset_for_connection_change();
+        l.disconnected.clear();
+    }
+    l.connection_generation = l.connection_generation.wrapping_add(1);
+    l.password_required = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.qr_scan_generation = l.qr_scan_generation.wrapping_add(1);
+        l.qr_scan_pending = false;
+        l.qr_scan_read = None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if b.client.is_paired_device()
+        && let Some(origin) =
+            crate::platform::paired_device::normalize_https_origin(&l.address.text)
+    {
+        l.saved_pairing_origin = Some(origin);
+    }
+    l.connection = Some(b);
+    l.server_id = Some(server_id);
+    if let Some(projects) = projects {
+        l.projects = projects;
+        l.projects_stale = false;
+    }
+    l.password = TextEdit::new("");
+    saved_server::selected(l, tx);
+    let selected_profile = l.saved_server.is_some();
+    if reauthenticated {
+        connection::watch_catalogue(l);
+    }
+    let has_project = l.project.is_some();
+    let job_pending = l.pending;
+    l.openings.retry_cleanup(l.connection.as_ref());
+    meta::sync(s);
+    if connection_changed {
+        menus::dismiss_recent_menu(s, tx);
+    }
+    crate::workspace::connected(s);
+    if selected_profile && !has_project {
+        crate::workspace::resume_saved_server(s);
+    }
+    if reauthenticated {
+        crate::workspace::renew_connection(s);
+        if let Some(live_ids) = &live_ids {
+            let live: HashSet<&str> = live_ids.iter().map(String::as_str).collect();
+            crate::workspace::stop_unlisted_detached(s, &live);
+        }
+        crate::workspace::resume_restored_draft_checks(s, live_ids.as_ref());
+        if has_project && let Some(id) = selected {
+            if s.composer.pending() && s.incoming.is_none() {
+                crate::composer::settle_pending(
+                    s,
+                    codenomad_client::transport::PromptOutcome::Unconfirmed,
+                );
+            }
+            if (s.composer.pending() && s.incoming.is_some())
+                || s.status_permissions.writing()
+                || job_pending
+            {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.rebind_after_send = Some(id);
+                }
+                s.phase = Phase::Failed;
+                s.show_chat();
+            } else if session_loaded(s) {
+                s.incoming = None;
+                s.phase = Phase::Failed;
+                s.show_chat();
+                choose_destination(s, id, None, tx);
+            } else {
+                s.incoming = None;
+                choose_destination(s, id, None, tx);
+            }
+        } else {
+            let active_live = s
+                .screen
+                .launcher()
+                .and_then(|l| l.project.as_ref())
+                .is_some_and(|p| {
+                    live_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(p.id.as_str()))
+                });
+            if active_live {
+                crate::git::project_opened(s);
+                crate::workspace::restore_files_mode(s);
+            }
+            if job_pending {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.resume_after_job = true;
+                }
+            } else if !selected_profile {
+                crate::workspace::resume(s, tx);
+            }
+        }
+    } else if !selected_profile {
+        crate::workspace::resume(s, tx);
+    }
+}

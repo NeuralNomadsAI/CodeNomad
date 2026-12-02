@@ -874,7 +874,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                     .unwrap_or_else(|| panic!("missing element {key} in locale {locale_code}"))
             };
 
-            // A2: large bold hero title taller than card headings.
+            // Large bold hero title taller than card headings.
             let hero_title = find_el("launcher-hero-title");
             let browse_title = find_el("launcher-browse-card-title");
             assert_eq!(hero_title.role, "heading");
@@ -886,7 +886,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 browse_title.rect
             );
 
-            // A1: 4 bordered uniform-height hero link buttons in visual order.
+            // 4 bordered uniform-height hero link buttons in visual order.
             let link_keys = [
                 "launcher-link-sponsor",
                 "launcher-link-github",
@@ -923,7 +923,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 }
             }
 
-            // A4: two-line card headers (count sits below title).
+            // Two-line card headers (count sits below title).
             for card in ["launcher-browse-card", "launcher-recent-card"] {
                 let title = find_el(&format!("{card}-title"));
                 let count = find_el(&format!("{card}-count"));
@@ -935,7 +935,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 );
             }
 
-            // A5 & A11: recent row line 2 shows localized source prefix, truncates long paths
+            // Recent row line 2 shows localized source prefix, truncates long paths
             // without overflowing into the relative time, and aligns under name.
             let name = find_el("project-p-alpha-name");
             let meta = find_el("project-p-alpha-meta");
@@ -999,7 +999,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 );
             }
 
-            // A7: centered version pill at bottom of shell.
+            // Centered version pill at bottom of shell.
             let shell = find_el("launcher-home-shell");
             let pill = find_el("launcher-version-pill");
             let recent_card = find_el("launcher-recent-card");
@@ -1166,11 +1166,11 @@ fn home_view_loads_meta_temporary_button_and_scrolls_20_recents_within_viewport(
                     .unwrap_or_else(|| panic!("missing {key} at {w}x{h}"))
             };
 
-            // A6: Temporary tab button mounts when server advertises temporary-workspaces.
+            // Temporary tab button mounts when server advertises temporary-workspaces.
             let temp = find_el("new-temporary-tab");
             assert!(temp.rect[1] >= 0.0, "top bar pushed off top at {w}x{h}");
 
-            // A7: /api/meta populated version pill at bottom of viewport.
+            // /api/meta populated version pill at bottom of viewport.
             let pill = find_el("launcher-version-pill");
             let pill_y_before = pill.rect[1];
             assert!(
@@ -1191,7 +1191,7 @@ fn home_view_loads_meta_temporary_button_and_scrolls_20_recents_within_viewport(
                     .collect::<Vec<_>>()
             );
 
-            // A12: 20 recents scroll inside launcher-recent-card without moving the footer pill.
+            // 20 recents scroll inside launcher-recent-card without moving the footer pill.
             let count = find_el("launcher-recent-card-count");
             assert_eq!(count.text.as_deref(), Some("20 items"));
             let card = find_el("launcher-recent-card");
@@ -1349,40 +1349,40 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
                 .unwrap_or_else(|| panic!("missing {key}"))
         };
 
-        // SH34: corner actions sit near top-left/top-right window edges outside the 960px shell,
+        // Corner actions sit near top-left/top-right window edges outside the 960px shell,
         // stay within the 1400px viewport bounds, and use compact window-action height (~28px).
         let shell = find_el("launcher-home-shell");
         let temp = find_el("new-temporary-tab");
         let clone = find_el(launcher::clone::CLONE_BUTTON_KEY);
         assert!(
             temp.rect[0] < shell.rect[0] && (temp.rect[0] - 24.0).abs() <= 2.0,
-            "SH34: Temporary tab button must anchor 24px from left edge outside centered shell: temp={:?} shell={:?}",
+            "Temporary tab button must anchor 24px from left edge outside centered shell: temp={:?} shell={:?}",
             temp.rect,
             shell.rect
         );
         assert!(
             clone.rect[0] + clone.rect[2] > shell.rect[0] + shell.rect[2]
                 && clone.rect[0] + clone.rect[2] <= 1400.0 - 20.0,
-            "SH34: Clone button must anchor at right corner inside 1400px viewport: clone={:?} shell={:?}",
+            "Clone button must anchor at right corner inside 1400px viewport: clone={:?} shell={:?}",
             clone.rect,
             shell.rect
         );
         assert!(
             (temp.rect[1] - clone.rect[1]).abs() <= 1.0
                 && (temp.rect[1] - shell.rect[1]).abs() <= 4.0,
-            "SH34: corner actions must sit at top of Home canvas aligned with top inset: temp={:?} clone={:?} shell={:?}",
+            "corner actions must sit at top of Home canvas aligned with top inset: temp={:?} clone={:?} shell={:?}",
             temp.rect,
             clone.rect,
             shell.rect
         );
         assert!(
             temp.rect[3] <= 30.0 && clone.rect[3] <= 30.0,
-            "SH34: corner actions must use compact Solid height: temp={:?} clone={:?}",
+            "corner actions must use compact height: temp={:?} clone={:?}",
             temp.rect,
             clone.rect
         );
 
-        // SH35: Browse card shows This computer + bottom ServerAddField, no Folder/Open fields.
+        // Browse card shows This computer + bottom ServerAddField, no Folder/Open fields.
         let browse_card = find_el("launcher-browse-card");
         let add_row = find_el("launcher-server-add-row");
         assert!(rt.find("folder-path").is_none());
@@ -1390,7 +1390,7 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
         assert!(
             (add_row.rect[1] + add_row.rect[3] - (browse_card.rect[1] + browse_card.rect[3])).abs()
                 <= 4.0,
-            "SH35: server add row must sit at bottom of Browse card: row={:?} card={:?}",
+            "server add row must sit at bottom of Browse card: row={:?} card={:?}",
             add_row.rect,
             browse_card.rect
         );
@@ -1399,10 +1399,10 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
             rt.accessibility_json()
                 .to_string()
                 .contains("Adresse ou lien du serveur"),
-            "SH35: server add input must expose localized placeholder/label"
+            "server add input must expose localized placeholder/label"
         );
 
-        // SH35 validation: invalid address shows error, credentials clears input.
+        // Validation: invalid address shows error, credentials clears input.
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().server_add.input = rune::TextEdit::new("not-a-url");
             launcher::server_add::submit(s, tx);
@@ -1411,7 +1411,7 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
         let a11y = rt.accessibility_json().to_string();
         assert!(
             a11y.contains("Saisissez une adresse http(s)"),
-            "SH35: invalid server address must surface localized error: {a11y}"
+            "invalid server address must surface localized error: {a11y}"
         );
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().server_add.input =
@@ -1428,25 +1428,25 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
                 .input
                 .text
                 .is_empty(),
-            "SH35: URL carrying credentials must be cleared"
+            "URL carrying credentials must be cleared"
         );
 
-        // SH36: square OPEN badge and 12.5px semibold column title.
+        // Square OPEN badge and 12.5px semibold column title.
         let badge_key = recent::open_badge_key("/Users/alice/work/alpha");
         let badge = find_el(&badge_key);
         assert_eq!(
             badge.radius, 0.0,
-            "SH36: OPEN badge must have square corners: {:?}",
+            "OPEN badge must have square corners: {:?}",
             badge.radius
         );
         let browse_title = find_el("launcher-browse-card-title");
         assert!(
             browse_title.rect[3] <= 18.0,
-            "SH36: column heading must be compact 12.5px, not 15-16px: {:?}",
+            "column heading must be compact 12.5px, not 15-16px: {:?}",
             browse_title.rect
         );
 
-        // SH37: version pill includes App, UI (bundled), and View release link.
+        // Version pill includes App, UI (bundled), and View release link.
         let release_link = find_el("launcher-version-release-link");
         assert_eq!(release_link.role, "link");
         assert_eq!(release_link.label.as_deref(), Some("Voir la release"));
@@ -1454,10 +1454,10 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
             elements.iter().any(|n| {
                 n.text.as_deref() == Some("Appli 1.2.0-dev-abc · UI 1.2.0-dev-abc (bundled)")
             }),
-            "SH37: full version pill must render App and UI (bundled)"
+            "full version pill must render App and UI (bundled)"
         );
 
-        // M1: on a short >=768px viewport, corner actions scroll with the Home container
+        // On a short >=768px viewport, corner actions scroll with the Home container
         // instead of floating fixed over the cards.
         let many_recents: Vec<_> = (0..18)
             .map(|i| {
@@ -1510,7 +1510,7 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
             .rect[1];
         assert!(
             temp_after_y < temp_before_y - 20.0 && clone_after_y < clone_before_y - 20.0,
-            "M1: corner actions must scroll upward with Home content: temp {temp_before_y}->{temp_after_y}, clone {clone_before_y}->{clone_after_y}"
+            "corner actions must scroll upward with Home content: temp {temp_before_y}->{temp_after_y}, clone {clone_before_y}->{clone_after_y}"
         );
     });
 
@@ -1538,7 +1538,7 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
         rt.frame(0.0);
         rt.frame(0.02);
 
-        // B1: pairing link is blocked and cleared when secretEntryAllowed is false.
+        // Pairing link is blocked and cleared when secretEntryAllowed is false.
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().server_add.input =
                 rune::TextEdit::new("https://remote.example/remote-pair#super-secret-code");
@@ -1548,23 +1548,23 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
         let launcher_state = rt.state.screen.launcher().unwrap();
         assert!(
             launcher_state.server_add.input.text.is_empty(),
-            "B1: pairing link must be cleared immediately when secretEntryAllowed is false"
+            "pairing link must be cleared immediately when secretEntryAllowed is false"
         );
         assert!(
             !launcher_state.server_add.is_busy_for_test(),
-            "B1: blocked pairing link must never start a network request"
+            "blocked pairing link must never start a network request"
         );
         let a11y = rt.accessibility_json().to_string();
         assert!(
             a11y.contains("Utilisez HTTPS ou le Contrôle à distance pour saisir des identifiants."),
-            "B1: secretEntryForbidden error must be announced: {a11y}"
+            "secretEntryForbidden error must be announced: {a11y}"
         );
         assert!(
             rt.elements().iter().any(|el| el.role == "alert"),
-            "B1: error banner must expose alert role"
+            "error banner must expose alert role"
         );
 
-        // M4: reconnecting / re-authenticating on the same connection re-arms meta_flight for the new generation.
+        // Reconnecting / re-authenticating on the same connection re-arms meta_flight for the new generation.
         rt.update(|s, tx| {
             launcher::apply_connected_for_test(s, backend.clone(), "srv-local".into(), tx);
         });
@@ -1572,7 +1572,7 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
         assert_eq!(
             launcher::meta::flight_generation(&rt.state),
             Some(l.connection_generation),
-            "M4: reconnect with existing version_meta must re-arm meta_flight with the current generation"
+            "reconnect with existing version_meta must re-arm meta_flight with the current generation"
         );
     });
 }
@@ -1654,13 +1654,13 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         rt.frame(0.02);
         let elements = rt.elements();
 
-        // BA50: Browse card lists This computer, Remote Proxy (Stopped, disabled), + Nouveau SideCar,
+        // Browse card lists This computer, Remote Proxy (Stopped, disabled), + Nouveau SideCar,
         // and updates the item count to 2.
         assert!(
             elements
                 .iter()
                 .any(|el| el.key.as_deref() == Some("launcher-sidecar-remote-proxy")),
-            "BA50: SideCar row must render in Browse"
+            "SideCar row must render in Browse"
         );
         fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
             if node.get("key").and_then(|v| v.as_str()) == Some(key) {
@@ -1678,13 +1678,13 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
             sidecar_node["states"]
                 .as_array()
                 .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
-            "BA50: stopped SideCar row must be disabled: {sidecar_node}"
+            "stopped SideCar row must be disabled: {sidecar_node}"
         );
         assert!(
             elements
                 .iter()
                 .any(|el| el.key.as_deref() == Some("launcher-new-sidecar")),
-            "BA50: + Nouveau SideCar row must render in Browse when host supports sidecars"
+            "+ Nouveau SideCar row must render in Browse when host supports sidecars"
         );
         let browse_count = elements
             .iter()
@@ -1693,10 +1693,10 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert_eq!(
             browse_count.text.as_deref(),
             Some("2 éléments"),
-            "BA50: Browse count must include This computer + SideCars"
+            "Browse count must include This computer + SideCars"
         );
 
-        // BA51: Home column headers are >= 50px tall.
+        // Home column headers are >= 50px tall.
         let browse_card = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("launcher-browse-card"))
@@ -1708,10 +1708,10 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         let header_height = this_computer.rect[1] - browse_card.rect[1];
         assert!(
             header_height >= 50.0,
-            "BA51: Home column header must be >= 50px, got {header_height}"
+            "Home column header must be >= 50px, got {header_height}"
         );
 
-        // BA51: focusing the plain server-add input paints a visible focus ring on the row.
+        // Focusing the plain server-add input paints a visible focus ring on the row.
         let unfocused_border = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("launcher-server-add-row"))
@@ -1728,11 +1728,11 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
             .expect("focused server-add row");
         assert!(
             focused_row.border_color.is_some() && focused_row.border_color != unfocused_border,
-            "BA51: focused plain server-add input must switch its row border to the focus ring: unfocused={unfocused_border:?} focused={:?}",
+            "focused plain server-add input must switch its row border to the focus ring: unfocused={unfocused_border:?} focused={:?}",
             focused_row.border_color
         );
 
-        // BA50: authentication loss hides SideCars on Home and clears stale cached items.
+        // Authentication loss hides SideCars on Home and clears stale cached items.
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().authentication_required = true;
             launcher::poll(s, tx);
@@ -1744,17 +1744,17 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
             auth_els
                 .iter()
                 .all(|el| el.key.as_deref() != Some("launcher-sidecar-remote-proxy")),
-            "BA50: SideCar rows must not render while authentication_required is true"
+            "SideCar rows must not render while authentication_required is true"
         );
         assert!(
             auth_els
                 .iter()
                 .all(|el| el.key.as_deref() != Some("launcher-new-sidecar")),
-            "BA50: + Nouveau SideCar must not render while authentication_required is true"
+            "+ Nouveau SideCar must not render while authentication_required is true"
         );
         assert!(
             settings::sidecars_snapshot(&rt.state).is_empty(),
-            "BA50: stale SideCars must be cleared when authentication_required becomes true"
+            "stale SideCars must be cleared when authentication_required becomes true"
         );
     });
 

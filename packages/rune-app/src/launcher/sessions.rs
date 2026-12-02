@@ -1402,7 +1402,7 @@ pub fn back(s: &mut State) {
 }
 
 #[cfg(test)]
-mod ba53_tests {
+mod session_switch_tests {
     use super::*;
     use crate::agent_api::{Form, FormOwner};
     use rune::{Env, Runtime};
@@ -1535,7 +1535,7 @@ mod ba53_tests {
         assert!(agent_a.navigation_blocked());
         rt.state.agent = Some(agent_a);
 
-        // BA53: checked form must NOT block session switching or child navigation.
+        // A checked form must NOT block session switching or child navigation.
         assert!(can_change_session(&rt.state));
         assert!(can_open_child_session(&rt.state));
 

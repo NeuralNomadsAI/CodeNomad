@@ -1,4 +1,8 @@
-use super::{sessions::can_rebind, *};
+use super::{
+    sessions::{bind, can_rebind},
+    *,
+};
+use crate::Phase;
 
 fn row(id: &str) -> Session {
     Session {
@@ -155,7 +159,7 @@ fn pending_selection_cannot_consume_the_departing_draft() {
     rt.update(|s, _| s.phase = Phase::Streaming);
     assert!(
         can_change_session(&rt.state),
-        "BA53: unacknowledged in-flight prompt POST must not block session switching"
+        "unacknowledged in-flight prompt POST must not block session switching"
     );
     if let Some(id) = prompt_id {
         rt.update(|s, _| {
@@ -936,7 +940,7 @@ fn root_creation_uncertain_survives_passive_listings_until_explicit_refresh() {
 }
 
 #[test]
-fn sh16_favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
+fn favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
     let mut launcher = Launcher::fixture();
     launcher.sessions = vec![
         row("m12-favorite-parent"),
@@ -964,11 +968,11 @@ fn sh16_favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
     let ids: Vec<_> = launcher.sessions.iter().map(|r| r.id.as_str()).collect();
     assert!(
         ids.contains(&"m12-favorite-parent"),
-        "SH16 favorite/parent session must survive authoritative refresh: {ids:?}"
+        "favorite/parent session must survive authoritative refresh: {ids:?}"
     );
     assert!(
         ids.contains(&"rune-android"),
-        "SH16 active session must survive authoritative refresh: {ids:?}"
+        "active session must survive authoritative refresh: {ids:?}"
     );
     assert!(
         !ids.contains(&"ordinary-evicted"),
@@ -988,12 +992,12 @@ fn sh16_favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
     let ids: Vec<_> = launcher.sessions.iter().map(|r| r.id.as_str()).collect();
     assert!(
         ids.contains(&"m12-favorite-parent"),
-        "SH16 favorite/parent session must survive paginated page-1 refresh: {ids:?}"
+        "favorite/parent session must survive paginated page-1 refresh: {ids:?}"
     );
 }
 
 #[test]
-fn ba9_preserved_favorite_keeps_activity_order_when_timestamps_known() {
+fn preserved_favorite_keeps_activity_order_when_timestamps_known() {
     let mut launcher = Launcher::fixture();
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     let project = crate::catalog::Project {
@@ -1058,7 +1062,7 @@ fn ba9_preserved_favorite_keeps_activity_order_when_timestamps_known() {
             "older",
             "favorite-archived-child"
         ],
-        "BA9: preserved favorites must slot by unarchived family activity rather than own updated or tail"
+        "preserved favorites must slot by unarchived family activity rather than own updated or tail"
     );
 }
 
