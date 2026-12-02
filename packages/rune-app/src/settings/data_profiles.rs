@@ -1,4 +1,4 @@
-//! Desktop data profile manager folded inside Startup State (`PR3`).
+//! Desktop data profile manager folded inside Startup State.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::data_profiles::{
     self, ChooseOutcome, DeleteOutcome, OtherProfileInfo, ProfileListing, ProfileStatus,
