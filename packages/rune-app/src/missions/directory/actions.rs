@@ -1,0 +1,312 @@
+use super::{Panel, title};
+use crate::missions::{calendars, one_time};
+use codenomad_client::missions::{Cleanup, TaskMode, Template};
+
+impl Panel {
+    #[cfg(test)]
+    pub(in crate::missions) fn refresh_calendars(&mut self) {
+        self.calendars
+            .retry_refresh(&self.backend, &self.reads, &self.wake);
+    }
+
+    pub(in crate::missions) fn toggle_calendar_pause(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        self.calendars.toggle_pause(id, &self.backend, &self.wake);
+    }
+
+    pub(in crate::missions) fn request_calendar_delete(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        self.calendars.request_delete(id);
+    }
+
+    pub(in crate::missions) fn open_calendar_editor(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        self.briefs.close();
+        self.calendars.open_editor(id);
+        if let Some(mission_id) = self
+            .calendars
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.current_mission_id())
+            .map(str::to_owned)
+        {
+            self.expanded_missions.insert(mission_id);
+        }
+    }
+
+    pub(in crate::missions) fn save_calendar_editor(&mut self) {
+        if self.briefs.mode.is_some() {
+            return;
+        }
+        self.calendars.save_editor(&self.backend, &self.wake);
+    }
+
+    pub(crate) fn confirm_calendar_delete(&mut self, accept: bool) {
+        self.calendars
+            .confirm_delete(accept, &self.backend, &self.wake);
+    }
+
+    pub(in crate::missions) fn open_create_mission(&mut self) {
+        self.overflow_menu_open = false;
+        self.briefs.close();
+        self.one_time
+            .open_create(&self.backend, &self.reads, &self.wake);
+        (self.wake)();
+    }
+
+    pub(in crate::missions) fn schedule_new_mission(&mut self) {
+        if self.one_time.busy || self.calendars.unavailable {
+            return;
+        }
+        let Some(draft) = self.one_time.create_draft_mut() else {
+            return;
+        };
+        if draft.calendar.is_some() || draft.uncertain_request.is_some() {
+            return;
+        }
+        if let Some(calendar) = calendars::NewCalendar::new() {
+            self.calendars.feedback = None;
+            draft.calendar = Some(Box::new(calendar));
+            draft.profiles_open = true;
+            draft.validation_error = None;
+            self.ensure_one_time_catalog();
+        } else {
+            draft.validation_error = Some("missions.control.mutation.error");
+        }
+    }
+
+    pub(in crate::missions) fn calendar_criteria_mut(
+        &mut self,
+    ) -> Option<&mut calendars::ScheduleDraft> {
+        if self.calendars.busy_mutation() {
+            return None;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            if calendar.last_request.is_some() {
+                return None;
+            }
+            draft.validation_error = None;
+            return Some(&mut calendar.schedule);
+        }
+        let editor = self.calendars.editor.as_mut()?;
+        editor.validation_error = None;
+        Some(&mut editor.schedule)
+    }
+
+    pub(in crate::missions) fn coordinator_choice(
+        &mut self,
+    ) -> Option<&mut calendars::CoordinatorChoice> {
+        if self.calendars.busy_mutation() {
+            return None;
+        }
+        let calendar = self.one_time.create_draft_mut()?.calendar.as_mut()?;
+        calendar
+            .last_request
+            .is_none()
+            .then_some(&mut calendar.coordinator)
+    }
+
+    pub(in crate::missions) fn load_calendar_coordinators(&mut self) {
+        if !self.calendars.busy_mutation()
+            && let Some(calendar) = self
+                .one_time
+                .create_draft_mut()
+                .and_then(|d| d.calendar.as_mut())
+        {
+            calendar
+                .coordinator
+                .load(&self.backend, &self.reads, &self.wake);
+        }
+    }
+
+    pub(in crate::missions) fn open_edit_mission(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        let snap_root = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| &s.header.root);
+        let template = snap_root.map(|r| r.template()).unwrap_or(Template::Custom);
+        let task_mode = snap_root
+            .and_then(|r| r.task_mode())
+            .unwrap_or(TaskMode::Native);
+        let profiles = snap_root.and_then(|root| root.profiles());
+        let fetch_obj = snap_root
+            .and_then(|r| r.body("objective"))
+            .is_none_or(|b| b.characters > 0);
+        let notes_known_empty =
+            snap_root.is_some_and(|r| r.body("notes").is_none_or(|b| b.characters == 0));
+        let fetch_notes = !notes_known_empty;
+        let notes_allow_not_found = snap_root.is_none();
+        let project = self
+            .project
+            .clone()
+            .or_else(|| snap_root.map(|r| r.project_id().to_owned()))
+            .unwrap_or_default();
+        self.briefs.close();
+        self.one_time.open_edit(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            &project,
+            id,
+            &mission_title,
+            revision,
+            template,
+            task_mode,
+            fetch_obj,
+            fetch_notes,
+            notes_allow_not_found,
+        );
+        if let Some(one_time::Mode::Edit(draft)) = &mut self.one_time.mode
+            && draft.mission_id == id
+        {
+            draft.profiles = profiles;
+        }
+        (self.wake)();
+    }
+
+    pub(in crate::missions) fn reload_edit_mission(&mut self) {
+        let mission_id = match &self.one_time.mode {
+            Some(one_time::Mode::Edit(draft)) => draft.mission_id.clone(),
+            _ => return,
+        };
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == mission_id)
+            .map(|s| s.header.root.revision)
+            .or_else(|| {
+                self.summaries
+                    .iter()
+                    .find(|row| row.id == mission_id)
+                    .map(|row| row.revision)
+            });
+        let project = self.project.as_deref().or_else(|| {
+            self.detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == mission_id)
+                .map(|s| s.header.root.project_id())
+        });
+        self.one_time
+            .retry_edit_bodies(&self.backend, &self.reads, &self.wake, project, revision);
+        (self.wake)();
+    }
+
+    pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        self.one_time.open_delete(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            id,
+            &mission_title,
+            revision,
+        );
+        (self.wake)();
+    }
+
+    pub(in crate::missions) fn open_playbook(
+        &mut self,
+        template: Template,
+        task_mode: TaskMode,
+        trigger: &str,
+    ) {
+        self.reader.set_return_focus(trigger.to_owned());
+        self.reader.open_playbook(template, task_mode);
+        (self.wake)();
+    }
+
+    pub(in crate::missions) fn ensure_one_time_catalog(&mut self) {
+        self.one_time
+            .ensure_catalog(&self.backend, &self.reads, &self.wake);
+    }
+
+    pub(in crate::missions) fn load_followed_sources(&mut self, more: bool) {
+        if self.one_time.busy {
+            return;
+        }
+        if let Some(one_time::Mode::Create(draft)) = &mut self.one_time.mode
+            && draft.uncertain_request.is_none()
+        {
+            draft
+                .followed
+                .load(&self.backend, self.project.as_deref(), &self.wake, more);
+        }
+    }
+
+    pub(in crate::missions) fn submit_one_time(&mut self) {
+        if self.briefs.mode.is_some() || self.calendars.busy_mutation() {
+            return;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_ref()
+        {
+            let request = calendar
+                .last_request
+                .clone()
+                .map_or_else(|| calendar.build_request(draft), Ok);
+            match request {
+                Ok(request) => {
+                    let Some(calendar) = draft.calendar.as_mut() else {
+                        return;
+                    };
+                    let check_first = calendar.last_request.replace(request.clone()).is_some();
+                    self.calendars.save_new(
+                        calendar.calendar_id.clone(),
+                        request,
+                        check_first,
+                        &self.backend,
+                        &self.wake,
+                    );
+                    draft.validation_error = None;
+                }
+                Err(error) => {
+                    draft.validation_error = Some(error);
+                    draft.profiles_open = true;
+                }
+            }
+            return;
+        }
+        self.one_time.submit(&self.backend, &self.wake);
+    }
+
+    pub(in crate::missions) fn reconcile_one_time_creation(&mut self) {
+        self.one_time.reconcile_creation(&self.backend, &self.wake);
+    }
+
+    pub(in crate::missions) fn retry_cleanup(&mut self, cleanup: &Cleanup) {
+        self.one_time
+            .retry_cleanup(&self.backend, cleanup, &self.wake);
+    }
+}

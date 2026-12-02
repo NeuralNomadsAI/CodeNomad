@@ -19,6 +19,7 @@ use std::sync::{
 
 #[cfg(not(target_arch = "wasm32"))]
 mod creation;
+mod refresh;
 
 fn test_panel(base: &str) -> Panel {
     let mut backend = Backend::unauthenticated(base).unwrap();
@@ -361,7 +362,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "unexpected prep row description: {prep_row}"
     );
 
-    // Select the second programmed mission with 20 history entries, then expand via chevron (BA57).
+    // Select the second programmed mission with 20 history entries, then expand via chevron.
     let (x, y) = rt.find("mission-row-msn_run_20").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -369,7 +370,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert_eq!(rt.state.0.selected.as_deref(), Some("msn_run_20"));
     assert!(
         !rt.state.0.is_mission_expanded("msn_run_20"),
-        "BA57: clicking mission row must select without expanding"
+        "clicking mission row must select without expanding"
     );
     let (ex, ey) = rt.find("mission-row-expand-msn_run_20").unwrap();
     rt.pointer_down(ex, ey);
@@ -381,14 +382,14 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     let detail_json = find_node(&tree, "mission-calendar-detail")
         .expect("detail region")
         .to_string();
-    // BA77: detail omits redundant repeated title/scenario/goal lines and renders the 4 Solid facts.
+    // Detail omits redundant repeated title/scenario/goal lines and renders the 4 Solid facts.
     assert!(
         !detail_json.contains("Nightly sweep"),
-        "BA77: expanded recurring detail must not repeat the mission title: {detail_json}"
+        "expanded recurring detail must not repeat the mission title: {detail_json}"
     );
     assert!(
         !detail_json.contains("Flexible mission"),
-        "BA77: expanded recurring detail must not repeat the scenario label: {detail_json}"
+        "expanded recurring detail must not repeat the scenario label: {detail_json}"
     );
     assert!(detail_json.contains("Launch when"));
     assert!(detail_json.contains("if · Explicit files change · Cargo.toml"));
@@ -398,9 +399,9 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert!(detail_json.contains("20"));
     assert!(
         find_node(&tree, "mission-detail-playbook").is_none(),
-        "BA77: recurring mission detail omits trailing playbook chip"
+        "recurring mission detail omits trailing playbook chip"
     );
-    // BA77: detail sits directly on panel background (no inset card fill or border).
+    // Detail sits directly on panel background (no inset card fill or border).
     let elements = rt.elements();
     let detail_el = elements
         .iter()
@@ -408,12 +409,12 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         .expect("detail element mounted");
     assert_eq!(
         detail_el.fill.a, 0.0,
-        "BA77: recurring mission detail must not paint an inset card fill: {:?}",
+        "recurring mission detail must not paint an inset card fill: {:?}",
         detail_el.fill
     );
     assert_eq!(
         detail_el.border_color, None,
-        "BA77: recurring mission detail must not draw a framed card border"
+        "recurring mission detail must not draw a framed card border"
     );
     let first_history = find_node(&tree, "mission-calendar-history-0")
         .expect("newest history entry")
@@ -443,7 +444,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert!(newest.ends_with("· Completed"));
     assert!(
         !newest.contains(":00 "),
-        "BA77: short date/time must omit seconds: {newest}"
+        "short date/time must omit seconds: {newest}"
     );
     assert!(
         first_history.contains(&newest),
@@ -454,7 +455,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "history-19 should render oldest entry {oldest}, got {last_history}"
     );
 
-    // BA77: filter field stays inline to the right of the toolbar icons even in a narrow panel.
+    // Filter field stays inline to the right of the toolbar icons even in a narrow panel.
     let mut narrow = Runtime::new(
         (
             {
@@ -489,7 +490,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert!(
         (search_box.rect[1] - more_btn.rect[1]).abs() <= 6.0
             && search_box.rect[0] >= more_btn.rect[0] + more_btn.rect[2],
-        "BA77: missions-search must sit to the right of toolbar icons on one row even at 260px: more={:?} search={:?}",
+        "missions-search must sit to the right of toolbar icons on one row even at 260px: more={:?} search={:?}",
         more_btn.rect,
         search_box.rect
     );
@@ -814,277 +815,4 @@ fn http_crud_pause_resume_delete_and_auth_expired_round_trip() {
 
         server.abort();
     });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
-    crate::platform::block_on(async {
-        let http = crate::files::test_http::Http::new().await;
-        let mut backend = http.backend.clone();
-        backend.workspace = "ws_1".into();
-        let (wake_tx, wake_rx) = bounded(16);
-        let mut panel = Panel::new(
-            backend,
-            Some("proj_1".into()),
-            Reads::default(),
-            Arc::new(move || {
-                let _ = wake_tx.try_send(());
-            }),
-        );
-        panel
-            .calendars
-            .fixture_set_entries(vec![decode_calendar(calendar_json(
-                "cal_a", "Original", false, None, None, None,
-            ))]);
-
-        // Simulate an in-flight GET started before a mutation.
-        let (cancel_read, read_cancelled) = CancelToken::new();
-        panel.calendars.active_read = Some((1, cancel_read));
-        panel.calendars.owed_refresh = true;
-        panel.calendars.serial = 1;
-
-        // Starting a mutation cancels the older GET, clears pre-mutation owed_refresh, and holds
-        // the real POST open on the fixture server so no transport error can race completion.
-        panel.toggle_calendar_pause("cal_a");
-        assert!(read_cancelled.is_cancelled());
-        assert!(!panel.calendars.busy_read());
-        assert!(!panel.calendars.owed_refresh);
-        assert!(panel.calendars.busy_mutation());
-        let pause_req = http.accept().await;
-        assert!(
-            pause_req
-                .header
-                .starts_with("POST /api/workspaces/ws_1/missions/calendars/cal_a/pause "),
-            "unexpected mutation request: {}",
-            pause_req.header
-        );
-
-        // A stale GET completion from serial 1 cannot overwrite anything while the mutation is active.
-        panel
-            .calendars
-            .out
-            .try_send(Completion {
-                kind: OpKind::Read,
-                serial: 1,
-                outcome: Ok(CalendarOutcome::Ok(vec![decode_calendar(calendar_json(
-                    "cal_a",
-                    "Stale Before Mutation",
-                    false,
-                    None,
-                    None,
-                    None,
-                ))])),
-            })
-            .unwrap();
-
-        // A passive refresh arriving while the mutation is in flight does NOT start a concurrent GET.
-        panel
-            .calendars
-            .refresh(&panel.backend, &panel.reads, &panel.wake);
-        assert!(!panel.calendars.busy_read());
-        assert!(panel.calendars.owed_refresh);
-        let (changed, mutated, _) =
-            panel
-                .calendars
-                .poll(true, &panel.backend, &panel.reads, &panel.wake);
-        assert!(!changed);
-        assert!(!mutated);
-        assert_eq!(panel.calendars.entries[0].title, "Original");
-
-        // Mutation settles with the authoritative paused snapshot, then dispatches the deferred GET.
-        while wake_rx.try_recv().is_ok() {}
-        pause_req
-            .reply(
-                200,
-                json!({
-                    "calendars": [calendar_json("cal_a", "Original", true, None, None, None)]
-                }),
-            )
-            .await;
-        crate::files::test_http::wait(wake_rx.recv()).await.unwrap();
-        let (changed, mutated, _) =
-            panel
-                .calendars
-                .poll(true, &panel.backend, &panel.reads, &panel.wake);
-        assert!(changed);
-        assert!(mutated);
-        assert!(panel.calendars.entries[0].paused);
-        assert!(
-            panel.calendars.busy_read(),
-            "deferred refresh runs after mutation settles"
-        );
-        let deferred = http.accept().await;
-        assert!(
-            deferred
-                .header
-                .starts_with("GET /api/workspaces/ws_1/missions/calendars "),
-            "unexpected deferred refresh request: {}",
-            deferred.header
-        );
-        panel.calendars.cancel();
-        deferred.disconnected().await;
-
-        // A 404 calendar-missing mutation while hidden does not start a background read.
-        panel.calendars.active_mutation = Some((98, None));
-        panel
-            .calendars
-            .out
-            .try_send(Completion {
-                kind: OpKind::Mutate,
-                serial: 98,
-                outcome: Ok(CalendarOutcome::Missing),
-            })
-            .unwrap();
-        let (changed, mutated, _) =
-            panel
-                .calendars
-                .poll(false, &panel.backend, &panel.reads, &panel.wake);
-        assert!(changed);
-        assert!(!mutated);
-        assert!(!panel.calendars.busy_read());
-        http.quiet().await;
-
-        // A 404 calendar-missing mutation while visible schedules a follow-up resync read.
-        panel.calendars.active_mutation = Some((99, None));
-        panel
-            .calendars
-            .out
-            .try_send(Completion {
-                kind: OpKind::Mutate,
-                serial: 99,
-                outcome: Ok(CalendarOutcome::Missing),
-            })
-            .unwrap();
-        let (changed, mutated, _) =
-            panel
-                .calendars
-                .poll(true, &panel.backend, &panel.reads, &panel.wake);
-        assert!(changed);
-        assert!(!mutated);
-        assert_eq!(
-            panel.calendars.feedback,
-            Some("missions.control.mutation.conflict")
-        );
-        assert!(
-            panel.calendars.busy_read(),
-            "Missing triggers follow-up read while visible"
-        );
-        let resync = http.accept().await;
-        assert!(
-            resync
-                .header
-                .starts_with("GET /api/workspaces/ws_1/missions/calendars "),
-            "unexpected resync request: {}",
-            resync.header
-        );
-        panel.calendars.cancel();
-        resync.disconnected().await;
-        http.quiet().await;
-    });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn passive_refresh_does_not_flicker_loading_and_recovers_after_transient_first_error() {
-    let mut panel = test_panel("http://127.0.0.1:1/");
-    // While an initial/passive read is running with no entries, section does not flicker into view.
-    let (cancel, _rx) = CancelToken::new();
-    panel.calendars.active_read = Some((1, cancel));
-    let mut rt = Runtime::new(
-        (panel, TextEdit::new("")),
-        |s, _| {
-            crate::strings::with_locale("en", || {
-                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
-            })
-        },
-        (460.0, 760.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.02);
-    assert!(
-        rt.find("mission-calendars-section").is_none(),
-        "empty passive read must not flicker a loading section"
-    );
-
-    // With an existing snapshot, passive refresh keeps the expanded programming detail visible
-    // without injecting a Loading banner or a standalone bottom calendars section.
-    rt.update(|s, tx| {
-        let mut keep_summary = summary("msn_keep", Status::Completed, None);
-        keep_summary.title = Some("Keep visible".into());
-        s.0.summaries.push(keep_summary);
-        s.0.calendars
-            .fixture_set_entries(vec![decode_calendar(calendar_json(
-                "cal_keep",
-                "Keep visible",
-                false,
-                Some("msn_keep"),
-                None,
-                None,
-            ))]);
-        s.0.toggle_mission_expanded("msn_keep");
-        let (cancel2, _rx2) = CancelToken::new();
-        s.0.calendars.active_read = Some((2, cancel2));
-        tx.instant();
-    });
-    rt.frame(0.02);
-    let tree = rt.accessibility_json();
-    assert!(find_node(&tree, "mission-calendars-section").is_none());
-    let row = find_node(&tree, "mission-row-msn_keep")
-        .expect("mission row stays visible")
-        .to_string();
-    assert!(row.contains("Keep visible"));
-    let detail = find_node(&tree, "mission-calendar-detail")
-        .expect("expanded programming detail stays visible")
-        .to_string();
-    assert!(detail.contains("Launch when"));
-    assert!(detail.contains("Desired state"));
-    assert!(
-        !detail.contains("Loading"),
-        "passive refresh must not flicker a Loading note over the snapshot"
-    );
-
-    // Reconnect retires in-flight reads without dismissing an open delete confirmation modal;
-    // hiding the panel cancels both reads and the modal.
-    rt.state.0.calendars.request_delete("cal_keep");
-    assert!(rt.state.0.calendars.pending_delete().is_some());
-    rt.state.0.calendars.on_reconnect();
-    assert!(!rt.state.0.calendars.busy_read());
-    assert!(
-        rt.state.0.calendars.pending_delete().is_some(),
-        "reconnect must not dismiss open delete modal"
-    );
-    rt.state.0.calendars.cancel();
-    assert!(rt.state.0.calendars.pending_delete().is_none());
-
-    // A transient initial read error keeps the empty section hidden without permanently blocking
-    // subsequent passive recovery reads.
-    let mut recovering = test_panel("http://127.0.0.1:1/");
-    recovering.calendars.active_read = Some((3, CancelToken::new().0));
-    recovering
-        .calendars
-        .out
-        .try_send(Completion {
-            kind: OpKind::Read,
-            serial: 3,
-            outcome: Err("transient network timeout".into()),
-        })
-        .unwrap();
-    let _ = recovering.calendars.poll(
-        true,
-        &recovering.backend,
-        &recovering.reads,
-        &recovering.wake,
-    );
-    assert!(recovering.calendars.unavailable);
-    assert!(!recovering.calendars.failed);
-
-    recovering
-        .calendars
-        .refresh(&recovering.backend, &recovering.reads, &recovering.wake);
-    assert!(
-        recovering.calendars.busy_read(),
-        "passive refresh must still retry and recover after a transient first-load error"
-    );
-    recovering.calendars.cancel();
 }
