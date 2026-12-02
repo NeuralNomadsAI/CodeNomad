@@ -18,6 +18,7 @@ pub(super) struct Cache {
     incoming: Option<Receiver<Event>>,
     conversation_client_id: Option<String>,
     conversation_stream_connected: bool,
+    loading_from_connected_workspace: bool,
     reader: Option<crate::chat::reader::Reader>,
     commands: Option<Sender<Command>>,
     phase: Phase,
@@ -587,6 +588,10 @@ impl Cache {
         has_wake_lock_eligible_work(&self.phase, self.agent.as_ref())
     }
     pub fn take(s: &mut State) -> Self {
+        s.panel_scripts.forget_pending();
+        Self::park(s)
+    }
+    pub(super) fn park(s: &mut State) -> Self {
         Self {
             agent: s.agent.take(),
             files: s.files.take(),
@@ -600,6 +605,9 @@ impl Cache {
             incoming: s.incoming.take(),
             conversation_client_id: s.conversation_client_id.take(),
             conversation_stream_connected: std::mem::take(&mut s.conversation_stream_connected),
+            loading_from_connected_workspace: std::mem::take(
+                &mut s.loading_from_connected_workspace,
+            ),
             reader: s.reader.take(),
             commands: s.commands.take(),
             phase: std::mem::replace(&mut s.phase, Phase::Ready),
@@ -614,10 +622,7 @@ impl Cache {
             status_permissions: std::mem::take(&mut s.status_permissions),
             status_services: std::mem::take(&mut s.status_services),
             status_usage: std::mem::take(&mut s.status_usage),
-            panel_scripts: {
-                s.panel_scripts.forget_pending();
-                std::mem::take(&mut s.panel_scripts)
-            },
+            panel_scripts: std::mem::take(&mut s.panel_scripts),
         }
     }
     pub fn apply(self, s: &mut State) {
@@ -634,6 +639,7 @@ impl Cache {
         s.incoming = self.incoming;
         s.conversation_client_id = self.conversation_client_id;
         s.conversation_stream_connected = self.conversation_stream_connected;
+        s.loading_from_connected_workspace = self.loading_from_connected_workspace;
         s.reader = self.reader;
         s.commands = self.commands;
         s.phase = self.phase;
