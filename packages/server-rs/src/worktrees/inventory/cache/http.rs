@@ -256,7 +256,9 @@ pub(in crate::worktrees) async fn http_list(
                             e.loading = Some(HttpFlight { id: flight_id, epoch, read });
                         }
                         let (shared, w_owned) = (app.clone(), w.clone());
-                        tokio::spawn(crate::automation::diagnostics::suppress(async move {
+                        #[cfg(test)]
+                        let capture = crate::automation::diagnostics::test_capture_current();
+                        let task = crate::automation::diagnostics::suppress(async move {
                             let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
                             let outcome = run_http_scan(&shared, &w_owned, None, key.1).await;
                             guard.committed = true;
@@ -272,7 +274,10 @@ pub(in crate::worktrees) async fn http_list(
                                     Box::pin(http_read_core(&shared, &w_owned, ReadMode::Validated, None, usize::MAX))
                                         .await;
                             }
-                        }));
+                        });
+                        #[cfg(test)]
+                        let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                        tokio::spawn(task);
                     }
                 }
                 Some(display)

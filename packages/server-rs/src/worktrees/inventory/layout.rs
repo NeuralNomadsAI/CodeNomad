@@ -394,13 +394,13 @@ pub(super) fn physical_checkout(
 ) -> Result<Physical, Error> {
     let (marker, backlink, common_marker) = if admin == common {
         if common != root.join(".git") {
-            (Some(separate_marker(&root, &common).map_err(MarkerError::into_error)?), None, None)
+            (Some(separate_marker(&root, &common).map_err(|err| err.into_error())?), None, None)
         } else {
             (None, None, None)
         }
     } else {
         let [marker, backlink, common_marker] =
-            linked_markers(&root, &admin, &common).map_err(MarkerError::into_error)?;
+            linked_markers(&root, &admin, &common).map_err(|err| err.into_error())?;
         (Some(marker), Some(backlink), Some(common_marker))
     };
     let stamp = [
@@ -488,11 +488,19 @@ pub(in crate::worktrees) fn inventory_read<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> tokio::task::JoinHandle<T> {
     let suppressed = crate::automation::diagnostics::is_suppressed();
-    tokio::task::spawn_blocking(
-        move || {
-            if suppressed { crate::automation::diagnostics::suppress_sync(read) } else { read() }
-        },
-    )
+    #[cfg(test)]
+    let capture = crate::automation::diagnostics::test_capture_current();
+    tokio::task::spawn_blocking(move || {
+        let run = move || if suppressed { crate::automation::diagnostics::suppress_sync(read) } else { read() };
+        #[cfg(test)]
+        {
+            crate::automation::diagnostics::with_test_capture_sync(capture, run)
+        }
+        #[cfg(not(test))]
+        {
+            run()
+        }
+    })
 }
 
 #[cfg(test)]

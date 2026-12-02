@@ -220,7 +220,7 @@ pub(crate) fn schedule_input(data: &serde_json::Map<String, Value>) -> bool {
     })
 }
 pub async fn verify_mutation(app: &App, id: &str, directory: &str, record: &Value) -> Result<(), Error> {
-    let endpoint = app.native.endpoint().ok_or_else(upstream_error)?;
+    let endpoint = app.native.endpoint().ok_or_else(|| upstream_error())?;
     verify_mutation_at(app, &endpoint, id, directory, record).await
 }
 

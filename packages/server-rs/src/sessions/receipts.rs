@@ -329,8 +329,8 @@ pub struct Prepared {
 
 /// Reuse the admitted request and pin the receipt's original storage namespace.
 pub async fn prepare(app: &App, endpoint: &Endpoint, request: &Value, input: &Value) -> Result<Prepared, Error> {
-    let request = snapshot(request).ok_or_else(upstream_error)?;
-    let decision = input["decision"].as_str().ok_or_else(upstream_error)?.to_owned();
+    let request = snapshot(request).ok_or_else(|| upstream_error())?;
+    let decision = input["decision"].as_str().ok_or_else(|| upstream_error())?.to_owned();
     let reason = text(&input["message"]);
     let scope = scope(app, endpoint).await?;
     let file = dir(app, &scope, &request.session_id).join(format!("{}.json", hash(&request.request_id)));

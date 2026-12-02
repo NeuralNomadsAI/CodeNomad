@@ -326,6 +326,15 @@ impl InventoryCache {
                     self.sse_entries.remove(&id);
                 }
             }
+        } else if let Some(sse) = self.sse_entries.get_mut(&id) {
+            sse.retry_at = None;
+            let expired = sse.at.elapsed() >= MAX_AGE;
+            if expired {
+                sse.value = None;
+            }
+            if sse.loading.is_none() && (sse.value.is_none() || expired) {
+                self.sse_entries.remove(&id);
+            }
         }
     }
 

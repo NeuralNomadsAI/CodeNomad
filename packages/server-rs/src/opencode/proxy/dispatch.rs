@@ -334,7 +334,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 let builder = relayed(&response);
                 let native = read_json(response, 2 * 1024 * 1024).await.map_err(|_| upstream_error())?;
                 let row = native.get("data").unwrap_or(&native);
-                let source = actual.as_ref().ok_or_else(upstream_error)?;
+                let source = actual.as_ref().ok_or_else(|| upstream_error())?;
                 if row["projectID"] != source["projectID"]
                     || row["fork"]["sessionID"] != source["id"]
                     || row["location"] != source["location"]
@@ -351,8 +351,8 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 let builder = relayed(&response);
                 let native = read_json(response, 2 * 1024 * 1024).await.map_err(|_| upstream_error())?;
                 let row = native.get("data").unwrap_or(&native);
-                let session = row["id"].as_str().ok_or_else(upstream_error)?;
-                let project = row["projectID"].as_str().filter(|s| !s.is_empty()).ok_or_else(upstream_error)?;
+                let session = row["id"].as_str().ok_or_else(|| upstream_error())?;
+                let project = row["projectID"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| upstream_error())?;
                 crate::sessions::permission_mode::confirm_root(
                     &app,
                     &endpoint,
@@ -375,7 +375,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 if !crate::worktrees::native_project(&app, &workspace, project.as_deref().unwrap()).await? {
                     return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
                 }
-                let rows = native["data"].as_array_mut().ok_or_else(upstream_error)?;
+                let rows = native["data"].as_array_mut().ok_or_else(|| upstream_error())?;
                 let hit = crate::worktrees::linked::http_read(
                     &app,
                     &workspace,
@@ -397,7 +397,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                             .await?
                             .snapshot
                             .catalogue()
-                            .ok_or_else(upstream_error)?
+                            .ok_or_else(|| upstream_error())?
                     }
                 };
                 rows.retain(|row| {
@@ -452,7 +452,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                         body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
                     }
                 };
-                let mut projects = native.as_array().cloned().ok_or_else(upstream_error)?;
+                let mut projects = native.as_array().cloned().ok_or_else(|| upstream_error())?;
                 let catalogue = match crate::worktrees::linked::http_read(
                     &app,
                     &workspace,

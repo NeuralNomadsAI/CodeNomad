@@ -11,11 +11,38 @@ use serde_json::{Value, json};
 const KEPT: usize = 32;
 const TEXT: usize = 2048;
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
 #[cfg(test)]
-static RECORDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+#[derive(Clone, Default)]
+pub(crate) struct TestCapture(std::sync::Arc<Mutex<Vec<String>>>);
+
+#[cfg(test)]
+impl TestCapture {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn scope_sync<R>(&self, f: impl FnOnce() -> R) -> R {
+        TEST_CAPTURE.sync_scope(self.clone(), f)
+    }
+
+    pub(crate) async fn scope<F: std::future::Future>(&self, f: F) -> F::Output {
+        TEST_CAPTURE.scope(self.clone(), f).await
+    }
+}
 
 tokio::task_local! {
     static SUPPRESSED: ();
+    #[cfg(test)]
+    static TEST_CAPTURE: TestCapture;
 }
 
 fn record(text: String) {
@@ -24,7 +51,7 @@ fn record(text: String) {
         _ => text,
     };
     #[cfg(test)]
-    RECORDED.lock().unwrap_or_else(|e| e.into_inner()).push(text.clone());
+    let _ = TEST_CAPTURE.try_with(|sink| sink.0.lock().unwrap_or_else(|e| e.into_inner()).push(text.clone()));
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     if recent.len() == KEPT {
         recent.pop_front();
@@ -33,14 +60,24 @@ fn record(text: String) {
 }
 
 #[cfg(test)]
-pub(crate) fn recorded_count() -> usize {
-    RECORDED.lock().unwrap_or_else(|e| e.into_inner()).len()
+pub(crate) fn test_capture_current() -> Option<TestCapture> {
+    TEST_CAPTURE.try_with(Clone::clone).ok()
 }
 
 #[cfg(test)]
-pub(crate) fn recorded_since(from: usize) -> Vec<String> {
-    let log = RECORDED.lock().unwrap_or_else(|e| e.into_inner());
-    log.get(from..).map_or_else(Vec::new, |slice| slice.to_vec())
+pub(crate) fn with_test_capture_sync<R>(capture: Option<TestCapture>, f: impl FnOnce() -> R) -> R {
+    match capture {
+        Some(capture) => capture.scope_sync(f),
+        None => f(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn with_test_capture<F: std::future::Future>(capture: Option<TestCapture>, f: F) -> F::Output {
+    match capture {
+        Some(capture) => capture.scope(f).await,
+        None => f.await,
+    }
 }
 
 pub fn is_suppressed() -> bool {
@@ -149,39 +186,47 @@ mod tests {
         );
         assert!(!texts.iter().any(|t| t.contains("fixture skipped")));
         assert!(!texts.iter().any(|t| t.contains("fixture pending")));
-        record("x".repeat(5000));
-        assert_eq!(RECENT.lock().unwrap().back().unwrap().chars().count(), TEXT);
+        let marker = "diagnostics-truncate-marker:";
+        record(format!("{marker}{}", "x".repeat(5000)));
+        let truncated = RECENT
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|t| t.starts_with(marker))
+            .cloned()
+            .expect("truncated diagnostic marker must be recorded in RECENT");
+        assert_eq!(truncated.chars().count(), TEXT);
+        assert!(truncated.ends_with("..."));
     }
 
     #[tokio::test]
     async fn suppress_scopes_silence_5xx_and_wrappers_track_caller() {
-        let start = recorded_count();
-        suppress_sync(|| {
-            let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed sync");
-        });
-        suppress(async {
-            let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed async");
-        })
-        .await;
-        let upstream_line = line!() + 1;
-        let _ = crate::opencode::upstream_error();
-        let pre_dispatch_line = line!() + 1;
-        let _ = crate::opencode::pre_dispatch_unavailable();
-        let added = recorded_since(start);
-        assert!(!added.iter().any(|t| t.contains("suppressed sync")));
-        assert!(!added.iter().any(|t| t.contains("suppressed async")));
+        let capture = TestCapture::new();
+        let (upstream_line, pre_dispatch_line) = capture
+            .scope(async {
+                suppress_sync(|| {
+                    let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed sync");
+                });
+                suppress(async {
+                    let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed async");
+                })
+                .await;
+                let upstream_line = line!() + 1;
+                let _ = crate::opencode::upstream_error();
+                let pre_dispatch_line = line!() + 1;
+                let _ = crate::opencode::pre_dispatch_unavailable();
+                (upstream_line, pre_dispatch_line)
+            })
+            .await;
+        let added = capture.snapshot();
         let file = file!();
-        assert!(
-            added
-                .iter()
-                .any(|t| t
-                    == &format!("Rust server error 502 at {file}:{upstream_line}: Workspace instance proxy failed")),
-            "upstream_error must track caller line, got: {added:?}"
-        );
-        assert!(
-            added.iter().any(|t| t
-                == &format!("Rust server error 502 at {file}:{pre_dispatch_line}: opencode_unavailable_before_send")),
-            "pre_dispatch_unavailable must track caller line, got: {added:?}"
+        assert_eq!(
+            added,
+            vec![
+                format!("Rust server error 502 at {file}:{upstream_line}: Workspace instance proxy failed"),
+                format!("Rust server error 502 at {file}:{pre_dispatch_line}: opencode_unavailable_before_send"),
+            ],
+            "only unsuppressed 5xx wrapper calls should be captured at their real call sites"
         );
     }
 }

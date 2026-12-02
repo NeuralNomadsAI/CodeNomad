@@ -42,7 +42,7 @@ pub(super) async fn list_sessions(
     while let Some(parent_id) = queue.pop() {
         let children = list_session_pages(app, endpoint, Some(&parent_id)).await?;
         for child in children {
-            let sid = child["id"].as_str().ok_or_else(opencode::upstream_error)?.to_owned();
+            let sid = child["id"].as_str().ok_or_else(|| opencode::upstream_error())?.to_owned();
             if seen.insert(sid.clone()) {
                 all_sessions.push(child);
             }
@@ -87,11 +87,11 @@ async fn list_session_pages(
             return Err(opencode::upstream_error());
         }
         let page: Value = response.json().await.map_err(|_| opencode::upstream_error())?;
-        let rows = page["data"].as_array().ok_or_else(opencode::upstream_error)?;
-        let cursor_obj = page.get("cursor").and_then(Value::as_object).ok_or_else(opencode::upstream_error)?;
+        let rows = page["data"].as_array().ok_or_else(|| opencode::upstream_error())?;
+        let cursor_obj = page.get("cursor").and_then(Value::as_object).ok_or_else(|| opencode::upstream_error())?;
         for row in rows {
-            let sid = row["id"].as_str().filter(|s| opencode::valid_id(s)).ok_or_else(opencode::upstream_error)?;
-            let _ = row["location"]["directory"].as_str().ok_or_else(opencode::upstream_error)?;
+            let sid = row["id"].as_str().filter(|s| opencode::valid_id(s)).ok_or_else(|| opencode::upstream_error())?;
+            let _ = row["location"]["directory"].as_str().ok_or_else(|| opencode::upstream_error())?;
             if seen.insert(sid.to_owned()) {
                 sessions.push(row.clone());
             }
@@ -165,7 +165,7 @@ pub(super) async fn active_sessions(app: &App, endpoint: &Arc<opencode::Endpoint
         return Err(opencode::upstream_error());
     }
     let body: Value = response.json().await.map_err(|_| opencode::upstream_error())?;
-    let map = body.get("data").and_then(Value::as_object).ok_or_else(opencode::upstream_error)?;
+    let map = body.get("data").and_then(Value::as_object).ok_or_else(|| opencode::upstream_error())?;
     Ok(map.keys().cloned().collect())
 }
 

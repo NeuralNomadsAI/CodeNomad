@@ -36,7 +36,7 @@ pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, 
     .await
     .ok()
     .flatten()
-    .ok_or_else(unavailable)
+    .ok_or_else(|| unavailable())
 }
 
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {

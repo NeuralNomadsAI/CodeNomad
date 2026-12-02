@@ -125,7 +125,9 @@ async fn sse_catalogue(
                 entry.loading =
                     Some(SseFlight { id: flight, epoch, sse_gen, endpoint: endpoint.clone(), read: loading.clone() });
                 let (app, w, endpoint) = (app.clone(), w.clone(), endpoint.clone());
-                tokio::spawn(async move {
+                #[cfg(test)]
+                let capture = crate::automation::diagnostics::test_capture_current();
+                let task = async move {
                     let started = Instant::now();
                     let mut result = crate::automation::diagnostics::suppress(catalogue_in_at(
                         &app,
@@ -205,12 +207,16 @@ async fn sse_catalogue(
                         let failed_at = Instant::now();
                         entry.loading = None;
                         entry.retry_at = Some(failed_at + MAX_AGE);
-                        if entry.value.is_none() {
+                        if entry.value.is_none() || failed_at.saturating_duration_since(entry.at) >= MAX_AGE {
+                            entry.value = None;
                             entry.at = failed_at;
                         }
                     }
                     let _ = done.send(result);
-                });
+                };
+                #[cfg(test)]
+                let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                tokio::spawn(task);
                 if background.is_some() { Step::Hit(background) } else { Step::Join(epoch, sse_gen, loading) }
             }
         };

@@ -231,7 +231,7 @@ async fn binding(app: &App, admit: &Admission, form: &str) -> Option<Value> {
 
 async fn ordinary(app: &App, principal: &Principal, target: &Target) -> Result<bool, Error> {
     principal.live()?;
-    let fresh = target.fresh(app).await.ok_or_else(upstream_error)?;
+    let fresh = target.fresh(app).await.ok_or_else(|| upstream_error())?;
     if carrier(&fresh) {
         return Err(error(Status::FORBIDDEN, "Mission schedule carriers require owned schedule controls"));
     }
@@ -251,14 +251,14 @@ pub(crate) async fn reply(
     input: &Value,
     hold: &mut Option<crate::worktrees::fence::Entered>,
 ) -> Result<bool, Error> {
-    let session = row["id"].as_str().ok_or_else(upstream_error)?;
-    let directory = row["location"]["directory"].as_str().ok_or_else(upstream_error)?;
+    let session = row["id"].as_str().ok_or_else(|| upstream_error())?;
+    let directory = row["location"]["directory"].as_str().ok_or_else(|| upstream_error())?;
     let target = Target {
         workspace: workspace.clone(),
         host_identity: crate::files::host_identity(&workspace.path).map_err(|_| upstream_error())?,
         directory: directory.to_owned(),
         directory_identity: crate::files::host_identity(directory.as_ref()).map_err(|_| upstream_error())?,
-        project: row["projectID"].as_str().filter(|s| id(s)).ok_or_else(upstream_error)?.to_owned(),
+        project: row["projectID"].as_str().filter(|s| id(s)).ok_or_else(|| upstream_error())?.to_owned(),
         session: session.to_owned(),
         endpoint: endpoint.clone(),
     };
@@ -298,7 +298,7 @@ pub(crate) async fn reply(
     }
     let proof = wire::sign(&body, secret);
     let app = app.clone();
-    let guard = hold.take().ok_or_else(upstream_error)?;
+    let guard = hold.take().ok_or_else(|| upstream_error())?;
     let admit = Arc::new(admit);
     let task = tokio::spawn(async move {
         let _mutation = guard;
