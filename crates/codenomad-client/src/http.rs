@@ -922,6 +922,36 @@ impl Http {
             .is_some_and(|rows| !rows.is_empty())
     }
 
+    pub fn session_child_title(&self, project_id: &str, session_id: &str) -> Option<String> {
+        self.6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .and_then(|by_parent| {
+                by_parent.values().find_map(|siblings| {
+                    siblings
+                        .iter()
+                        .find(|row| row.id == session_id)
+                        .map(|row| row.title.clone())
+                })
+            })
+    }
+
+    pub fn has_session_node(&self, project_id: &str, session_id: &str) -> bool {
+        self.6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .is_some_and(|by_parent| {
+                by_parent.contains_key(session_id)
+                    || by_parent
+                        .values()
+                        .any(|siblings| siblings.iter().any(|row| row.id == session_id))
+            })
+    }
+
     pub fn rename_session_node(&self, project_id: &str, session_id: &str, title: &str) {
         if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
             for siblings in by_parent.values_mut() {

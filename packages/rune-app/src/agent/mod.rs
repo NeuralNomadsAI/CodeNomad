@@ -30,7 +30,7 @@ pub(crate) enum Job {
 enum PendingJob {
     Read(u64),
     Act(Action, u64),
-    PermissionDetail(String, u64),
+    PermissionDetail(Option<String>, String, u64),
 }
 enum CatalogJob {
     Models(String, u64),
@@ -52,7 +52,7 @@ enum Result {
     ),
     ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
-    ActPermission(bool, Option<Vec<Permission>>, u64),
+    ActPermission(bool, Option<String>, Option<Vec<Permission>>, u64),
     ActForm(
         crate::agent_api::FormReplyOutcome,
         Option<String>,
@@ -74,8 +74,17 @@ struct RequestLane {
     error: bool,
     generation: u64,
     hint_during_job: bool,
+    started: u64,
 }
 impl RequestLane {
+    fn observation(&self) -> u64 {
+        if self.started == 0 {
+            codenomad_client::stream::pending_observation()
+        } else {
+            self.started
+        }
+    }
+
     fn locked(&self, online: bool) -> bool {
         self.busy || self.reading || self.reconciling || !self.known || !online
     }
@@ -95,6 +104,23 @@ impl RequestLane {
             generation,
             ..Self::default()
         };
+    }
+}
+#[derive(Default)]
+pub(crate) struct SettledRequests(std::collections::VecDeque<(bool, String)>);
+
+impl SettledRequests {
+    pub(crate) fn contains(&self, form: bool, id: &str) -> bool {
+        self.0.iter().any(|(kind, key)| *kind == form && key == id)
+    }
+
+    pub(crate) fn record(&mut self, form: bool, id: &str) {
+        if !self.contains(form, id) {
+            if self.0.len() == 512 {
+                self.0.pop_front();
+            }
+            self.0.push_back((form, id.to_owned()));
+        }
     }
 }
 pub fn navigation_blocked(s: &crate::State) -> bool {
@@ -151,6 +177,16 @@ pub(crate) fn focused_control_key(
     let key = focused?;
     let a = s.agent.as_ref()?;
     if key == "controls-refresh" && a.error {
+        return Some((key.to_string(), None));
+    }
+    if matches!(
+        key,
+        "pending-toggle"
+            | "pending-collapsed-pill"
+            | "pending-view-conversation"
+            | "pending-external-preview"
+    ) && !a.ids().is_empty()
+    {
         return Some((key.to_string(), None));
     }
     if matches!(key, "pending-prev" | "pending-next") && a.ids().len() > 1 {
@@ -293,11 +329,14 @@ pub(crate) fn focused_field_edit(s: &crate::State) -> Option<&rune::TextEdit> {
 }
 
 const MAX_SAVED_DRAFT_SESSIONS: usize = 64;
+const MAX_SAVED_OWNER_HINTS: usize = MAX_SAVED_DRAFT_SESSIONS * 8;
 
 #[derive(Default)]
 pub(crate) struct SavedDrafts {
     entries: std::collections::HashMap<(String, String, String), SavedSessionDrafts>,
     order: std::collections::VecDeque<(String, String, String)>,
+    owner_hints: std::collections::HashMap<(String, String, String), String>,
+    owner_hint_order: std::collections::VecDeque<(String, String, String)>,
 }
 
 struct SavedSessionDrafts {
@@ -306,43 +345,118 @@ struct SavedSessionDrafts {
 }
 
 impl SavedDrafts {
+    fn record_owner_hint(&mut self, base: &str, workspace: &str, request_id: &str, owner: &str) {
+        let key = (base.to_owned(), workspace.to_owned(), request_id.to_owned());
+        self.owner_hints.insert(key.clone(), owner.to_owned());
+        self.owner_hint_order.retain(|existing| existing != &key);
+        self.owner_hint_order.push_back(key);
+        while self.owner_hint_order.len() > MAX_SAVED_OWNER_HINTS {
+            if let Some(oldest) = self.owner_hint_order.pop_front() {
+                self.owner_hints.remove(&oldest);
+            }
+        }
+    }
+
     pub(crate) fn save(&mut self, base: &str, workspace: &str, session: &str, ui: &Ui) {
-        let key = (base.to_owned(), workspace.to_owned(), session.to_owned());
+        let active_key = (base.to_owned(), workspace.to_owned(), session.to_owned());
         if !ui.has_unsaved_form_drafts() {
-            self.remove_key(&key);
+            self.remove_key(&active_key);
             return;
         }
-        let mut drafts = if ui.drafts.values().any(agent_forms::Draft::is_dirty) {
-            ui.drafts.clone()
-        } else {
-            Drafts::new()
-        };
-        for draft in drafts.values_mut() {
-            draft.edit.focused = false;
-            draft.custom.focused = false;
+        let mut by_owner: std::collections::HashMap<
+            String,
+            (Drafts, std::collections::HashMap<String, TextEdit>),
+        > = std::collections::HashMap::new();
+        if ui.drafts.values().any(agent_forms::Draft::is_dirty) {
+            for ((form_id, field_key), draft) in &ui.drafts {
+                if !draft.is_dirty() {
+                    continue;
+                }
+                let owner = ui
+                    .forms
+                    .iter()
+                    .find(|f| f.id == *form_id)
+                    .map(|f| match &f.owner {
+                        crate::agent_api::FormOwner::Global(_) => "global".to_owned(),
+                        crate::agent_api::FormOwner::OtherSession(sid) => sid.clone(),
+                        crate::agent_api::FormOwner::Session => session.to_owned(),
+                    })
+                    .or_else(|| {
+                        self.owner_hints
+                            .get(&(base.to_owned(), workspace.to_owned(), form_id.clone()))
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| session.to_owned());
+                self.record_owner_hint(base, workspace, form_id, &owner);
+                let mut copy = draft.clone();
+                copy.edit.focused = false;
+                copy.custom.focused = false;
+                by_owner
+                    .entry(owner)
+                    .or_default()
+                    .0
+                    .insert((form_id.clone(), field_key.clone()), copy);
+            }
         }
-        let mut reasons: std::collections::HashMap<String, TextEdit> = ui
-            .reasons
-            .iter()
-            .filter(|(_, edit)| !edit.text.is_empty())
-            .map(|(k, edit)| {
-                let mut copy = edit.clone();
-                copy.focused = false;
-                (k.clone(), copy)
-            })
-            .collect();
-        if drafts.is_empty() && reasons.is_empty() {
-            self.remove_key(&key);
-            return;
+        for (perm_id, edit) in &ui.reasons {
+            if edit.text.is_empty() {
+                continue;
+            }
+            let owner = ui
+                .permissions
+                .iter()
+                .find(|p| p.id == *perm_id)
+                .map(|p| p.target_session(session))
+                .filter(|sid| !sid.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    self.owner_hints
+                        .get(&(base.to_owned(), workspace.to_owned(), perm_id.clone()))
+                        .cloned()
+                })
+                .unwrap_or_else(|| session.to_owned());
+            self.record_owner_hint(base, workspace, perm_id, &owner);
+            let mut copy = edit.clone();
+            copy.focused = false;
+            by_owner
+                .entry(owner)
+                .or_default()
+                .1
+                .insert(perm_id.clone(), copy);
         }
-        reasons.shrink_to_fit();
-        self.order.retain(|existing| existing != &key);
-        self.order.push_back(key.clone());
-        self.entries
-            .insert(key, SavedSessionDrafts { drafts, reasons });
+        if !by_owner.contains_key(session) {
+            self.remove_key(&active_key);
+        }
+        for (owner, (drafts, mut reasons)) in by_owner {
+            let key = (base.to_owned(), workspace.to_owned(), owner);
+            if drafts.is_empty() && reasons.is_empty() {
+                self.remove_key(&key);
+                continue;
+            }
+            if let Some(existing) = self.entries.get_mut(&key) {
+                for (k, v) in drafts {
+                    existing.drafts.insert(k, v);
+                }
+                for (k, v) in reasons {
+                    existing.reasons.insert(k, v);
+                }
+                existing.reasons.shrink_to_fit();
+            } else {
+                reasons.shrink_to_fit();
+                self.entries
+                    .insert(key.clone(), SavedSessionDrafts { drafts, reasons });
+            }
+            self.order.retain(|existing| existing != &key);
+            self.order.push_back(key);
+        }
         while self.order.len() > MAX_SAVED_DRAFT_SESSIONS {
             if let Some(evicted) = self.order.pop_front() {
                 self.entries.remove(&evicted);
+                self.owner_hints.retain(|(b, ws, _), owner| {
+                    !(b == &evicted.0 && ws == &evicted.1 && owner == &evicted.2)
+                });
+                self.owner_hint_order
+                    .retain(|k| self.owner_hints.contains_key(k));
             }
         }
     }
@@ -351,13 +465,27 @@ impl SavedDrafts {
         &mut self,
         base: &str,
         workspace: &str,
-        session: &str,
+        _session: &str,
     ) -> Option<(Drafts, std::collections::HashMap<String, TextEdit>)> {
-        let key = (base.to_owned(), workspace.to_owned(), session.to_owned());
-        self.order.retain(|existing| existing != &key);
-        self.entries
-            .remove(&key)
-            .map(|saved| (saved.drafts, saved.reasons))
+        let matching_keys: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|(b, ws, _)| b == base && ws == workspace)
+            .cloned()
+            .collect();
+        if matching_keys.is_empty() {
+            return None;
+        }
+        let mut drafts = Drafts::new();
+        let mut reasons = std::collections::HashMap::new();
+        for key in matching_keys {
+            self.order.retain(|existing| existing != &key);
+            if let Some(saved) = self.entries.remove(&key) {
+                drafts.extend(saved.drafts);
+                reasons.extend(saved.reasons);
+            }
+        }
+        (!drafts.is_empty() || !reasons.is_empty()).then_some((drafts, reasons))
     }
 
     pub(crate) fn remove_session(&mut self, workspace: &str, session: &str) {
@@ -365,16 +493,25 @@ impl SavedDrafts {
             .retain(|(_, ws, ses), _| !(ws == workspace && ses == session));
         self.order
             .retain(|(_, ws, ses)| !(ws == workspace && ses == session));
+        self.owner_hints
+            .retain(|(_, ws, _), owner| !(ws == workspace && owner == session));
+        self.owner_hint_order
+            .retain(|k| self.owner_hints.contains_key(k));
     }
 
     pub(crate) fn remove_workspace(&mut self, workspace: &str) {
         self.entries.retain(|(_, ws, _), _| ws != workspace);
         self.order.retain(|(_, ws, _)| ws != workspace);
+        self.owner_hints.retain(|(_, ws, _), _| ws != workspace);
+        self.owner_hint_order
+            .retain(|k| self.owner_hints.contains_key(k));
     }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.owner_hints.clear();
+        self.owner_hint_order.clear();
     }
 
     fn remove_key(&mut self, key: &(String, String, String)) {
@@ -386,6 +523,7 @@ impl SavedDrafts {
 pub struct Handle {
     connection: Option<codenomad_client::http::Http>,
     workspace_id: Option<String>,
+    session_id: String,
     jobs: Sender<Job>,
     permissions: Sender<PendingJob>,
     permission_mutations: Option<Sender<PendingJob>>,
@@ -418,6 +556,15 @@ impl Handle {
         let (_, results) = bounded(1);
         (Self::test(jobs, stop, results), stop_rx)
     }
+    #[cfg(test)]
+    pub(crate) fn test_for_session(session_id: &str) -> Self {
+        let (jobs, _) = bounded(1);
+        let (stop, _) = bounded(1);
+        let (_, results) = bounded(1);
+        let mut handle = Self::test(jobs, stop, results);
+        handle.session_id = session_id.to_owned();
+        handle
+    }
     fn test(jobs: Sender<Job>, stop: Sender<()>, results: Receiver<Result>) -> Self {
         let (permissions, _) = bounded(1);
         let (forms, _) = bounded(1);
@@ -425,6 +572,7 @@ impl Handle {
         Self {
             connection: None,
             workspace_id: None,
+            session_id: String::new(),
             jobs,
             permissions,
             permission_mutations: None,
@@ -461,6 +609,8 @@ pub struct Ui {
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
     pub forms: Vec<Form>,
+    settled_requests: SettledRequests,
+    confirmed_forms_generation: u64,
     pub drafts: Drafts,
     pub reasons: std::collections::HashMap<String, TextEdit>,
     pub selected: String,
@@ -506,7 +656,17 @@ pub struct Ui {
     skip_initial_catalog_refresh: bool,
     pub(crate) panel_mounted: std::cell::Cell<bool>,
     pub(crate) dock_collapsed: bool,
+    pub(crate) selected_explicit: bool,
+    pub(crate) descendant_sessions: std::collections::HashSet<String>,
+    external_permissions_complete: bool,
+    pub(crate) external_permissions_complete_rev: u64,
+    pub(crate) forms_complete_rev: u64,
+    pub(crate) own_permissions_rev: u64,
+    pub(crate) own_forms_rev: u64,
+    pub(crate) instance_id: u64,
 }
+
+static NEXT_AGENT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 struct PendingDeferredSubmission {
     form_id: String,
@@ -628,6 +788,7 @@ fn start_with_catalog(
     let (out, results) = bounded(16);
     let connection = Some(backend.client.clone());
     let workspace_id = Some(backend.workspace.clone());
+    let session_id = backend.session.clone();
     let b = backend.clone();
     let w = wake.clone();
     let o = out.clone();
@@ -648,10 +809,13 @@ fn start_with_catalog(
     crate::platform::spawn(async move {
         while let Ok(job) = prx.recv().await {
             match job {
-                PendingJob::PermissionDetail(id, generation) => {
+                PendingJob::PermissionDetail(target_session, id, generation) => {
                     let (b, o, w) = (b.clone(), o.clone(), w.clone());
                     crate::platform::spawn(async move {
-                        let detail = b.permission_detail(&id).await.ok();
+                        let detail = b
+                            .permission_detail_for(target_session.as_deref(), &id)
+                            .await
+                            .ok();
                         let _ = o
                             .send(Result::PermissionDetail(id, generation, detail))
                             .await;
@@ -679,9 +843,14 @@ fn start_with_catalog(
     let o = out.clone();
     crate::platform::spawn(async move {
         while let Ok(PendingJob::Act(action, generation)) = mutations.recv().await {
+            let external_id = match &action {
+                Action::Permission(id, _, _, _, Some(_)) => Some(id.clone()),
+                _ => None,
+            };
             let ok = b.agent_action(&action).await.is_ok();
             if o.send(Result::ActPermission(
                 ok,
+                external_id,
                 b.permissions_snapshot().await,
                 generation,
             ))
@@ -833,6 +1002,7 @@ fn start_with_catalog(
     Handle {
         connection,
         workspace_id,
+        session_id,
         jobs,
         permissions,
         permission_mutations: Some(permission_mutations),
@@ -947,6 +1117,8 @@ impl Ui {
     }
 
     pub fn rebind(&mut self, handle: Handle) {
+        self.permissions.clear();
+        self.forms.clear();
         self.permission_reviews.clear();
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;
@@ -974,6 +1146,19 @@ impl Ui {
         self.catalog_directory = None;
         self.permissions_lane.reset();
         self.forms_lane.reset();
+        self.settled_requests = SettledRequests::default();
+        self.external_permissions_complete = false;
+        self.external_permissions_complete_rev = 0;
+        self.forms_complete_rev = 0;
+        self.own_permissions_rev = 0;
+        self.own_forms_rev = 0;
+        self.instance_id =
+            NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.descendant_sessions.clear();
+        self.selected.clear();
+        self.selected_explicit = false;
+        self.dock_collapsed = false;
+        self.clear_form_editor_focus();
         self.pending_deferred_submission = None;
         self.pending_field_rejection = None;
         self.activity_during_job = false;
@@ -1004,6 +1189,7 @@ impl Ui {
         let mut replacement = Self::new(handle);
         replacement.drafts = std::mem::take(&mut self.drafts);
         replacement.reasons = std::mem::take(&mut self.reasons);
+        replacement.settled_requests = std::mem::take(&mut self.settled_requests);
         replacement.attention = std::mem::take(&mut self.attention);
         *self = replacement;
     }
@@ -1064,18 +1250,8 @@ impl Ui {
     ) {
         self.drafts = drafts;
         self.reasons = reasons;
-        if !self.forms.is_empty() {
-            agent_forms::seed(&self.forms, &mut self.drafts);
-        }
-        if !self.permissions.is_empty() {
-            self.reasons
-                .retain(|k, _| self.permissions.iter().any(|p| p.id == *k));
-            for p in &self.permissions {
-                self.reasons
-                    .entry(p.id.clone())
-                    .or_insert_with(|| TextEdit::new(""));
-            }
-        }
+        agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, false);
+        self.sync_permission_aux_state();
     }
 
     pub(crate) fn has_unsaved_form_drafts(&self) -> bool {
@@ -1209,9 +1385,82 @@ impl Ui {
             None => self.act(Action::Agent(id)),
         }
     }
+    pub(crate) fn session_id(&self) -> &str {
+        self.handle.session_id.as_str()
+    }
+
+    pub(crate) fn is_own_permission(&self, permission: &Permission) -> bool {
+        permission.session_id.is_empty()
+            || self.handle.session_id.is_empty()
+            || permission.session_id == self.handle.session_id
+    }
+
+    pub(crate) fn is_own_form(&self, form: &Form) -> bool {
+        matches!(form.owner, crate::agent_api::FormOwner::Session)
+    }
+
+    pub(crate) fn has_own_permissions(&self) -> bool {
+        self.permissions.iter().any(|p| self.is_own_permission(p))
+    }
+
+    pub(crate) fn has_own_forms(&self) -> bool {
+        self.forms.iter().any(|f| self.is_own_form(f))
+    }
+
+    pub(crate) fn has_session_permission(&self, session_id: &str) -> bool {
+        self.permissions
+            .iter()
+            .any(|p| p.target_session(self.session_id()) == session_id)
+    }
+
+    pub(crate) fn has_session_form(&self, session_id: &str) -> bool {
+        self.forms.iter().any(|f| {
+            !matches!(f.owner, crate::agent_api::FormOwner::Global(_))
+                && f.owner.session_id(self.session_id()) == session_id
+        })
+    }
+
+    pub(crate) fn is_external_request(&self, id: &str) -> bool {
+        if let Some(p) = self.permissions.iter().find(|p| p.id == id) {
+            return !self.is_own_permission(p) && !self.descendant_sessions.contains(&p.session_id);
+        }
+        if let Some(f) = self.forms.iter().find(|f| f.id == id) {
+            return match &f.owner {
+                crate::agent_api::FormOwner::Session => false,
+                crate::agent_api::FormOwner::OtherSession(sid) => {
+                    !self.descendant_sessions.contains(sid)
+                }
+                crate::agent_api::FormOwner::Global(_) => true,
+            };
+        }
+        false
+    }
+
+    pub(crate) fn sync_descendants(
+        &mut self,
+        descendants: std::collections::HashSet<String>,
+    ) -> bool {
+        if self.descendant_sessions == descendants {
+            return false;
+        }
+        let was_external = !self.selected.is_empty() && self.is_external_request(&self.selected);
+        self.descendant_sessions = descendants;
+        if !self.selected_explicit {
+            if was_external
+                && !self.selected.is_empty()
+                && !self.is_external_request(&self.selected)
+            {
+                self.dock_collapsed = false;
+            }
+            self.reconcile_selected();
+        }
+        true
+    }
+
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
             self.mission_question = None;
+            self.selected_explicit = true;
             if self.selected != id {
                 if let Some(loaded) = self.permission_detail_loaded.take()
                     && let Some(previous) = self.permissions.iter_mut().find(|p| p.id == loaded)
@@ -1222,6 +1471,40 @@ impl Ui {
                 self.permission_detail_failed = None;
                 self.request_permission_detail();
             }
+        }
+    }
+
+    pub(crate) fn step_request(&mut self, id: String) {
+        let external = self.is_external_request(&id);
+        self.select_request(id);
+        self.dock_collapsed = external;
+    }
+
+    pub(crate) fn open_request(&mut self, id: String) {
+        self.select_request(id);
+        self.dock_collapsed = false;
+    }
+
+    pub(crate) fn focus_session_request(&mut self, session_id: &str) -> bool {
+        let target = self
+            .permissions
+            .iter()
+            .find(|p| p.target_session(self.session_id()) == session_id)
+            .map(|p| p.id.clone())
+            .or_else(|| {
+                self.forms
+                    .iter()
+                    .find(|f| {
+                        !matches!(f.owner, crate::agent_api::FormOwner::Global(_))
+                            && f.owner.session_id(self.session_id()) == session_id
+                    })
+                    .map(|f| f.id.clone())
+            });
+        if let Some(id) = target {
+            self.open_request(id);
+            true
+        } else {
+            false
         }
     }
 
@@ -1300,6 +1583,10 @@ impl Ui {
         if !self.can_reply_permission(permission, decision) {
             return false;
         }
+        let target_session = (!permission.session_id.is_empty()
+            && !self.handle.session_id.is_empty()
+            && permission.session_id != self.handle.session_id)
+            .then(|| permission.session_id.clone());
         let diff = if decision == "reject" {
             None
         } else {
@@ -1310,8 +1597,9 @@ impl Ui {
             .get(&id)
             .map(|v| v.text.clone())
             .unwrap_or_default();
-        let action = Action::Permission(id, decision.into(), message, diff);
+        let action = Action::Permission(id, decision.into(), message, diff, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);
+        let started = codenomad_client::stream::pending_observation();
         let sender = self
             .handle
             .permission_mutations
@@ -1324,6 +1612,7 @@ impl Ui {
             return false;
         }
         self.permissions_lane.generation = generation;
+        self.permissions_lane.started = started;
         self.attention.invalidate_kind(0);
         self.permissions_lane.busy = true;
         self.permissions_lane.hint_during_job = false;
@@ -1444,6 +1733,8 @@ impl Ui {
             permission_detail_loaded: None,
             permission_detail_failed: None,
             forms: vec![],
+            settled_requests: SettledRequests::default(),
+            confirmed_forms_generation: 0,
             drafts: Default::default(),
             reasons: Default::default(),
             selected: String::new(),
@@ -1488,6 +1779,14 @@ impl Ui {
             skip_initial_catalog_refresh: false,
             panel_mounted: std::cell::Cell::new(false),
             dock_collapsed: false,
+            selected_explicit: false,
+            descendant_sessions: std::collections::HashSet::new(),
+            external_permissions_complete: false,
+            external_permissions_complete_rev: 0,
+            forms_complete_rev: 0,
+            own_permissions_rev: 0,
+            own_forms_rev: 0,
+            instance_id: NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             mission_question: None,
         };
         ui.refresh(refresh_catalog);
@@ -1516,6 +1815,7 @@ impl Ui {
         }
     }
     fn dispatch_permissions_read(&mut self, generation: u64) {
+        let started = codenomad_client::stream::pending_observation();
         if self
             .handle
             .permissions
@@ -1523,6 +1823,7 @@ impl Ui {
             .is_ok()
         {
             self.permissions_lane.reading = true;
+            self.permissions_lane.started = started;
             self.permissions_lane.hint_during_job = false;
         }
     }
@@ -1539,6 +1840,7 @@ impl Ui {
         self.dispatch_permissions_read(generation);
     }
     fn dispatch_forms_read(&mut self, generation: u64) {
+        let started = codenomad_client::stream::pending_observation();
         if self
             .handle
             .forms
@@ -1546,6 +1848,7 @@ impl Ui {
             .is_ok()
         {
             self.forms_lane.reading = true;
+            self.forms_lane.started = started;
             self.forms_lane.hint_during_job = false;
         }
     }
@@ -1555,6 +1858,16 @@ impl Ui {
         }
         let generation = self.forms_lane.bump();
         self.attention.invalidate_kind(1);
+        self.queue_forms_read(generation);
+    }
+
+    pub(crate) fn refresh_external_requests(&mut self) {
+        if !self.scope_missing {
+            self.queue_forms_read(self.forms_lane.generation);
+        }
+    }
+
+    fn queue_forms_read(&mut self, generation: u64) {
         if self.forms_lane.reading || self.forms_lane.busy {
             self.forms_lane.trailing = true;
             return;
@@ -1750,6 +2063,7 @@ impl Ui {
                     return;
                 }
                 let generation = self.forms_lane.bump();
+                let started = codenomad_client::stream::pending_observation();
                 if self
                     .handle
                     .forms
@@ -1759,6 +2073,7 @@ impl Ui {
                     self.attention.invalidate_kind(1);
                     self.clear_form_editor_focus();
                     self.forms_lane.busy = true;
+                    self.forms_lane.started = started;
                     self.forms_lane.hint_during_job = false;
                     self.forms_lane.error = false;
                     self.sync_error();
@@ -1802,7 +2117,13 @@ impl Ui {
         self.scope_missing || self.permissions_lane.locked(self.online)
     }
     pub fn forms_locked(&self) -> bool {
-        self.scope_missing || self.forms_lane.locked(self.online)
+        let lane = &self.forms_lane;
+        self.scope_missing
+            || lane.busy
+            || lane.reconciling
+            || !lane.known
+            || !self.online
+            || (lane.reading && lane.generation != self.confirmed_forms_generation)
     }
     /// True only while a form reply/cancel POST is actively in flight. Draft editing remains
     /// available once the POST finishes even if post-reply reconciliation is still pending, while
@@ -1838,6 +2159,21 @@ impl Ui {
     }
 
     pub(crate) fn refresh_settled_request(&mut self, form: bool, id: &str) {
+        self.forget_pending_request(form, id);
+        if form {
+            self.refresh_forms();
+        } else {
+            self.refresh_permissions();
+        }
+    }
+
+    pub(crate) fn resolve_external_request(&mut self, form: bool, id: &str) {
+        self.forget_pending_request(form, id);
+        self.refresh_external_requests();
+    }
+
+    fn forget_pending_request(&mut self, form: bool, id: &str) {
+        self.settled_requests.record(form, id);
         if self
             .mission_question
             .as_ref()
@@ -1846,11 +2182,17 @@ impl Ui {
             self.mission_question = None;
         }
         if form {
-            self.refresh_forms();
+            self.forms.retain(|f| f.id != id);
+            self.drafts.retain(|(form_id, _), _| form_id != id);
         } else {
+            self.permissions.retain(|p| p.id != id);
+            self.reasons.remove(id);
             self.permission_reviews.remove(id);
-            self.refresh_permissions();
+            if self.permission_detail_loaded.as_deref() == Some(id) {
+                self.permission_detail_loaded = None;
+            }
         }
+        self.reconcile_selected();
     }
 
     fn apply_session(&mut self, s: Snapshot, generation: u64) {
@@ -1894,35 +2236,103 @@ impl Ui {
         let ids = self.ids();
         if ids.is_empty() {
             self.dock_collapsed = false;
+            self.selected_explicit = false;
+            self.selected.clear();
+            return;
         }
-        if !ids.contains(&self.selected) {
-            self.selected = ids.first().cloned().unwrap_or_default();
+        let own_first = self
+            .permissions
+            .iter()
+            .find(|p| self.is_own_permission(p))
+            .map(|p| p.id.clone())
+            .or_else(|| {
+                self.forms
+                    .iter()
+                    .find(|f| self.is_own_form(f))
+                    .map(|f| f.id.clone())
+            });
+        let in_scope_first =
+            own_first.or_else(|| ids.iter().find(|id| !self.is_external_request(id)).cloned());
+        if ids.contains(&self.selected) {
+            if self.selected_explicit
+                || !self.is_external_request(&self.selected)
+                || in_scope_first.is_none()
+            {
+                return;
+            }
+        }
+        let next = in_scope_first
+            .or_else(|| ids.first().cloned())
+            .unwrap_or_default();
+        self.dock_collapsed = self.is_external_request(&next);
+        self.selected_explicit = false;
+        self.selected = next;
+        self.permission_detail_failed = None;
+        self.request_permission_detail();
+    }
+
+    fn sync_permission_aux_state(&mut self) {
+        permission_diff::reconcile(&mut self.permission_reviews, &self.permissions);
+        let complete = self.permissions_lane.known && self.external_permissions_complete;
+        self.reasons.retain(|k, edit| {
+            self.permissions.iter().any(|p| p.id == *k) || (!complete && !edit.text.is_empty())
+        });
+        for p in &self.permissions {
+            self.reasons
+                .entry(p.id.clone())
+                .or_insert_with(|| TextEdit::new(""));
         }
     }
 
     fn apply_permissions(&mut self, permissions: Option<Vec<Permission>>) {
+        self.apply_permissions_with_settled(permissions, None);
+    }
+
+    fn apply_permissions_with_settled(
+        &mut self,
+        permissions: Option<Vec<Permission>>,
+        settled_external_id: Option<&str>,
+    ) {
+        if let Some(id) = settled_external_id {
+            self.forget_pending_request(false, id);
+        }
         let current_requests = !std::mem::take(&mut self.permissions_lane.hint_during_job);
         self.permissions_lane.known = permissions.is_some();
         self.sync_pending_known();
-        if let Some(permissions) = permissions {
+        if let Some(mut own_permissions) = permissions {
+            own_permissions.retain(|p| !self.settled_requests.contains(false, &p.id));
+            self.own_permissions_rev = self.permissions_lane.observation();
             if self.online {
                 self.attention.observe_kind(
                     0,
-                    permissions.iter().map(|p| p.id.clone()),
+                    own_permissions.iter().map(|p| p.id.clone()),
                     current_requests,
                 );
             }
-            permission_diff::reconcile(&mut self.permission_reviews, &permissions);
-            self.permission_detail_loaded = None;
-            self.permission_detail_failed = None;
-            self.permissions = permissions;
-            self.reasons
-                .retain(|k, _| self.permissions.iter().any(|p| p.id == *k));
-            for p in &self.permissions {
-                self.reasons
-                    .entry(p.id.clone())
-                    .or_insert_with(|| TextEdit::new(""));
+            let mut combined = own_permissions;
+            let mut seen: std::collections::HashSet<String> =
+                combined.iter().map(|p| p.id.clone()).collect();
+            for existing in &self.permissions {
+                if !self.is_own_permission(existing) && seen.insert(existing.id.clone()) {
+                    combined.push(existing.clone());
+                }
             }
+            for existing in &self.permissions {
+                if self.is_own_permission(existing) && !combined.iter().any(|p| p.id == existing.id)
+                {
+                    self.reasons.remove(&existing.id);
+                }
+            }
+            if let Some(loaded_id) = &self.permission_detail_loaded
+                && !combined
+                    .iter()
+                    .any(|p| p.id == *loaded_id && !self.is_own_permission(p))
+            {
+                self.permission_detail_loaded = None;
+            }
+            self.permission_detail_failed = None;
+            self.permissions = combined;
+            self.sync_permission_aux_state();
         }
         self.reconcile_selected();
         self.reconcile_mission_question(false, current_requests && self.permissions_lane.known);
@@ -1943,10 +2353,15 @@ impl Ui {
         }
         let generation = self.permissions_lane.generation;
         let id = row.id.clone();
+        let target_session = (!self.is_own_permission(row)).then(|| row.session_id.clone());
         if self
             .handle
             .permissions
-            .try_send(PendingJob::PermissionDetail(id.clone(), generation))
+            .try_send(PendingJob::PermissionDetail(
+                target_session,
+                id.clone(),
+                generation,
+            ))
             .is_ok()
         {
             self.permission_detail_job = Some((id, generation));
@@ -1984,20 +2399,113 @@ impl Ui {
     }
 
     fn apply_forms(&mut self, forms: Option<FormsSnapshot>, settled_id: Option<&str>) {
+        if let Some(id) = settled_id {
+            self.forget_pending_request(true, id);
+        }
         let current_requests = !std::mem::take(&mut self.forms_lane.hint_during_job);
         self.forms_lane.known = forms.is_some();
+        self.external_permissions_complete = forms
+            .as_ref()
+            .is_some_and(|s| s.external_permissions_known && s.external_permissions_complete);
         self.sync_pending_known();
-        if let Some(snapshot) = forms {
-            let merged = snapshot.merge_prior(&self.forms, settled_id);
+        if let Some(mut snapshot) = forms {
+            self.confirmed_forms_generation = self.forms_lane.generation;
+            let ext_known = snapshot.external_permissions_known;
+            let ext_complete = snapshot.external_permissions_complete;
+            let global_complete = snapshot.global_complete;
+            let ext_perms = std::mem::take(&mut snapshot.external_permissions);
+            snapshot
+                .forms
+                .retain(|f| !self.settled_requests.contains(true, &f.id));
+            let merged = snapshot.merge_prior(&self.forms, None);
             if self.online {
                 self.attention.observe_kind(
                     1,
-                    merged.iter().map(|f| f.id.clone()),
+                    merged
+                        .iter()
+                        .filter(|f| matches!(f.owner, crate::agent_api::FormOwner::Session))
+                        .map(|f| f.id.clone()),
                     current_requests,
                 );
             }
+            if !global_complete {
+                self.drafts.retain(|(id, _), _| {
+                    !self.forms.iter().any(|form| {
+                        form.id == *id && matches!(form.owner, crate::agent_api::FormOwner::Session)
+                    }) || merged.iter().any(|form| form.id == *id)
+                });
+            }
             self.forms = merged;
-            agent_forms::seed(&self.forms, &mut self.drafts);
+            agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, global_complete);
+            self.own_forms_rev = self.forms_lane.observation();
+            if global_complete {
+                self.forms_complete_rev = self.own_forms_rev;
+            }
+            if ext_known {
+                if ext_complete {
+                    self.external_permissions_complete_rev = self.own_forms_rev;
+                }
+                let loaded_detail = self.permission_detail_loaded.as_deref().and_then(|id| {
+                    self.permissions
+                        .iter()
+                        .find(|p| {
+                            p.id == id
+                                && !self.is_own_permission(p)
+                                && p.diff != Some(PermissionDiff::Deferred)
+                        })
+                        .cloned()
+                });
+                let mut combined: Vec<Permission> = self
+                    .permissions
+                    .iter()
+                    .filter(|p| self.is_own_permission(p))
+                    .cloned()
+                    .collect();
+                let mut seen: std::collections::HashSet<String> =
+                    combined.iter().map(|p| p.id.clone()).collect();
+                let limit = combined.len() + 128;
+                for mut perm in ext_perms {
+                    if self.settled_requests.contains(false, &perm.id) {
+                        continue;
+                    }
+                    if let Some(ref loaded) = loaded_detail
+                        && perm.id == loaded.id
+                        && perm.diff == Some(PermissionDiff::Deferred)
+                    {
+                        perm.diff = loaded.diff.clone();
+                        perm.supported &= loaded.supported;
+                    }
+                    if seen.insert(perm.id.clone()) {
+                        combined.push(perm);
+                    }
+                }
+                if !ext_complete {
+                    for existing in &self.permissions {
+                        if combined.len() >= limit {
+                            break;
+                        }
+                        if !self.is_own_permission(existing) && seen.insert(existing.id.clone()) {
+                            combined.push(existing.clone());
+                        }
+                    }
+                } else {
+                    for existing in &self.permissions {
+                        if !self.is_own_permission(existing)
+                            && !combined.iter().any(|p| p.id == existing.id)
+                        {
+                            self.reasons.remove(&existing.id);
+                        }
+                    }
+                }
+                if let Some(loaded_id) = &self.permission_detail_loaded
+                    && !combined.iter().any(|p| p.id == *loaded_id)
+                {
+                    self.permission_detail_loaded = None;
+                }
+                self.permission_detail_failed = None;
+                self.permissions = combined;
+                self.sync_permission_aux_state();
+            }
             if let Some(rejection) = self.pending_field_rejection.take() {
                 if self
                     .forms
@@ -2114,6 +2622,9 @@ impl Ui {
             self.forms_lane.reconciling = forms.is_none();
             self.apply_forms(forms, settled_id);
         } else {
+            if let Some(id) = settled_id {
+                self.forget_pending_request(true, id);
+            }
             self.forms_lane.reconciling = true;
             self.forms_lane.trailing = true;
         }
@@ -2254,20 +2765,27 @@ impl Ui {
                         self.sync_catalog_scope(session_known, catalog_dir, false);
                     }
                 }
-                Result::ActPermission(ok, permissions, generation) => {
+                Result::ActPermission(ok, external_id, permissions, generation) => {
                     self.permissions_lane.busy = false;
                     if self.scope_missing {
                         self.permissions_lane.reconciling = false;
                     } else {
                         let fresh = generation == self.permissions_lane.generation;
+                        let settled_external = ok.then_some(external_id.as_deref()).flatten();
                         self.permissions_lane.error = !ok || (fresh && permissions.is_none());
                         self.sync_error();
                         if fresh {
                             self.permissions_lane.reconciling = permissions.is_none();
-                            self.apply_permissions(permissions);
+                            self.apply_permissions_with_settled(permissions, settled_external);
                         } else {
+                            if let Some(id) = settled_external {
+                                self.forget_pending_request(false, id);
+                            }
                             self.permissions_lane.reconciling = true;
                             self.permissions_lane.trailing = true;
+                        }
+                        if external_id.is_some() {
+                            self.refresh_forms();
                         }
                     }
                 }
@@ -2327,6 +2845,12 @@ impl Ui {
         for draft in self.drafts.values_mut() {
             changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.edit);
             changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.custom);
+        }
+        for reason in self.reasons.values_mut() {
+            changed |= rune_theme_codenomad::form_controls::clamp_text_edit_utf16(
+                reason,
+                view::PERMISSION_REJECT_REASON_MAX_LENGTH,
+            );
         }
         self.request_permission_detail();
         changed

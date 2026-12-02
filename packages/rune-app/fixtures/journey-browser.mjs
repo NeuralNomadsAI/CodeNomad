@@ -150,12 +150,12 @@ export async function journeyBrowser(host, web, report, executablePath){
     await step('permission',async()=>{
       await input(label('rune.prompt'),prompt)
       await page.keyboard.press('Enter')
-      await button(label('rune.allow_once')).waitFor()
+      await button(label('permissionApproval.actions.allowOnce')).waitFor()
       assert.equal(await readFile(path.join(project,filename),'utf8'),initial)
     })
     await step('tool-result',async()=>{
       const allowed=response('POST',new RegExp(`/session/${id}/permission/[^/]+/reply$`));void allowed.catch(()=>{})
-      await press(button(label('rune.allow_once')));await allowed
+      await press(button(label('permissionApproval.actions.allowOnce')));await allowed
       await text(reply).waitFor()
       await button(`Write ${filename}`).waitFor()
       assert.equal(await readFile(path.join(project,filename),'utf8'),edited)

@@ -1330,12 +1330,18 @@ fn fresh_draft(field: &Value) -> Draft {
     d
 }
 
+#[cfg(test)]
 pub fn seed(forms: &[Form], drafts: &mut Drafts) {
-    drafts.retain(|(id, key), _| {
-        forms
-            .iter()
-            .any(|f| f.id == *id && f.fields.iter().any(|v| v["key"] == key.as_str()))
-    });
+    seed_with_coverage(forms, drafts, true);
+}
+
+pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: bool) {
+    drafts.retain(
+        |(id, key), draft| match forms.iter().find(|f| f.id == *id) {
+            Some(form) => form.fields.iter().any(|v| v["key"] == key.as_str()),
+            None => !complete && draft.is_dirty(),
+        },
+    );
     for form in forms {
         for field in &form.fields {
             let key = field["key"].as_str().unwrap_or_default().to_string();

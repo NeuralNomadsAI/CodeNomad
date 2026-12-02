@@ -310,7 +310,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         && agent_forms::field_required(visible[0].0);
     let eyebrow = match form.owner {
         FormOwner::Global(_) => t("interruption.projectRequest"),
-        FormOwner::Session => "",
+        FormOwner::Session | FormOwner::OtherSession(_) => "",
     };
     let mut body = col()
         .full_width()

@@ -465,9 +465,16 @@ pub(crate) fn show_footer_button(s: &State) -> bool {
 }
 
 fn current_session_status(s: &State) -> &'static str {
-    if s.agent.as_ref().is_some_and(|a| !a.permissions.is_empty()) {
+    if s.agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::has_own_permissions)
+    {
         "waiting_permission"
-    } else if s.agent.as_ref().is_some_and(|a| !a.forms.is_empty()) {
+    } else if s
+        .agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::has_own_forms)
+    {
         "waiting_question"
     } else if s.phase.running() {
         "running"

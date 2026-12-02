@@ -1093,6 +1093,31 @@ pub(crate) async fn run_with_reading_fenced(
                     publish(&out, &wake, Event::FamilyUsage(change)).await;
                     continue;
                 }
+                let foreign_pending_session = if kind == "form.created" {
+                    native["data"]["form"]["sessionID"].as_str()
+                } else {
+                    native["data"]["sessionID"].as_str()
+                };
+                if matches!(
+                    kind,
+                    "permission.asked"
+                        | "permission.replied"
+                        | "form.created"
+                        | "form.replied"
+                        | "form.cancelled"
+                ) && let Some(sid) =
+                    foreign_pending_session.filter(|sid| *sid != backend.session)
+                {
+                    let event = match crate::stream::session_attention(&native, sid) {
+                        Some(crate::transport::WorkspaceEvent::SessionRequestResolved {
+                            form,
+                            id,
+                        }) => Event::ExternalRequestResolved { form, id },
+                        _ => Event::AgentControl(crate::transport::AgentLane::ExternalRequests),
+                    };
+                    publish(&out, &wake, event).await;
+                    continue;
+                }
                 if kind == "session.moved" {
                     if !crate::stream::session_moved_away(&backend, &native) {
                         continue;

@@ -88,14 +88,18 @@ fn waiting_fingerprint(s: &State) -> u64 {
     };
     let mut hasher = DefaultHasher::new();
     let mut infer_websearch = false;
-    for req in &agent.permissions {
+    for req in agent
+        .permissions
+        .iter()
+        .filter(|r| agent.is_own_permission(r))
+    {
         if let Some(target) = &req.tool {
             1u8.hash(&mut hasher);
             target.message.hash(&mut hasher);
             target.call.hash(&mut hasher);
         }
     }
-    for req in &agent.forms {
+    for req in agent.forms.iter().filter(|r| agent.is_own_form(r)) {
         if let Some(target) = &req.tool {
             2u8.hash(&mut hasher);
             target.message.hash(&mut hasher);
@@ -410,8 +414,15 @@ fn waiting(s: &State, rows: &[Row]) -> HashMap<String, HashSet<String>> {
     for target in agent
         .permissions
         .iter()
+        .filter(|req| agent.is_own_permission(req))
         .filter_map(|req| req.tool.as_ref())
-        .chain(agent.forms.iter().filter_map(|req| req.tool.as_ref()))
+        .chain(
+            agent
+                .forms
+                .iter()
+                .filter(|req| agent.is_own_form(req))
+                .filter_map(|req| req.tool.as_ref()),
+        )
     {
         waiting
             .entry(target.message.clone())

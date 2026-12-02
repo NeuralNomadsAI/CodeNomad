@@ -510,8 +510,21 @@ pub(super) async fn relay(
             .await?;
     } else if own
         && value["type"] == "instance.event"
-        && native["data"]["sessionID"] != b.session
-        && crate::content::FamilyChange::tracks(native)
+        && native["data"]["sessionID"]
+            .as_str()
+            .or_else(|| native["data"]["form"]["sessionID"].as_str())
+            .is_none_or(|sid| sid != b.session)
+        && (crate::content::FamilyChange::tracks(native)
+            || matches!(
+                native["type"].as_str(),
+                Some(
+                    "permission.asked"
+                        | "permission.replied"
+                        | "form.created"
+                        | "form.replied"
+                        | "form.cancelled"
+                )
+            ))
     {
         out.send(Input::Native(epoch, 0, 0, native.clone())).await?;
     }

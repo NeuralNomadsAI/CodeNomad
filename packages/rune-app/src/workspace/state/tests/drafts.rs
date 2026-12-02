@@ -619,6 +619,7 @@ fn delivery_hidden_interruptions_keep_the_active_close_guard_and_button() {
                     tool: None,
                     diff: None,
                     id: "request".into(),
+                    session_id: String::new(),
                     action: "read".into(),
                     resources: vec!["/fixture".into()],
                     message: String::new(),

@@ -846,7 +846,7 @@ pub struct SessionRowSlots {
     pub checkbox: Option<El>,
     pub expander: Option<El>,
     pub archived_pill: Option<(El, &'static str)>,
-    pub status_pill: Option<(El, &'static str)>,
+    pub status_pill: Option<(El, std::borrow::Cow<'static, str>)>,
     pub status_clearable: bool,
     pub favorite_pin: Option<El>,
     pub inline_actions: Vec<El>,
@@ -938,7 +938,7 @@ pub fn session_row_with_tone<S: 'static>(
             status_pill: status_badge.map(|(tone, status, badge_key)| {
                 (
                     attachment::session_status_badge(tone, status).key(badge_key),
-                    status,
+                    std::borrow::Cow::Borrowed(status),
                 )
             }),
             inline_actions,

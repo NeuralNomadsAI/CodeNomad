@@ -207,15 +207,43 @@ fn drain_chat(
     defer_reader_sync: bool,
     clock: Option<f64>,
 ) -> (bool, bool) {
+    let mut changed = false;
     if !crate::launcher::selection_pending(s) {
         if let Some(reader) = &mut s.reader {
             reader.resume_after_selection();
         }
         crate::timeline::resume_after_selection(s);
     }
-    let mut changed = s.agent.as_mut().is_some_and(|a| a.poll());
+    if let Some(active) = crate::workspace::active_session(s).map(str::to_owned) {
+        let mut descendants = std::collections::HashSet::new();
+        let mut queue = std::collections::VecDeque::from([active]);
+        while let Some(cursor) = queue.pop_front() {
+            if descendants.len() >= 256 {
+                break;
+            }
+            if let Some(l) = s.screen.launcher()
+                && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+            {
+                for child in conn.session_children(project, &cursor) {
+                    if descendants.insert(child.id.clone()) {
+                        queue.push_back(child.id);
+                    }
+                }
+            }
+            for child_id in crate::workspace::session_children_ids(s, &cursor) {
+                if descendants.insert(child_id.clone()) {
+                    queue.push_back(child_id);
+                }
+            }
+        }
+        if let Some(agent) = s.agent.as_mut() {
+            changed |= agent.sync_descendants(descendants);
+        }
+    }
+    let agent_changed = s.agent.as_mut().is_some_and(|a| a.poll());
+    changed |= agent_changed;
     let mut session_deleted = false;
-    if changed
+    if agent_changed
         && s.reader
             .as_ref()
             .is_some_and(chat::reader::Reader::independent_status)
@@ -412,7 +440,15 @@ fn drain_chat(
                             a.refresh_permissions()
                         }
                         codenomad_client::transport::AgentLane::Forms => a.refresh_forms(),
+                        codenomad_client::transport::AgentLane::ExternalRequests => {
+                            a.refresh_external_requests()
+                        }
                     }
+                }
+            }
+            Event::ExternalRequestResolved { form, id } => {
+                if let Some(a) = s.agent.as_mut() {
+                    a.resolve_external_request(form, &id);
                 }
             }
             Event::SessionUsage(usage) => {

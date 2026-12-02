@@ -1,14 +1,122 @@
 use crate::{
     State,
+    agent_api::FormOwner,
     components::button,
     strings::{locale, t},
 };
 use rune::{Cx, El, Key, KeyEvent, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit, form_controls, git_panel, interruption,
-    layout::{self, Layout, textarea},
-    shell,
+    Space, TextRole, catalogue, form_controls, git_panel, interruption, layout::Layout, shell,
 };
+use std::rc::Rc;
+
+pub(super) const PERMISSION_REJECT_REASON_MAX_LENGTH: usize = 2_000;
+
+fn session_title(s: &State, session_id: &str) -> String {
+    if crate::workspace::active_session(s) == Some(session_id) && !s.chat_title.trim().is_empty() {
+        return s.chat_title.trim().to_owned();
+    }
+    if let Some(l) = s.screen.launcher() {
+        if let Some(title) = l
+            .sessions
+            .iter()
+            .chain(&l.linked.rows)
+            .find(|row| row.id == session_id)
+            .map(|row| row.title.trim())
+            .filter(|title| !title.is_empty())
+        {
+            return title.to_owned();
+        }
+        if let (Some(conn), Some(project)) = (&l.connection, &l.project)
+            && let Some(title) = conn
+                .session_child_title(project, session_id)
+                .map(|title| title.trim().to_owned())
+                .filter(|title| !title.is_empty())
+        {
+            return title;
+        }
+    }
+    session_id.to_owned()
+}
+
+fn session_parent_id(s: &State, session_id: &str) -> Option<String> {
+    if let Some(l) = s.screen.launcher()
+        && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+        && let Some(parent) = conn.session_parent_id(project, session_id)
+    {
+        return Some(parent);
+    }
+    crate::workspace::session_parent_id(s, session_id)
+}
+
+fn is_descendant_of(s: &State, active: &str, candidate: &str) -> bool {
+    if active.is_empty() || candidate.is_empty() || active == candidate {
+        return false;
+    }
+    if s.agent
+        .as_ref()
+        .is_some_and(|a| a.descendant_sessions.contains(candidate))
+    {
+        return true;
+    }
+    let mut cursor = session_parent_id(s, candidate);
+    let mut visited = std::collections::HashSet::from([candidate.to_owned()]);
+    for _ in 0..16 {
+        let Some(parent) = cursor else {
+            break;
+        };
+        if parent == active {
+            return true;
+        }
+        if !visited.insert(parent.clone()) {
+            break;
+        }
+        cursor = session_parent_id(s, &parent);
+    }
+    false
+}
+
+fn is_known_session(s: &State, session_id: &str) -> bool {
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    if l.sessions
+        .iter()
+        .chain(&l.linked.rows)
+        .any(|row| row.id == session_id)
+    {
+        return true;
+    }
+    if let (Some(conn), Some(project)) = (&l.connection, &l.project) {
+        return conn.has_session_node(project, session_id);
+    }
+    false
+}
+
+fn open_external_label(render_locale: &str, s: &State, source_id: &str, project: bool) -> String {
+    let title = if project {
+        t("interruption.projectRequest").to_owned()
+    } else {
+        session_title(s, source_id)
+    };
+    catalogue::format(
+        render_locale,
+        "interruption.openExternal",
+        &[("title", &title)],
+    )
+}
+
+fn external_origin_label(s: &State, source_id: &str, project: bool) -> String {
+    if project {
+        t("interruption.projectRequest").to_owned()
+    } else {
+        format!(
+            "{} · {}",
+            t("interruption.otherConversation"),
+            session_title(s, source_id)
+        )
+    }
+}
 
 fn any_agent_composing(s: &State) -> bool {
     s.draft.is_composing()
@@ -51,7 +159,7 @@ fn step_pending_request(s: &mut State, forward: bool) -> bool {
         current.saturating_sub(1)
     };
     if next != current {
-        a.select_request(ids[next].clone());
+        a.step_request(ids[next].clone());
     }
     true
 }
@@ -88,7 +196,8 @@ fn handle_dock_preview_key(
     }
 
     let primary_mod = event.mods.ctrl || event.mods.cmd;
-    if primary_mod
+    if !a.dock_collapsed
+        && primary_mod
         && !event.mods.alt
         && !event.mods.shift
         && !event.mods.logo
@@ -164,6 +273,10 @@ fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx:
             Key::Text(ch) if ch == "]" => return step_pending_request(s, true),
             _ => {}
         }
+    }
+
+    if a.dock_collapsed {
+        return false;
     }
 
     if let Some(permission) = selected_permission {
@@ -247,33 +360,91 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
             body = body.child(row);
         }
     } else {
+        let render_locale = locale();
+        let active_session = crate::workspace::active_session(s)
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| a.session_id());
         let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
         let selected_form = if selected_permission.is_none() {
             a.forms.iter().find(|f| f.id == a.selected)
         } else {
             None
         };
-        let (dock_kind, dock_heading, session_title) = if selected_permission.is_some() {
+        let (dock_kind, source_id, is_project) = if let Some(p) = selected_permission {
             (
                 interruption::DockKind::Permission,
-                t("interruption.permission"),
-                (!s.chat_title.trim().is_empty()).then_some(s.chat_title.as_str()),
+                p.target_session(active_session),
+                false,
             )
-        } else if selected_form
-            .is_some_and(|f| matches!(f.owner, crate::agent_api::FormOwner::Global(_)))
-        {
+        } else if let Some(f) = selected_form {
+            let project = matches!(f.owner, FormOwner::Global(_));
             (
                 interruption::DockKind::Question,
-                t("interruption.projectRequest"),
-                None,
+                f.owner.session_id(active_session),
+                project,
             )
         } else {
-            (
-                interruption::DockKind::Question,
-                t("interruption.question"),
-                (!s.chat_title.trim().is_empty()).then_some(s.chat_title.as_str()),
-            )
+            (interruption::DockKind::Question, active_session, false)
         };
+        let is_own = !is_project && (source_id.is_empty() || source_id == active_session);
+        let is_descendant =
+            !is_own && !is_project && is_descendant_of(s, active_session, source_id);
+        let is_other_conversation = !is_own && !is_project && !is_descendant;
+        let is_external = is_project || is_other_conversation;
+        let source_title = if is_own {
+            s.chat_title.trim().to_owned()
+        } else if is_project {
+            String::new()
+        } else {
+            session_title(s, source_id)
+        };
+        let heading = if is_own {
+            interruption::DockHeading::Own {
+                title: t(if dock_kind == interruption::DockKind::Permission {
+                    "interruption.permission"
+                } else {
+                    "interruption.question"
+                }),
+                session_title: (!source_title.is_empty()).then_some(source_title.as_str()),
+            }
+        } else if is_project {
+            interruption::DockHeading::Project {
+                title: t("interruption.projectRequest"),
+            }
+        } else {
+            interruption::DockHeading::Origin {
+                kind_label: t(if is_descendant {
+                    "interruption.subagent"
+                } else {
+                    "interruption.otherConversation"
+                }),
+                source_title: source_title.as_str(),
+            }
+        };
+        let toggle_tooltip = if collapsed {
+            t("interruption.expand")
+        } else {
+            t("interruption.collapse")
+        };
+        let toggle_label_owned = (collapsed && !is_own)
+            .then(|| open_external_label(render_locale, s, source_id, is_project));
+        let toggle_label = toggle_label_owned.as_deref().unwrap_or(toggle_tooltip);
+        let collapsed_pill = (collapsed && is_other_conversation).then(|| {
+            let pill_label = t(if dock_kind == interruption::DockKind::Permission {
+                "sessionList.status.needsPermission"
+            } else {
+                "sessionList.status.needsInput"
+            });
+            interruption::DockCollapsedPill {
+                label: pill_label,
+                on_open: Rc::new(crate::screen::action(&scope, |s: &mut State| {
+                    if let Some(a) = s.agent.as_mut() {
+                        a.dock_collapsed = false;
+                        a.selected_explicit = true;
+                    }
+                })),
+            }
+        });
         let navigation = (ids.len() > 1).then(|| {
             let i = ids.iter().position(|id| *id == a.selected).unwrap_or(0);
             let prev = ids[i.saturating_sub(1)].clone();
@@ -289,7 +460,7 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                         None,
                         crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
                             if let Some(a) = &mut s.agent {
-                                a.select_request(prev.clone());
+                                a.step_request(prev.clone());
                             }
                         }),
                     )
@@ -308,31 +479,113 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                         None,
                         crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
                             if let Some(a) = &mut s.agent {
-                                a.select_request(next.clone());
+                                a.step_request(next.clone());
                             }
                         }),
                     )
                     .key("pending-next"),
                 )
         });
-        let toggle_label = if collapsed {
-            t("interruption.expand")
+        let parent_label = (!collapsed && is_descendant).then(|| {
+            let parent_id = session_parent_id(s, source_id);
+            let parent_title = parent_id
+                .as_deref()
+                .map(|pid| session_title(s, pid))
+                .unwrap_or_else(|| session_title(s, active_session));
+            catalogue::format(
+                render_locale,
+                "interruption.parentConversation",
+                &[("title", &parent_title)],
+            )
+        });
+        let can_view = !is_own && !is_project && is_known_session(s, source_id);
+        let origin_actions = (!collapsed && (is_descendant || can_view)).then(|| {
+            let view_conversation = can_view.then(|| {
+                let target_session = source_id.to_owned();
+                let view_fn: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(crate::screen::action_tx(
+                    &scope,
+                    move |s: &mut State, tx| {
+                        if s.screen.launcher().is_some_and(|l| !l.can_select_session()) {
+                            return;
+                        }
+                        crate::launcher::choose(s, target_session.clone(), tx);
+                    },
+                ));
+                (t("interruption.viewConversation"), view_fn)
+            });
+            interruption::DockOriginActions {
+                parent_label: parent_label.as_deref(),
+                view_conversation,
+            }
+        });
+        let external_items: Vec<(String, String, bool)> = if !is_external {
+            let mut items = Vec::new();
+            for p in &a.permissions {
+                let sid = p.target_session(active_session);
+                let item_own = sid.is_empty() || sid == active_session;
+                let item_desc = !item_own && is_descendant_of(s, active_session, sid);
+                if !item_own && !item_desc {
+                    items.push((p.id.clone(), sid.to_owned(), false));
+                }
+            }
+            for f in &a.forms {
+                match &f.owner {
+                    FormOwner::Session => {}
+                    FormOwner::Global(_) => {
+                        items.push((f.id.clone(), "global".into(), true));
+                    }
+                    FormOwner::OtherSession(sid) => {
+                        if !is_descendant_of(s, active_session, sid) {
+                            items.push((f.id.clone(), sid.clone(), false));
+                        }
+                    }
+                }
+            }
+            items
         } else {
-            t("interruption.collapse")
+            Vec::new()
         };
-        body = body.child(interruption::dock_header(
-            dock_kind,
-            dock_heading,
-            session_title,
+        let preview_copy = external_items.first().map(|(id, sid, project)| {
+            (
+                id.clone(),
+                open_external_label(render_locale, s, sid, *project),
+                external_origin_label(s, sid, *project),
+                external_items.len(),
+            )
+        });
+        let external_preview =
+            preview_copy
+                .as_ref()
+                .map(|(preview_id, aria_label, origin_label, count)| {
+                    let target_id = preview_id.clone();
+                    interruption::DockExternalPreview {
+                        aria_label: aria_label.as_str(),
+                        origin_label: origin_label.as_str(),
+                        count: *count,
+                        on_open: Rc::new(crate::screen::action(&scope, move |s: &mut State| {
+                            if let Some(a) = s.agent.as_mut() {
+                                a.open_request(target_id.clone());
+                            }
+                        })),
+                    }
+                });
+        body = body.child(interruption::dock_header(interruption::DockHeader {
+            kind: dock_kind,
+            heading,
             collapsed,
             toggle_label,
-            crate::screen::action(&scope, |s: &mut State| {
+            toggle_tooltip,
+            on_toggle: Rc::new(crate::screen::action(&scope, |s: &mut State| {
                 if let Some(a) = s.agent.as_mut() {
                     a.dock_collapsed = !a.dock_collapsed;
+                    a.selected_explicit = true;
                 }
-            }),
+            })),
+            collapsed_pill,
             navigation,
-        ));
+            origin_actions,
+            external_preview,
+        }));
         if collapsed {
             if let Some(row) = error_row {
                 body = body.child(interruption::dock_body().child(row));
@@ -381,37 +634,51 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                     panel = panel.child(diff);
                 }
                 let id = p.id.clone();
-                panel = panel
-                    .child(form_controls::field_heading(t("rune.reason"), false).a11y_hidden())
-                    .child(
-                        textarea(&a.reasons[&p.id])
-                            .label(t("rune.reason"))
-                            .on_edit(crate::screen::edit(
-                                &scope,
-                                crate::screen::Editor::Reason(id),
-                            ))
-                            .build(&field_kit(layout::dark()))
-                            .key(format!("reason-{}", p.id)),
-                    );
-                let mut actions = rune_theme_codenomad::layout::action_row().separate(Space::Sm);
-                for (key, label, decision) in [
-                    ("allow_once", "rune.allow_once", "once"),
-                    ("allow_always", "rune.allow_always", "always"),
-                    ("reject", "rune.reject", "reject"),
-                ] {
-                    let id = p.id.clone();
-                    let disabled = !a.can_reply_permission(p, decision);
-                    actions = actions.child(button(
-                        key,
-                        t(label),
-                        disabled,
+                let reject_placeholder = t("permissionApproval.rejectReason.placeholder");
+                panel = panel.child(form_controls::bounded_textarea(
+                    &format!("reason-{}", p.id),
+                    &a.reasons[&p.id],
+                    reject_placeholder,
+                    reject_placeholder,
+                    !a.can_reject_permission(),
+                    PERMISSION_REJECT_REASON_MAX_LENGTH,
+                    crate::screen::edit(&scope, crate::screen::Editor::Reason(id)),
+                ));
+                let deny_id = p.id.clone();
+                let always_id = p.id.clone();
+                let once_id = p.id.clone();
+                let actions = form_controls::actions_row([
+                    button(
+                        "reject",
+                        t("permissionApproval.actions.deny"),
+                        !a.can_reply_permission(p, "reject"),
                         crate::screen::action(&scope, move |s: &mut State| {
                             if let Some(a) = s.agent.as_mut() {
-                                a.reply_permission(id.clone(), decision);
+                                a.reply_permission(deny_id.clone(), "reject");
                             }
                         }),
-                    ));
-                }
+                    ),
+                    button(
+                        "allow_always",
+                        t("permissionApproval.actions.alwaysAllow"),
+                        !a.can_reply_permission(p, "always"),
+                        crate::screen::action(&scope, move |s: &mut State| {
+                            if let Some(a) = s.agent.as_mut() {
+                                a.reply_permission(always_id.clone(), "always");
+                            }
+                        }),
+                    ),
+                    form_controls::primary_button(
+                        "allow_once",
+                        t("permissionApproval.actions.allowOnce"),
+                        !a.can_reply_permission(p, "once"),
+                        crate::screen::action(&scope, move |s: &mut State| {
+                            if let Some(a) = s.agent.as_mut() {
+                                a.reply_permission(once_id.clone(), "once");
+                            }
+                        }),
+                    ),
+                ]);
                 (panel, actions)
             } else if let Some(f) = selected_form {
                 crate::agent_form_view::form_panel(s, f)

@@ -229,6 +229,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
     let mut ui = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -275,6 +276,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
     assert!(!ui.forms_lane.busy);
     ui.permissions.push(agent_api::Permission {
         id: "live_perm".into(),
+        session_id: String::new(),
         action: "bash".into(),
         resources: vec!["git status".into()],
         message: String::new(),
@@ -285,7 +287,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
     ui.reply_permission("live_perm".into(), "once");
     assert!(matches!(
         perm_incoming.try_recv(),
-        Ok(super::PendingJob::Act(agent_api::Action::Permission(id, decision, _, _), 2))
+        Ok(super::PendingJob::Act(agent_api::Action::Permission(id, decision, _, _, _), 2))
             if id == "live_perm" && decision == "once"
     ));
     assert!(ui.permissions_lane.busy);
@@ -493,6 +495,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
     };
     let perm = |id: &str| agent_api::Permission {
         id: id.into(),
+        session_id: String::new(),
         action: "bash".into(),
         resources: vec![],
         message: String::new(),
@@ -644,6 +647,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
         let mut ui = super::Ui::new(super::Handle {
             connection: None,
             workspace_id: None,
+            session_id: String::new(),
             jobs,
             permissions,
             permission_mutations: None,
@@ -738,8 +742,13 @@ fn lane_errors_are_isolated_across_model_pending_catalog_and_stop() {
     let perm_gen = ui.permissions_lane.generation;
     let form_gen = ui.forms_lane.generation;
     assert!(
-        out.try_send(super::Result::ActPermission(false, Some(vec![]), perm_gen))
-            .is_ok()
+        out.try_send(super::Result::ActPermission(
+            false,
+            None,
+            Some(vec![]),
+            perm_gen
+        ))
+        .is_ok()
     );
     assert!(ui.poll());
     assert!(ui.error);
@@ -768,8 +777,13 @@ fn lane_errors_are_isolated_across_model_pending_catalog_and_stop() {
     // Succeeding on the permissions lane clears permissions error.
     let perm_gen = ui.permissions_lane.generation;
     assert!(
-        out.try_send(super::Result::ActPermission(true, Some(vec![]), perm_gen))
-            .is_ok()
+        out.try_send(super::Result::ActPermission(
+            true,
+            None,
+            Some(vec![]),
+            perm_gen
+        ))
+        .is_ok()
     );
     assert!(ui.poll());
     assert!(!ui.error);
@@ -784,8 +798,13 @@ fn lane_errors_are_isolated_across_model_pending_catalog_and_stop() {
     let perm_gen = ui.permissions_lane.generation;
     let form_gen = ui.forms_lane.generation;
     assert!(
-        out.try_send(super::Result::ActPermission(true, Some(vec![]), perm_gen))
-            .is_ok()
+        out.try_send(super::Result::ActPermission(
+            true,
+            None,
+            Some(vec![]),
+            perm_gen
+        ))
+        .is_ok()
     );
     assert!(
         out.try_send(super::Result::ActForm(
@@ -1710,6 +1729,7 @@ fn permission_events_never_invalidate_or_starve_in_flight_forms_read() {
     let mut agent = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -1815,6 +1835,7 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
     let mut agent = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -1852,6 +1873,7 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
     runtime.update(|s, _| {
         let perm = |id: &str| Permission {
             id: id.into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec![],
             message: String::new(),
@@ -1920,6 +1942,7 @@ fn stale_catalog_response_for_previous_directory_or_generation_is_discarded() {
     let mut ui = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -1985,6 +2008,7 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     let mut ui = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -2109,9 +2133,19 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     let (jobs2, _) = super::bounded(4);
     let (stop2, _) = super::bounded(1);
     let (_, results2) = super::bounded(4);
+    ui.test_apply_forms(vec![Form {
+        id: "form-old-workspace".into(),
+        owner: crate::agent_api::FormOwner::OtherSession("ses_old".into()),
+        title: "Question".into(),
+        fields: vec![],
+        tool: None,
+        infer_websearch: false,
+    }]);
     ui.rebind(super::Handle::test(jobs2, stop2, results2));
     assert!(ui.models.is_empty());
     assert!(ui.model_locked());
+    assert!(ui.forms.is_empty());
+    assert!(!ui.has_session_form("ses_old"));
 }
 
 #[test]
@@ -2126,6 +2160,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
     let mut ui = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -2143,6 +2178,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
     out.try_send(super::Result::Permissions(
         Some(vec![Permission {
             id: "perm_1".into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec![],
             message: String::new(),
@@ -2166,6 +2202,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
     out.try_send(super::Result::Permissions(
         Some(vec![Permission {
             id: "perm_1".into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec![],
             message: String::new(),
@@ -2195,8 +2232,13 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
 
     // 3. Worker's post-POST HTTP result returns with superseded act_gen: dock still shows perm_1
     // while the trailing reconciliation read is dispatched -> composer MUST stay blocked!
-    out.try_send(super::Result::ActPermission(true, Some(vec![]), act_gen))
-        .unwrap();
+    out.try_send(super::Result::ActPermission(
+        true,
+        None,
+        Some(vec![]),
+        act_gen,
+    ))
+    .unwrap();
     assert!(ui.poll());
     assert_eq!(ui.permissions.len(), 1);
     assert!(
@@ -2248,6 +2290,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
     let mut ui = super::Ui::new(super::Handle {
         connection: None,
         workspace_id: Some("ws_dead".into()),
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -2266,6 +2309,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
     out.try_send(super::Result::Permissions(
         Some(vec![Permission {
             id: "perm_1".into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec![],
             message: String::new(),
@@ -2299,7 +2343,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
         super::PendingJob::Act(_, generation) => generation,
         _ => panic!("expected permission act"),
     };
-    out.try_send(super::Result::ActPermission(false, None, act_gen))
+    out.try_send(super::Result::ActPermission(false, None, None, act_gen))
         .unwrap();
     assert!(ui.poll());
     assert!(ui.error);
@@ -2379,7 +2423,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
     ui.online = true;
     ui.attention.observe_session(true, Some("/repo"));
     ui.attention.execution(Some("idle_1".into()));
-    out.try_send(super::Result::ActPermission(false, None, act_gen))
+    out.try_send(super::Result::ActPermission(false, None, None, act_gen))
         .unwrap();
     out.try_send(super::Result::ActForm(
         crate::agent_api::FormReplyOutcome::Failed,
@@ -2442,6 +2486,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
     let handle = super::Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs: jobs_tx,
         permissions: perm_tx,
         permission_mutations: None,
@@ -2458,6 +2503,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
     ui.permissions = vec![
         super::Permission {
             id: "perm_over".into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec!["truncated".into()],
             message: String::new(),
@@ -2467,6 +2513,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
         },
         super::Permission {
             id: "perm_ok".into(),
+            session_id: String::new(),
             action: "read".into(),
             resources: vec!["README.md".into()],
             message: String::new(),
@@ -2512,7 +2559,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
     match perm_rx.try_recv() {
-        Ok(super::PendingJob::Act(super::Action::Permission(id, decision, msg, _), _)) => {
+        Ok(super::PendingJob::Act(super::Action::Permission(id, decision, msg, _, _), _)) => {
             assert_eq!(id, "perm_over");
             assert_eq!(decision, "reject");
             assert_eq!(msg, "not safe");

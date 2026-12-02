@@ -23,7 +23,7 @@ mod sessions;
 mod staleness;
 pub use catalogue::{
     AttentionHint, CatalogueChanges, CatalogueWatch, ProviderMoves, SessionActivityHint,
-    SessionActivityKind, SessionCatalogueChanges,
+    SessionActivityKind, SessionCatalogueChanges, pending_observation,
 };
 pub use children::ChildSettlement;
 pub(crate) use children::Children;

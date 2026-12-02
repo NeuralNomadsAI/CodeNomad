@@ -757,57 +757,114 @@ fn header_status_pill(s: &State) -> Option<El> {
     if s.screen.is_launcher() {
         return None;
     }
-    use rune_theme_codenomad::shell::notices::sidebar::{SessionBadgeKind, session_status_pill};
-    let (kind, label) = if s.agent.as_ref().is_some_and(|a| !a.permissions.is_empty()) {
+    use rune_theme_codenomad::{
+        catalogue,
+        shell::notices::sidebar::{SessionBadgeKind, session_status_pill},
+    };
+    let render_locale = strings::locale();
+    let row_status = crate::workspace::active_session(s)
+        .and_then(|id| crate::workspace::session_badge_state(s, id));
+    let (kind, label, tooltip): (
+        SessionBadgeKind,
+        std::borrow::Cow<'static, str>,
+        Option<String>,
+    ) = if matches!(
+        row_status,
+        Some(crate::workspace::SessionRowStatus::NeedsPermission)
+    ) || s.agent.as_ref().is_some_and(|a| a.has_own_permissions())
+    {
         (
             SessionBadgeKind::Permission,
-            strings::t("sessionList.status.needsPermission"),
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.needsPermission")),
+            None,
         )
-    } else if s.agent.as_ref().is_some_and(|a| !a.forms.is_empty()) {
+    } else if matches!(
+        row_status,
+        Some(crate::workspace::SessionRowStatus::NeedsInput)
+    ) || s.agent.as_ref().is_some_and(|a| a.has_own_forms())
+    {
         (
             SessionBadgeKind::Permission,
-            strings::t("sessionList.status.needsInput"),
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.needsInput")),
+            None,
         )
+    } else if let Some(crate::workspace::SessionRowStatus::Retrying {
+        seconds,
+        attempt,
+        ref message,
+    }) = row_status
+    {
+        let text = if seconds > 0 {
+            std::borrow::Cow::Owned(catalogue::format(
+                render_locale,
+                "sessionList.status.retryingIn",
+                &[("seconds", &seconds.to_string())],
+            ))
+        } else {
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.retrying"))
+        };
+        let tip = (!message.is_empty() || attempt > 0).then(|| {
+            catalogue::format(
+                render_locale,
+                "sessionList.status.retryTooltip",
+                &[("message", message), ("attempt", &attempt.to_string())],
+            )
+        });
+        (SessionBadgeKind::Retrying, text, tip)
     } else if s.phase.reconnecting() {
         (
             SessionBadgeKind::Retrying,
-            strings::t("sessionList.status.retrying"),
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.retrying")),
+            None,
+        )
+    } else if matches!(
+        row_status,
+        Some(crate::workspace::SessionRowStatus::Compacting)
+    ) {
+        (
+            SessionBadgeKind::Compacting,
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.compacting")),
+            None,
         )
     } else if s.phase == crate::Phase::Streaming
         || s.agent.as_ref().is_some_and(|a| a.online && a.running)
     {
         (
             SessionBadgeKind::Working,
-            strings::t("sessionList.status.working"),
+            std::borrow::Cow::Borrowed(strings::t("sessionList.status.working")),
+            None,
         )
     } else {
-        match crate::workspace::active_session(s)
-            .and_then(|id| crate::workspace::session_badge_state(s, id))
-        {
+        match row_status {
             Some(crate::workspace::SessionRowStatus::Working) => (
                 SessionBadgeKind::Working,
-                strings::t("sessionList.status.working"),
-            ),
-            Some(crate::workspace::SessionRowStatus::Compacting) => (
-                SessionBadgeKind::Compacting,
-                strings::t("sessionList.status.compacting"),
+                std::borrow::Cow::Borrowed(strings::t("sessionList.status.working")),
+                None,
             ),
             Some(crate::workspace::SessionRowStatus::Interrupted) => (
                 SessionBadgeKind::Interrupted,
-                strings::t("sessionList.status.interrupted"),
+                std::borrow::Cow::Borrowed(strings::t("sessionList.status.interrupted")),
+                None,
             ),
             Some(crate::workspace::SessionRowStatus::Idle) => (
                 SessionBadgeKind::Idle,
-                strings::t("sessionList.status.idle"),
+                std::borrow::Cow::Borrowed(strings::t("sessionList.status.idle")),
+                None,
             ),
-            None => return None,
+            Some(
+                crate::workspace::SessionRowStatus::NeedsPermission
+                | crate::workspace::SessionRowStatus::NeedsInput
+                | crate::workspace::SessionRowStatus::Retrying { .. }
+                | crate::workspace::SessionRowStatus::Compacting,
+            )
+            | None => return None,
         }
     };
     Some(session_status_pill::<State>(
         "session-header-status",
         kind,
-        label,
-        None,
+        label.as_ref(),
+        tooltip.as_deref(),
         None,
         None,
     ))

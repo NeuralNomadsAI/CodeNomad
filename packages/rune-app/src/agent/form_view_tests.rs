@@ -7995,6 +7995,7 @@ fn round28_utf8_date_empty_opts_deferred_clear_icase_async_reject_bounded_proven
         let mut agent = crate::agent::Ui::new(crate::agent::Handle {
             connection: None,
             workspace_id: None,
+            session_id: String::new(),
             jobs: jobs_tx,
             permissions: perms_tx,
             permission_mutations: None,
@@ -8444,6 +8445,7 @@ fn round29_clock_fallback_bounded_paste_external_nullable_deferred_stale_reject_
         let mut agent = crate::agent::Ui::new(crate::agent::Handle {
             connection: None,
             workspace_id: None,
+            session_id: String::new(),
             jobs: jobs_tx,
             permissions: perms_tx,
             permission_mutations: None,

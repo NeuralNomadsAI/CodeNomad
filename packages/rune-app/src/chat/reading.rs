@@ -1670,9 +1670,9 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
             || (hovered_bits & HOVER_MODEL_LIST != 0
                 && s.agent.as_ref().is_some_and(|a| a.picker))
             || (hovered_bits & HOVER_PENDING_FIELDS != 0
-                && s.agent
-                    .as_ref()
-                    .is_some_and(|a| !a.permissions.is_empty() || !a.forms.is_empty()))
+                && s.agent.as_ref().is_some_and(|a| {
+                    !a.dock_collapsed && (!a.permissions.is_empty() || !a.forms.is_empty())
+                }))
             || (hovered_bits & HOVER_TIMELINE != 0 && crate::timeline::rail_pageable(s))
             || (hovered_bits & HOVER_COMPOSER != 0 && composer_pageable)
             || (hovered_bits & HOVER_SESSION_STACK != 0 && stack_pageable));

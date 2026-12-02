@@ -7,7 +7,9 @@ fn fallback_status(
     clock: f64,
     keep_unseen: bool,
 ) -> Option<rune_theme_codenomad::tabs::Status> {
-    if entry.idle_markers.any_working() {
+    if entry.idle_markers.any_needs_input() {
+        Some(rune_theme_codenomad::tabs::Status::Permission)
+    } else if entry.idle_markers.any_working() {
         Some(rune_theme_codenomad::tabs::Status::Working)
     } else {
         entry
@@ -74,12 +76,20 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                 help: *help,
                 blank: *blank,
                 status: if index == ui.active && !s.screen.is_launcher() {
-                    super::super::cache::status(&s.phase, s.agent.as_ref())
-                        .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                    if entry.idle_markers.any_needs_input() {
+                        Some(rune_theme_codenomad::tabs::Status::Permission)
+                    } else {
+                        super::super::cache::status(&s.phase, s.agent.as_ref())
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                    }
                 } else if let Some(cache) = &entry.cache {
-                    cache
-                        .status()
-                        .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                    if entry.idle_markers.any_needs_input() {
+                        Some(rune_theme_codenomad::tabs::Status::Permission)
+                    } else {
+                        cache
+                            .status()
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                    }
                 } else if entry.project.is_none() && matches!(entry.saved, Tab::Workspace(_)) {
                     Some(rune_theme_codenomad::tabs::Status::Unavailable)
                 } else {
