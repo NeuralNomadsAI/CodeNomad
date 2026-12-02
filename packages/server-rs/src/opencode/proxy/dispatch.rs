@@ -375,7 +375,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 if !crate::worktrees::native_project(&app, &workspace, project.as_deref().unwrap()).await? {
                     return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
                 }
-                let rows = native["data"].as_array_mut().ok_or_else(|| upstream_error())?;
+                let mut rows = std::mem::take(native["data"].as_array_mut().ok_or_else(|| upstream_error())?);
                 let hit = crate::worktrees::linked::http_read(
                     &app,
                     &workspace,
@@ -400,10 +400,25 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                             .ok_or_else(|| upstream_error())?
                     }
                 };
-                rows.retain(|row| {
-                    row["location"].get("workspaceID").is_none()
-                        && row["location"]["directory"].as_str().is_some_and(|p| catalogue.by_directory(p).is_some())
-                });
+                let rows = tokio::task::spawn_blocking(move || {
+                    let mut seen: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+                    rows.retain(|row| {
+                        row["location"].get("workspaceID").is_none()
+                            && row["location"]["directory"].as_str().is_some_and(|p| {
+                                if let Some(&allowed) = seen.get(p) {
+                                    allowed
+                                } else {
+                                    let allowed = catalogue.by_directory(p).is_some();
+                                    seen.insert(p.to_owned(), allowed);
+                                    allowed
+                                }
+                            })
+                    });
+                    rows
+                })
+                .await
+                .map_err(|_| upstream_error())?;
+                native["data"] = Value::Array(rows);
                 app.workspace(&id)?;
                 principal.live()?;
                 return builder
@@ -481,20 +496,45 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     },
                     Err(_) => None,
                 };
-                projects.retain(|project| {
-                    project["canonical"].as_str().and_then(|s| dunce::canonicalize(s).ok()).as_ref()
-                        == Some(catalogue.as_ref().map_or(&workspace.path, |c| &c.main))
-                        && catalogue.as_ref().is_none_or(|c| project["id"] == c.project)
-                });
-                for project in &mut projects {
-                    if let Some(paths) = project["sandboxes"].as_array_mut() {
-                        paths.retain(|path| {
-                            path.as_str().is_some_and(|p| {
-                                p == opened || catalogue.as_ref().is_some_and(|c| c.by_registered(p).is_some())
+                let ws_path = workspace.path.clone();
+                let opened_dir = opened.clone();
+                let projects = tokio::task::spawn_blocking(move || {
+                    let expected_main = catalogue.as_ref().map_or(ws_path.as_path(), |c| c.main.as_path());
+                    let mut canonical_ok: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+                    projects.retain(|project| {
+                        catalogue.as_ref().is_none_or(|c| project["id"] == c.project)
+                            && project["canonical"].as_str().is_some_and(|s| {
+                                if let Some(&matched) = canonical_ok.get(s) {
+                                    matched
+                                } else {
+                                    let matched = dunce::canonicalize(s).ok().as_deref() == Some(expected_main);
+                                    canonical_ok.insert(s.to_owned(), matched);
+                                    matched
+                                }
                             })
-                        });
+                    });
+                    let mut sandbox_ok: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+                    for project in &mut projects {
+                        if let Some(paths) = project["sandboxes"].as_array_mut() {
+                            paths.retain(|path| {
+                                path.as_str().is_some_and(|p| {
+                                    if p == opened_dir {
+                                        return true;
+                                    }
+                                    if let Some(&allowed) = sandbox_ok.get(p) {
+                                        return allowed;
+                                    }
+                                    let allowed = catalogue.as_ref().is_some_and(|c| c.by_registered(p).is_some());
+                                    sandbox_ok.insert(p.to_owned(), allowed);
+                                    allowed
+                                })
+                            });
+                        }
                     }
-                }
+                    projects
+                })
+                .await
+                .map_err(|_| upstream_error())?;
                 principal.live()?;
                 if !app.native.current(&endpoint) {
                     return Err(upstream_error());

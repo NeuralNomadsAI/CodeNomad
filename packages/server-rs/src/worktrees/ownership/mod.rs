@@ -19,8 +19,8 @@ use git_discovery::{
 };
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_admin};
 pub(crate) use media_path::{
-    catalogue_owns_event, directory_anchor, media_directory, media_directory_with_slot, resolve_media_path,
-    resolve_media_path_checked,
+    catalogue_owns_event, catalogue_owns_event_if_root_live, directory_anchor, media_directory,
+    media_directory_with_slot, resolve_media_path, resolve_media_path_checked,
 };
 
 use crate::{App, Workspace};
@@ -353,18 +353,11 @@ fn catalogue_proof(
     mode: ProofMode,
 ) -> Option<DirectoryProof> {
     let root = catalogue.get("root").ok()?;
-    let tree = catalogue
-        .trees
-        .iter()
-        .filter(|tree| match mode {
-            ProofMode::Live => tree.contains_live(path),
-            ProofMode::Media => tree.contains_media(path),
-            ProofMode::History => tree.contains_history(path),
-        })
-        .max_by_key(|tree| match mode {
-            ProofMode::Live => tree.path.as_os_str().len(),
-            ProofMode::Media | ProofMode::History => tree.media_path_len(),
-        })?;
+    let tree = match mode {
+        ProofMode::Live => catalogue.deepest_containing(path, false, |tree| tree.contains_live(path)),
+        ProofMode::Media => catalogue.deepest_containing(path, true, |tree| tree.contains_media(path)),
+        ProofMode::History => catalogue.deepest_containing(path, true, |tree| tree.contains_history(path)),
+    }?;
     let source = (external || tree.registered() != root.registered()).then(|| root.clone());
     Some(DirectoryProof {
         tree: Some(tree.clone()),
@@ -599,10 +592,7 @@ async fn resolve_checked_in(
                 let path = resolved.clone();
                 let owner = super::inventory::inventory_read(move || {
                     catalogue
-                        .trees
-                        .iter()
-                        .filter(|tree| tree.contains_live(&path))
-                        .max_by_key(|tree| tree.path.as_os_str().len())
+                        .deepest_containing(&path, false, |tree| tree.contains_live(&path))
                         .map(|tree| tree.registered().to_path_buf())
                 })
                 .await
@@ -642,10 +632,7 @@ async fn resolve_checked_in(
         super::inventory::inventory_read(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let owner = if live {
-                cat.trees
-                    .iter()
-                    .filter(|t| t.contains_live(&res_owned))
-                    .max_by_key(|t| t.path.as_os_str().len())
+                cat.deepest_containing(&res_owned, false, |t| t.contains_live(&res_owned))
                     .map(|t| t.registered().to_path_buf())
             } else {
                 None
@@ -682,10 +669,7 @@ async fn resolve_checked_in(
         let res_owned = resolved.clone();
         let owner = super::inventory::inventory_read(move || {
             catalogue
-                .trees
-                .iter()
-                .filter(|t| t.contains_live(&res_owned))
-                .max_by_key(|t| t.path.as_os_str().len())
+                .deepest_containing(&res_owned, false, |t| t.contains_live(&res_owned))
                 .map(|t| t.registered().to_path_buf())
         })
         .await

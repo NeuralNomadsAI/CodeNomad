@@ -346,6 +346,28 @@ pub(crate) async fn catalogue_owns_event(
     catalogue_proof_live_async(catalogue, path, external, None, None).await.is_some()
 }
 
+/// Checks `catalogue.root_live_for(&opened)` and event ownership in one blocking worker pass.
+/// Returns `None` if the cached root checkout layout is no longer live so the caller falls back
+/// to `root_only(w)`.
+pub(crate) async fn catalogue_owns_event_if_root_live(
+    catalogue: std::sync::Arc<crate::worktrees::inventory::Catalogue>,
+    opened: PathBuf,
+    path: PathBuf,
+    external: bool,
+) -> Option<bool> {
+    tokio::task::spawn_blocking(move || {
+        if !catalogue.root_live_for(&opened) {
+            return None;
+        }
+        let owned =
+            catalogue_proof(&catalogue, &path, external, ProofMode::Media).is_some_and(|proof| proof.live(&path));
+        Some(owned)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 pub(crate) async fn media_directory(
     app: &App,
     workspace: &Workspace,
