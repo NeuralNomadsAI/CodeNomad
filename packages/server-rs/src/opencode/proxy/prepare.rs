@@ -28,6 +28,9 @@ pub(super) async fn prepare_relay(
         IntakeOutcome::Ready(req) => req,
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
+    let session_list = req.route == "/api/session" && req.head.method == Method::GET;
+    let cursor = if session_list { prepare_session_list_intake(&mut req)? } else { None };
+    let has_cursor = cursor.is_some();
     let admitted = Box::pin(admission::admit_location_and_session(&app, &mut req)).await?;
     let ParsedRequest {
         head,
@@ -103,7 +106,7 @@ pub(super) async fn prepare_relay(
             })
             .collect();
         target.query_pairs_mut().clear().extend_pairs(pairs);
-    } else {
+    } else if !has_cursor {
         target.set_query(head.uri.query());
     }
     let (active_after, active_paginated) = if route == "/api/session/active" {
@@ -190,12 +193,9 @@ pub(super) async fn prepare_relay(
         // session lookup; TS (`location.ts:35-37, 74-84`) strips `x-codenomad-location` and does
         // not inject `x-opencode-directory` on `/api/session/:id/message`.
     }
-    let session_list = route == "/api/session" && head.method == Method::GET;
-    let cursor = if session_list { crate::opencode::scope::authorize_cursor(&mut target, &directory)? } else { None };
-    let has_cursor = cursor.is_some();
     let mut explicit = has_cursor;
-    let mut project = match cursor {
-        Some(crate::opencode::scope::CursorScope::Project(value)) => Some(value),
+    let mut project = match &cursor {
+        Some(crate::opencode::scope::CursorScope::Project(value)) => Some(value.clone()),
         _ => None,
     };
     let mut subpath = None;
@@ -221,12 +221,12 @@ pub(super) async fn prepare_relay(
             }
             "project" if session_list => {
                 if value.is_empty() || project.replace(value.into_owned()).is_some() {
-                    return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+                    return Err(session_list_invalid());
                 }
             }
             "subpath" if session_list => {
                 if !crate::opencode::scope::safe_subpath(&value) || subpath.replace(value.into_owned()).is_some() {
-                    return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+                    return Err(session_list_invalid());
                 }
             }
             "workspace" | "workspaceID" | "location[workspace]" | "location[workspaceID]" => return Err(foreign()),
@@ -249,23 +249,65 @@ pub(super) async fn prepare_relay(
         target.query_pairs_mut().clear().extend_pairs(query);
     }
     if subpath.is_some() && project.is_none() {
-        return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
+        return Err(session_list_invalid());
     }
-    if let Some(project_id) = &project {
-        if allow_global_directory_session_list(project_id, seen_literal_directory, subpath.as_deref(), has_cursor) {
+    if let Some(cursor_scope) = &cursor {
+        if cursor_scope.requires_git(&opened) && !host_git_available().await? {
+            return Err(session_list_foreign());
+        }
+        match cursor_scope {
+            crate::opencode::scope::CursorScope::Directory { directory: cursor_dir, global: _ } => {
+                if !matches_authorized_service_directory(&app, &workspace, &opened, cursor_dir).await? {
+                    return Err(session_list_foreign());
+                }
+                project = None;
+                explicit = true;
+            }
+            crate::opencode::scope::CursorScope::Project(project_id) => {
+                if !crate::worktrees::native_project(&app, &workspace, project_id).await? {
+                    return Err(session_list_foreign());
+                }
+                explicit = true;
+            }
+        }
+    } else if let Some(project_id) = &project {
+        if allow_global_directory_session_list(project_id, seen_literal_directory, subpath.as_deref(), false) {
             // Directory-scoped legacy V1 global-project listing: literal `directory` query key
             // was verified equal to this workspace's owned directory above, so upstream filters
             // by both `project=global` and `directory=<owned>` (`location[directory]` is never
             // accepted here because upstream does not filter session.list by location[directory]).
+            if !is_exact_root_query_dir(&app.scope, &opened, &directory) && !host_git_available().await? {
+                return Err(session_list_foreign());
+            }
             project = None;
             explicit = true;
         } else if subpath.as_deref().is_some_and(|p| !matches!(p, "" | "."))
             || !crate::worktrees::native_project(&app, &workspace, project_id).await?
         {
-            return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
+            return Err(session_list_foreign());
+        } else if !host_git_available().await? {
+            if seen_directory && !is_exact_root_query_dir(&app.scope, &opened, &directory) {
+                return Err(session_list_foreign());
+            }
+            // Narrow the initial project query to the exact root directory, preserving native
+            // directory-scoped pagination when Git is unavailable (`session-list-proxy.ts`).
+            let kept: Vec<(String, String)> = target
+                .query_pairs()
+                .into_owned()
+                .filter(|(k, _)| !matches!(k.as_str(), "project" | "subpath" | "directory" | "location[directory]"))
+                .collect();
+            target.query_pairs_mut().clear().extend_pairs(kept).append_pair("directory", &opened);
+            project = None;
+            explicit = true;
         } else {
             explicit = true;
         }
+    } else if session_list
+        && seen_literal_directory
+        && !is_exact_root_query_dir(&app.scope, &opened, &directory)
+        && !host_git_available().await?
+    {
+        return Err(session_list_foreign());
     }
     if is_global_session_path {
         if !global_form {
@@ -465,6 +507,107 @@ pub(super) async fn prepare_relay(
     })))
 }
 
+fn session_list_invalid() -> Error {
+    error(Status::BAD_REQUEST, "Session list does not belong to workspace")
+}
+
+fn session_list_foreign() -> Error {
+    error(Status::FORBIDDEN, "Session list does not belong to workspace")
+}
+
+fn prepare_session_list_intake(req: &mut ParsedRequest) -> Result<Option<crate::opencode::scope::CursorScope>, Error> {
+    if let Some(scope) = crate::opencode::scope::parse_cursor(&mut req.target)? {
+        // Cursor continuations carry the complete native scope; discard caller-supplied
+        // directory selectors before admission so they cannot override or block the cursor.
+        req.requested_dirs.clear();
+        req.requested = None;
+        return Ok(Some(scope));
+    }
+    let has_project = req.target.query_pairs().any(|(k, _)| k == "project");
+    let has_location_dir = req.target.query_pairs().any(|(k, _)| k == "location[directory]");
+    if !has_project && has_location_dir {
+        return Err(session_list_invalid());
+    }
+    Ok(None)
+}
+
+fn is_exact_root_query_dir(scope: &std::path::Path, opened: &str, dir: &str) -> bool {
+    dir == opened || (dir == dir.trim() && same_directory(scope, opened, dir))
+}
+
+async fn matches_authorized_service_directory(
+    app: &Shared,
+    workspace: &crate::Workspace,
+    opened: &str,
+    cursor_dir: &str,
+) -> Result<bool, Error> {
+    if cursor_dir == opened {
+        return Ok(true);
+    }
+    match crate::worktrees::owns_checked(app, workspace, cursor_dir).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(()) => return Err(upstream_error()),
+    }
+    let hit =
+        crate::worktrees::linked::http_read(app, workspace, crate::worktrees::linked::ReadMode::Validated).await?;
+    let Some(cat) = hit.snapshot.catalogue() else {
+        return Ok(false);
+    };
+    let dir = cursor_dir.to_owned();
+    Ok(tokio::task::spawn_blocking(
+        move || matches!(cat.classify_directory(&dir), Ok(Some(tree)) if tree.service == dir),
+    )
+    .await
+    .unwrap_or(false))
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_GIT_AVAILABLE: Option<bool>;
+}
+
+async fn host_git_available() -> Result<bool, Error> {
+    #[cfg(test)]
+    if let Ok(Some(available)) = TEST_GIT_AVAILABLE.try_with(|v| *v) {
+        return Ok(available);
+    }
+    let unavailable =
+        || error(Status::SERVICE_UNAVAILABLE, "Git availability could not be checked. Retry the operation.");
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(cwd)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(unavailable()),
+    };
+    let out = child.stdout.take().ok_or_else(unavailable)?;
+    let err = child.stderr.take().ok_or_else(unavailable)?;
+    let (stdout, _stderr, status) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::try_join!(crate::shared::read_capped(out, 4096), crate::shared::read_capped(err, 4096), child.wait())
+    })
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
+    if !status.success() {
+        return Err(unavailable());
+    }
+    let text = String::from_utf8_lossy(&stdout);
+    let first = text.strip_suffix('\n').unwrap_or(&text).trim_end_matches('\r');
+    let valid =
+        first.strip_prefix("git version ").is_some_and(|rest| rest.chars().next().is_some_and(|c| !c.is_whitespace()));
+    if valid { Ok(true) } else { Err(unavailable()) }
+}
+
 pub(super) fn allow_global_directory_session_list(
     project_id: &str,
     seen_literal_directory: bool,
@@ -473,3 +616,7 @@ pub(super) fn allow_global_directory_session_list(
 ) -> bool {
     project_id == "global" && seen_literal_directory && subpath.is_none() && !has_cursor
 }
+
+#[cfg(test)]
+#[path = "session_list_tests.rs"]
+mod session_list_tests;
