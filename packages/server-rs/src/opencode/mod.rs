@@ -399,9 +399,11 @@ impl Native {
     pub fn get(&self, path: &str) -> RequestBuilder {
         self.request(Method::GET, self.url().join(path).expect("static native path"))
     }
-    /// `POST /api/rpc/<plugin>/<method>` for one Location.
-    pub fn rpc(&self, route: &str, directory: &str, input: &Value) -> RequestBuilder {
-        self.request(Method::POST, self.url().join(&format!("/api/rpc/{route}")).expect("static native path"))
+    /// `POST /api/rpc/<plugin>/<method>` for one Location, pinned to `endpoint`.
+    pub fn rpc(&self, endpoint: &Endpoint, route: &str, directory: &str, input: &Value) -> RequestBuilder {
+        self.client
+            .post(endpoint.url.join(&format!("/api/rpc/{route}")).expect("static native path"))
+            .basic_auth("opencode", Some(&endpoint.password))
             .query(&[("location[directory]", directory)])
             .json(&json!({ "input": input }))
     }

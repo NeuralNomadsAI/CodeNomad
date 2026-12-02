@@ -133,30 +133,6 @@ fn settled_status(status: Option<&str>) -> bool {
     matches!(status, Some("active" | "failed" | "disabled" | "inactive" | "unloaded"))
 }
 
-/// Reference `awaitNativePlugin`: prepares only a caller-authorized Location
-/// by polling the native plugin catalogue until the plugin is active, within
-/// `PENDING_PLUGIN_ACTIVATION_TIMEOUT` (15 s) and the caller's deadline.
-pub async fn await_plugin(
-    app: &crate::App,
-    plugin: &str,
-    directory: &str,
-    deadline: tokio::time::Instant,
-) -> Result<(), PluginWait> {
-    let mode = if app.native.endpoint().is_some_and(|ep| crate::extensions::lifecycle::provisioning_active(&ep)) {
-        PluginPollMode::Provisioned
-    } else {
-        PluginPollMode::Builtin
-    };
-    poll_plugin_until_mode(
-        plugin,
-        directory,
-        deadline.min(tokio::time::Instant::now() + PENDING_PLUGIN_ACTIVATION_TIMEOUT),
-        mode,
-        || Some(app.native.get("/api/plugin")),
-    )
-    .await
-}
-
 pub(super) async fn await_plugin_with_mode(
     plugin: &str,
     directory: &str,
@@ -574,8 +550,25 @@ async fn read(
         }
         Ok(expected)
     };
+    let plugin_url = endpoint.url.join("/api/plugin").map_err(|_| Err(Refusal::Unavailable))?;
     let activate_bootstrap = || async {
-        match await_plugin(app, SESSION_PRUNING_PLUGIN, &bootstrap, deadline).await {
+        let mode = if crate::extensions::lifecycle::provisioning_active(&endpoint) {
+            PluginPollMode::Provisioned
+        } else {
+            PluginPollMode::Builtin
+        };
+        match poll_plugin_until_mode(
+            SESSION_PRUNING_PLUGIN,
+            &bootstrap,
+            deadline.min(tokio::time::Instant::now() + PENDING_PLUGIN_ACTIVATION_TIMEOUT),
+            mode,
+            || {
+                current()
+                    .then(|| app.native.client.get(plugin_url.clone()).basic_auth("opencode", Some(&endpoint.password)))
+            },
+        )
+        .await
+        {
             Ok(()) => {}
             Err(PluginWait::TimedOut) => return Err(Err(Refusal::Timeout)),
             Err(PluginWait::Failed) => return Err(Err(Refusal::Unavailable)),
@@ -595,13 +588,14 @@ async fn read(
         let payload = json!({"directories": dirs});
         let current = &current;
         let bootstrap = &bootstrap;
+        let endpoint = &endpoint;
         async move {
             if !current() {
                 return Err(Err(Refusal::Unavailable));
             }
             let response = app
                 .native
-                .rpc("codenomad.pending-requests/snapshot", bootstrap, &payload)
+                .rpc(endpoint, "codenomad.pending-requests/snapshot", bootstrap, &payload)
                 .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()))
                 .send()
                 .await
@@ -615,7 +609,7 @@ async fn read(
     let is_absent_rpc = |response: reqwest::Response| async {
         let status = response.status();
         if status == Status::BAD_REQUEST {
-            let data: Option<Value> = response.json().await.ok();
+            let data: Option<Value> = crate::opencode::read_json(response, 64 * 1024).await.ok();
             let absent = data.is_some_and(|d| crate::opencode::native_rpc_absent(&d, status));
             return Ok(Err(absent));
         }
@@ -627,33 +621,30 @@ async fn read(
         Ok(ok) => ok,
         Err(false) => return Err(Err(Refusal::Unavailable)),
         Err(true) => {
-            if !activated {
+            let retried = if !activated {
                 // A previously warm bootstrap may have been evicted while idle; activate once and retry.
                 warm_cache().clear_warm(&endpoint, &bootstrap);
                 expected = activate_bootstrap().await?;
                 let retried = fetch_snapshot(&expected).await?;
                 match is_absent_rpc(retried).await? {
-                    Ok(ok) => ok,
+                    Ok(ok) => Some(ok),
                     Err(false) => return Err(Err(Refusal::Unavailable)),
-                    Err(true) => {
-                        warm_cache().mark_supported(&endpoint, false, None);
-                        assert_origin().await?;
-                        revalidate().await;
-                        if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false)
-                        {
-                            return Err(Err(Refusal::Unavailable));
-                        }
-                        return Ok(json!({"supported": false}));
-                    }
+                    Err(true) => None,
                 }
             } else {
-                warm_cache().mark_supported(&endpoint, false, None);
-                assert_origin().await?;
-                revalidate().await;
-                if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false) {
-                    return Err(Err(Refusal::Unavailable));
+                None
+            };
+            match retried {
+                Some(ok) => ok,
+                None => {
+                    assert_origin().await?;
+                    revalidate().await;
+                    if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false) {
+                        return Err(Err(Refusal::Unavailable));
+                    }
+                    warm_cache().mark_supported(&endpoint, false, None);
+                    return Ok(json!({"supported": false}));
                 }
-                return Ok(json!({"supported": false}));
             }
         }
     };
@@ -915,5 +906,285 @@ mod tests {
         assert_eq!(st.lock().unwrap().plugin_calls, 3);
         let ep = app.native.endpoint().unwrap();
         assert!(!warm_cache().is_warm(&ep, &dir_str), "unsupported clears warm cache");
+    }
+
+    #[tokio::test]
+    async fn stale_closed_workspace_on_rpc_unavailable_does_not_poison_shared_endpoint_warm_cache() {
+        use axum::{
+            Router,
+            extract::State as AxState,
+            routing::{get, post},
+        };
+
+        struct FakeShared {
+            close_wid: Option<uuid::Uuid>,
+            app_slot: Option<Arc<App>>,
+        }
+
+        let dir_a = dunce::canonicalize(crate::shared::test_dir("pending-fence-a")).unwrap();
+        let dir_a_str = dir_a.to_string_lossy().into_owned();
+        let dir_b = dunce::canonicalize(crate::shared::test_dir("pending-fence-b")).unwrap();
+        let dir_b_str = dir_b.to_string_lossy().into_owned();
+        let st = Arc::new(Mutex::new(FakeShared { close_wid: None, app_slot: None }));
+
+        let router = Router::new()
+            .route(
+                "/api/plugin",
+                get(|axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                    let d = q.get("location[directory]").cloned().unwrap_or_default();
+                    Json(json!({
+                        "location": { "directory": d },
+                        "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                    }))
+                }),
+            )
+            .route(
+                "/api/rpc/codenomad.pending-requests/snapshot",
+                post({
+                    let dir_b_str = dir_b_str.clone();
+                    move |AxState(st): AxState<Arc<Mutex<FakeShared>>>,
+                          axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| {
+                        let dir_b_str = dir_b_str.clone();
+                        async move {
+                            let d = q.get("location[directory]").cloned().unwrap_or_default();
+                            if d == dir_b_str {
+                                let g = st.lock().unwrap();
+                                if let (Some(wid), Some(app)) = (g.close_wid, &g.app_slot) {
+                                    app.inner.lock().unwrap().workspaces.retain(|w| w.id != wid);
+                                }
+                                return (
+                                    Status::BAD_REQUEST,
+                                    Json(json!({
+                                        "_tag": "RpcError",
+                                        "type": "rpc.unavailable",
+                                        "message": "Workspace closed"
+                                    })),
+                                );
+                            }
+                            (
+                                Status::OK,
+                                Json(json!({
+                                    "output": {
+                                        "originDirectory": d,
+                                        "data": [{
+                                            "directory": d,
+                                            "status": "complete",
+                                            "locations": [{
+                                                "location": { "directory": d },
+                                                "permissions": [],
+                                                "forms": []
+                                            }]
+                                        }]
+                                    }
+                                })),
+                            )
+                        }
+                    }
+                }),
+            )
+            .with_state(st.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir_a.join("config.yaml").to_str().unwrap(),
+        ));
+        let scope_root = dir_a.parent().unwrap().to_path_buf();
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            scope_root.clone(),
+            scope_root,
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let wid_a = uuid::Uuid::new_v4();
+        let ws_a = Workspace {
+            id: wid_a,
+            request_id: None,
+            path: dir_a.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid_a}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_a_str }),
+            temporary: None,
+        };
+        let wid_b = uuid::Uuid::new_v4();
+        let ws_b = Workspace {
+            id: wid_b,
+            request_id: None,
+            path: dir_b.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid_b}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_b_str }),
+            temporary: None,
+        };
+        {
+            let mut inner = app.inner.lock().unwrap();
+            inner.workspaces.push(ws_a.clone());
+            inner.workspaces.push(ws_b.clone());
+        }
+        {
+            let mut g = st.lock().unwrap();
+            g.close_wid = Some(wid_b);
+            g.app_slot = Some(app.clone());
+        }
+        let deadline = || tokio::time::Instant::now() + SNAPSHOT_TIMEOUT;
+        let ep = app.native.endpoint().unwrap();
+
+        // Warm workspace A on the shared endpoint.
+        let ok =
+            read(&app, &wid_a.to_string(), &ws_a, std::slice::from_ref(&dir_a_str), &[], deadline()).await.unwrap();
+        assert_eq!(ok["supported"], true);
+        assert!(warm_cache().is_warm(&ep, &dir_a_str));
+
+        // Workspace B closes mid-400 rpc.unavailable -> fails closed without poisoning A's warm cache.
+        let closed = read(&app, &wid_b.to_string(), &ws_b, std::slice::from_ref(&dir_b_str), &[], deadline()).await;
+        assert!(matches!(closed, Err(Err(Refusal::Unavailable))));
+        assert!(
+            warm_cache().is_warm(&ep, &dir_a_str),
+            "stale/closed workspace must not poison shared endpoint warm_cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn activate_bootstrap_aborts_on_endpoint_switch_without_polling_replacement() {
+        use axum::{Router, extract::State as AxState, routing::get};
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("pending-pin-1807")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let replacement_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let replacement_router = Router::new()
+            .route(
+                "/api/plugin",
+                get(|AxState(cnt): AxState<Arc<std::sync::atomic::AtomicUsize>>| async move {
+                    cnt.fetch_add(1, Relaxed);
+                    Json(json!({ "location": { "directory": "" }, "data": [] }))
+                }),
+            )
+            .with_state(replacement_polls.clone());
+        let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = l2.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(l2, replacement_router).await.unwrap();
+        });
+
+        let app_slot: Arc<Mutex<Option<Arc<App>>>> = Arc::new(Mutex::new(None));
+        let d1 = dir_str.clone();
+        let primary_router = Router::new().route(
+            "/api/plugin",
+            get({
+                let app_slot = app_slot.clone();
+                move || {
+                    let d1 = d1.clone();
+                    let app_slot = app_slot.clone();
+                    async move {
+                        if let Some(app) = app_slot.lock().unwrap().as_ref() {
+                            app.native.replace_test_endpoint(addr2);
+                        }
+                        // Return pending status so poll_plugin_until_mode loops to its next iteration.
+                        Json(json!({
+                            "location": { "directory": d1 },
+                            "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "loading" } }]
+                        }))
+                    }
+                }
+            }),
+        );
+        let l1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr1 = l1.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(l1, primary_router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr1),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let wid = uuid::Uuid::new_v4();
+        let ws = Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_str }),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        *app_slot.lock().unwrap() = Some(app.clone());
+
+        let deadline = tokio::time::Instant::now() + SNAPSHOT_TIMEOUT;
+        let res = read(&app, &wid.to_string(), &ws, std::slice::from_ref(&dir_str), &[], deadline).await;
+        assert!(matches!(res, Err(Err(Refusal::Unavailable))));
+        assert_eq!(
+            replacement_polls.load(Relaxed),
+            0,
+            "activate_bootstrap must never redirect /api/plugin polls to a replacement endpoint"
+        );
     }
 }

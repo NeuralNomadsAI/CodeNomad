@@ -92,6 +92,10 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
         Ok(opened) => opened,
         Err(refused) => return refused,
     };
+    let foreign = || {
+        reads::forget_plugin_project(&opened.endpoint, &opened.dir);
+        self::foreign()
+    };
     let source = if request.activity { "activity" } else { "marks" };
     let expected_passage = match passage.as_ref() {
         Some(value) => {
@@ -128,11 +132,9 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             return reads::unavailable(Status::OK, reason);
         };
         let Some(result) = output.get("output") else {
-            reads::forget_plugin_project(&opened.endpoint, &opened.dir);
             return foreign();
         };
         if !context::page_result(result) || result.stringify().len() > PAGE_BYTES {
-            reads::forget_plugin_project(&opened.endpoint, &opened.dir);
             return foreign();
         }
         if result.get("available") == Some(&J::Bool(false)) {
@@ -155,7 +157,6 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             || pieces.is_empty()
             || page_digest != digest
         {
-            reads::forget_plugin_project(&opened.endpoint, &opened.dir);
             return foreign();
         }
         let own: Vec<(String, J)> = result

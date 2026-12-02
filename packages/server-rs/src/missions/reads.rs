@@ -58,6 +58,7 @@ impl PluginReadCache {
         let entry = bucket.entries.get(dir)?;
         if entry.at.elapsed() >= PLUGIN_READ_CACHE_TTL || entry.workspace_path != workspace_path {
             bucket.entries.remove(dir);
+            bucket.order.retain(|d| d != dir);
             return None;
         }
         Some((entry.project.clone(), entry.canonical.clone()))
@@ -84,6 +85,7 @@ impl PluginReadCache {
             }
         };
         let bucket = &mut buckets[pos];
+        bucket.order.retain(|d| d != dir);
         if !bucket.entries.contains_key(dir) {
             while bucket.entries.len() >= MAX_PLUGIN_CACHE_DIRS {
                 let Some(oldest) = bucket.order.pop_front() else {
@@ -92,8 +94,8 @@ impl PluginReadCache {
                 };
                 bucket.entries.remove(&oldest);
             }
-            bucket.order.push_back(dir.to_owned());
         }
+        bucket.order.push_back(dir.to_owned());
         bucket.entries.insert(
             dir.to_owned(),
             CachedPluginEntry {
@@ -110,6 +112,7 @@ impl PluginReadCache {
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         if let Some(bucket) = buckets.iter_mut().find(|b| b.matches(endpoint)) {
             bucket.entries.remove(dir);
+            bucket.order.retain(|d| d != dir);
         }
     }
 }
@@ -697,5 +700,55 @@ mod tests {
         assert_eq!(b5["available"], true);
         assert_eq!(st.lock().unwrap().location_calls, 3, "new endpoint misses old cache");
         assert_eq!(st.lock().unwrap().plugin_calls, 4);
+    }
+
+    #[test]
+    fn plugin_read_cache_order_stays_bounded_across_forget_expiry_and_refresh_cycles() {
+        let cache = PluginReadCache::new();
+        let ep = Arc::new(opencode::Endpoint {
+            url: reqwest::Url::parse("http://127.0.0.1:1/").unwrap(),
+            password: "pw".into(),
+            version: String::new(),
+            pid: 0,
+        });
+        let ws_a = PathBuf::from("/ws/a");
+        let ws_b = PathBuf::from("/ws/b");
+
+        // Repeated forget + remember and workspace mismatch removals must never leak into `order`.
+        for i in 0..500 {
+            cache.remember(&ep, "/hot", &ws_a, "p", "/hot");
+            if i % 2 == 0 {
+                cache.forget(&ep, "/hot");
+            } else {
+                // Mismatched workspace path evicts both `entries` and `order`.
+                assert!(cache.get(&ep, "/hot", &ws_b).is_none());
+            }
+        }
+        cache.remember(&ep, "/hot", &ws_a, "p", "/hot");
+        {
+            let buckets = cache.buckets.lock().unwrap();
+            let bucket = buckets.iter().find(|b| b.matches(&ep)).unwrap();
+            assert_eq!(bucket.entries.len(), 1);
+            assert_eq!(bucket.order.len(), 1);
+        }
+
+        // Filling to capacity after refreshing an entry must evict the true oldest, not the refreshed live entry.
+        cache.forget(&ep, "/hot");
+        for i in 0..MAX_PLUGIN_CACHE_DIRS {
+            let dir = format!("/d/{i}");
+            cache.remember(&ep, &dir, &ws_a, &format!("p_{i}"), &dir);
+        }
+        // Refresh /d/0 so /d/1 becomes the oldest.
+        cache.remember(&ep, "/d/0", &ws_a, "p_0_new", "/d/0");
+        cache.remember(&ep, "/d/new", &ws_a, "p_new", "/d/new");
+        {
+            let buckets = cache.buckets.lock().unwrap();
+            let bucket = buckets.iter().find(|b| b.matches(&ep)).unwrap();
+            assert_eq!(bucket.entries.len(), MAX_PLUGIN_CACHE_DIRS);
+            assert_eq!(bucket.order.len(), MAX_PLUGIN_CACHE_DIRS);
+        }
+        assert_eq!(cache.get(&ep, "/d/0", &ws_a), Some(("p_0_new".into(), "/d/0".into())));
+        assert!(cache.get(&ep, "/d/1", &ws_a).is_none(), "true oldest entry must be evicted");
+        assert!(cache.get(&ep, "/d/new", &ws_a).is_some());
     }
 }
