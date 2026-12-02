@@ -946,9 +946,10 @@ mod tests {
             .iter()
             .find(|el| el.key.as_deref() == Some("automation-delete-cancel"))
             .expect("cancel button");
+        let expected_cancel = crate::strings::with_locale("en", || t("alertDialog.actions.cancel"));
         assert_eq!(
             cancel.label.as_deref(),
-            Some(t("alertDialog.actions.cancel")),
+            Some(expected_cancel),
             "cancel button must use alertDialog.actions.cancel"
         );
         assert_eq!(
