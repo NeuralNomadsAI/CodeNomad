@@ -707,15 +707,15 @@ mod tests {
     fn tool_mono_font_matches_solid_12px_18px_geometry() {
         layout::with_appearance(true, || {
             let font = tool_mono_font();
-            assert_eq!(font.size, 12.0, "BA41: shell/code mono font must be 12px");
+            assert_eq!(font.size, 12.0, "shell/code mono font must be 12px");
             assert_eq!(
                 font.line_height, 18.0,
-                "BA41: shell/code mono line-height must be 18px"
+                "shell/code mono line-height must be 18px"
             );
             assert_eq!(
                 font,
                 TextStyle::new(12.0, font.weight).lh(18.0).mono(),
-                "BA41: tool output font must be monospace"
+                "tool output font must be monospace"
             );
         });
     }

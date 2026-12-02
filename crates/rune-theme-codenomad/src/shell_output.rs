@@ -50,7 +50,7 @@ pub fn background_shells_toolbar<S: 'static>(
 }
 
 /// Collapse multi-line or padded commands into one visual line, matching HTML whitespace
-/// collapsing inside Solid `.status-process-label` (`white-space: nowrap; truncate`) (`ST20`).
+/// collapsing inside Solid `.status-process-label` (`white-space: nowrap; truncate`).
 fn single_line_command(command: &str) -> String {
     let mut out = String::with_capacity(command.len());
     for part in command.split_whitespace() {

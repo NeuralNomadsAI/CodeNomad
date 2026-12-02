@@ -1,4 +1,4 @@
-//! Centered settings combobox picker matching Solid `native-select.css` and `PR10`/`PR15`.
+//! Centered settings combobox picker matching Solid `native-select.css`.
 use crate::{
     layout::{self, Layout},
     tokens,

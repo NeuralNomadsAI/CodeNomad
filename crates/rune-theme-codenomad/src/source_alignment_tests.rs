@@ -79,32 +79,32 @@ fn unified_markdown_style_matches_solid_values() {
         let assistant_debug = format!("{:?}", markdown::prose_style(&k, dark, true));
         assert!(
             assistant_debug.contains("paragraph_margin: [0.0, 0.0]"),
-            "BA55: assistant thread prose must have zero paragraph margin: {assistant_debug}"
+            "assistant thread prose must have zero paragraph margin: {assistant_debug}"
         );
         assert!(
             assistant_debug.contains("list_indent: 24.0")
                 && assistant_debug.contains("list_gap: 4.0"),
-            "BA56: assistant thread prose list indent must match Solid 1.5rem (24px): {assistant_debug}"
+            "assistant thread prose list indent must match Solid 1.5rem (24px): {assistant_debug}"
         );
         assert!(
             assistant_debug.contains("table_outline: None")
                 && assistant_debug.contains("table_frame: None"),
-            "BA94: thread prose must clear rounded table frame/outline for square corners: {assistant_debug}"
+            "thread prose must clear rounded table frame/outline for square corners: {assistant_debug}"
         );
         assert!(
             debug.contains("table_frame: Some("),
-            "BA63: document preview codenomad_markdown_style must preserve table_frame: {debug}"
+            "document preview codenomad_markdown_style must preserve table_frame: {debug}"
         );
         let user_debug = markdown::with_prose_accent(markdown::ProseAccent::User, || {
             format!("{:?}", markdown::prose_style(&k, dark, true))
         });
         assert!(
             user_debug.contains("paragraph_margin: [0.0, 0.0]"),
-            "BA55: user thread prose must have zero paragraph margin: {user_debug}"
+            "user thread prose must have zero paragraph margin: {user_debug}"
         );
         assert!(
             user_debug.contains("list_indent: 24.0") && user_debug.contains("list_gap: 4.0"),
-            "BA56: user thread prose list indent must match Solid 1.5rem (24px): {user_debug}"
+            "user thread prose list indent must match Solid 1.5rem (24px): {user_debug}"
         );
         assert!(
             user_debug.contains("strong_weight: 400.0")
@@ -120,7 +120,7 @@ fn unified_markdown_style_matches_solid_values() {
         );
         assert!(
             debug.contains("paragraph_margin: [0.0, 16.0]"),
-            "BA63: document preview codenomad_markdown_style must keep [0, 16]: {debug}"
+            "document preview codenomad_markdown_style must keep [0, 16]: {debug}"
         );
         assert!(
             debug.contains("code_margin: [10.0, 10.0]"),
@@ -132,7 +132,7 @@ fn unified_markdown_style_matches_solid_values() {
         );
         assert!(
             debug.contains("list_indent: 36.0") && debug.contains("list_gap: 4.0"),
-            "BA56: list indent/gap must match Solid outside markers (36, 4): {debug}"
+            "list indent/gap must match Solid outside markers (36, 4): {debug}"
         );
         assert!(
             debug.contains(
@@ -144,13 +144,13 @@ fn unified_markdown_style_matches_solid_values() {
             debug.contains(
                 "body: TextStyle { size: 13.351, weight: 400.0, family: Sans, line_height: 20.0"
             ),
-            "BA59: markdown body font must match Solid optical measure (~13.35px / 20px Sans w400): {debug}"
+            "markdown body font must match Solid optical measure (~13.35px / 20px Sans w400): {debug}"
         );
         assert!(
             debug.contains(
                 "code_block: TextStyle { size: 12.0, weight: 400.0, family: Mono, line_height: 19.0"
             ),
-            "BA61: markdown code block font must be 12px / 19px Mono w400: {debug}"
+            "markdown code block font must be 12px / 19px Mono w400: {debug}"
         );
         assert!(
             debug.contains(
@@ -579,7 +579,7 @@ fn colors_elevations_and_settings_nav_match_solid() {
             .expect("settings nav row");
         assert!(
             (nav_row.rect[3] - 38.0).abs() < 0.01,
-            "settings nav row height must be 38px (PR10), got {}",
+            "settings nav row height must be 38px, got {}",
             nav_row.rect[3]
         );
         assert!(

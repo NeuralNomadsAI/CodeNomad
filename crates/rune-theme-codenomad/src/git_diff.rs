@@ -407,7 +407,7 @@ pub(crate) fn diff_labels(
 
 pub(crate) fn diff_syntax_theme(k: &rune_kit::Kit) -> rune_kit::syntax::SyntaxTheme {
     let base = rune_kit::syntax::SyntaxTheme::from_kit(k);
-    // BA71: colour YAML/JSON/object keys (`Property`) in blue (matching `Function`'s calibrated
+    // Colour YAML/JSON/object keys (`Property`) in blue (matching `Function`'s calibrated
     // blue hue) while keeping `String` values in green (`from_kit` hue 145°).
     base.with(
         rune_kit::syntax::Syntax::Property,
@@ -743,11 +743,11 @@ mod tests {
             let value_color = theme.paint(value_paint);
             assert!(
                 key_color.b > key_color.r && key_color.b > key_color.g,
-                "BA71: YAML key must render blue (dark={dark}, paint={key_paint:?}): {key_color:?}"
+                "YAML key must render blue (dark={dark}, paint={key_paint:?}): {key_color:?}"
             );
             assert!(
                 value_color.g > value_color.r && value_color.g > value_color.b,
-                "BA71: YAML string value must render green (dark={dark}, paint={value_paint:?}): {value_color:?}"
+                "YAML string value must render green (dark={dark}, paint={value_paint:?}): {value_color:?}"
             );
         }
     }

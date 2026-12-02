@@ -140,7 +140,7 @@ pub static DOWNLOAD: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="m8 12 4 4 4-4"/><path d="M12 4v12"/></g>"#,
 };
 
-/// Horizontal wrapped attachments row matching Solid `.message-attachments` (BA2).
+/// Horizontal wrapped attachments row matching Solid `.message-attachments`.
 pub fn attachments_row() -> El {
     let t = tokens(layout::dark());
     row()
@@ -155,7 +155,7 @@ pub fn attachments_row() -> El {
         .border_layout()
 }
 
-/// Compact 20×20 image thumbnail inside a user attachment chip, clickable to enlarge (BA2).
+/// Compact 20×20 image thumbnail inside a user attachment chip, clickable to enlarge.
 pub fn chip_thumbnail<S: 'static>(
     image: &rune::Image,
     label: &str,
@@ -193,7 +193,7 @@ pub fn chip_thumbnail<S: 'static>(
     )
 }
 
-/// Compact square icon-only download button inside `.attachment-chip` matching Solid `.attachment-download` (BA2).
+/// Compact square icon-only download button inside `.attachment-chip` matching Solid `.attachment-download`.
 pub fn download_icon_button<S: 'static>(
     key: String,
     label: &str,
