@@ -1,0 +1,451 @@
+//! Right-panel extensions written in Luau: the packages the backend stores, the one panel each
+//! enabled package runs, and the application's side of their permissions.
+
+mod import;
+mod poll;
+#[cfg(not(target_arch = "wasm32"))]
+mod runtime;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use codenomad_client::{
+    Receiver, bounded,
+    panel_scripts::{Package, SolidExtension, transient_inventory_error},
+};
+
+use crate::{backend::Backend, platform};
+
+pub(crate) use import::choose_zip;
+pub(crate) use poll::poll;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use runtime::view;
+
+type Listing = std::result::Result<Vec<Package>, ()>;
+type SolidListing = std::result::Result<Vec<SolidExtension>, ()>;
+type Mutation = Result<(), &'static str>;
+const RETRY_DELAY_SECS: f64 = 4.0;
+
+async fn retry_read<T, F>(read: impl Fn() -> F) -> crate::history::Result<T>
+where
+    F: std::future::Future<Output = crate::history::Result<T>>,
+{
+    let result = read().await;
+    if result.as_ref().is_err_and(transient_inventory_error) {
+        platform::sleep(std::time::Duration::from_millis(250)).await;
+        return read().await;
+    }
+    result
+}
+
+pub(crate) enum Catalogue {
+    Unread,
+    Reading,
+    Listed(Vec<Package>),
+    Failed,
+}
+
+// Written by hand: the style policy reviews every attribute macro, `#[default]` included.
+#[allow(clippy::derivable_impls)]
+impl Default for Catalogue {
+    fn default() -> Self {
+        Self::Unread
+    }
+}
+
+/// One window's panel scripts.
+#[derive(Default)]
+pub(crate) struct Host {
+    backend: Option<Backend>,
+    packages: Vec<Package>,
+    pub(crate) catalogue: Catalogue,
+    listed: bool,
+    list_demanded: bool,
+    listing: Option<Receiver<crate::history::Result<Vec<Package>>>>,
+    list_retry_at: Option<f64>,
+    list_failed: bool,
+    cataloguing: Option<Receiver<Listing>>,
+    changing: Option<(After, Receiver<Mutation>)>,
+    solid: Option<SolidListing>,
+    solid_read: Option<(bool, Receiver<SolidListing>)>,
+    import: import::Import,
+    #[cfg(not(target_arch = "wasm32"))]
+    loading: HashMap<String, (String, Receiver<runtime::Modules>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    failed_loads: HashMap<String, String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    panels: HashMap<String, runtime::Running>,
+    #[cfg(not(target_arch = "wasm32"))]
+    session: Rc<RefCell<Option<String>>>,
+    /// The package whose panel covers the right panel's own tabs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) active: Option<String>,
+    pub(crate) section_open: bool,
+    /// What the Extensions section's search field holds.
+    pub(crate) query: rune::edit::TextEdit,
+    /// The catalogue package whose permissions are being read before installing.
+    pub(crate) reviewed: Option<Package>,
+    review_source: Option<ReviewSource>,
+    /// The installed package as seen when the review opened.
+    pub(crate) replaces: Option<Package>,
+    /// Whether the review shows the package's repository and digest.
+    pub(crate) details_open: bool,
+    pub(crate) trusted: bool,
+    /// The installed package, by id and digest, whose removal awaits confirmation.
+    pub(crate) removal: Option<(String, String)>,
+    /// The last change was refused or did not reach the backend.
+    error: Option<&'static str>,
+}
+
+#[derive(Clone)]
+enum ReviewSource {
+    Catalogue,
+    Zip(Arc<[u8]>),
+    Solid(SolidExtension),
+}
+
+/// What closes once a change has succeeded.
+enum After {
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    Nothing,
+    CloseReview,
+    CloseRemoval,
+}
+
+/// What a one-shot answer holds: `None` while it is awaited, `Some(None)` when its sender went
+/// away without answering.
+fn settled<T>(receive: &Receiver<T>) -> Option<Option<T>> {
+    match receive.try_recv() {
+        Ok(answer) => Some(Some(answer)),
+        Err(codenomad_client::TryRecvError::Closed) => Some(None),
+        Err(codenomad_client::TryRecvError::Empty) => None,
+    }
+}
+
+fn scope(backend: &Backend) -> (&str, &str) {
+    (backend.base.as_str(), backend.workspace.as_str())
+}
+
+impl Host {
+    pub(crate) fn covers_status(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.active_panel().is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn installed(&self) -> &[Package] {
+        &self.packages
+    }
+
+    pub(crate) fn error(&self) -> Option<&'static str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.failed_loads.is_empty() {
+            return self.error.or(Some("panelExtensions.error"));
+        }
+        self.error
+            .or(self.list_failed.then_some("panelExtensions.error"))
+    }
+
+    /// A change is under way, or the installed packages are being read: until they are known
+    /// again, nothing else may change.
+    pub(crate) fn busy(&self) -> bool {
+        self.changing.is_some() || self.listing.is_some() || self.import.busy()
+    }
+
+    pub(crate) fn can_review(&self) -> bool {
+        self.backend.is_some() && self.listed && !self.list_failed && !self.busy()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn is_listed(&self) -> bool {
+        self.listed
+    }
+
+    /// Updates the backend handle without starting network reads yet.
+    pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
+        let backend = backend.filter(|backend| !backend.workspace.is_empty());
+        let same = match (&self.backend, backend) {
+            (Some(held), Some(next)) => {
+                scope(held) == scope(next) && held.client.same_connection(&next.client)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            self.backend = backend.cloned();
+            return;
+        }
+        *self = Host {
+            backend: backend.cloned(),
+            ..Host::default()
+        };
+    }
+
+    /// Reads the installed packages again at the next `poll`: the store is the profile's, and
+    /// another project's tab may have changed it while this one was away.
+    pub(crate) fn revalidate(&mut self) {
+        self.listed = false;
+        self.list_retry_at = None;
+        self.invalidate_solid();
+    }
+
+    fn invalidate_solid(&mut self) {
+        self.solid = None;
+        if let Some((stale, _)) = &mut self.solid_read {
+            *stale = true;
+        }
+    }
+
+    pub(crate) fn revalidate_from(&mut self, backend: &Backend) {
+        if self.backend.as_ref().is_some_and(|held| {
+            held.base == backend.base && held.client.same_connection(&backend.client)
+        }) {
+            self.revalidate();
+        }
+    }
+
+    /// Follows the conversation's backend: another backend or workspace starts afresh, the
+    /// same one only brings its session. Network reads wait until `poll` sees a visible panel.
+    pub(crate) fn bind(&mut self, backend: Option<&Backend>) {
+        self.attach(backend);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.failed_loads.clear();
+    }
+
+    fn list(&mut self, wake: &codenomad_client::Wake) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.listed = true;
+        self.list_retry_at = None;
+        let ((send, receive), wake) = (bounded(1), wake.clone());
+        platform::spawn(async move {
+            let _ = send
+                .send(retry_read(|| backend.panel_scripts()).await)
+                .await;
+            wake();
+        });
+        self.listing = Some(receive);
+    }
+
+    /// Shows or hides the Extensions section; its first opening reads the online catalogue.
+    pub(crate) fn open_section(&mut self, wake: &codenomad_client::Wake) {
+        self.section_open = !self.section_open;
+        if self.section_open {
+            if matches!(self.catalogue, Catalogue::Unread | Catalogue::Failed) {
+                self.read_catalogue(wake);
+            }
+        } else {
+            self.forget_pending();
+        }
+    }
+
+    fn read_catalogue(&mut self, wake: &codenomad_client::Wake) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let ((send, receive), wake) = (bounded(1), wake.clone());
+        platform::spawn(async move {
+            let _ = send
+                .send(backend.panel_script_catalog().await.map_err(|_| ()))
+                .await;
+            wake();
+        });
+        (self.catalogue, self.cataloguing) = (Catalogue::Reading, Some(receive));
+    }
+
+    /// Reads the installed packages and the catalogue again.
+    pub(crate) fn refresh(&mut self, wake: &codenomad_client::Wake) {
+        if self.reading() || self.changing.is_some() {
+            return;
+        }
+        self.error = None;
+        self.invalidate_solid();
+        self.list(wake);
+        self.read_catalogue(wake);
+    }
+
+    fn read_solid(&mut self, wake: &codenomad_client::Wake) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let ((send, receive), wake) = (bounded(1), wake.clone());
+        platform::spawn(async move {
+            let _ = send
+                .send(backend.solid_panel_extensions().await.map_err(|_| ()))
+                .await;
+            wake();
+        });
+        self.solid_read = Some((false, receive));
+    }
+
+    pub(crate) fn solid_extensions(&self) -> &[SolidExtension] {
+        self.solid
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn solid_failed(&self) -> bool {
+        matches!(self.solid, Some(Err(())))
+    }
+
+    /// Whether the catalogue or the installed packages are being read.
+    pub(crate) fn reading(&self) -> bool {
+        self.cataloguing.is_some() || self.listing.is_some() || self.solid_read.is_some()
+    }
+
+    /// The catalogue's packages, empty until it is read.
+    pub(crate) fn offered(&self) -> &[Package] {
+        match &self.catalogue {
+            Catalogue::Listed(packages) => packages,
+            _ => &[],
+        }
+    }
+
+    /// One change at a time: its outcome is settled in `poll`.
+    fn change<F>(
+        &mut self,
+        wake: &codenomad_client::Wake,
+        after: After,
+        run: impl FnOnce(Backend) -> F,
+    ) where
+        F: std::future::Future<Output = Mutation> + platform::TaskBound + 'static,
+    {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if !self.can_review() {
+            return;
+        }
+        self.error = None;
+        let ((send, receive), wake, work) = (bounded(1), wake.clone(), run(backend));
+        platform::spawn(async move {
+            let _ = send.send(work.await).await;
+            wake();
+        });
+        self.changing = Some((after, receive));
+    }
+
+    /// Shows or hides an installed package's tab: an enabled package runs its panel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_enabled(
+        &mut self,
+        package: &Package,
+        enabled: bool,
+        wake: &codenomad_client::Wake,
+    ) {
+        let (id, digest) = (package.id.clone(), package.digest.clone());
+        self.change(wake, After::Nothing, |backend| async move {
+            backend
+                .change_panel_script(&id, &digest, Some(enabled))
+                .await
+                .map_err(|_| "panelExtensions.error")
+        });
+    }
+
+    /// Opens the catalogue package's review, where its permissions are read before installing.
+    pub(crate) fn review(&mut self, package: Package) {
+        if self.can_review() {
+            self.review_package(package, ReviewSource::Catalogue);
+        }
+    }
+
+    pub(crate) fn review_solid(&mut self, solid: SolidExtension, package: Package) {
+        if self.can_review()
+            && !self.packages.iter().any(|row| row.id == solid.id)
+            && self
+                .solid_extensions()
+                .iter()
+                .any(|row| row.id == solid.id && row.digest == solid.digest)
+            && solid.equivalent(&package)
+            && self.offered().contains(&package)
+        {
+            self.review_package(package, ReviewSource::Solid(solid));
+        }
+    }
+
+    fn review_package(&mut self, package: Package, source: ReviewSource) {
+        self.close_review();
+        self.error = None;
+        self.replaces = self
+            .packages
+            .iter()
+            .find(|installed| installed.id == package.id)
+            .cloned();
+        (self.reviewed, self.removal) = (Some(package), None);
+        self.review_source = Some(source);
+    }
+
+    pub(crate) fn close_review(&mut self) {
+        (self.reviewed, self.replaces) = (None, None);
+        self.review_source = None;
+        (self.trusted, self.details_open) = (false, false);
+    }
+
+    /// Forgets what was being decided: a review or a removal does not survive its section
+    /// being closed.
+    pub(crate) fn forget_pending(&mut self) {
+        self.close_review();
+        self.removal = None;
+        self.import = import::Import::default();
+    }
+
+    /// Installs the reviewed package once its author is trusted. It starts disabled.
+    pub(crate) fn install(&mut self, wake: &codenomad_client::Wake) {
+        let Some(package) = self.reviewed.clone().filter(|_| self.trusted) else {
+            return;
+        };
+        let Some(source) = self.review_source.clone() else {
+            return;
+        };
+        let replaces = self.replaces.as_ref().map(|package| package.digest.clone());
+        self.change(wake, After::CloseReview, |backend| async move {
+            match source {
+                ReviewSource::Catalogue => backend
+                    .install_panel_script(&package, replaces.as_deref())
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Solid(solid) => backend
+                    .install_solid_panel_script(&package, &solid)
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Zip(bytes) => backend
+                    .install_panel_script_zip(&bytes, &package, replaces.as_deref())
+                    .await
+                    .map_err(|error| {
+                        if error == codenomad_client::panel_scripts::ZipError::TooLarge {
+                            "panelExtensions.error"
+                        } else {
+                            import::error_key(error)
+                        }
+                    }),
+            }
+        });
+    }
+
+    /// Asks before removing: `remove` acts on the package named here.
+    pub(crate) fn ask_removal(&mut self, package: &Package) {
+        self.removal = Some((package.id.clone(), package.digest.clone()));
+    }
+
+    pub(crate) fn remove(&mut self, wake: &codenomad_client::Wake) {
+        let Some((id, digest)) = self.removal.clone() else {
+            return;
+        };
+        self.change(wake, After::CloseRemoval, |backend| async move {
+            backend
+                .change_panel_script(&id, &digest, None)
+                .await
+                .map_err(|_| "panelExtensions.error")
+        });
+    }
+}
