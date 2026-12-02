@@ -129,8 +129,7 @@ fn session_cost(usage: Usage, included: bool) -> (&'static str, String, String) 
     }
 }
 
-/// ST11: Compact session token chips rendered directly on the `Tokens` section title line,
-/// matching Solid `ContextUsagePanel` (`summary` mode) + `status-tokens.css`.
+/// Compact session token chips rendered directly on the `Tokens` section title line.
 /// Collapsed shows Input / Output / Cost; expanded adds Reasoning.
 pub(crate) fn session_header_chips(s: &State, expanded: bool) -> Option<(Vec<El>, String)> {
     let (usage, included) = session_usage(s)?;
@@ -157,9 +156,9 @@ pub(crate) fn session_header_chips(s: &State, expanded: bool) -> Option<(Vec<El>
     Some((chips, summary))
 }
 
-/// ST11 / BA35: Thread total metrics rendered inside the `Tokens` accordion body ONLY when the
-/// session actually has child/descendant sessions (matching Solid `<Show when={hasChildren()}>`),
-/// or when loading thread totals failed. Returns `None` for standalone or loading sessions.
+/// Thread total metrics rendered inside the `Tokens` accordion body only when the
+/// session has child/descendant sessions, or when loading thread totals failed.
+/// Returns `None` for standalone or loading sessions.
 pub(crate) fn session_thread_body(s: &State) -> Option<El> {
     let (usage, _included) = session_usage(s)?;
     let agent = s.agent.as_ref()?;

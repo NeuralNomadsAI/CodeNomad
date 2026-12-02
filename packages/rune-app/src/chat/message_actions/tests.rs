@@ -1041,7 +1041,7 @@ fn single_part_and_cross_message_group_delete_prune_selected_indexes_and_reject_
 }
 
 #[test]
-fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playback_support() {
+fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playback_support() {
     use codenomad_client::settings::speech::SpeechCapabilities;
 
     let _playback = crate::platform::speech::playback::mock_playback(true);
@@ -1099,11 +1099,11 @@ fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_pl
         let mut rt = runtime(s);
         assert!(
             rt.find("speak-message-a2").is_none(),
-            "BA75: Speak must stay hidden when streaming playback mode is unsupported"
+            "Speak must stay hidden when streaming playback mode is unsupported"
         );
         assert!(
             rt.find("prune-message-a2").is_some(),
-            "BA75: Eraser must appear on a2 because preceding assistant message a1 in the same turn has technical parts"
+            "Eraser must appear on a2 because preceding assistant message a1 in the same turn has technical parts"
         );
 
         // Enabling streaming TTS exposes Speak on a2.
@@ -1113,7 +1113,7 @@ fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_pl
         settle(&mut rt);
         assert!(
             rt.find("speak-message-a2").is_some(),
-            "BA75: Speak must appear when speech playback support is available"
+            "Speak must appear when speech playback support is available"
         );
 
         // Clicking eraser on a2 opens turn-wide confirmation (1 tool + 1 reasoning from a1)
@@ -1124,7 +1124,7 @@ fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_pl
                 .transcript_display
                 .messages
                 .confirmation_open(&rt.state.input_scope),
-            "BA75: turn-wide eraser must open confirmation dialog"
+            "turn-wide eraser must open confirmation dialog"
         );
         assert!(
             rt.elements().iter().any(|el| {
@@ -1132,7 +1132,7 @@ fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_pl
                     txt.contains("Tool outputs: 1") && txt.contains("reasoning blocks: 1")
                 })
             }),
-            "BA75: confirmation dialog must display turn-wide tool/reasoning counts"
+            "confirmation dialog must display turn-wide tool/reasoning counts"
         );
         click(&mut rt, "file-decision-confirm");
         received(&mut rt, "turn-wide prune dispatch", |s| {
