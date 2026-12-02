@@ -3,41 +3,38 @@
 ## 窗口、标签页和共享服务 {#windows-tabs}
 
 1. 使用**新建实例**在当前窗口打开空白标签页，然后选择项目。
-2. 使用 **窗口 → 新建窗口**打开独立窗口。Rune 在 Linux 和 macOS 上的菜单位于窗口内，快捷键分别为 `Ctrl+Alt+N` 和 `Cmd+Option+N`。在 Tauri 和 Electron 中，请使用 `Ctrl+Shift+N` 或 `Cmd+Shift+N`。
-3. 在**设置 → 高级**中启用**再次启动时聚焦现有窗口**，即可在再次启动时返回已打开的窗口。
+2. 使用**窗口 → 新建窗口**打开独立的应用窗口：Windows 上为 `Ctrl+Shift+N`，Linux 上为 `Ctrl+Alt+N`，macOS 上为 `Cmd+Option+N`。
+3. 在**设置 → 高级**中启用**再次启动时聚焦现有窗口**，即可在再次启动时返回已打开的窗口，而不是打开新窗口。
 
 对于本地项目，可通过**文件**菜单或**命令面板**在文件管理器、终端或受支持的编辑器中打开当前工作树。要在系统中打开单个文件或文件夹，请使用**文件 → 工作区**中相应行的操作。
 
 项目标签页、所选对话和布局属于窗口。OpenCode 会话/消息属于共享原生 OpenCode 服务：另一个窗口可以看到同一对话。关闭项目标签页会在 CodeNomad 中关闭该项目，但不会关闭其 OpenCode 会话；重新打开项目即可再次找到它们。显示同一项目连接的其他窗口也会关闭其标签页并显示通知；单独打开的同一文件夹标签页不受影响。关闭整个窗口、退出或重新加载会保留项目连接以便恢复；参阅[项目](projects.md)。不要以关闭窗口证明智能体或计划任务已停止。
 
-窗口加载完成后，原生应用菜单会使用 CodeNomad 的界面语言；在此之前显示英文。**帮助 → 关于 CodeNomad**（也位于 macOS 应用菜单中）会打开**设置 → 信息**，其中包含版本、更新和诊断信息。**帮助 → 赞助 CodeNomad** 会在浏览器中打开[赞助 CodeNomad](sponsor.md)页面。
-
 即使你切换到其他窗口，桌面自动化也会继续操作代理已检查的窗口。代理可以用 `codenomad.inspect({targets:true})` 列出可用的本地窗口，再用返回的标识符检查其他窗口。
 应用窗口中的原生指针和键盘输入仅限主页面。操作会话中的网页预览时，请使用专用的预览工具。
 
+窗口加载完成后，应用菜单会使用 CodeNomad 的界面语言。**帮助 → 关于 CodeNomad** 会打开**设置 → 信息**，其中包含版本、更新和诊断信息。**帮助 → 赞助 CodeNomad** 会在浏览器中打开[赞助 CodeNomad](sponsor.md)页面。
+
 ## 桌面应用启动参数 {#desktop-cli}
 
-在终端或 Windows 快捷方式的**目标**字段中，将这些参数放在**桌面可执行文件**（Tauri 或 Electron）之后。请将示例路径替换为实际的可执行文件路径。
+在终端或 Windows 快捷方式的**目标**字段中，将这些参数放在桌面可执行文件（`codenomad-rune`）之后。请将示例可执行文件路径替换为实际路径。
 
 | 参数 | 效果 |
 | --- | --- |
-| `--connect-server <name-or-url>` | 使用 HTTP(S) URL、已保存的名称或 ID 打开独立的远程窗口，不受 `multiBackend` 设置影响。参阅[远程连接](remote-access.md#connect-server)。 |
-| `--folder <path>` | 打开现有项目目录。可重复使用以打开多个目录；相对路径以启动时的工作目录为基准。 |
-| `<path> ...` | 省略 `--folder`，直接打开项目目录。**Windows Tauri 已在运行时：**每个目录都必须使用 `--folder`。混用位置路径和 `--folder` 也会丢弃整个目录打开请求。 |
-| `--new-window` | 请求新的应用窗口，即使再次启动通常会聚焦已有窗口。 |
-
-也支持 `--connect-server=<name-or-url>` 和 `--folder=<path>`。包含空格的路径或服务器名称应加引号。若只打开远程窗口，请单独使用 `--connect-server`，不附带目录或 `--new-window`。已打开的本地窗口会处理请求；启动时仅在连接失败时恢复本地窗口。
+| `--new-window` | 即使启用了**再次启动时聚焦现有窗口**，也在同一配置文件中请求新的应用窗口（连接到运行中的本地后端）。 |
+| `--uninstall` *(Windows)* | 移除按用户安装的 Windows 版本。添加 `--quiet` 可静默卸载。 |
 
 在 **PowerShell** 中：
 
 ```powershell
-& "C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"
-& "C:\path\to\CodeNomad.exe" --new-window --folder "D:\Projects\demo"
+& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
 ```
 
-在 Windows 快捷方式的**目标**中填写 `"C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"`（`&` 属于 PowerShell 语法）。Linux 下使用 AppImage 文件，例如 `./CodeNomad.AppImage --connect-server "https://server.example:9898"`。
+在 Windows 快捷方式的**目标**中填写 `"C:\path\to\codenomad-rune.exe" --new-window`（`&` 属于 PowerShell 语法）。Linux 下使用 AppImage 可执行文件，例如 `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`。
 
-桌面配置档和配置路径可在启动前通过 `CODENOMAD_PROFILE` 和 `CLI_CONFIG` 设置，参阅[数据配置档](#data-profiles)。后端监听、TLS 和认证选项参阅[服务器 CLI 参考](server.md#cli-reference)。Windows Tauri 拒绝包含 `|` 的启动参数；请使用 URL 或重命名已保存的服务器。
+要连接到另一个 CodeNomad 服务器或在标签页中打开本地和远程项目，请在空白标签页中使用**浏览**，或打开**设置 → 服务器**；参阅[已保存的服务器](remote-access.md#saved-servers)和[远程项目标签页](remote-access.md#remote-project-tabs)。
+
+桌面配置文件和配置路径可在启动前通过 `CODENOMAD_PROFILE` 和 `CLI_CONFIG` 设置，参阅[数据配置文件](#data-profiles)。后端监听、TLS 和认证选项参阅[服务器 CLI 参考](server.md#cli-reference)。
 
 ## 偏好设置和启动恢复 {#preferences-startup}
 
@@ -74,10 +71,10 @@ $env:CODENOMAD_PROFILE = "review"
 | 桌面数据配置文件隔离的内容 | 不会自动隔离的内容 |
 | --- | --- |
 | 窗口/标签页恢复状态、未发送草稿和桌面单实例/后端范围 | OpenCode 会话、消息、提供商凭据和执行 |
-| 关联于该配置文件的原生 Chromium/WebView 存储，受平台限制 | 共享配置时的 CodeNomad 配置/偏好、语音密钥、SideCar 和扩展激活 |
-| 宿主/配置文件内的原生预览存储 | 已打开项目中的文件；远程服务器数据 |
+| 与该配置文件关联的内嵌 WebView 预览和 SideCar 存储，受操作系统限制 | 共享配置时的 CodeNomad 配置/偏好、语音密钥、SideCar 和扩展激活 |
+| 配置文件/配置范围内的原生预览存储 | 已打开项目中的文件；远程服务器数据 |
 
-macOS Tauri 上，分范围的配置文件共享系统 WebKit 存储、登录和缓存；不要将配置文件名用作账户安全隔离。Electron 将网页数据存储在其配置文件中。已安装版本和**更新通道**绝不会选择另一数据配置文件。未打包的开发启动默认使用 `dev`，除非显式选择。
+在 macOS 14 及更高版本上，内嵌 WebKit 预览和 SideCar 使用由 macOS 在配置文件目录之外管理的按配置文件隔离的 `WKWebsiteDataStore` 容器；不支持标识存储的早期 macOS 版本会回退到共享 WebKit 存储。不要将配置文件名用作账户安全隔离。已安装版本和**更新通道**绝不会选择另一数据配置文件。未打包的调试构建默认使用 `dev` 配置文件，除非显式选择。
 
 ## 删除已保存的配置文件 {#delete-profiles}
 
@@ -87,14 +84,14 @@ macOS Tauri 上，分范围的配置文件共享系统 WebKit 存储、登录和
 
 删除会移除该配置文件保存的标签页、草稿、布局以及其拥有的网页存储/缓存/登录，列出的其他配置下的配置文件也是如此。会保留当前打开的配置文件、OpenCode 对话和项目文件。打开或状态未知的配置文件无法删除；请关闭相关 CodeNomad 窗口，刷新列表后重试。无法识别的内容会保留并报告，而非宽泛删除。
 
-保留 macOS 上 Tauri 共享的网页存储、登录和缓存。这不是可撤销清理：幸存的原生对话无法恢复已删除的未发送草稿。若仅想重置当前窗口，**清除已保存的启动状态**是范围更小的操作。
+在 macOS 上，系统管理的 WebKit 存储容器保存在配置文件目录之外。这不是可撤销清理：幸存的原生对话无法恢复已删除的未发送草稿。若仅想重置当前窗口，**清除已保存的启动状态**是范围更小的操作。
 
 ## 缩放和面板几何布局 {#zoom-panels}
 
-1. 使用原生 **视图 → 放大**、**缩小** 或 **实际大小**；键盘/滚轮输入也取决于宿主支持。
+1. 使用**视图 → 放大**、**缩小**或**实际大小**（Windows 和 Linux 为 `Ctrl++`、`Ctrl+-`、`Ctrl+0`；macOS 为 `Cmd++`、`Cmd+-`、`Cmd+0`）。
 2. 使用标题栏固定外角的**左侧面板**和**右侧面板**切换面板。布局允许时固定/取消固定抽屉。
 3. 控件放不下时，降低缩放或加宽窗口；窄布局会将控件移入菜单，并关闭放不下的面板。
 
-本地和远程桌面主窗口至少保留 390 × 600 CSS 像素，按应用缩放调整并受显示器工作区限制。放大可扩大过小窗口；缩小不会缩小已较大的窗口。偏好设置和浏览器预览子窗口有单独尺寸规则。
+桌面主窗口强制保留最小内容尺寸（480 × 360 逻辑像素），应用缩放范围为 50% 至 200%。偏好设置窗口和浏览器预览窗口有单独的尺寸规则。
 
-面板会保留最小对话宽度。放不下的停靠面板会关闭，右侧面板优先，并在窗口再次有空间时恢复，除非你在它停靠期间关闭过它；空间不足时你打开的面板会浮动在对话上方。对话宽度小于 420 CSS 像素时，时间线隐藏，标题栏操作移入溢出菜单；保存的时间线偏好会保留。这些几何变化不会更改提示词草稿或原生会话。参阅[设置与布局](settings.md)和[浏览器预览与 SideCar](browser-sidecars.md)。
+面板会保留最小对话宽度（390 像素）。放不下的停靠面板会关闭，右侧面板优先，并在窗口再次有空间时恢复，除非你在它停靠期间关闭过它；空间不足时你打开的面板会浮动在对话上方。对话宽度小于 420 像素时，时间线隐藏，标题栏操作移入溢出菜单；保存的时间线偏好会保留。这些几何变化不会更改提示词草稿或原生会话。参阅[设置与布局](settings.md)和[浏览器预览与 SideCar](browser-sidecars.md)。

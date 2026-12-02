@@ -7,10 +7,10 @@
 CodeNomad का macOS release हरू Apple द्वारा notarize गरिएका छैनन्, त्यसैले आधिकारिक repository बाट verify गरेको भए पनि download गरिएको प्रतिलिपिको पहिलो launch macOS ले रोक्न सक्छ: यसले **"CodeNomad" Not Opened** (Apple ले malware-मुक्त भएको पुष्टि गर्न सकेन) देखाउन सक्छ, वा app damaged छ भन्न सक्छ।
 
 1. download स्रोत र installed app path जाँच्नुहोस्।
-2. तलको path मा app स्थापित भए quarantine attribute हटाउनुहोस्:
+2. यदि एप `/Applications/CodeNomad Rune.app` मा स्थापित छ भने, यसको quarantine attribute हटाउनुहोस्:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. फेरि launch गर्नुहोस्। **Not Opened** सन्देशका लागि, रोकिएको launch पछि **System Settings → Privacy & Security** मा CodeNomad का लागि **Open Anyway** रोजेर administrator password ले पुष्टि गर्न पनि सकिन्छ।
@@ -19,13 +19,19 @@ xattr -dr com.apple.quarantine /Applications/CodeNomad.app
 
 ### Linux graphics र FUSE {#linux-graphics}
 
-Wayland/NVIDIA मा तुरुन्त बन्द हुने Tauri AppImage लाई WebKitGTK को DMA-BUF/GBM renderer ले असर गरेको हुन सक्छ। लक्षित environment override सहित downloaded AppImage चलाउनुहोस्:
+FUSE उपलब्ध नभएकाले AppImage mount हुन नसके extraction-and-run मोड प्रयोग गर्नुहोस् (ARM64 होस्टमा `arm64` राख्नुहोस्); [Linux स्थापना](install.md#linux-install) हेर्नुहोस्:
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron ले Chromium प्रयोग गर्छ र उही host मा विकल्प हो। FUSE नभएर AppImage mount नभएको हो भने `--appimage-extract-and-run` प्रयोग गर्नुहोस्; [Linux स्थापना](install.md#linux-install) हेर्नुहोस्। यी उपायलाई Electron sandbox अक्षम गर्नुपर्दैन।
+डेस्कटप एप (`codenomad-rune`) ले आफ्नो इन्टरफेस `wgpu` (Vulkan/OpenGL) प्रयोग गरी GPU मा रेन्डर गर्छ। चल्ने Vulkan ड्राइभर नभएको Linux होस्टमा विन्डो खुल्न नसके वा खाली देखिए, Vulkan/Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) स्थापना गर्नुहोस् वा टर्मिनलबाट सुरु गर्दा फलब्याक ब्याकएन्ड बाध्य पार्नुहोस्:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+हार्डवेयर GPU एक्सेलेरेसन नभएका headless वा भर्चुअलाइज्ड प्रणालीमा, तपाईं OpenGL लाई Mesa सफ्टवेयर रेन्डरिङ (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`) सँग जोड्न सक्नुहुन्छ। यदि `codenomad-rune` सँगै स्थानीय `codenomad-rs` ब्याकएन्ड सुरु हुन असफल भयो भने, सुरुवाती त्रुटि पढ्न टर्मिनलबाट AppImage चलाउनुहोस् र बाइनरी तपाईंको प्रणालीको आर्किटेक्चर र glibc संस्करणसँग मिल्छ कि भनेर जाँच्नुहोस्।
 
 ## Git र workspace उपलब्धता {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ cancelled वा partial cleanup मा अर्को deletion अघि progr
 ## log र सुरक्षित निदान {#diagnostics}
 
 1. **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको विश्वव्यापी `opencode.log` फाइल `opencode debug paths log` बाट पत्ता लगाइन्छ। अन्तिम बढीमा 128 KiB देखाइन्छ; **रिफ्रेस** ले फेरि पढ्छ।
-2. **प्राथमिकताहरू → OpenCode** मा थप विवरण चाहिँदा मात्र अभिप्रेत **पूर्वनिर्धारित लग स्तर** रोज्नुहोस्। standalone logging मा [server CLI logging विकल्प](server.md) प्रयोग गर्नुहोस्। CodeNomad server ले आफ्नो configuration file सँगै (पूर्वनिर्धारित `~/.config/codenomad`) `logs/server.log` मा आफ्नै log पनि राख्छ; अघिल्लो भरिएको file `server.previous.log` हो।
+2. **प्राथमिकताहरू → OpenCode** मा थप विवरण चाहिँदा मात्र अभिप्रेत **पूर्वनिर्धारित लग स्तर** रोज्नुहोस्। स्वतन्त्र `codenomad-rs` ब्याकएन्डका लागि, यसको टर्मिनल वा सेवा-प्रबन्धक आउटपुट (`stdout`/`stderr`) सङ्कलन गर्नुहोस्; [सर्भर CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 3. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोली **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्।
 
 logging विवरणले path, output र application data देखाउन सक्छ। log/capture साझा अघि credential, pairing link, network address, private path र conversation content redact गर्नुहोस्। पूर्ण diagnostic report मा path/address हुन्छन्; prefilled bug form ले जानाजानी समावेश गर्दैन। [bug report गर्नुहोस्](support.md#report-a-bug) हेर्नुहोस्।

@@ -7,10 +7,10 @@
 CodeNomad'ın macOS sürümleri Apple tarafından noter onayından (notarization) geçirilmez; bu nedenle macOS, resmi depodan doğruladığınız bir kopya bile olsa indirilen kopyanın ilk açılışını engelleyebilir: **"CodeNomad" Not Opened** iletisini (Apple kötü amaçlı yazılım içermediğini doğrulayamadı) gösterebilir veya uygulamanın zarar gördüğünü bildirebilir.
 
 1. İndirmenin kaynağını ve yüklü uygulama yolunu kontrol edin.
-2. Uygulama aşağıdaki yola yüklendiyse karantina özelliğini kaldırın:
+2. Uygulama `/Applications/CodeNomad Rune.app` konumuna yüklendiyse karantina özelliğini kaldırın:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. Tekrar başlatın. **Not Opened** iletisinde bunun yerine, engellenen açılıştan sonra **System Settings → Privacy & Security** içinde CodeNomad için **Open Anyway** seçeneğini seçip yönetici parolanızla onaylayabilirsiniz.
@@ -19,13 +19,19 @@ Bu, söz konusu uygulamadaki macOS karantina özelliğini değiştirir. Bozuk bi
 
 ### Linux grafikleri ve FUSE {#linux-graphics}
 
-Wayland/NVIDIA'dan hemen çıkan bir Tauri AppImage, WebKitGTK'nin DMA-BUF/GBM görüntü görüntü oluşturucusundan etkilenebilir. İndirilen AppImage'ı hedeflenen ortam geçersiz kılmayla çalıştırın:
+FUSE kullanılamadığı için AppImage bağlanamıyorsa çıkarma ve çalıştırma modunu kullanın (ARM64 ana bilgisayarlarda `arm64` yazın); bkz. [Linux kurulumu](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron, Chromium'u kullanır ve aynı ana bilgisayardaki bir alternatiftir. FUSE kullanılamadığı için AppImage bağlanamıyorsa `--appimage-extract-and-run`'yi kullanın; bkz. [Linux kurulumu](install.md#linux-install). Bu düzeltmeler Electron korumalı alanının devre dışı bırakılmasını gerektirmez.
+Masaüstü uygulaması (`codenomad-rune`), arayüzünü GPU üzerinde `wgpu` (Vulkan/OpenGL) ile işler. Çalışan Vulkan sürücüleri olmayan bir Linux ana bilgisayarında pencere açılmıyor veya boş görünüyorsa Vulkan/Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) yükleyin ya da terminalden başlatırken yedek bir arka ucu zorlayın:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+Donanım GPU hızlandırması olmayan başsız veya sanallaştırılmış sistemlerde OpenGL'yi Mesa yazılım işleme ile birlikte kullanabilirsiniz (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Yerel `codenomad-rs` arka ucu `codenomad-rune` ile birlikte başlamıyorsa, başlangıç hatalarını okumak ve ikili dosyanın sisteminizin mimarisiyle ve glibc sürümüyle eşleştiğini doğrulamak için AppImage'ı terminalden çalıştırın.
 
 ## Git ve çalışma alanı kullanılabilirliği {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
 1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** yolunu açın. Seçilen yürütme sunucusunun genel `opencode.log` dosyası `opencode debug paths log` ile bulunur. En fazla son 128 KiB gösterilir; **Yenile** dosyayı tekrar okur.
-2. **Preferences → OpenCode** bölümünde amaçlanan **Varsayılan log seviyesi** öğesini yalnızca daha fazla ayrıntıya ihtiyaç duyulduğunda seçin. Bağımsız CodeNomad günlük kaydı için [sunucu CLI günlük kaydı seçenekleri](server.md)'yi kullanın. CodeNomad sunucusu ayrıca yapılandırma dosyasının yanında (varsayılan olarak `~/.config/codenomad`) `logs/server.log` içinde kendi günlüğünü tutar; dolan önceki dosya `server.previous.log` olur.
+2. **Preferences → OpenCode** bölümünde amaçlanan **Varsayılan log seviyesi** öğesini yalnızca daha fazla ayrıntıya ihtiyaç duyulduğunda seçin. Bağımsız bir `codenomad-rs` arka ucu için terminal veya hizmet yöneticisi çıktısını (`stdout`/`stderr`) yakalayın; bkz. [sunucu CLI başvurusu](server.md#cli-reference).
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 
 Günlüğe kaydetme ayrıntıları yolları, çıktıları ve uygulama verilerini ortaya çıkarabilir. Günlükleri/yakalamaları paylaşmadan önce kimlik bilgilerini, eşleştirme bağlantılarını, ağ adreslerini, özel yolları ve konuşma içeriğini çıkarın. Tam teşhis raporu yolları/adresleri içerir; önceden doldurulmuş hata formu bunları kasıtlı olarak hariç tutar. Bkz. [Hata bildirin](support.md#report-a-bug).

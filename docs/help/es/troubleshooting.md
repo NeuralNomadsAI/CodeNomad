@@ -7,10 +7,10 @@
 Las versiones de CodeNomad para macOS no están notarizadas por Apple, así que macOS puede bloquear el primer inicio de una copia descargada, incluso una que hayas verificado desde el repositorio oficial: puede mostrar **"CodeNomad" Not Opened** (Apple no pudo verificar que esté libre de malware) o indicar que la aplicación está dañada.
 
 1. Comprueba el origen de la descarga y la ruta de la aplicación instalada.
-2. Si la aplicación está instalada en la siguiente ruta, retira su atributo de cuarentena:
+2. Si la aplicación está instalada en `/Applications/CodeNomad Rune.app`, retira su atributo de cuarentena:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. Vuelve a iniciar. Con el mensaje **Not Opened** también puedes, tras el inicio bloqueado, elegir **Open Anyway** para CodeNomad en **System Settings → Privacy & Security** y confirmar con tu contraseña de administrador.
@@ -19,13 +19,19 @@ Esto cambia el atributo de cuarentena de macOS en esa aplicación. No repara una
 
 ### Gráficos de Linux y FUSE {#linux-graphics}
 
-Una AppImage Tauri que se cierra inmediatamente en Wayland/NVIDIA puede estar afectada por el renderer DMA-BUF/GBM de WebKitGTK. Ejecuta la AppImage descargada con este ajuste específico de entorno:
+Si la AppImage no puede montarse porque FUSE no está disponible, usa el modo de extracción y ejecución (sustituye `x64` por `arm64` en equipos ARM64); consulta [Instalación en Linux](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron usa Chromium y es una alternativa en el mismo equipo. Si la AppImage no puede montarse porque FUSE no está disponible, usa `--appimage-extract-and-run`; consulta [Instalación en Linux](install.md#linux-install). Estas soluciones no requieren desactivar el aislamiento de Electron.
+La aplicación de escritorio (`codenomad-rune`) renderiza su interfaz en la GPU con `wgpu` (Vulkan/OpenGL). Si la ventana no se abre o aparece en blanco en un equipo Linux sin controladores Vulkan funcionales, instala controladores Vulkan/Mesa (`libvulkan1`, `mesa-vulkan-drivers`) o fuerza un backend alternativo al iniciar desde una terminal:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+En sistemas sin pantalla o virtualizados sin aceleración de GPU por hardware, puedes combinar OpenGL con el renderizado por software de Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Si el backend local `codenomad-rs` no se inicia junto con `codenomad-rune`, ejecuta la AppImage desde una terminal para leer los errores de inicio y comprueba que el binario coincide con la arquitectura y la versión de glibc de tu sistema.
 
 ## Disponibilidad de Git y del espacio de trabajo {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Para limpieza cancelada o parcial, lee su progreso/comprobantes antes de iniciar
 ## Registros y diagnósticos seguros {#diagnostics}
 
 1. Abre **Configuración → OpenCode → Ver registros de OpenCode**. Se lee el archivo global `opencode.log` del host de ejecución seleccionado, localizado mediante `opencode debug paths log`. Muestra como máximo los últimos 128 KiB; **Actualizar** vuelve a leer el archivo.
-2. En **Preferencias → OpenCode**, elige la **Verbosidad de logs** prevista solo cuando necesites más detalle. Para registros de CodeNomad independiente, usa las [opciones de registro de la CLI del servidor](server.md). El servidor de CodeNomad también guarda su propio registro en `logs/server.log`, junto a su archivo de configuración (`~/.config/codenomad` por defecto); el archivo completo anterior es `server.previous.log`.
+2. En **Preferencias → OpenCode**, elige la **Verbosidad de logs** prevista solo cuando necesites más detalle. Para un backend independiente `codenomad-rs`, captura su salida de terminal o del gestor de servicios (`stdout`/`stderr`); consulta la [referencia CLI del servidor](server.md#cli-reference).
 3. Abre **Configuración → Info → Diagnósticos** y usa **Informar de un error**, **Copiar al portapapeles** o **Descargar .txt**.
 
 El detalle de los registros puede exponer rutas, salida y datos de la aplicación. Oculta credenciales, enlaces de emparejamiento, direcciones de red, rutas privadas y contenido de conversaciones antes de compartir registros/capturas. El informe diagnóstico completo incluye rutas/direcciones; el formulario de error rellenado las excluye deliberadamente. Consulta [Informar de un error](support.md#report-a-bug).

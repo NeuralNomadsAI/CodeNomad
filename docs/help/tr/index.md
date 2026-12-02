@@ -1,6 +1,6 @@
 # CodeNomad
 
-OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git çalışma ağaçları genelinde çok sayıda ajan çalıştıran geliştiriciler için bir masaüstü ve tarayıcı çalışma alanı.
+OpenCode için yapay zekâ kodlama kokpiti: projeler, uzun konuşmalar ve Git çalışma ağaçları genelinde çok sayıda ajan çalıştıran geliştiriciler için `codenomad-rs` destekli yerel masaüstü, WebAssembly tarayıcı ve Android çalışma alanı.
 
 [CodeNomad'i indirin](download.md)
 
@@ -30,24 +30,24 @@ Kamu yardım sitesi CodeNomad, arka ucu veya oturum açma bilgileri olmadan çal
 
 **Ayarlar**, yerel **Preferences** penceresini yerel bir masaüstü istemcisinde açar; tarayıcı ve uzak istemciler yerleşik ayarları kullanır. **Ayarlar → Provider'lar** gibi yollar her iki yüzeyde de aynı ayarlar bölümünü tanımlar.
 
-Hazırlanmış bir ana bilgisayarda bağımsız bir tarayıcı çalışma alanı için, [sunucu kılavuzu](server.md) bu başlatmayı ve kimlik doğrulama/TLS gereksinimlerini açıklar:
+Hazırlanmış bir ana bilgisayarda bağımsız bir tarayıcı çalışma alanı için, [sunucu kılavuzu](server.md) `codenomad-rs` çalıştırmayı ve kimlik doğrulama/TLS gereksinimlerini açıklar:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
 ## İstemcinizi seçin {#choose-your-client}
 
-| Yetenek | Yerel masaüstü | Doğrudan tarayıcı veya uzak sunucu penceresi | Uzaktan Kontrolyla eşleştirilmiş cihaz |
+| Yetenek | Yerel masaüstü | Doğrudan tarayıcı (WASM) | Android uygulaması ve Uzaktan Kontrol |
 | --- | --- | --- | --- |
-| Projeler, konuşmalar, dosyalar ve geçmiş | Arka ucun klasörleri ve OpenCode oturumları | Bağlı sunucunun klasörleri ve oturumları | Ana bilgisayarın yetkili çalışma alanı yüzeyleri |
-| Yerel Tercihler ve masaüstü pencereleri | Mevcut | Tarayıcı/uzaktan ayarlar istemcide kalır | Yalnızca ana bilgisayar masaüstü denetimleri kullanılamıyor |
-| Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta Electron ve Tauri'de yerel | Mevcut olduğunda Iframe | Ana makine web önizlemelerine izin verdiği sürece iframe (varsayılan) |
-| Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler/önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana makine otomasyon uç noktaları kullanılamıyor |
-| Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Sunucu şifre oturumu | Eşleştirilmiş cihaz kimlik bilgisi |
-| PWA kurulumu | Yerel uygulamayı veya tarayıcıyı kullanın | Tarayıcıya bağımlı; güvenli bağlam gerekli | Tarayıcıya bağımlı; eşleştirme hala gerekli |
+| Projeler, konuşmalar, dosyalar ve geçmiş | Arka ucun klasörleri ve yerel oturumlar | Bağlı sunucunun klasörleri ve oturumları | Ana bilgisayarın yetkili çalışma alanı yüzeyleri (Android, ekler ve kaydedilen dosyalar için sistem dosya seçicisini kullanır) |
+| Tercihler ve masaüstü pencereleri | Yerel Tercihler ve birden çok masaüstü penceresi | Tarayıcıda yerleşik ayarlar | Yerel olmayan yerleşik ayarlar; yalnızca ana bilgisayara özgü masaüstü denetimleri kullanılamaz |
+| Oturum tarayıcı önizlemesi | Windows, macOS ve Linux'ta yerel WebView (WebView2, WKWebView, WebKitGTK) | Mevcut olduğunda iframe | Android uygulamasında Android WebView; ana bilgisayar web önizlemelerine izin verdiği sürece tarayıcıda iframe |
+| Yerel masaüstü/tarayıcı otomasyonu | Sahip olunan yerel pencereler ve önizlemeler | Yerel masaüstü otomasyonunun yerini almaz | Yalnızca ana bilgisayara özgü otomasyon uç noktaları kullanılamaz |
+| Kimlik doğrulama | Yerel önyükleme veya parola oturumu | Sunucu parola oturumu | Yerleşik QR tarayıcı veya eşleştirme bağlantısı (Uzaktan Kontrol) ya da güvenilir HTTPS parola girişi |
+| Kurulum ve güncellemeler | İmzalı uygulama içi güncellemelere sahip yerel uygulama | `codenomad-rs` tarafından sunulur; güvenilir HTTPS üzerinden isteğe bağlı tarayıcı PWA'sı | Uygulama içi **APK’yı indir** güncellemelerine sahip imzalı Android `arm64` APK'sı ya da mobil tarayıcı/PWA |
 
-Kesin sınırlar için, bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobile/PWA](mobile.md). Uzak bir pencere, cihazınızın dosya sistemini sunucu çalışma alanına dönüştürmez.
+Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [mobil/PWA](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.
 
 ## Durumun kime ait olduğunu bilin {#state-and-scope}
 

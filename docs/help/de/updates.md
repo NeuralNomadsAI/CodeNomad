@@ -3,57 +3,47 @@
 ## Release-Kanal wählen {#feed}
 
 1. Öffnen Sie **Einstellungen → Info → Updates**.
-2. Setzen Sie **Update-Kanal** auf **Stabile Releases** oder **Vorschau- und stabile Releases**.
-3. Aktualisieren/prüfen Sie auf Updates und lesen Sie das angebotene Release vor Annahme einer Installation.
+2. Setzen Sie **Update-Kanal** auf **Stabile Releases**, **Vorschau- und stabile Releases** oder **Alpha-Releases (Rune)**.
+3. Wählen Sie **Aktualisieren**, um nach Updates zu suchen, und prüfen Sie das angebotene Release, bevor Sie eine Installation annehmen.
 
-Der Kanal ändert nur die angebotenen Releases. Desktop-Datenprofile, Entwürfe, Fenster, OpenCode-Sitzungen und Dienstkonfiguration bleiben unverändert. Ohne explizite Auswahl verwenden als Vorschau gekennzeichnete Builds standardmäßig Vorschauen, andere Builds stabile Releases.
+Der Kanal ändert nur die angebotenen Releases. Desktop-Datenprofile, Entwürfe, Fenster, OpenCode-Sitzungen und Dienstkonfiguration bleiben unverändert. Ohne explizite Auswahl verwenden `-alpha`-Builds standardmäßig Alpha, `-dev`-Builds Vorschauen und andere Builds stabile Releases.
 
-Stabil wählt das neueste endgültige Release. Vorschau folgt der Veröffentlichungsreihenfolge, da Entwicklungs-Builds eine Basisversionsnummer teilen können; vergleichen Sie nicht nur numerische Versionen. Ein Vorschau-Release wird erst angeboten, wenn alle seine Builds veröffentlicht sind. Vorschaupakete sind für Nutzer gedacht, die Vorabverhalten testen möchten; lesen Sie Release-Hinweise und schützen Sie wichtige Entwürfe vor Neustarts.
+Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- und Alpha-Kanäle folgen der Veröffentlichungsreihenfolge, da Vorab-Builds eine Basisversionsnummer teilen können; Downgrades werden abgelehnt. Vorabpakete dienen zum Testen; lesen Sie die Release-Hinweise und schützen Sie wichtige Entwürfe vor einem Neustart.
 
-## Desktop-Installation aktualisieren {#desktop-update}
+## Desktop- oder Android-Installation aktualisieren {#desktop-update}
 
-1. Verwenden Sie **Hilfe → Nach Updates suchen…**, die Update-Benachrichtigung oder die Schaltfläche unter **Einstellungen → Info → Updates**.
-2. Folgen Sie unter Electron der Release-Seite und laden Sie Archiv/Paket für verwendeten Host und Plattform.
-3. Prüfen Sie bei geeigneten lokalen Tauri-Installationen das native Angebot und wählen Sie ausdrücklich **Installieren und neu starten**.
-4. Sichern Sie vor Installation/Neustart wichtige Arbeit in jedem Fenster und prüfen Sie nach erneutem Start **Info**.
+1. Verwenden Sie auf dem Desktop **Hilfe → Nach Updates suchen…**, die Update-Benachrichtigung oder **Einstellungen → Info → Updates**. Öffnen Sie unter Android **Einstellungen → Info → Updates** oder folgen Sie der Update-Benachrichtigung in der App.
+2. Prüfen Sie bei einer geeigneten Desktop-Installation das überprüfte Angebot und wählen Sie ausdrücklich **Installieren und neu starten**.
+3. Wählen Sie unter Android **APK herunterladen** und bestätigen Sie die Installation über das System-Paketinstallationsprogramm von Android.
+4. Sichern Sie vor Installation/Neustart wichtige Arbeit in jedem Fenster und prüfen Sie nach erneutem Start **Einstellungen → Info**.
 
-| Tauri-Installation | Eignung für In-App-Installation |
+| Installation | In-App-Update-Verhalten |
 | --- | --- |
-| Windows-x64-NSIS-Installation | Mit eingebettetem Updater-Schlüssel und signierten Release-Daten unterstützt. |
-| macOS-x64-/arm64-Anwendung | Mit eingebettetem Updater-Schlüssel und signierten `.app.tar.gz`-Daten unterstützt. |
-| Linux-x64-AppImage | Erfordert AppImage-Bundle-Markierung und nicht leeren `APPIMAGE`-Pfad sowie Unterstützung signierter Updates. `APPRUN` allein genügt nicht. |
-| Debian/RPM, lose Windows-Programmdatei, unsignierter/schlüsselloser Build | Öffnet Release-Seite statt In-App-Installation. |
+| Windows x64 (`codenomad-rune-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
+| macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
+| Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
+| Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **APK herunterladen** zur Installation über das System-Paketinstallationsprogramm von Android an. |
+| Nicht installierte Programmdatei, schreibgeschützter Speicherort, unsignierter/schlüsselloser Build oder Browser | Zeigt **Update herunterladen** (öffnet die Release-Seite) statt einer In-App-Installation. |
 
-In Tauri-Anwendungsfenstern und nativen **Einstellungen**-Fenstern zeigt die Updates-Karte **Update installieren**, wenn ein Release angeboten wird. Sie prüft den ausgewählten Kanal und bietet **Installieren und neu starten** an, wenn ein In-App-Update verfügbar ist; andernfalls öffnet sie die auf der Karte angezeigte Release-Seite. Electron-, Web- und Remote-Fenster zeigen stattdessen den Link **Update herunterladen**, ohne native Updater-Prüfung.
+Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist; Android zeigt **APK herunterladen**, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
 
-Das Tauri-Menü **Hilfe → Nach Updates suchen…** führt den Update-Ablauf im fokussierten Anwendungsfenster aus. Aus den Einstellungen oder einem Remote-Fenster bringt es das zuletzt verwendete Anwendungsfenster in den Vordergrund, um die Prüfung auszuführen; es installiert nicht über das Remote-Fenster.
+Jedes Desktop- und Android-Update prüft `latest-rune.json` sowie Ed25519-Minisign-Signaturen (und die SHA-256-Prüfsumme der Nutzdaten, sofern angegeben) vor der Installation oder dem Herunterladen. Updater-Signaturen unterscheiden sich von OS-Code-Signatur- oder Notarisierungszusicherungen.
 
-Vor Installation ist native Signaturprüfung erforderlich. Updater-Signaturen unterscheiden sich von OS-Notarisierung/Code-Signaturzusicherungen.
-
-Installation sichert den Zustand aller Anwendungsfenster und stoppt das zugehörige CodeNomad-Backend vor Ersetzen/Neustart der App. Der unabhängig verwaltete OpenCode-Daemon gehört nicht zu diesem Herunterfahren. CodeNomad zu schließen entfernt dennoch Backend-abhängige Funktionen bis zur Rückkehr; schließen Sie aus einer weiterlaufenden OpenCode-Sitzung nicht auf ununterbrochene UI-Dienste.
+Die Desktop-Installation sichert den Fensterzustand, schließt alle Fenster des Profils und stoppt das zugehörige lokale `codenomad-rs`-Backend vor dem Ersetzen und Neustarten der App. Der unabhängig verwaltete OpenCode-Daemon wird nicht gestoppt. CodeNomad zu schließen unterbricht dennoch Backend-abhängige Funktionen bis zur Rückkehr; schließen Sie aus einer weiterlaufenden OpenCode-Sitzung nicht auf ununterbrochene UI-Dienste.
 
 ## Eigenständigen Server aktualisieren {#standalone-update}
 
-Die Oberfläche 1.2 benötigt für Berechtigungen pro Unterhaltung einen CodeNomad-Server ab **1.2.0**. Ältere Server behalten ihre zwischengespeicherte oder mitgelieferte Oberfläche.
+1. Ermitteln Sie, wie Sie `codenomad-rs` betreiben (Release-Programmdatei oder Quellcode-Build), und sichern Sie Arbeit, die von diesem Backend abhängt.
+2. Stoppen Sie den laufenden `codenomad-rs`-Prozess über seine normale Prozess- oder Dienststeuerung.
+3. Ersetzen Sie die `codenomad-rs`-Programmdatei und ihr zugehöriges `public/`-WebAssembly-UI-Bundle (oder bauen Sie beides aus dem Quellcode neu; siehe [Aus Quellcode bauen](support.md#build-from-source)).
+4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
-1. Ermitteln Sie, wie CodeNomad gestartet wurde, und sichern Sie Backend-abhängige Arbeit.
-2. Stoppen Sie diesen CodeNomad-Serverprozess über dessen normale Prozess-/Dienststeuerung.
-3. Aktualisieren Sie dieselbe Paketinstallation und starten Sie mit vorgesehener Konfiguration und Flags neu.
-
-| Start-/Installationsmethode | Update-Befehl |
-| --- | --- |
-| Einmaliger stabiler npm-Start | `npx @neuralnomads/codenomad@latest` mit Ihren normalen Flags |
-| Globale stabile Installation | `npm install -g @neuralnomads/codenomad@latest` |
-| Lokale stabile Installation | `npm install @neuralnomads/codenomad@latest` in diesem Paketverzeichnis |
-| Einmaliger Vorschaustart | `npx @neuralnomads/codenomad-dev@latest` mit Ihren normalen Flags |
-| Globale/lokale Vorschauinstallation | `@neuralnomads/codenomad-dev@latest` mit derselben globalen/lokalen npm-Form installieren |
-
-Ein bereits laufender Prozess übernimmt neuen Code nicht allein durch npm-Installation. Behalten Sie bewusst denselben Konfigurationspfad; Kanalauswahl in Einstellungen ersetzt kein npm-Paket und wechselt nicht automatisch stabile/Vorschau-Paketnamen. Bewahren Sie beim Neustart Authentifizierungs-/TLS-Flags; siehe [Server](server.md).
+Das Auswählen eines **Update-Kanals** in den Einstellungen ändert nur Release-Angebote; es ersetzt keine eigenständige Server-Programmdatei und startet keinen laufenden Prozess neu.
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 
 CodeNomad zu aktualisieren aktualisiert nicht die ausgewählte OpenCode-CLI. Diese CLI zu aktualisieren startet nicht den laufenden gemeinsamen Daemon neu. Native Konfiguration neu zu laden ist ein weiterer expliziter Vorgang mit eigenen Auswirkungen auf geladene Locations und Anfragen.
 
-Desktop-Laufzeiten werden mit der Anwendung aktualisiert: Electron nutzt sein integriertes Node, Tauri bündelt Node, und beide enthalten npm. System-Node/npm, Plattform-Webview und OpenCode-Dienst werden unabhängig verwaltet.
+Desktop-Builds enthalten `codenomad-rune`, das native `codenomad-rs`-Backend und das WebAssembly-UI-Bundle; eine gebündelte Node.js- oder npm-Laufzeit wird weder mitgeliefert noch benötigt. Systemwerkzeuge, die Plattform-WebView (WebView2, WKWebView oder WebKitGTK) und der OpenCode-Dienst werden unabhängig verwaltet.
 
 Verwenden Sie **Einstellungen → OpenCode** für Laufzeitauswahl, Installation/Update und explizite Dienststeuerung. Prüfen Sie vor Neustart/Neuladen die [OpenCode-Einrichtung](opencode.md), besonders bei geteiltem Daemon mit anderen Fenstern/Nutzern oder Missionen. Wiederholen Sie niemals einen ungewissen Prompt/eine Änderung allein wegen abgeschlossenem Update/Wiederverbinden.

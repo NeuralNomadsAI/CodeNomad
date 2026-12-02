@@ -7,10 +7,10 @@
 CodeNomad's macOS releases are not notarized by Apple, so macOS can block the first launch of a downloaded copy, even one you verified from the official repository: it can report **"CodeNomad" Not Opened** (Apple could not verify that it is free of malware), or that the application is damaged.
 
 1. Check the download's origin and the installed app path.
-2. If the app is installed at the following path, remove its quarantine attribute:
+2. If the app is installed at `/Applications/CodeNomad Rune.app`, remove its quarantine attribute:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. Launch again. For the **Not Opened** message you can instead, after the blocked launch, choose **Open Anyway** for CodeNomad in **System Settings → Privacy & Security** and confirm with your administrator password.
@@ -19,13 +19,19 @@ This changes the macOS quarantine attribute on that application. It does not rep
 
 ### Linux graphics and FUSE {#linux-graphics}
 
-A Tauri AppImage that immediately exits on Wayland/NVIDIA can be affected by WebKitGTK's DMA-BUF/GBM renderer. Run the downloaded AppImage with the targeted environment override:
+If the AppImage cannot mount because FUSE is unavailable, use extraction-and-run mode (substitute `arm64` on ARM64 hosts); see [Linux installation](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron uses Chromium and is an alternative on the same host. If the AppImage instead cannot mount because FUSE is unavailable, use `--appimage-extract-and-run`; see [Linux installation](install.md#linux-install). These fixes do not require disabling the Electron sandbox.
+The desktop app (`codenomad-rune`) renders its interface on the GPU with `wgpu` (Vulkan/OpenGL). If the window fails to open or renders blank on a Linux host without working Vulkan drivers, install Vulkan/Mesa drivers (`libvulkan1`, `mesa-vulkan-drivers`) or force a fallback backend when launching from a terminal:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+On headless or virtualized systems without hardware GPU acceleration, you can combine OpenGL with Mesa software rendering (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). If the local `codenomad-rs` backend fails to start alongside `codenomad-rune`, run the AppImage from a terminal to read startup errors and verify that the binary matches your system's architecture and glibc version.
 
 ## Git and workspace availability {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 ## Logs and safe diagnostics {#diagnostics}
 
 1. Open **Settings → OpenCode → View OpenCode logs**. This reads the selected execution host’s global `opencode.log`, located with `opencode debug paths log`. It shows at most the last 128 KiB; **Refresh** rereads the file.
-2. In **Preferences → OpenCode**, choose the intended **Default log level** only when more detail is needed. For standalone CodeNomad logging, use the [server CLI logging options](server.md). The CodeNomad server also keeps its own log in `logs/server.log` beside its configuration file (`~/.config/codenomad` by default); the previous full file is `server.previous.log`.
+2. In **Preferences → OpenCode**, choose the intended **Default log level** only when more detail is needed. For a standalone `codenomad-rs` backend, capture its terminal or service-manager output (`stdout`/`stderr`); see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 
 Logging detail can expose paths, output and application data. Redact credentials, pairing links, network addresses, private paths and conversation content before sharing logs/captures. The full diagnostic report includes paths/addresses; the prefilled bug form deliberately excludes them. See [Report a bug](support.md#report-a-bug).
