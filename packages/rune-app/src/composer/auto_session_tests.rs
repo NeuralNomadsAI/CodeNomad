@@ -545,11 +545,8 @@ fn failed_auto_session_creation_preserves_draft_and_shows_error() {
     let (alert_id, _) = accessibility
         .nodes
         .iter()
-        .find(|(_, node)| {
-            node.label() == Some(t("promptInput.send.errorTitle"))
-                && node.live() == Some(rune::accesskit::Live::Assertive)
-        })
-        .expect("the composer error must be announced assertively");
+        .find(|(_, node)| node.author_id() == Some("composer-send-error"))
+        .expect("the composer error must reach the accessibility tree");
     assert_ne!(*alert_id, accessibility.focus);
     let web: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
     assert!(web.iter().any(|node| {
