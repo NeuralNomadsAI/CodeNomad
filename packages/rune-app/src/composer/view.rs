@@ -799,7 +799,7 @@ pub fn view(
                 "composer-device-notice-dismiss",
                 t("toolCall.question.actions.dismiss"),
                 screen::action_tx(&scope, |s, tx| {
-                    s.composer.device.notice = None;
+                    s.composer.device.clear_notice();
                     tx.focus("composer", false);
                 }),
             )
@@ -1245,8 +1245,7 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
         return;
     }
     if s.composer.device.keep_notice.as_ref() != Some(&s.draft.text) {
-        s.composer.device.keep_notice = None;
-        s.composer.device.notice = None;
+        s.composer.device.clear_notice();
     }
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {

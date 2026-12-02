@@ -49,6 +49,11 @@ impl Device {
         self.choosing || self.read.is_some() || !self.queued.is_empty()
     }
 
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
+        self.keep_notice = None;
+    }
+
     pub fn raise(&mut self, notice: String) {
         self.notice = Some(notice);
         self.raised = self.raised.wrapping_add(1);
@@ -107,7 +112,7 @@ pub fn enqueue(s: &mut State, offers: impl IntoIterator<Item = Offer>) {
     }
     let queue = &mut s.composer.device;
     if !queue.busy() {
-        queue.notice = None;
+        queue.clear_notice();
     }
     for offer in offers {
         if queue.queued.len() >= MAX_FILES {

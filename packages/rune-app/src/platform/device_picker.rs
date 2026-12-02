@@ -74,7 +74,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.composer.device.choosing = true;
-    s.composer.device.notice = None;
+    s.composer.device.clear_notice();
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();

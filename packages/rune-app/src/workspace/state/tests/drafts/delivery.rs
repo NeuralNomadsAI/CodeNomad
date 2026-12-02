@@ -141,6 +141,15 @@ fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
         s.draft = TextEdit::new(before);
         if select {
             s.draft.set_selection(0, before.len());
+            // A restored, unconfirmed prompt: an edit would stop its confirmation clearing it.
+            s.composer.restore_unconfirmed(
+                crate::composer::UnconfirmedPrompt::with_restored_draft(
+                    "msg_same".into(),
+                    TextEdit::new(before),
+                    Default::default(),
+                ),
+            );
+            assert!(!s.composer.unconfirmed_state().unwrap().is_edited());
         }
         s.composer.picker.set_attachments_supported(true);
         let mut rt = runtime(s);
@@ -154,6 +163,13 @@ fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
             rt.frame(0.0);
         }
         assert_eq!(rt.state.draft.text, after, "{caption:?}");
+        if select {
+            let unconfirmed = rt.state.composer.unconfirmed_state().unwrap();
+            assert!(
+                !unconfirmed.is_edited(),
+                "an identical caption is not an edit"
+            );
+        }
         assert!(
             !rt.state.composer.device.busy(),
             "{caption:?}: nothing was queued"
