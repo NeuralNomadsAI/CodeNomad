@@ -56,6 +56,7 @@ impl Device {
 
     pub fn raise(&mut self, notice: String) {
         self.notice = Some(notice);
+        self.keep_notice = None;
         self.raised = self.raised.wrapping_add(1);
     }
 
