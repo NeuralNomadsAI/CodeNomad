@@ -61,7 +61,7 @@ pub(super) async fn sibling_checkout(
         None
     } else {
         inventory_read(move || {
-            let result = filesystem_checkout(&local);
+            let result = crate::automation::diagnostics::suppress_sync(|| filesystem_checkout(&local));
             let layout_gone = result.is_err() && git_layout_gone(&local);
             match result {
                 // An absent config.worktree cannot override Git discovery. Its
@@ -80,7 +80,7 @@ pub(super) async fn sibling_checkout(
         Some(checked) => checked,
         None => {
             let _slot = ROOT_FALLBACK.acquire().await.map_err(|_| native_error())?;
-            let result = checkout(root).await;
+            let result = crate::automation::diagnostics::suppress(checkout(root)).await;
             let layout_gone = result.is_err() && gone().await.unwrap_or(false);
             (result, layout_gone)
         }
@@ -91,7 +91,10 @@ pub(super) async fn sibling_checkout(
             crate::bench::route_trace(format_args!("worktree-omitted layout-gone"));
             Ok(None)
         }
-        Err(error) if root.starts_with(scope) => Err(error),
+        Err(error) if root.starts_with(scope) => {
+            crate::automation::diagnostics::record_response_error(&error, std::panic::Location::caller());
+            Err(error)
+        }
         Err(_) => Ok(None),
     }
 }
@@ -99,7 +102,7 @@ pub(super) async fn sibling_checkout(
 fn filesystem_checkout(root: &Path) -> Result<Physical, Error> {
     // The porcelain and native inventories already agree on this exact root. A
     // missing marker must never fall back to discovering an enclosing checkout.
-    let pre = pre_config_stamps(root, true).ok_or_else(native_error)?;
+    let pre = pre_config_stamps(root, true).ok_or_else(|| native_error())?;
     let (common, admin, _) = &pre;
     physical_checkout(root, root.to_owned(), admin.clone(), common.clone(), Some(pre))
 }

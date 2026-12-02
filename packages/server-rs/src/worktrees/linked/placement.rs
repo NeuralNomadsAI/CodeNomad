@@ -41,9 +41,9 @@ pub(super) async fn sessions_at(
         let page =
             native_at_deadline(app, endpoint, Method::GET, "/api/session", query, None, 2 * 1024 * 1024, deadline)
                 .await?;
-        let rows = page["data"].as_array().filter(|r| r.len() <= 100).ok_or_else(native_error)?;
+        let rows = page["data"].as_array().filter(|r| r.len() <= 100).ok_or_else(|| native_error())?;
         for row in rows {
-            let id = row["id"].as_str().filter(|s| crate::opencode::valid_id(s)).ok_or_else(native_error)?;
+            let id = row["id"].as_str().filter(|s| crate::opencode::valid_id(s)).ok_or_else(|| native_error())?;
             if row["projectID"] != project || !seen.insert(id.to_owned()) || !row["location"]["directory"].is_string() {
                 return Err(native_error());
             }
@@ -52,7 +52,7 @@ pub(super) async fn sessions_at(
             }
             result.push(row.clone());
         }
-        let page_cursor = page["cursor"].as_object().ok_or_else(native_error)?;
+        let page_cursor = page["cursor"].as_object().ok_or_else(|| native_error())?;
         cursor = match page_cursor.get("next") {
             None | Some(Value::Null) => return Ok(result),
             Some(Value::String(s))
@@ -70,7 +70,7 @@ pub(super) fn directory(row: &Value) -> Result<&str, Error> {
     row["location"]["directory"]
         .as_str()
         .filter(|_| row["location"].get("workspaceID").is_none())
-        .ok_or_else(native_error)
+        .ok_or_else(|| native_error())
 }
 
 pub fn family(rows: &[Value], session: &str) -> Result<(String, Vec<Value>), Error> {
@@ -105,7 +105,7 @@ pub fn family(rows: &[Value], session: &str) -> Result<(String, Vec<Value>), Err
 
 pub(super) async fn inactive<T: std::borrow::Borrow<Value>>(app: &App, members: &[T]) -> Result<(), Error> {
     let active = native_get(app, "/api/session/active", 256 * 1024).await?;
-    let active = active["data"].as_object().ok_or_else(native_error)?;
+    let active = active["data"].as_object().ok_or_else(|| native_error())?;
     if members.iter().any(|row| row.borrow()["id"].as_str().is_some_and(|id| active.contains_key(id))) {
         return Err(conflict("Active sessions block this operation"));
     }

@@ -1,4 +1,4 @@
-use super::layout::{Physical, identity};
+use super::layout::Physical;
 use crate::worktrees::linked::{missing, physical};
 use crate::{Error, Workspace};
 use serde_json::{Value, json};
@@ -142,7 +142,7 @@ impl Tree {
             && self.identity.is_some()
             && self.layout.live()
             && self.link_live()
-            && identity(dir).ok() == self.identity
+            && crate::files::directory_identity(dir).ok() == self.identity
     }
 
     pub(crate) fn live_for(&self, opened: &Path) -> bool {
@@ -196,7 +196,7 @@ impl Tree {
             && self.identity.is_some()
             && self.layout.live()
             && self.link_live()
-            && identity(&self.path).ok() == self.identity
+            && crate::files::directory_identity(&self.path).ok() == self.identity
     }
 
     /// History search provenance (`query`/`ranked`): admits a sibling worktree whose projected
@@ -214,7 +214,7 @@ impl Tree {
                 && self.layout.live()
                 && target_layout.live()
                 && dunce::canonicalize(link_path).ok().as_ref() == Some(target)
-                && identity(target).ok().as_deref() == Some(target_id.as_str());
+                && crate::files::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
         }
         let project_missing = self.nested_missing
             || std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
@@ -227,7 +227,7 @@ impl Tree {
             && if project_missing {
                 std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             } else {
-                self.identity.is_some() && identity(&self.path).ok() == self.identity
+                self.identity.is_some() && crate::files::directory_identity(&self.path).ok() == self.identity
             }
     }
 

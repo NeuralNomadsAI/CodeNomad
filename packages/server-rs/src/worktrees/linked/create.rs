@@ -89,7 +89,7 @@ async fn create_owned(
     if !crate::git::sha(&rev) {
         return Err(native_error());
     }
-    let relative = from.source_relative(&w.path, catalogue.get("root")?.registered()).ok_or_else(native_error)?;
+    let relative = from.source_relative(&w.path, catalogue.get("root")?.registered()).ok_or_else(|| native_error())?;
     if !relative.as_os_str().is_empty() {
         let relative = host(&relative)?.replace('\\', "/");
         let kind = git(from.registered(), &["cat-file", "-t", &format!("{rev}:{relative}")]).await.ok();
@@ -275,9 +275,9 @@ async fn create_owned(
         "directory": catalogue.parent, "name": name});
     let _invalidate = blocking_invalidation(&app);
     let created = native_at(&app, &endpoint, Method::POST, "/api/worktree", &[], Some(body), 64 * 1024).await?;
-    let service = created["directory"].as_str().ok_or_else(native_error)?;
+    let service = created["directory"].as_str().ok_or_else(|| native_error())?;
     let inside = |d: &PathBuf| *d != catalogue.parent && d.starts_with(&catalogue.parent);
-    physical(service).filter(inside).ok_or_else(native_error)?;
+    physical(service).filter(inside).ok_or_else(|| native_error())?;
     if catalogue.by_registered(service).is_some() {
         return Err(native_error());
     }
@@ -294,7 +294,7 @@ async fn create_owned(
     let checkout = confirmed
         .by_registered(service)
         .filter(|t| t.slug != "root" && t.head.as_deref() == Some(&rev))
-        .ok_or_else(native_error)?;
+        .ok_or_else(|| native_error())?;
     let args = if existing { vec!["switch", "--", branch] } else { vec!["switch", "-c", branch] };
     if git(checkout.registered(), &args).await.is_err() {
         let rollback_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -309,7 +309,7 @@ async fn create_owned(
     let row = updated
         .by_registered(service)
         .filter(|r| r.branch.as_deref() == Some(branch))
-        .ok_or_else(native_error)?
+        .ok_or_else(|| native_error())?
         .public();
     announce(&app, &w);
     Ok((Status::CREATED, Json(row)))

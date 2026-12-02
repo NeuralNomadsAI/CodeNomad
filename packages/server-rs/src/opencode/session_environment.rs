@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+#[track_caller]
 pub(super) fn unavailable() -> Error {
     error(Status::BAD_GATEWAY, "session_environment_failed")
 }

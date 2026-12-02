@@ -40,7 +40,7 @@ async fn no_blockers_at(
     let locations =
         native_at_deadline(app, endpoint, Method::GET, "/api/debug/location", &[], None, 4 * 1024 * 1024, deadline)
             .await?;
-    let rows = locations.as_array().ok_or_else(native_error)?;
+    let rows = locations.as_array().ok_or_else(|| native_error())?;
     let mut seen_directories = HashSet::new();
     let mut directories: Vec<String> = Vec::with_capacity(rows.len() + 1);
     if seen_directories.insert(target.service.clone()) {
@@ -52,7 +52,7 @@ async fn no_blockers_at(
         if matches!(row.get("workspaceID"), Some(v) if !v.is_null()) {
             return Err(conflict("Unsupported native location"));
         }
-        let dir = row["directory"].as_str().ok_or_else(native_error)?.to_owned();
+        let dir = row["directory"].as_str().ok_or_else(|| native_error())?.to_owned();
         if seen_directories.insert(dir.clone()) {
             directories.push(dir);
         }
@@ -64,9 +64,10 @@ async fn no_blockers_at(
                 let list =
                     native_at_deadline(app, endpoint, Method::GET, resource, &query, None, 1024 * 1024, deadline)
                         .await?;
-                let list = list["data"].as_array().ok_or_else(native_error)?;
+                let list = list["data"].as_array().ok_or_else(|| native_error())?;
                 for row in list {
-                    if row["status"] == "running" && within(target, row["cwd"].as_str().ok_or_else(native_error)?) {
+                    if row["status"] == "running" && within(target, row["cwd"].as_str().ok_or_else(|| native_error())?)
+                    {
                         return Err(conflict("A running terminal blocks deletion"));
                     }
                 }
@@ -77,15 +78,15 @@ async fn no_blockers_at(
     }
     let projects =
         native_at_deadline(app, endpoint, Method::GET, "/api/project", &[], None, 4 * 1024 * 1024, deadline).await?;
-    let projects = projects.as_array().ok_or_else(native_error)?;
+    let projects = projects.as_array().ok_or_else(|| native_error())?;
     let mut project_ids = HashSet::from([catalogue.project.as_str()]);
     for row in projects {
-        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode::valid_id(r)).ok_or_else(native_error)?);
+        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode::valid_id(r)).ok_or_else(|| native_error())?);
     }
     let mut session_ids = Vec::new();
     for project in project_ids {
         for row in sessions_at(app, endpoint, project, deadline).await? {
-            let dir = row["location"]["directory"].as_str().ok_or_else(native_error)?;
+            let dir = row["location"]["directory"].as_str().ok_or_else(|| native_error())?;
             if within(target, dir) && !(allow_owned && project == catalogue.project) {
                 return Err(conflict("A session still owns the checkout"));
             }
@@ -96,8 +97,8 @@ async fn no_blockers_at(
         let checks = chunk.iter().map(|id| async move {
             let path = format!("/api/experimental/session/{id}/terminal");
             let ptys = native_at_deadline(app, endpoint, Method::GET, &path, &[], None, 1024 * 1024, deadline).await?;
-            for pty in ptys["data"].as_array().ok_or_else(native_error)? {
-                if pty["status"] == "running" && within(target, pty["cwd"].as_str().ok_or_else(native_error)?) {
+            for pty in ptys["data"].as_array().ok_or_else(|| native_error())? {
+                if pty["status"] == "running" && within(target, pty["cwd"].as_str().ok_or_else(|| native_error())?) {
                     return Err(conflict("A running persistent terminal blocks deletion"));
                 }
             }

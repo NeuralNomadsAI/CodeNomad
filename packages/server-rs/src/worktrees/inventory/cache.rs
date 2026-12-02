@@ -118,7 +118,7 @@ pub(crate) struct CachedHttp {
     pub registered_only: bool,
 }
 
-type CachedError = (Status, Value);
+type CachedError = (Status, Value, bool);
 type SseRead = SharedFuture<BoxFuture<'static, Option<Arc<Catalogue>>>>;
 type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool);
 type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>);
@@ -135,6 +135,7 @@ struct SseFlight {
 
 struct SseEntry {
     at: Instant,
+    retry_at: Option<Instant>,
     value: Option<Arc<Catalogue>>,
     endpoint: Arc<crate::opencode::Endpoint>,
     loading: Option<SseFlight>,
@@ -255,6 +256,7 @@ impl InventoryCache {
         for entry in self.sse_entries.values_mut() {
             if entry.value.as_ref().is_some_and(|v| v.project == project) {
                 entry.value = None;
+                entry.retry_at = None;
             }
         }
         for entry in self.http_entries.values_mut() {
@@ -278,6 +280,9 @@ impl InventoryCache {
         for entry in self.sse_entries.values_mut() {
             if let Some(earlier) = entry.at.checked_sub(by) {
                 entry.at = earlier;
+            }
+            if let Some(retry) = entry.retry_at {
+                entry.retry_at = retry.checked_sub(by);
             }
         }
     }
@@ -307,15 +312,16 @@ impl InventoryCache {
                 (HttpSnapshot::Git(cat), Some(ep)) if Arc::ptr_eq(&e.endpoint, ep) => !old.same_snapshot(cat),
                 _ => true,
             },
-            // A cold SSE flight already in progress may hold an older observation than this HTTP
-            // publication; revoke it so it cannot commit stale data after HTTP succeeds.
-            None => e.loading.is_some(),
+            // A cold SSE flight already in progress or backed off after failure may hold an older
+            // observation than this HTTP publication; clear it so SSE picks up the healthy state.
+            None => e.loading.is_some() || e.retry_at.is_some(),
         });
         if http_changed || sse_differs {
             let generation = self.sse_generation.entry(id).or_insert(0);
             *generation = generation.wrapping_add(1);
             if let Some(sse) = self.sse_entries.get_mut(&id) {
                 sse.value = None;
+                sse.retry_at = None;
                 if sse.loading.is_none() {
                     self.sse_entries.remove(&id);
                 }
@@ -352,6 +358,7 @@ fn invalidate_mode(app: &App, blocking: bool) {
     cache.sse_entries.retain(|_, entry| entry.loading.is_some());
     for entry in cache.sse_entries.values_mut() {
         entry.value = None;
+        entry.retry_at = None;
     }
     for entry in cache.http_entries.values_mut() {
         entry.expired = true;

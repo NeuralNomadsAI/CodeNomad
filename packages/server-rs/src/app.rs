@@ -350,6 +350,9 @@ pub fn error(code: Status, message: &str) -> Error {
     crate::automation::diagnostics::error(code.as_u16(), message, std::panic::Location::caller());
     (code, Json(json!({"error": message})))
 }
+pub fn error_silent(code: Status, message: &str) -> Error {
+    (code, Json(json!({"error": message})))
+}
 pub fn unavailable() -> Response {
     error(Status::NOT_IMPLEMENTED, "Route not implemented in this prototype").into_response()
 }

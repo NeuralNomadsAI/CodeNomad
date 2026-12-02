@@ -11,17 +11,48 @@ use serde_json::{Value, json};
 const KEPT: usize = 32;
 const TEXT: usize = 2048;
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+#[cfg(test)]
+static RECORDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+tokio::task_local! {
+    static SUPPRESSED: ();
+}
 
 fn record(text: String) {
     let text = match text.char_indices().nth(TEXT - 3) {
         Some((at, _)) if text.chars().count() > TEXT => format!("{}...", &text[..at]),
         _ => text,
     };
+    #[cfg(test)]
+    RECORDED.lock().unwrap_or_else(|e| e.into_inner()).push(text.clone());
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     if recent.len() == KEPT {
         recent.pop_front();
     }
     recent.push_back(text);
+}
+
+#[cfg(test)]
+pub(crate) fn recorded_count() -> usize {
+    RECORDED.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
+
+#[cfg(test)]
+pub(crate) fn recorded_since(from: usize) -> Vec<String> {
+    let log = RECORDED.lock().unwrap_or_else(|e| e.into_inner());
+    log.get(from..).map_or_else(Vec::new, |slice| slice.to_vec())
+}
+
+pub fn is_suppressed() -> bool {
+    SUPPRESSED.try_with(|_| ()).is_ok() || crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok()
+}
+
+pub fn suppress_sync<R>(f: impl FnOnce() -> R) -> R {
+    SUPPRESSED.sync_scope((), f)
+}
+
+pub async fn suppress<F: std::future::Future>(f: F) -> F::Output {
+    SUPPRESSED.scope((), f).await
 }
 
 /// Keeps the default hook (stderr), adds the panic with its location and, with
@@ -63,12 +94,16 @@ fn panic_text(info: &PanicHookInfo) -> String {
 
 /// A 5xx refusal other than "not implemented", at its call site.
 pub fn error(status: u16, message: &str, at: &Location) {
-    // Developer discovery translates ownership failures to unavailable/pending; the
-    // internal error is never the response. Panics still go through the separate hook.
-    if status >= 500 && status != 501 && crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_err()
-    {
+    // Swallowed probes and developer discovery translate internal failures into non-5xx
+    // outcomes; the internal error is never the response. Panics still go through the hook.
+    if status >= 500 && status != 501 && !is_suppressed() {
         record(format!("Rust server error {status} at {}:{}: {message}", at.file(), at.line()));
     }
+}
+
+pub fn record_response_error(err: &crate::Error, at: &Location) {
+    let message = err.1.0.get("error").and_then(Value::as_str).unwrap_or("Internal server error");
+    error(err.0.as_u16(), message, at);
 }
 
 /// `inspect` results: the host's last 32 logs, then this server's diagnostics.
@@ -116,5 +151,37 @@ mod tests {
         assert!(!texts.iter().any(|t| t.contains("fixture pending")));
         record("x".repeat(5000));
         assert_eq!(RECENT.lock().unwrap().back().unwrap().chars().count(), TEXT);
+    }
+
+    #[tokio::test]
+    async fn suppress_scopes_silence_5xx_and_wrappers_track_caller() {
+        let start = recorded_count();
+        suppress_sync(|| {
+            let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed sync");
+        });
+        suppress(async {
+            let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed async");
+        })
+        .await;
+        let upstream_line = line!() + 1;
+        let _ = crate::opencode::upstream_error();
+        let pre_dispatch_line = line!() + 1;
+        let _ = crate::opencode::pre_dispatch_unavailable();
+        let added = recorded_since(start);
+        assert!(!added.iter().any(|t| t.contains("suppressed sync")));
+        assert!(!added.iter().any(|t| t.contains("suppressed async")));
+        let file = file!();
+        assert!(
+            added
+                .iter()
+                .any(|t| t
+                    == &format!("Rust server error 502 at {file}:{upstream_line}: Workspace instance proxy failed")),
+            "upstream_error must track caller line, got: {added:?}"
+        );
+        assert!(
+            added.iter().any(|t| t
+                == &format!("Rust server error 502 at {file}:{pre_dispatch_line}: opencode_unavailable_before_send")),
+            "pre_dispatch_unavailable must track caller line, got: {added:?}"
+        );
     }
 }
