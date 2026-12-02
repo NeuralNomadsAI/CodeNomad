@@ -136,7 +136,10 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
                 close(s);
                 settings::transcript_filters::open(s);
                 if tx.by_keys() || tx.press_point().is_none() {
-                    tx.focus_when_shown("filters-preset-trigger", true);
+                    tx.focus_when_shown(
+                        settings::transcript_filters::initial_focus_target(s),
+                        true,
+                    );
                 }
             }),
         ));

@@ -386,7 +386,7 @@ fn execute_session_commands(shortcuts: bool) {
         send_key(&mut rt, Key::Function(9), Mods::default());
         assert_eq!(
             rt.take_url_requests(),
-            ["https://neuralnomadsai.github.io/CodeNomad/en/"]
+            ["https://codenomad.neuralnomadsai.org/en/"]
         );
     }
     let invoke = |rt: &mut Runtime<State>, command, key| {

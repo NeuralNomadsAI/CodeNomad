@@ -1,5 +1,6 @@
 //! Windows 10 1903+ ships ICU in System32. Resolve exports at runtime for older hosts.
 use std::{
+    collections::HashMap,
     ffi::{CString, c_void},
     ptr::{null, null_mut},
     sync::OnceLock,
@@ -14,6 +15,10 @@ type Proc = unsafe extern "system" fn() -> isize;
 type Handle = *mut *mut c_void;
 type Close = unsafe extern "C" fn(Handle);
 type DefaultZone = unsafe extern "C" fn(*mut u16, i32, *mut UErrorCode) -> i32;
+type OpenZones = unsafe extern "C" fn(*mut UErrorCode) -> Handle;
+type EnumNext = unsafe extern "C" fn(Handle, *mut i32, *mut UErrorCode) -> *const u16;
+type CanonicalZone =
+    unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i8, *mut UErrorCode) -> i32;
 type PatternOpen = unsafe extern "C" fn(*const u8, *mut UErrorCode) -> Handle;
 type PatternBest =
     unsafe extern "C" fn(Handle, *const u16, i32, *mut u16, i32, *mut UErrorCode) -> i32;
@@ -44,6 +49,11 @@ struct Icu {
     format_date: DateFormat,
     close_date: Close,
     default_zone: Option<DefaultZone>,
+    open_zones: Option<OpenZones>,
+    enum_next: Option<EnumNext>,
+    close_enum: Option<Close>,
+    canonical_zone: Option<CanonicalZone>,
+    system_zones: OnceLock<Option<HashMap<String, Vec<u16>>>>,
 }
 
 static ICU: OnceLock<Option<Icu>> = OnceLock::new();
@@ -73,6 +83,15 @@ impl Icu {
                     close_date: std::mem::transmute::<Proc, Close>(get(c"udat_close")?),
                     default_zone: get(c"ucal_getDefaultTimeZone")
                         .map(|symbol| std::mem::transmute::<Proc, DefaultZone>(symbol)),
+                    open_zones: get(c"ucal_openTimeZones")
+                        .map(|symbol| std::mem::transmute::<Proc, OpenZones>(symbol)),
+                    enum_next: get(c"uenum_unext")
+                        .map(|symbol| std::mem::transmute::<Proc, EnumNext>(symbol)),
+                    close_enum: get(c"uenum_close")
+                        .map(|symbol| std::mem::transmute::<Proc, Close>(symbol)),
+                    canonical_zone: get(c"ucal_getCanonicalTimeZoneID")
+                        .map(|symbol| std::mem::transmute::<Proc, CanonicalZone>(symbol)),
+                    system_zones: OnceLock::new(),
                 })
             })();
             if loaded.is_none() {
@@ -99,6 +118,10 @@ pub(super) fn month_day(millis: f64, locale: &str) -> Option<String> {
     format(millis, locale, "MMMd", None)
 }
 
+const UDAT_NONE: i32 = -1;
+const UDAT_MEDIUM: i32 = 2;
+const UDAT_SHORT: i32 = 3;
+
 /// Format an epoch timestamp with ICU's `UDAT_MEDIUM` date + `UDAT_SHORT` time (no seconds),
 /// matching `Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone })`.
 pub(super) fn medium_date_short_time(
@@ -106,28 +129,85 @@ pub(super) fn medium_date_short_time(
     locale: &str,
     zone: Option<&str>,
 ) -> Option<String> {
-    const UDAT_MEDIUM: i32 = 2;
-    const UDAT_SHORT: i32 = 3;
+    format_styled_with_fallback(millis, locale, zone, UDAT_SHORT, UDAT_MEDIUM)
+}
+
+/// Format an epoch timestamp with ICU's `UDAT_MEDIUM` date only (no time),
+/// matching `Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone })`.
+pub(super) fn medium_date(millis: f64, locale: &str, zone: Option<&str>) -> Option<String> {
+    format_styled_with_fallback(millis, locale, zone, UDAT_NONE, UDAT_MEDIUM)
+}
+
+fn format_styled_with_fallback(
+    millis: f64,
+    locale: &str,
+    zone: Option<&str>,
+    time_style: i32,
+    date_style: i32,
+) -> Option<String> {
     let icu = ICU.get_or_init(Icu::load).as_ref()?;
     let locale = CString::new(locale).ok()?;
     let locale_ptr = locale.as_ptr().cast();
-    let zone_utf16 = zone
-        .map(str::trim)
-        .filter(|z| !z.is_empty())
-        .map(|z| z.encode_utf16().collect::<Vec<_>>());
+    let zone_utf16 = zone.and_then(|z| icu.resolve_zone(z));
     icu.format_styled(
         millis,
         locale_ptr,
         zone_utf16.as_deref(),
-        UDAT_SHORT,
-        UDAT_MEDIUM,
+        time_style,
+        date_style,
     )
     .or_else(|| {
         zone_utf16
             .is_some()
-            .then(|| icu.format_styled(millis, locale_ptr, None, UDAT_SHORT, UDAT_MEDIUM))
+            .then(|| icu.format_styled(millis, locale_ptr, None, time_style, date_style))
             .flatten()
     })
+}
+
+fn parse_offset_hm(text: &str) -> Option<(char, u8, u8)> {
+    if !text.is_ascii() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let sign = match *bytes.first()? {
+        b'+' => '+',
+        b'-' => '-',
+        _ => return None,
+    };
+    let (hour, minute) = match bytes.len() {
+        3 => (text[1..3].parse::<u8>().ok()?, 0),
+        5 => (
+            text[1..3].parse::<u8>().ok()?,
+            text[3..5].parse::<u8>().ok()?,
+        ),
+        6 if bytes[3] == b':' => (
+            text[1..3].parse::<u8>().ok()?,
+            text[4..6].parse::<u8>().ok()?,
+        ),
+        _ => return None,
+    };
+    (hour < 24 && minute < 60).then_some((sign, hour, minute))
+}
+
+fn normalized_fixed_offset(zone: &str) -> Option<String> {
+    if !zone.is_ascii() {
+        return None;
+    }
+    if zone.eq_ignore_ascii_case("UTC") {
+        return Some("UTC".to_owned());
+    }
+    if zone.eq_ignore_ascii_case("GMT") {
+        return Some("GMT".to_owned());
+    }
+    let rest = if zone.len() > 3
+        && (zone[..3].eq_ignore_ascii_case("GMT") || zone[..3].eq_ignore_ascii_case("UTC"))
+    {
+        &zone[3..]
+    } else {
+        zone
+    };
+    let (sign, hour, minute) = parse_offset_hm(rest)?;
+    Some(format!("GMT{sign}{hour:02}:{minute:02}"))
 }
 
 pub(super) fn format(
@@ -166,6 +246,80 @@ pub(super) fn format(
 }
 
 impl Icu {
+    fn load_system_zones(&self) -> Option<HashMap<String, Vec<u16>>> {
+        let (open, next, close) = (self.open_zones?, self.enum_next?, self.close_enum?);
+        let mut status = 0;
+        let handle = unsafe { open(&mut status) };
+        if status > 0 || handle.is_null() {
+            return None;
+        }
+        let mut zones = HashMap::new();
+        loop {
+            let mut len = 0;
+            let mut next_status = 0;
+            let ptr = unsafe { next(handle, &mut len, &mut next_status) };
+            if next_status > 0 || ptr.is_null() {
+                break;
+            }
+            if let Ok(len) = usize::try_from(len)
+                && len > 0
+            {
+                let utf16 = unsafe { std::slice::from_raw_parts(ptr, len) };
+                if let Ok(name) = String::from_utf16(utf16) {
+                    zones
+                        .entry(name.to_ascii_lowercase())
+                        .or_insert_with(|| utf16.to_vec());
+                }
+            }
+        }
+        unsafe { close(handle) };
+        (!zones.is_empty()).then_some(zones)
+    }
+
+    /// Normalize a caller timezone for ICU or return `None` to fall back to the host default.
+    /// Numeric offsets (`+05`, `+0545`, `+05:45`) normalize to `GMT±HH:MM`; IANA/ICU names match
+    /// case-insensitively against ICU's system zones so unknown names never silently become UTC.
+    fn resolve_zone(&self, zone: &str) -> Option<Vec<u16>> {
+        let trimmed = zone.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(fixed) = normalized_fixed_offset(trimmed) {
+            return Some(fixed.encode_utf16().collect());
+        }
+        if let Some(zones) = self
+            .system_zones
+            .get_or_init(|| self.load_system_zones())
+            .as_ref()
+        {
+            return zones.get(&trimmed.to_ascii_lowercase()).cloned();
+        }
+        let encoded: Vec<u16> = trimmed.encode_utf16().collect();
+        let Some(canonical) = self.canonical_zone else {
+            return Some(encoded);
+        };
+        let mut out = [0u16; 128];
+        let mut is_system: i8 = 0;
+        let mut status = 0;
+        // ICU reads at most `encoded.len()` UTF-16 code units and writes at most `out.len()`.
+        let len = unsafe {
+            canonical(
+                encoded.as_ptr(),
+                i32::try_from(encoded.len()).ok()?,
+                out.as_mut_ptr(),
+                out.len() as i32,
+                &mut is_system,
+                &mut status,
+            )
+        };
+        if status > 0 || len <= 0 || is_system == 0 {
+            return None;
+        }
+        let slice = out.get(..len as usize)?;
+        let resolved = String::from_utf16(slice).ok()?;
+        (resolved != "Etc/Unknown").then(|| slice.to_vec())
+    }
+
     fn format(
         &self,
         millis: f64,

@@ -595,9 +595,9 @@ fn open_help_page(s: &mut State, tx: &mut Tx, page: HelpPage) {
     }
     let locale = settings::app_locale(s);
     let url = match page {
-        HelpPage::Home => format!("https://neuralnomadsai.github.io/CodeNomad/{locale}/"),
+        HelpPage::Home => format!("https://codenomad.neuralnomadsai.org/{locale}/"),
         HelpPage::Sponsor => {
-            format!("https://neuralnomadsai.github.io/CodeNomad/{locale}/sponsor.html")
+            format!("https://codenomad.neuralnomadsai.org/{locale}/sponsor.html")
         }
     };
     let report_failure = move |s: &mut State, url: &str| {

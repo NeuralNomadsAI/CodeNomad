@@ -41,8 +41,8 @@ fn open_help_and_sponsor_shortcuts_follow_locale_and_respect_guards() {
     assert_eq!(
         rt.take_url_requests(),
         [
-            "https://neuralnomadsai.github.io/CodeNomad/en/",
-            "https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html",
+            "https://codenomad.neuralnomadsai.org/en/",
+            "https://codenomad.neuralnomadsai.org/en/sponsor.html",
         ]
     );
 
@@ -64,8 +64,8 @@ fn open_help_and_sponsor_shortcuts_follow_locale_and_respect_guards() {
     assert_eq!(
         rt.take_url_requests(),
         [
-            "https://neuralnomadsai.github.io/CodeNomad/de/",
-            "https://neuralnomadsai.github.io/CodeNomad/de/sponsor.html",
+            "https://codenomad.neuralnomadsai.org/de/",
+            "https://codenomad.neuralnomadsai.org/de/sponsor.html",
         ]
     );
 
@@ -144,6 +144,6 @@ fn open_help_and_sponsor_shortcuts_follow_locale_and_respect_guards() {
     send_key(&mut home_rt, Key::Function(8), Mods::default());
     assert_eq!(
         home_rt.take_url_requests(),
-        ["https://neuralnomadsai.github.io/CodeNomad/en/"]
+        ["https://codenomad.neuralnomadsai.org/en/"]
     );
 }
