@@ -232,7 +232,13 @@ jobs:
           fi
 
           if [[ -n "$TAURI_UPDATER_PUBKEY" ]]; then
-            UPDATER_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            UPDATER_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
           else
             UPDATER_PUBKEY_SHA256="none"
           fi
@@ -349,7 +355,7 @@ jobs:
               declare -A SEEN=()
               while IFS= read -r line || [[ -n "$line" ]]; do
                 line="${line%$'\r'}"
-                if [[ ! "$line" =~ ^([a-z_]+)=([^[:cntrl:]]*)$ ]]; then
+                if [[ ! "$line" =~ ^([a-z][a-z0-9_]*)=([^[:cntrl:]]*)$ ]]; then
                   echo "Malformed line in restored Rune release plan" >&2
                   exit 1
                 fi
@@ -737,9 +743,22 @@ jobs:
                 exit 1
               fi
               RELEASE_ID=$(jq -r '.id' <<< "$EXISTING")
-              CUR_BODY=$(jq -r '.body // ""' <<< "$EXISTING")
-              if grep -Fq "<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} " <<< "$CUR_BODY"; then
-                if ! grep -Fq "$PLAN_MARKER" <<< "$CUR_BODY"; then
+              FRESH=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+              if ! jq -e --arg sha "$SHA" --arg tag "$TAG" --argjson pre "$PRERELEASE" \
+                  '.draft == true and .tag_name == $tag and .prerelease == $pre and .target_commitish == $sha' \
+                  <<< "$FRESH" >/dev/null; then
+                echo "Refusing to overwrite ${TAG}: draft ${RELEASE_ID} changed before plan binding" >&2
+                exit 1
+              fi
+              CUR_BODY=$(jq -r '(.body // "") | gsub("\r"; "")' <<< "$FRESH")
+              MATCHING_MARKERS=$(jq -r --arg plan_marker "$PLAN_MARKER" '
+                [ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length
+              ' <<< "$FRESH")
+              SAME_RUN_MARKERS=$(jq -r --arg prefix "<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} " '
+                [ (.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith($prefix)) ] | length
+              ' <<< "$FRESH")
+              if (( SAME_RUN_MARKERS > 0 )); then
+                if (( MATCHING_MARKERS != 1 || SAME_RUN_MARKERS != 1 )); then
                   echo "Draft release ${RELEASE_ID} plan marker does not match current run's authenticated plan" >&2
                   exit 1
                 fi
@@ -993,8 +1012,12 @@ jobs:
           if ([string]::IsNullOrEmpty($env:TAURI_UPDATER_PUBKEY)) {
             $actualPubkeySha = "none"
           } else {
-            $normalized = [regex]::Replace($env:TAURI_UPDATER_PUBKEY, '\s+', '')
-            $bytes = [System.Text.Encoding]::UTF8.GetBytes($normalized)
+            $trimmed = $env:TAURI_UPDATER_PUBKEY.Trim()
+            if ([string]::IsNullOrEmpty($trimmed) -or $trimmed -match '\s' -or $trimmed -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+              throw "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace"
+            }
+            $env:TAURI_UPDATER_PUBKEY = $trimmed
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($trimmed)
             $actualPubkeySha = ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', '').ToLowerInvariant()
           }
           if ($actualPubkeySha -ne $env:EXPECTED_UPDATER_PUBKEY_SHA256) {
@@ -1327,10 +1350,17 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             else
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | shasum -a 256 | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | shasum -a 256 | awk '{print $1}')
             fi
           else
             ACTUAL_PUBKEY_SHA256="none"
@@ -1513,10 +1543,17 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             else
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | shasum -a 256 | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | shasum -a 256 | awk '{print $1}')
             fi
           else
             ACTUAL_PUBKEY_SHA256="none"
@@ -2042,10 +2079,17 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             else
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | shasum -a 256 | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | shasum -a 256 | awk '{print $1}')
             fi
           else
             ACTUAL_PUBKEY_SHA256="none"
@@ -2225,10 +2269,17 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             else
-              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | shasum -a 256 | awk '{print $1}')
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | shasum -a 256 | awk '{print $1}')
             fi
           else
             ACTUAL_PUBKEY_SHA256="none"
@@ -2384,7 +2435,14 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
           else
             ACTUAL_PUBKEY_SHA256="none"
           fi
@@ -2926,7 +2984,14 @@ jobs:
           [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TAURI_UPDATER_PUBKEY" | tr -d '[:space:]' | sha256sum | awk '{print $1}')
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
           else
             ACTUAL_PUBKEY_SHA256="none"
           fi
@@ -3233,6 +3298,7 @@ jobs:
             verify_single_file "$dir" "$name"
             RELEASE=$(verify_draft_release)
             delete_draft_assets_by_name "$RELEASE" "$name"
+            verify_draft_release >/dev/null
             ENCODED_NAME=$(jq -rn --arg name "$name" '$name | @uri')
             curl --fail-with-body --silent --show-error -X POST \
               -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -3279,6 +3345,7 @@ jobs:
                 exit 1
               fi
               delete_draft_assets_by_name "$RELEASE" "$KEEP_APK"
+              verify_draft_release >/dev/null
               QUERY=$(jq -rn --arg name "$KEEP_APK" --arg label "${KEEP_APK} (versionCode $ANDROID_VERSION_CODE)" \
                 '"name=\($name | @uri)&label=\($label | @uri)"')
               curl --fail-with-body --silent --show-error -X POST \
@@ -3409,6 +3476,20 @@ jobs:
             echo "SHA-256 mismatch for pinned updater-artifacts.mjs before signing" >&2
             exit 1
           fi
+          if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
+            if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
+              echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before signing" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+          fi
 
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
           FRAGMENTS_DIR="${RUNNER_TEMP}/rune-updater-fragments"
@@ -3470,6 +3551,20 @@ jobs:
             echo "SHA-256 mismatch for pinned updater-artifacts.mjs before verification" >&2
             exit 1
           fi
+          if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+              exit 1
+            fi
+            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
+            if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
+              echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before manifest verification" >&2
+              exit 1
+            fi
+            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+          fi
           MANIFEST_PATH="${RUNNER_TEMP}/latest-rune.json"
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
           node "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
@@ -3486,6 +3581,11 @@ jobs:
               [[ "$old_asset" =~ ^[0-9]+$ ]]
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${old_asset}"
             done < <(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE")
+            RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+            jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+              .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
+              and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
+            ' <<< "$RELEASE" >/dev/null
             ENCODED_NAME=$(jq -rn --arg name "$name" '$name | @uri')
             curl --fail-with-body --silent --show-error -X POST \
               -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -3630,9 +3730,13 @@ jobs:
               exit 1
             fi
             # An unsigned alpha can resume a draft whose previous attempt was signed.
+            RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+            jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+              .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
+              and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
+            ' <<< "$RELEASE" >/dev/null
             asset_api="repos/${GITHUB_REPOSITORY}/releases/assets"
-            ids=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-              --jq '.[] | select(.name == "latest-rune.json" or .name == "latest-rune.json.sig") | .id')
+            ids=$(jq -r '.assets[] | select(.name == "latest-rune.json" or .name == "latest-rune.json.sig") | .id' <<< "$RELEASE")
             for id in $ids; do
               [[ "$id" =~ ^[0-9]+$ ]]
               gh api -X DELETE "${asset_api}/${id}"
@@ -3693,16 +3797,17 @@ jobs:
           fi
           ASSETS_SET_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest, label})' <<< "$EXPECTED_JSON" | sha256sum | awk '{print $1}')
           PROMO_MARKER="<!-- rune-release-promotion: run_id=${GITHUB_RUN_ID} sha=${SHA} tag=${TAG} prerelease=${PRERELEASE} win_release_signed=${WIN_RELEASE_SIGNED} assets_sha256=${ASSETS_SET_SHA256} -->"
-          CUR_BODY=$(jq -r '.body // ""' <<< "$RELEASE")
+          CUR_BODY=$(jq -r '(.body // "") | gsub("\r"; "")' <<< "$RELEASE")
           CLEAN_BODY=$(awk '!/^<!-- rune-release-promotion: .* -->$/' <<< "$CUR_BODY")
           NEW_BODY="${CLEAN_BODY}"$'\n'"${PROMO_MARKER}"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
 
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" --arg promo_marker "$PROMO_MARKER" '
             .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
             and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
+            and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $promo_marker) ] | length) == 1)
           ' <<< "$RELEASE" >/dev/null
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
           if ! jq -e --argjson expected "$EXPECTED_JSON" '
