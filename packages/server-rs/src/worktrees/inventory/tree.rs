@@ -375,7 +375,7 @@ pub fn scope(mut w: Workspace, tree: &Tree) -> Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::{checkout, identity};
+    use super::super::layout::checkout;
     use super::*;
 
     #[tokio::test]
@@ -416,7 +416,7 @@ mod tests {
             locked: false,
             nested_missing: false,
             removable: slug != "root",
-            identity: Some(identity(&path).unwrap()),
+            identity: Some(crate::files::directory_identity(&path).unwrap()),
             path,
             layout,
             projected_link: None,
