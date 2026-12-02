@@ -180,8 +180,8 @@ fn keyboard_opens_sidecar_picker_and_only_running_sidecars_open_tabs() {
     let mut rt = workspace_runtime(false);
     rt.update(|s, tx| {
         s.screen.launcher_mut().unwrap().connection = Some(attested_backend(r#"["sidecars"]"#));
-        crate::settings::poll(s, tx);
         assert!(open(s, tx));
+        crate::settings::poll(s, tx);
     });
     let deadline = Instant::now() + Duration::from_secs(5);
     while rt.find(SIDECAR_BUTTON).is_none() {

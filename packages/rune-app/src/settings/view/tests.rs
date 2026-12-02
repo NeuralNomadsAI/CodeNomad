@@ -1154,11 +1154,11 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
     assert!(!rt.state.shared.borrow().transcript_ready());
     assert_eq!(
         rt.state.shared.borrow().transcript_error(),
-        Some("rune.connect_error")
+        Some("remoteRestore.unreachable")
     );
     let offline_tree = rt.accessibility_json().to_string();
     assert!(
-        offline_tree.contains("\"role\":\"alert\"") && offline_tree.contains("Connection failed"),
+        offline_tree.contains("\"role\":\"alert\"") && offline_tree.contains("Server unavailable"),
         "transport_lost must render the connection error alert in Chat: {offline_tree}"
     );
     assert!(
