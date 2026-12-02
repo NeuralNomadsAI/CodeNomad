@@ -55,7 +55,6 @@ pub(crate) struct Aside {
     copied: bool,
     copy_failed: bool,
     unwrapped_code: HashSet<usize>,
-    viewport: [f32; 2],
     floating: FloatingWindow,
     pending: Option<PendingAsk>,
     #[cfg(target_arch = "wasm32")]
@@ -247,16 +246,7 @@ pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
 }
 
 pub(crate) fn measure(s: &mut State, bounds: [f32; 4]) -> bool {
-    let next = [bounds[2], bounds[3]];
-    if !next[0].is_finite()
-        || !next[1].is_finite()
-        || (s.composer.aside.viewport[0] - next[0]).abs() <= 0.5
-            && (s.composer.aside.viewport[1] - next[1]).abs() <= 0.5
-    {
-        return false;
-    }
-    s.composer.aside.viewport = next;
-    s.composer.aside.open
+    s.composer.aside.floating.set_host_bounds(bounds) && s.composer.aside.open
 }
 
 fn copy_answer(s: &mut State, tx: &mut Tx) {
@@ -460,8 +450,9 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     let edit_scope = scope.clone();
     let key_scope = scope.clone();
     let escape_scope = scope.clone();
-    let viewport = if s.composer.aside.viewport[0] > 0.0 && s.composer.aside.viewport[1] > 0.0 {
-        s.composer.aside.viewport
+    let measured = s.composer.aside.floating.viewport();
+    let viewport = if measured[0] > 0.0 && measured[1] > 0.0 {
+        measured
     } else {
         let w = s.shell.width();
         let h = s.composer.resize_viewport_height.get();

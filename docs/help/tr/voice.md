@@ -37,7 +37,7 @@ Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar
 ## Bir istemi dikte edin {#dictate}
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
-2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin. Diğer modu seçmeden önce etkin modun işaretini kaldırın.
+2. **Diğer eylemler** yanındaki mikrofon düğmesini göstermek için **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin. **Dikte modu** veya **Konuşma modu** seçildiğinde doğrudan geçiş yapılır; etkin modun işaretini kaldırmak düğmeyi gizler.
 3. **Diğer eylemler** yanındaki mikrofonu basılı tutup konuşun, ardından metne dönüştürmek için bırakın. İstenirse mikrofon izni verin. Uyumlu uzak pencerede tıklamak yerel kayıt denetimlerini açar.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Dikte taslağı göndermez.
 
@@ -71,8 +71,8 @@ Gemini Live ve OpenAI Realtime yalnızca bu pencereyi açan sunucudaki oturumlar
 
 **Sohbet** kartında bir **Sohbet motoru** seçin:
 
-- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
-- **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini, sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
+- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin, ardından başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana, ses modu değiştirilene veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
+- **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin, **Diğer eylemler** yanındaki hoparlör düğmesine basın ve sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
 
 Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarları** ile sohbet kartını açın.
 

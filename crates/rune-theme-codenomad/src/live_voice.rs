@@ -549,11 +549,17 @@ pub fn consent_dialog<S: 'static>(
     let k = crate::kit(dark);
     let cancel_rc: Action<S> = Rc::new(on_cancel);
     let mut body = col()
+        .key("live-voice-consent-body")
         .w_full()
         .min_w(0.0)
+        .min_h(0.0)
+        .shrink()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .separate(Space::Xs)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .child(
             row()
                 .center_y()
@@ -623,6 +629,7 @@ pub fn consent_dialog<S: 'static>(
         on_drag,
     );
 
+    let panel_escape = cancel_rc.clone();
     let footer = row()
         .w_full()
         .min_w(0.0)
@@ -676,9 +683,19 @@ pub fn consent_dialog<S: 'static>(
                 .max_h(max_height)
                 .min_w(0.0)
                 .min_h(0.0)
+                .shrink()
                 .fill(t.color("surface-overlay"))
                 .border(1.0, t.color("border-base"))
-                .on_press(|_: &mut S| {}),
+                .on_press(|_: &mut S| {})
+                .on_key_preview(move |s: &mut S, event, tx| {
+                    if event.key == Key::Escape && event.mods == Mods::default() {
+                        if !tx.key_repeat() {
+                            panel_escape(s, tx);
+                        }
+                        return true;
+                    }
+                    false
+                }),
         )
         .child(header)
         .child(divider())

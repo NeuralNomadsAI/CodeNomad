@@ -37,6 +37,11 @@ pub fn goal_line<S: 'static>(
         .child(text(line.status).font(badge_text).color(t.color(fg)));
     let summary_key = "status-goal-summary";
     let single_line = single_line_summary(line.objective);
+    let summary_label = if single_line.is_empty() {
+        line.status.to_owned()
+    } else {
+        format!("{}: {}", line.status, single_line)
+    };
     let summary = row()
         .key(summary_key)
         .grow(1.0)
@@ -44,7 +49,7 @@ pub fn goal_line<S: 'static>(
         .items_center()
         .gap(t.space(Space::Sm).px())
         .role("group")
-        .label(format!("{}: {}", line.status, single_line))
+        .label(summary_label)
         .focusable(true)
         .child(badge)
         .child(

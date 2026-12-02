@@ -37,7 +37,7 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 ## Dictate a prompt {#dictate}
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
-2. In **More actions**, check **Dictation mode**. Uncheck the active mode before choosing the other one.
+2. In **More actions**, check **Dictation mode** to show the microphone next to **More actions**. Checking **Dictation mode** or **Conversation mode** switches directly between them; unchecking the active mode hides the button.
 3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
@@ -71,8 +71,8 @@ Gemini Live and OpenAI Realtime are available only for sessions on the server th
 
 In **Conversation**, choose a **Conversation engine**:
 
-- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
-- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, choose **Conversation mode** under **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
+- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you turn it off, switch voice mode or reload.
+- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, check **Conversation mode** under **More actions**, activate the speaker button next to **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
 
 If the provider becomes unavailable while the consent dialog is open, choose **Voice settings** to open the **Conversation** card.
 

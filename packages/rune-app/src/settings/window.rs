@@ -85,6 +85,13 @@ pub(crate) fn open_notifications(s: &mut State) {
     web::open_notifications(s);
 }
 
+pub(crate) fn open_voice(s: &mut State) {
+    #[cfg(not(target_arch = "wasm32"))]
+    open_window(s, Some(Section::Voice));
+    #[cfg(target_arch = "wasm32")]
+    web::open_voice(s);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
     if rune_theme_codenomad::automation::refuse_native_activation(

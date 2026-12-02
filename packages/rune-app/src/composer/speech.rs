@@ -65,7 +65,7 @@ impl Default for DictationState {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
     #[default]
     Off,
@@ -112,6 +112,21 @@ impl Voice {
 
     pub(crate) fn is_transcribing(&self) -> bool {
         matches!(self.dictation, DictationState::Transcribing(_))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_transcribing(
+        &mut self,
+        scope: Weak<()>,
+        replies: Receiver<Result<String, &'static str>>,
+    ) -> codenomad_client::Receiver<()> {
+        let (cancel, cancelled) = bounded(1);
+        self.dictation = DictationState::Transcribing(PendingTranscription {
+            scope,
+            cancel,
+            replies,
+        });
+        cancelled
     }
 
     #[cfg(test)]
@@ -500,7 +515,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut completed_transcription: Option<Result<String, &'static str>> = None;
     let mut transcription_stale = false;
     if let DictationState::Transcribing(pending) = &s.composer.voice.dictation {
-        if !pending.scope.ptr_eq(&current_scope) {
+        if !pending.scope.ptr_eq(&current_scope) || s.composer.voice.mode != Mode::Dictation {
             transcription_stale = true;
         } else if let Ok(result) = pending.replies.try_recv() {
             completed_transcription = Some(result);
@@ -527,6 +542,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+pub(crate) fn dictation_opens_settings(reason_key: &str) -> bool {
+    matches!(
+        reason_key,
+        "voice.command.off" | "voice.command.setupDictation" | "voice.command.capabilitiesError"
+    )
+}
+
 pub(crate) fn button(s: &State) -> El {
     let locale = crate::strings::locale();
     let recording = s.composer.voice.is_recording();
@@ -543,12 +565,13 @@ pub(crate) fn button(s: &State) -> El {
     }
     if transcribing {
         let label = t("promptInput.voiceInput.transcribing.title");
+        let help = format!("{label} — {}", t("alertDialog.actions.cancel"));
         return theme_composer::voice_button(
             label,
-            label.to_owned(),
+            help,
+            false,
             true,
-            true,
-            |_: &mut State, _| {},
+            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
         );
     }
 
@@ -560,6 +583,15 @@ pub(crate) fn button(s: &State) -> El {
             "voice.command.unavailable",
             &[("action", label), ("reason", reason)],
         );
+        if dictation_opens_settings(reason_key) {
+            return theme_composer::voice_button(
+                label,
+                help,
+                false,
+                false,
+                screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+            );
+        }
         return theme_composer::voice_button(label, help, true, false, |_: &mut State, _| {});
     }
 
@@ -603,17 +635,33 @@ fn select_mode(s: &mut State, requested: Mode) {
     };
 }
 
-pub(crate) fn mode_items(s: &State) -> [Rc<Item<State>>; 2] {
+pub(crate) fn mode_items(s: &State) -> Vec<Rc<Item<State>>> {
     let active_mode = s.composer.voice.mode;
-    [
-        (Mode::Dictation, "voice", "voice.command.dictation"),
+    let dictation_unavail = (!s.composer.voice.is_recording()
+        && !s.composer.voice.is_transcribing())
+    .then(|| unavailable_reason(s))
+    .flatten();
+    let conversation_unavail = (!super::live_voice::is_conversation_running(s))
+        .then(|| super::live_voice::conversation_unavailable_reason(s))
+        .flatten();
+    let needs_settings = dictation_unavail.is_some_and(dictation_opens_settings)
+        || conversation_unavail.is_some_and(|(_, opens_settings)| opens_settings);
+
+    let mut items = Vec::with_capacity(if needs_settings { 3 } else { 2 });
+    for (mode, id, label, reason_key) in [
+        (
+            Mode::Dictation,
+            "voice",
+            "voice.command.dictation",
+            dictation_unavail,
+        ),
         (
             Mode::Conversation,
             "conversation",
             "voice.command.conversation",
+            conversation_unavail.map(|(k, _)| k),
         ),
-    ]
-    .map(|(mode, id, label)| {
+    ] {
         let checked = active_mode == mode;
         let icon = if checked {
             &theme_composer::icons::CHECK_SQUARE
@@ -627,7 +675,21 @@ pub(crate) fn mode_items(s: &State) -> [Rc<Item<State>>; 2] {
         );
         item.checked = Some(checked);
         item.muted_label = active_mode != Mode::Off && !checked;
+        item.description = reason_key.map(|key| t(key).to_owned());
         item.icon = Some(Rc::new(move || workspace_tree::action_glyph(icon)));
-        Rc::new(item)
-    })
+        items.push(Rc::new(item));
+    }
+
+    if needs_settings {
+        let mut settings_item = Item::new(
+            "voice-settings",
+            t("voice.live.settings"),
+            screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+        );
+        settings_item.icon = Some(Rc::new(|| {
+            workspace_tree::action_glyph(&rune_theme_codenomad::live_voice::icons::SETTINGS)
+        }));
+        items.push(Rc::new(settings_item));
+    }
+    items
 }

@@ -257,12 +257,13 @@ pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
         Some(responsive::Section::Info) => "info",
         Some(responsive::Section::Remote) => "remote",
         Some(responsive::Section::Notifications) => "notifications",
+        Some(responsive::Section::Voice) => "voice",
         _ => "other",
     })
 }
 pub(crate) use window::{
     close, close_request, direct_entry, entries, open_info, open_notifications, open_opencode,
-    open_preferences, open_providers, open_remote, open_sidecars,
+    open_preferences, open_providers, open_remote, open_sidecars, open_voice,
 };
 
 pub(crate) fn take_pending_sidecar_open(

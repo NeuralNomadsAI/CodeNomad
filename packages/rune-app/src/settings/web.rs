@@ -452,6 +452,10 @@ pub(super) fn open_notifications(s: &mut State) {
     open_section(s, Section::Notifications);
 }
 
+pub(super) fn open_voice(s: &mut State) {
+    open_section(s, Section::Voice);
+}
+
 fn open_section(s: &mut State, requested: Section) {
     let panel = &mut s.settings.web;
     panel.deferred_open = None;
