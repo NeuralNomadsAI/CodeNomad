@@ -71,6 +71,7 @@ pub(crate) struct Reader {
     generation: u64,
     prefetched: Option<PrefetchedWindow>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
+    provisional_window: Option<codenomad_client::backend::WindowFence>,
     provisional_empty: bool,
     cached_preview: bool,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
@@ -152,6 +153,7 @@ impl Reader {
                 generation: 0,
                 prefetched: None,
                 provisional: None,
+                provisional_window: None,
                 provisional_empty: false,
                 cached_preview: false,
                 tail_fallback: None,
@@ -662,6 +664,7 @@ impl Reader {
         self.cached_context_avail = None;
         self.prefetched = None;
         self.provisional = None;
+        self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
         self.tail_fallback = None;
@@ -719,7 +722,7 @@ impl Reader {
             self.prefetched = None;
         }
         let pending = self.prefetched.as_ref()?;
-        if !pending.fence.boundary().is_current() {
+        if !pending.fence.preview_current() {
             self.prefetched = None;
             return None;
         }
@@ -731,6 +734,7 @@ impl Reader {
                         || (page.older.is_none() && page.newer.is_none())) =>
             {
                 self.provisional = Some(pending.fence.boundary());
+                self.provisional_window = Some(pending.fence.clone());
                 self.cached_preview = false;
                 self.provisional_empty = page.rows.is_empty();
                 Some(page)
@@ -798,10 +802,15 @@ impl Reader {
         self.provisional
             .as_ref()
             .is_some_and(|fence| !fence.is_current())
+            || self
+                .provisional_window
+                .as_ref()
+                .is_some_and(|fence| !fence.preview_current())
     }
 
     pub(super) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
         self.cached_context_avail = None;

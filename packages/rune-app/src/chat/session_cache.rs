@@ -444,7 +444,7 @@ mod tests {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let encoded = disk::encode(cache.entries.clone());
+            let encoded = disk::encode(disk::DiskPayload::from_entries(&cache.entries));
             let decoded = disk::decode(&encoded);
             // Disk format strips parts, omits tool-only rows and empty sessions, and marks stubs non-hydrated.
             assert_eq!(decoded.len(), 1);
@@ -490,7 +490,7 @@ mod tests {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let encoded = disk::encode(cache.entries.clone());
+            let encoded = disk::encode(disk::DiskPayload::from_entries(&cache.entries));
             let decoded = disk::decode(&encoded);
             assert_eq!(decoded.len(), 1);
             let disk_snap = decoded[0].disk.as_ref().unwrap();

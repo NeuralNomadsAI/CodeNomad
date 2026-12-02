@@ -1131,6 +1131,14 @@ impl WindowFence {
                 .is_some_and(|watch| !watch.is_closed())
     }
 
+    pub fn preview_current(&self) -> bool {
+        self.placement.is_current()
+            && self
+                .changed
+                .as_ref()
+                .is_none_or(|watch| !watch.is_closed())
+    }
+
     pub(crate) fn was_observed(&self) -> bool {
         self.changed.is_some()
     }
