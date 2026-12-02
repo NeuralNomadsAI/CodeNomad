@@ -36,6 +36,46 @@ fn losing_the_tail_preview_restores_the_original_confirmed_window() {
     assert_eq!(restored[0].id, "confirmed");
     assert!(!can_older);
 }
+#[test]
+fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replaces() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let page = |id: &str| crate::history::Page {
+        rows: vec![
+            crate::history::decode_message(&serde_json::json!({
+                "id": id, "type": "user", "text": "Passage"
+            }))
+            .unwrap()
+            .into(),
+        ],
+        older: None,
+        newer: None,
+        running: false,
+        user_file_references: false,
+    };
+    // Initial live preview over a prefetched/cached one.
+    let (mut reader, _lane) = Reader::open();
+    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.cached_preview = true;
+    assert!(reader.preview_initial(backend.history_fence(), &page("live")));
+    assert!(reader.provisional_window.is_none() && !reader.cached_preview);
+
+    // Latest live preview over a prefetched/cached one.
+    let (mut reader, _lane) = Reader::open();
+    reader.install(true);
+    let reading = Reading::default();
+    reader.jump_latest(&reading);
+    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.cached_preview = true;
+    let (mut displayed, mut can_older) = (Vec::new(), false);
+    assert!(reader.preview_latest(
+        backend.history_fence(),
+        &reading,
+        (&mut displayed, &mut can_older),
+        page("latest"),
+    ));
+    assert!(reader.provisional_window.is_none() && !reader.cached_preview);
+}
+
 use crate::{Phase, init, poll_chat};
 use rune::{Env, Runtime};
 

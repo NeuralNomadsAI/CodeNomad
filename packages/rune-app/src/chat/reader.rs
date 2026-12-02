@@ -770,6 +770,9 @@ impl Reader {
         }
         self.pending_placement = false;
         self.provisional = Some(fence);
+        // A live preview supersedes any prefetched or cached one: its watch must not expire it.
+        self.provisional_window = None;
+        self.cached_preview = false;
         self.provisional_empty = page.rows.is_empty();
         self.pending_scroll = !self.provisional_empty;
         true
@@ -793,6 +796,8 @@ impl Reader {
             self.tail_fallback = Some(previous);
         }
         self.provisional = Some(fence);
+        self.provisional_window = None;
+        self.cached_preview = false;
         self.provisional_empty = false;
         self.pending_scroll = true;
         true

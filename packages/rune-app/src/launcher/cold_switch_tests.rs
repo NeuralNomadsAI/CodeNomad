@@ -1137,5 +1137,23 @@ fn revoked_window_watch_from_step_started_rejects_stale_empty_prefetch() {
         }
         // History revision itself stayed unchanged, proving preview_current catches live-watch revocations.
         assert!(window_fence.boundary().is_current());
+
+        // Selecting the session afterwards settles on an authoritative window, not the revoked preview.
+        rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-empty")
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(
+                Instant::now() < deadline,
+                "ses-empty must settle on its authoritative window after the revoked prefetch"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
     });
 }

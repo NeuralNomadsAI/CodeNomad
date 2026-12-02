@@ -40,7 +40,11 @@ impl DiskPayload {
         entries
             .iter()
             .filter_map(|entry| {
-                if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+                if entry
+                    .fence
+                    .as_ref()
+                    .is_some_and(|fence| !fence.is_current())
+                {
                     return None;
                 }
                 let disk = entry.disk.as_ref()?;
