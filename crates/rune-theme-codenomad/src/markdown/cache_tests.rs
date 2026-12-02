@@ -570,3 +570,33 @@ fn caches_enforce_strict_entry_and_byte_bounds() {
     assert_eq!(out.as_ref(), expected.as_ref());
     assert!(prefix_cache_stats().total_bytes <= MAX_PREFIX_TOTAL_BYTES);
 }
+
+#[test]
+fn streaming_trailing_whitespace_display_math_matches_uncached() {
+    let doc = "$$ \na + b\n\n$$ \n\nHello\n\n$$\nc + d\n$$";
+    clear_prefix_cache();
+
+    // Reproduces the exact two-delta sequence (commit before trailing bare `$$\n` arrives).
+    let delta1 = "$$ \na + b\n\n$$ \n\nHello";
+    assert_eq!(
+        literal_breaks(delta1).as_ref(),
+        literal_breaks_with_images_uncached(delta1, false, &|_, _| None).as_ref(),
+        "delta 1 must match uncached normalization"
+    );
+    assert_eq!(
+        literal_breaks(doc).as_ref(),
+        literal_breaks_with_images_uncached(doc, false, &|_, _| None).as_ref(),
+        "delta 2 must match uncached normalization"
+    );
+
+    // Also verify byte-by-byte streaming across the full document.
+    clear_prefix_cache();
+    for end in 1..=doc.len() {
+        let prefix = &doc[..end];
+        assert_eq!(
+            literal_breaks(prefix).as_ref(),
+            literal_breaks_with_images_uncached(prefix, false, &|_, _| None).as_ref(),
+            "trailing-whitespace display math diverged at byte {end}"
+        );
+    }
+}

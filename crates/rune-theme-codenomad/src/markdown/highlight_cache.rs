@@ -273,9 +273,11 @@ pub(super) fn cached_syntax_spans(dark: bool, language: &str, source: &str) -> V
         return spans;
     }
     let spans = theme.spans(&syntax::highlight(Some(language), source), 0);
-    SPAN_CACHE.with_borrow_mut(|cache| {
-        cache.insert(appearance, theme, language, source, spans.clone());
-    });
+    if source.len() <= MAX_SYNTAX_ENTRY_SOURCE_BYTES {
+        SPAN_CACHE.with_borrow_mut(|cache| {
+            cache.insert(appearance, theme, language, source, spans.clone());
+        });
+    }
     spans
 }
 

@@ -88,7 +88,7 @@ impl PrefixCache {
         &mut self,
         source: &str,
         fallback_label: &dyn Fn(&str, bool) -> Option<String>,
-    ) -> Option<(usize, String)> {
+    ) -> Option<(usize, String, Vec<ImageDecision>)> {
         let best_idx = self
             .entries
             .iter()
@@ -112,21 +112,28 @@ impl PrefixCache {
         {
             self.prefix_hits += 1;
         }
-        Some((entry.raw_prefix.len(), entry.normalized_prefix.clone()))
+        Some((
+            entry.raw_prefix.len(),
+            entry.normalized_prefix.clone(),
+            entry.image_decisions.clone(),
+        ))
     }
 
     fn upsert(
         &mut self,
         superseded_raw_prefix: Option<&str>,
-        raw_prefix: String,
-        normalized_prefix: String,
-        image_decisions: Vec<ImageDecision>,
+        mut raw_prefix: String,
+        mut normalized_prefix: String,
+        mut image_decisions: Vec<ImageDecision>,
         ends_with_list: bool,
         ends_with_indented_code: bool,
     ) {
         if image_decisions.len() > MAX_IMAGE_DECISIONS {
             return;
         }
+        raw_prefix.shrink_to_fit();
+        normalized_prefix.shrink_to_fit();
+        image_decisions.shrink_to_fit();
         let bytes = PrefixEntry::compute_bytes(&raw_prefix, &normalized_prefix, &image_decisions);
         if bytes > MAX_PREFIX_ENTRY_BYTES || bytes > MAX_PREFIX_TOTAL_BYTES {
             return;
@@ -412,7 +419,7 @@ pub(super) fn normalize_prose_cached<'a>(
 
     let hit =
         PREFIX_CACHE.with_borrow_mut(|cache| cache.find_longest_prefix(source, fallback_label));
-    if let Some((prefix_len, norm_prefix)) = hit {
+    if let Some((prefix_len, norm_prefix, mut combined_decisions)) = hit {
         let tail = &source[prefix_len..];
         if let Some(sub) = find_commit_boundary(tail) {
             let mid = &tail[..sub.split];
@@ -431,18 +438,12 @@ pub(super) fn normalize_prose_cached<'a>(
             out.push_str(&combined_norm_prefix);
             out.push_str(&norm_rest);
 
+            combined_decisions.extend(mid_decisions);
             PREFIX_CACHE.with_borrow_mut(|cache| {
                 #[cfg(test)]
                 {
                     cache.committed_advances += 1;
                 }
-                let mut combined_decisions = cache
-                    .entries
-                    .iter()
-                    .find(|entry| entry.raw_prefix == &source[..prefix_len])
-                    .map(|entry| entry.image_decisions.clone())
-                    .unwrap_or_default();
-                combined_decisions.extend(mid_decisions);
                 cache.upsert(
                     Some(&source[..prefix_len]),
                     source[..new_raw_len].to_owned(),

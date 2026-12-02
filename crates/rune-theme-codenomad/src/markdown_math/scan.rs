@@ -3,7 +3,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::ops::Range;
 
 pub(super) fn standalone_display_blocks(source: &str, options: Options) -> Vec<Replacement> {
-    if !source.contains("$$\n") && !source.contains("$$\r\n") && !source.contains("\\[") {
+    if !source.contains("$$") && !source.contains("\\[") {
         return Vec::new();
     }
     let code: Vec<_> = Parser::new_ext(source, options)
