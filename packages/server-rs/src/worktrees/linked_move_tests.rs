@@ -1,7 +1,20 @@
 //! Tests for OpenCode 2.4.2+ cascading `Session.move` grouping and rollback in `worktrees::linked`.
-use super::*;
-use axum::{Router, extract::Request, response::IntoResponse, routing::any};
-use std::sync::{Arc, Mutex};
+use super::{Move, catalogue, place, placement::same_location_groups};
+use crate::{App, Workspace};
+use axum::{
+    Extension, Json, Router,
+    extract::{Path as Route, Request, State},
+    http::{Method, StatusCode as Status},
+    response::IntoResponse,
+    routing::any,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use uuid::Uuid;
 
 fn session_row(id: &str, parent: Option<&str>, dir: &str) -> Value {

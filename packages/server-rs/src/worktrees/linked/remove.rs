@@ -1,0 +1,389 @@
+use super::placement::{
+    directory, family, inactive, member_owner, move_members, native_move, sessions, sessions_at, within,
+};
+use super::{
+    Catalogue, DeleteError, Tree, announce, blocking_invalidation, catalogue, conflict, delete_worktree_at, git,
+    invalid, native_at_deadline, native_error, repo_common, row_id,
+};
+use crate::worktrees::{fence, inventory};
+use crate::{App, Error, Shared, error};
+use axum::{
+    Extension,
+    extract::{Path as Route, Query, State},
+    http::{Method, StatusCode as Status},
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{collections::HashSet, time::Duration};
+
+pub(super) async fn no_blockers(
+    app: &App,
+    target: &Tree,
+    catalogue: &Catalogue,
+    allow_owned: bool,
+) -> Result<(), Error> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
+    no_blockers_at(app, &endpoint, target, catalogue, allow_owned, deadline).await
+}
+
+async fn no_blockers_at(
+    app: &App,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    target: &Tree,
+    catalogue: &Catalogue,
+    allow_owned: bool,
+    deadline: tokio::time::Instant,
+) -> Result<(), Error> {
+    // Check every native location and project without artificial daemon-wide count caps,
+    // matching TS `routes/worktrees.ts:309-354`, pinned to one daemon endpoint and one overall deadline.
+    let locations =
+        native_at_deadline(app, endpoint, Method::GET, "/api/debug/location", &[], None, 4 * 1024 * 1024, deadline)
+            .await?;
+    let rows = locations.as_array().ok_or_else(native_error)?;
+    let mut seen_directories = HashSet::new();
+    let mut directories: Vec<String> = Vec::with_capacity(rows.len() + 1);
+    if seen_directories.insert(target.service.clone()) {
+        directories.push(target.service.clone());
+    }
+    for row in rows {
+        // Match TS `location.ts:25` (`Unsupported workspace selector`): refuse deletion when
+        // a remote workspace selector is present rather than sending an unqualified query.
+        if matches!(row.get("workspaceID"), Some(v) if !v.is_null()) {
+            return Err(conflict("Unsupported native location"));
+        }
+        let dir = row["directory"].as_str().ok_or_else(native_error)?.to_owned();
+        if seen_directories.insert(dir.clone()) {
+            directories.push(dir);
+        }
+    }
+    for chunk in directories.chunks(16) {
+        let checks = chunk.iter().map(|directory| async move {
+            let query = [("location[directory]", directory.as_str())];
+            for resource in ["/api/shell", "/api/pty"] {
+                let list =
+                    native_at_deadline(app, endpoint, Method::GET, resource, &query, None, 1024 * 1024, deadline)
+                        .await?;
+                let list = list["data"].as_array().ok_or_else(native_error)?;
+                for row in list {
+                    if row["status"] == "running" && within(target, row["cwd"].as_str().ok_or_else(native_error)?) {
+                        return Err(conflict("A running terminal blocks deletion"));
+                    }
+                }
+            }
+            Ok::<(), Error>(())
+        });
+        futures_util::future::try_join_all(checks).await?;
+    }
+    let projects =
+        native_at_deadline(app, endpoint, Method::GET, "/api/project", &[], None, 4 * 1024 * 1024, deadline).await?;
+    let projects = projects.as_array().ok_or_else(native_error)?;
+    let mut project_ids = HashSet::from([catalogue.project.as_str()]);
+    for row in projects {
+        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode::valid_id(r)).ok_or_else(native_error)?);
+    }
+    let mut session_ids = Vec::new();
+    for project in project_ids {
+        for row in sessions_at(app, endpoint, project, deadline).await? {
+            let dir = row["location"]["directory"].as_str().ok_or_else(native_error)?;
+            if within(target, dir) && !(allow_owned && project == catalogue.project) {
+                return Err(conflict("A session still owns the checkout"));
+            }
+            session_ids.push(row_id(&row)?.to_owned());
+        }
+    }
+    for chunk in session_ids.chunks(16) {
+        let checks = chunk.iter().map(|id| async move {
+            let path = format!("/api/experimental/session/{id}/terminal");
+            let ptys = native_at_deadline(app, endpoint, Method::GET, &path, &[], None, 1024 * 1024, deadline).await?;
+            for pty in ptys["data"].as_array().ok_or_else(native_error)? {
+                if pty["status"] == "running" && within(target, pty["cwd"].as_str().ok_or_else(native_error)?) {
+                    return Err(conflict("A running persistent terminal blocks deletion"));
+                }
+            }
+            Ok::<(), Error>(())
+        });
+        futures_util::future::try_join_all(checks).await?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Removal {
+    force: Option<String>,
+}
+
+pub async fn remove(
+    State(app): State<Shared>,
+    Route((id, slug)): Route<(String, String)>,
+    Query(query): Query<Removal>,
+    Extension(principal): Extension<crate::auth::Principal>,
+) -> Result<Status, Error> {
+    if slug == "root" {
+        return Err(invalid("Invalid worktree slug"));
+    }
+    let force = query.force.is_some_and(|force| force.eq_ignore_ascii_case("true"));
+    tokio::spawn(remove_owned(app, id, slug, force, principal)).await.map_err(|_| native_error())?
+}
+
+pub(super) async fn remove_owned(
+    app: Shared,
+    id: String,
+    slug: String,
+    force: bool,
+    principal: crate::auth::Principal,
+) -> Result<Status, Error> {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = |stage: &str| {
+        if *TRACE.get_or_init(|| std::env::var_os("CNRS_MUTATION_FENCE_TRACE").is_some()) {
+            eprintln!("mutation-fence DELETE {slug}: {stage}");
+        }
+    };
+    let w = app.workspace(&id)?;
+    let common = repo_common(&w.path, Status::BAD_REQUEST).await?;
+    trace("read catalogue");
+    principal.live()?;
+    let mut cat = catalogue(&app, &w, true).await?;
+    let preliminary = {
+        let target = cat.get(&slug)?;
+        if target.locked || !target.removable {
+            return Err(conflict("Worktree is locked or not removable"));
+        }
+        target.clone()
+    };
+    let preliminary_root = preliminary.registered();
+    let _deleting = fence::reserve_deletion_root(&fence::identity(preliminary_root)).map_err(conflict)?;
+    let _invalidate = blocking_invalidation(&app);
+    if app
+        .inner
+        .lock()
+        .unwrap()
+        .workspaces
+        .iter()
+        .any(|other| other.id != w.id && other.path.starts_with(preliminary_root))
+    {
+        return Err(conflict("Worktree is open in another workspace"));
+    }
+    trace("wait for topology");
+    #[cfg(test)]
+    crate::worktrees::fence_test_trace::record("topology reservation", "wait");
+    let (_guard, waited) = fence::serialize_checked(format!("worktree\n{}", fence::identity(&common))).await;
+    principal.live()?;
+    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+        return Err(conflict("Workspace changed"));
+    }
+    if waited {
+        cat = catalogue(&app, &w, false).await?;
+        let target = cat.get(&slug).map_err(|_| conflict("Worktree changed before deletion"))?;
+        if !target.same_physical_checkout(&preliminary) {
+            return Err(conflict("Worktree changed before deletion"));
+        }
+        if target.locked || !target.removable {
+            return Err(conflict("Worktree is locked or not removable"));
+        }
+    }
+    if app
+        .inner
+        .lock()
+        .unwrap()
+        .workspaces
+        .iter()
+        .any(|other| other.id != w.id && other.path.starts_with(preliminary_root))
+    {
+        return Err(conflict("Worktree is open in another workspace"));
+    }
+    if !force {
+        clean(cat.get(&slug)?).await?;
+    }
+    trace("first native blocker inventory");
+    no_blockers(&app, cat.get(&slug)?, &cat, true).await?;
+    trace("read evacuation sessions");
+    let rows = sessions(&app, &cat.project).await?;
+    let mut families = evacuation_families(&rows, cat.get(&slug)?)?;
+    let mut admitted = match evacuation_paths(&cat, cat.get(&slug)?, &families) {
+        Ok(paths) => paths,
+        Err(_) => {
+            cat = catalogue(&app, &w, false).await?;
+            let target = cat.get(&slug).map_err(|_| conflict("Worktree changed before deletion"))?;
+            if !target.same_physical_checkout(&preliminary) {
+                return Err(conflict("Worktree changed before deletion"));
+            }
+            families = evacuation_families(&rows, target)?;
+            evacuation_paths(&cat, target, &families)?
+        }
+    };
+    let target = cat.get(&slug)?;
+    let root = cat.get("root")?;
+    if root.nested_missing {
+        return Err(conflict("Evacuation destination is missing"));
+    }
+    // `worktreeDeletionFence.run`: the target and the evacuation destination stay blocked
+    // through evacuation, removal and rollback (consulted by `subagent-depth` writes).
+    // A drain timeout is not a `ProjectSessionError`: `asProjectError` answers 502.
+    admitted.extend([fence::identity(target.registered()), fence::identity(root.registered())]);
+    let paths: Vec<_> = admitted.iter().cloned().collect();
+    trace("enter fence drain");
+    let _fence = fence::block(&paths).await.map_err(|message| error(Status::BAD_GATEWAY, message))?;
+    #[cfg(test)]
+    let _trace = crate::worktrees::fence_test_trace::held("checkout fence");
+    trace("fence drained");
+    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+        return Err(conflict("Workspace changed"));
+    }
+    if app
+        .inner
+        .lock()
+        .unwrap()
+        .workspaces
+        .iter()
+        .any(|other| other.id != w.id && other.path.starts_with(target.registered()))
+    {
+        return Err(conflict("Worktree is open in another workspace"));
+    }
+    let fresh = catalogue(&app, &w, false).await?;
+    if fresh.get(&slug).ok() != Some(target)
+        || fresh.get("root").ok().is_none_or(|r| {
+            r.registered() != root.registered() || r.path != root.path || r.service != root.service || r.nested_missing
+        })
+    {
+        return Err(conflict("Worktree changed before deletion"));
+    }
+    let cat = fresh;
+    let target = cat.get(&slug)?;
+    let root = cat.get("root")?;
+    let families = evacuation_families(&sessions(&app, &cat.project).await?, target)?;
+    let needed = evacuation_paths(&cat, target, &families)?;
+    if !fence::covered(&admitted, &needed) {
+        return Err(conflict("Session worktrees changed before deletion"));
+    }
+    no_blockers(&app, target, &cat, true).await?;
+    let mut moved = Vec::new();
+    let mut final_endpoint = None;
+    let mut delete_uncertain = false;
+    let removal = async {
+        for members in &families {
+            principal.live()?;
+            let _ = move_members(&app, &w, &cat, Some(target), None, members, root, &principal).await?;
+            moved.extend(members.iter());
+        }
+        let final_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let endpoint = app.native.acquire(final_deadline).await.map_err(|_| native_error())?;
+        no_blockers_at(&app, &endpoint, target, &cat, false, final_deadline).await?;
+        let remaining = final_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(native_error());
+        }
+        let now = tokio::time::timeout_at(
+            final_deadline,
+            inventory::catalogue_at(&app, &w, false, Some(&endpoint), remaining),
+        )
+        .await
+        .map_err(|_| native_error())??;
+        if now.get(&slug).ok() != Some(target) {
+            return Err(conflict("Worktree changed before deletion"));
+        }
+        if !force {
+            tokio::time::timeout_at(final_deadline, clean(target)).await.map_err(|_| native_error())??;
+        }
+        if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+            return Err(conflict("Workspace changed"));
+        }
+        principal.live()?;
+        trace("issue native deletion");
+        match delete_worktree_at(&app, &endpoint, &cat.project, &target.service_root, force, final_deadline).await {
+            Ok(()) => {
+                final_endpoint = Some(endpoint);
+                Ok(())
+            }
+            Err(DeleteError::ConfirmedNoDelete(err)) => Err(err),
+            Err(DeleteError::Uncertain(err)) => {
+                delete_uncertain = true;
+                Err(err)
+            }
+        }
+    }
+    .await;
+    if let Err(err) = removal {
+        if !moved.is_empty() {
+            if delete_uncertain {
+                return Err(conflict("Deletion unconfirmed; sessions remain at the main checkout"));
+            }
+            let verified = catalogue(&app, &w, false)
+                .await
+                .map_err(|_| conflict("Deletion unconfirmed; sessions remain at the main checkout"))?;
+            if verified.get(&slug).ok() != Some(target) {
+                return Err(conflict("Checkout changed; sessions remain at the safe destination"));
+            }
+            let mut allowed_from = HashSet::from([root.service.as_str()]);
+            for member in moved {
+                let id = row_id(member)?;
+                let original = directory(member)?;
+                let session = crate::opencode::session_record(&app, id).await?;
+                let current_dir = directory(&session)?;
+                if current_dir == original {
+                    continue;
+                }
+                if session["projectID"] != cat.project
+                    || !allowed_from.contains(current_dir)
+                    || member_owner(&verified, verified.get(&slug).ok(), original)
+                        != member_owner(&cat, Some(target), original)
+                    || member_owner(&verified, verified.get(&slug).ok(), original).is_none()
+                {
+                    return Err(conflict("Evacuation rollback requires manual reconciliation"));
+                }
+                inactive(&app, std::slice::from_ref(&session)).await?;
+                native_move(&app, id, original).await?;
+                allowed_from.insert(original);
+                if directory(&crate::opencode::session_record(&app, id).await?)? != original {
+                    return Err(conflict("Evacuation rollback could not be verified"));
+                }
+            }
+        }
+        return Err(err);
+    }
+    let post = inventory::catalogue_at(&app, &w, false, final_endpoint.as_ref(), inventory::SCAN_TIMEOUT).await?;
+    if target.registered().exists() || post.get(&slug).is_ok() {
+        return Err(native_error());
+    }
+    app.file_watches.lock().unwrap().forget_under(target.registered());
+    announce(&app, &w);
+    Ok(Status::NO_CONTENT)
+}
+
+fn evacuation_families(rows: &[Value], target: &Tree) -> Result<Vec<Vec<Value>>, Error> {
+    let mut families = Vec::new();
+    let mut found = HashSet::new();
+    for row in rows {
+        if within(target, directory(row)?) {
+            let (id, members) = family(rows, row_id(row)?)?;
+            if found.insert(id) {
+                families.push(members);
+            }
+        }
+    }
+    Ok(families)
+}
+
+pub(super) fn evacuation_paths(
+    cat: &Catalogue,
+    target: &Tree,
+    families: &[Vec<Value>],
+) -> Result<HashSet<String>, Error> {
+    families
+        .iter()
+        .flatten()
+        .map(|row| {
+            let dir = directory(row)?;
+            let tree = member_owner(cat, Some(target), dir).ok_or_else(|| conflict("Session worktree is not owned"))?;
+            Ok(fence::identity(tree.registered()))
+        })
+        .collect()
+}
+
+pub(super) async fn clean(target: &Tree) -> Result<(), Error> {
+    let filter_flags = crate::git::filter_disables(target.registered()).await?;
+    let mut args: Vec<&str> = filter_flags.iter().map(String::as_str).collect();
+    args.extend(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    let status = git(target.registered(), &args).await?;
+    if status.is_empty() { Ok(()) } else { Err(conflict("Worktree has uncommitted changes")) }
+}

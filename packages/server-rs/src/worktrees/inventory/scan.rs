@@ -1,5 +1,5 @@
-use super::{Physical, checkout, git_layout_gone, inventory_read, native_error, physical_checkout, pre_config_stamps};
-use crate::Error;
+use super::layout::{Physical, checkout, git_layout_gone, inventory_read, physical_checkout, pre_config_stamps};
+use crate::{Error, worktrees::linked::native_error};
 use futures_util::{StreamExt, stream};
 use std::{
     path::Path,

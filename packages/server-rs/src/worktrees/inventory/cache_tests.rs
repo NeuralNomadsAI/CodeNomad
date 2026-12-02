@@ -1,6 +1,7 @@
+use super::super::{CatalogueRead, catalogue_in_at};
 use super::*;
 use crate::{
-    App, Workspace,
+    App, Error, Shared, Workspace,
     opencode::Native,
     worktrees::{Input, fence_test_trace::REQUEST, list, ownership::capture_directory_with_refresh, owns},
 };
