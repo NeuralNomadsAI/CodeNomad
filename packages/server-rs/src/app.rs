@@ -40,7 +40,7 @@ pub struct App {
     pub inner: Lock<Inventory>,
     pub events: Arc<events::Hub>,
     pub extension_jobs: Arc<Semaphore>,
-    pub devices: Option<Lock<auth::devices::Devices>>,
+    pub devices: Option<Arc<Lock<auth::devices::Devices>>>,
     pub remote_control: crate::remote_control::Manager,
     pub opened: Notify,
     pub workspace_closed: Notify,
@@ -189,7 +189,7 @@ impl App {
         meta: Value,
         native: Native,
         binary: PathBuf,
-        devices: Option<Lock<auth::devices::Devices>>,
+        devices: Option<Arc<Lock<auth::devices::Devices>>>,
         watches: watch::Watches,
         calendar_profile: Option<PathBuf>,
     ) -> Self {

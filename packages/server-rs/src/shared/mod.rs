@@ -87,14 +87,14 @@ struct WriteCancelState {
 }
 
 #[derive(Clone, Default)]
-pub struct WriteCancel(std::sync::Arc<std::sync::Mutex<WriteCancelState>>);
+pub struct WriteCancel(std::sync::Arc<panic_guard::Lock<WriteCancelState>>);
 
 impl WriteCancel {
     pub fn new() -> Self {
         Self::default()
     }
     fn set(&self, fut: Option<AbortFuture>) -> u64 {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.lock().unwrap();
         state.generation = state.generation.wrapping_add(1);
         state.body_finished = fut.is_none();
         let old = std::mem::replace(&mut state.fut, fut);
@@ -104,13 +104,13 @@ impl WriteCancel {
         generation
     }
     fn mark_finished(&self, generation: u64) {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.lock().unwrap();
         if state.generation == generation {
             state.body_finished = true;
         }
     }
     fn is_finished(&self, generation: u64) -> bool {
-        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.0.lock().unwrap();
         state.generation == generation && state.body_finished
     }
 }

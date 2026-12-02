@@ -1607,6 +1607,87 @@ async fn write_ws_masked_text(sock: &mut tokio::net::TcpStream, text: &str) -> s
     sock.write_all(&frame).await
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_during_slow_start_waits_for_rollback_and_dropped_start_releases_lease() {
+    let dir = crate::shared::test_dir("rc-slow-start-cancel");
+    let lease_file = dir.join("remote-control.owner");
+    let app = build_test_app(&dir, vec![], false);
+    let lease = OwnerLease::with_hooks(lease_file.clone(), 4242, Arc::new(|pid| pid == 4242));
+    app.remote_control.set_lease(lease.clone());
+
+    // 1. Cancelling a slow-path `start(Some(id))` blocked on the OS lease lock must wait for
+    //    `start` to roll back `startsOnLaunch` and release the lease instead of returning
+    //    `startsOnLaunch: true` prematurely.
+    let req_id = Uuid::new_v4();
+    let held_lease = lease.lock_mutex_file_for_test().unwrap();
+    let start_task = {
+        let app = app.clone();
+        tokio::spawn(async move { app.remote_control.start(&app, Some(req_id)).await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if app.remote_control.lease_io.try_lock().is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let cancel_task = {
+        let app = app.clone();
+        tokio::spawn(async move { app.remote_control.stop_requested(&app, Some(req_id)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(!cancel_task.is_finished(), "cancel must wait for pending slow-path start rollback");
+    drop(held_lease);
+
+    let cancelled_status = tokio::time::timeout(Duration::from_secs(5), cancel_task).await.unwrap().unwrap().unwrap();
+    assert_eq!(cancelled_status["startsOnLaunch"], false);
+    assert_eq!(cancelled_status["state"], "stopped");
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), start_task).await.unwrap().unwrap(),
+        Err(super::StartError::Failed(msg)) if msg == "Remote Control was stopped"
+    ));
+    let contender = OwnerLease::with_hooks(lease_file.clone(), 9999, Arc::new(|pid| pid == 4242));
+    assert!(contender.try_acquire(), "owner lease must not leak after cancelled slow start");
+    contender.release();
+
+    // 2. Dropping/aborting an HTTP `start()` future mid-lease-lock must keep `lease_io` held
+    //    until blocking I/O completes, then roll back both the owner lease and `startsOnLaunch`.
+    let req2 = Uuid::new_v4();
+    let held_lease = lease.lock_mutex_file_for_test().unwrap();
+    let dropped_start = {
+        let app = app.clone();
+        tokio::spawn(async move { app.remote_control.start(&app, Some(req2)).await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if app.remote_control.lease_io.try_lock().is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    dropped_start.abort();
+    let _ = dropped_start.await;
+    assert!(
+        app.remote_control.lease_io.try_lock().is_err(),
+        "dropping start future must not release lease_io while blocking OS lock is active"
+    );
+    drop(held_lease);
+    let _settled =
+        tokio::time::timeout(Duration::from_secs(5), app.remote_control.lifecycle_gate.lock()).await.unwrap();
+    assert!(!app.devices.as_ref().unwrap().lock().unwrap().starts_on_launch());
+    assert!(contender.try_acquire(), "owner lease must be released when dropped start rolls back");
+    contender.release();
+
+    app.remote_control.shutdown(&app).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn ws_accept_key(client_key: &str) -> String {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let input = format!("{client_key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");

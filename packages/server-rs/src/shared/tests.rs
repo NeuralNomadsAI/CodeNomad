@@ -356,3 +356,27 @@ async fn serve_local_shutdown_drain_exits_promptly_with_stalled_client() {
     assert!(on_shutdown_called.load(Ordering::SeqCst));
     drop((stalled_handler, half_open));
 }
+
+#[tokio::test]
+async fn write_cancel_and_stall_io_recover_after_lock_poison() {
+    let cancel = WriteCancel::new();
+    let poisoned = cancel.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = poisoned.0.lock().unwrap();
+        panic!("expected test panic while holding WriteCancel lock");
+    })
+    .join();
+
+    let token = tokio_util::sync::CancellationToken::new();
+    let generation = cancel.set(Some(Box::pin(token.clone().cancelled_owned())));
+    assert!(!cancel.is_finished(generation));
+    cancel.mark_finished(generation);
+    assert!(cancel.is_finished(generation));
+
+    let (client, mut server) = tokio::io::duplex(64);
+    let mut io = WriteStallIo::new(client, std::time::Duration::from_secs(5), cancel);
+    let _ = io.write(b"ok").await.unwrap();
+    let mut buf = [0u8; 2];
+    server.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"ok");
+}
