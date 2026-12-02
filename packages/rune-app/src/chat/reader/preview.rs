@@ -1,0 +1,209 @@
+//! Prefetched windows, provisional previews and first-draw placement.
+
+use super::{PrefetchedWindow, Reader};
+use crate::{State, chat::reading::Reading};
+use codenomad_client::Receiver;
+use std::sync::atomic::Ordering::SeqCst;
+
+impl Reader {
+    pub(crate) fn prefetch(
+        &mut self,
+        stamp: String,
+        window: Receiver<(String, crate::history::Page)>,
+        fence: codenomad_client::backend::WindowFence,
+    ) {
+        self.prefetched = Some(PrefetchedWindow {
+            stamp,
+            response: window,
+            fence,
+        });
+    }
+
+    pub(in crate::chat) fn cold_start(&mut self) {
+        self.pending_placement = true;
+        self.cold_initial = true;
+    }
+
+    pub(crate) fn prioritize_first_draw(&mut self) {
+        self.first_draw = Some(rune::Live::new([0.0; 4]));
+    }
+
+    pub(crate) fn awaiting_first_draw(&self) -> Option<&rune::Live<[f32; 4]>> {
+        self.first_draw.as_ref().filter(|rect| rect.get()[3] <= 0.0)
+    }
+
+    pub(crate) fn suspend_initial_for_selection(&mut self) {
+        if !self.cold_initial || self.hidden {
+            return;
+        }
+        self.stop_content();
+        self.selection_suspended = true;
+    }
+
+    pub(in crate::chat) fn resume_after_selection(&mut self) {
+        if std::mem::take(&mut self.selection_suspended) {
+            self.resume(self.bookmark.clone());
+        }
+    }
+
+    pub(in crate::chat) fn take_prefetched(&mut self) -> Option<crate::history::Page> {
+        if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
+            self.prefetched = None;
+        }
+        let pending = self.prefetched.as_ref()?;
+        if !pending.fence.boundary().is_current() {
+            self.prefetched = None;
+            return None;
+        }
+        let result = match pending.response.try_recv() {
+            Err(codenomad_client::TryRecvError::Empty) => return None,
+            Ok((stamp, page))
+                if stamp == pending.stamp
+                    && (!page.rows.is_empty()
+                        || (page.older.is_none() && page.newer.is_none())) =>
+            {
+                self.provisional = Some(pending.fence.boundary());
+                self.cached_preview = false;
+                self.provisional_empty = page.rows.is_empty();
+                Some(page)
+            }
+            _ => None,
+        };
+        self.prefetched = None;
+        result
+    }
+
+    pub(crate) fn provisional(&self) -> bool {
+        self.pending_placement || self.provisional.is_some()
+    }
+
+    pub(crate) fn has_empty_preview(&self) -> bool {
+        self.provisional_empty && self.provisional.is_some()
+    }
+
+    pub(super) fn has_latest_preview(&self) -> bool {
+        self.resuming_latest() && self.provisional.is_some()
+    }
+
+    pub(in crate::chat) fn preview_initial(
+        &mut self,
+        fence: codenomad_client::backend::HistoryFence,
+        page: &crate::history::Page,
+    ) -> bool {
+        if self.installed
+            || self.resuming_oldest()
+            || (page.rows.is_empty() && (page.older.is_some() || page.newer.is_some()))
+        {
+            return false;
+        }
+        self.pending_placement = false;
+        self.provisional = Some(fence);
+        self.provisional_empty = page.rows.is_empty();
+        self.pending_scroll = !self.provisional_empty;
+        true
+    }
+
+    pub(in crate::chat) fn preview_latest(
+        &mut self,
+        fence: codenomad_client::backend::HistoryFence,
+        reading: &Reading,
+        displayed: (&mut Vec<crate::history::Row>, &mut bool),
+        preview: crate::history::Page,
+    ) -> bool {
+        if !self.resuming_latest() || self.user_scrolled_while_resuming(reading) {
+            return false;
+        }
+        let previous = (
+            std::mem::replace(displayed.0, preview.rows),
+            std::mem::replace(displayed.1, preview.older.is_some()),
+        );
+        if self.installed && self.provisional.is_none() {
+            self.tail_fallback = Some(previous);
+        }
+        self.provisional = Some(fence);
+        self.provisional_empty = false;
+        self.pending_scroll = true;
+        true
+    }
+
+    pub(in crate::chat) fn provisional_expired(&self) -> bool {
+        self.provisional
+            .as_ref()
+            .is_some_and(|fence| !fence.is_current())
+    }
+
+    pub(in crate::chat) fn revoke_prefetch(&mut self) -> bool {
+        self.prefetched = None;
+        self.provisional_empty = false;
+        self.cached_preview = false;
+        self.cached_context_avail = None;
+        self.tail_fallback = None;
+        self.provisional.take().is_some()
+    }
+
+    pub(in crate::chat) fn expire_preview(&mut self) -> (Vec<crate::history::Row>, bool) {
+        let prior = self.tail_fallback.take().unwrap_or_default();
+        self.revoke_prefetch();
+        prior
+    }
+
+    pub(in crate::chat) fn has_confirmed_fallback(&self) -> bool {
+        self.tail_fallback.is_some()
+    }
+
+    pub(in crate::chat) fn refresh_stale_initial_window(&mut self) {
+        self.prefetched = None;
+        if !self.hidden && !self.installed {
+            self.resume(self.bookmark.clone());
+        }
+    }
+
+    pub(crate) fn mark_cached_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        self.cached_preview = self.mark_initial_preview(boundary);
+        self.cached_preview
+    }
+
+    pub(crate) fn mark_cached_empty_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        if !self.mark_cached_preview(boundary) {
+            return false;
+        }
+        self.provisional_empty = true;
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_cached_preview(&mut self) -> bool {
+        self.snapshot_scope = None;
+        if self.cached_preview {
+            self.revoke_prefetch();
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::chat) fn mark_initial_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        if self.hidden || self.installed || !boundary.is_current() {
+            return false;
+        }
+        self.prefetched = None;
+        self.provisional_empty = false;
+        self.provisional = Some(boundary);
+        true
+    }
+}
+
+pub(crate) fn placement_pending(s: &State) -> bool {
+    crate::launcher::pending_selection(s).is_some()
+        || s.reader
+            .as_ref()
+            .is_some_and(|reader| reader.pending_placement)
+}
