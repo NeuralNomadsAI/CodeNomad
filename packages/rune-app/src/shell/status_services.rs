@@ -225,10 +225,17 @@ impl Services {
     }
 
     pub(crate) fn close_customization(&mut self) -> bool {
+        self.customize.confirm_disable_missions = false;
         std::mem::take(&mut self.customize.popover_open)
     }
 
     fn dismiss_customization(&mut self, tx: &mut rune::Tx) -> bool {
+        if self.customize.confirm_disable_missions {
+            self.customize.confirm_disable_missions = false;
+            tx.return_focus("customize-tab-missions", tx.focus_visible());
+            tx.instant();
+            return true;
+        }
         if !self.close_customization() {
             return false;
         }

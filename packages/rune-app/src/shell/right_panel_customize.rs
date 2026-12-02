@@ -2,9 +2,11 @@
 //! drag-reorder and keyboard-reorder state, Solid-compatible JSON persistence, and popover view.
 
 use crate::{State, strings::t, workspace::RightPanelTab};
-use rune::{El, Tx};
+use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    status_panel,
+    Space, TextRole,
+    layout::{self, Layout},
+    settings as chrome, status_panel,
     toggle_sweep::{Sweep, Timing},
 };
 use std::{collections::HashSet, rc::Rc, sync::Mutex};
@@ -245,6 +247,7 @@ pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
+    pub(crate) confirm_disable_missions: bool,
     sweep: Sweep<Visibility>,
 }
 
@@ -260,6 +263,7 @@ impl Default for CustomizationState {
             popover_open: false,
             status_group_expanded: true,
             dragging_section: None,
+            confirm_disable_missions: false,
             sweep: Sweep::default(),
         }
     }
@@ -422,6 +426,7 @@ pub(super) fn popover_view(
             let visible = !config.is_tab_hidden(id);
             let choice = Visibility::Tab(tab);
             let toggle = set_visibility.clone();
+            let toggle_scope = s.input_scope.clone();
             let button = status_panel::customization_item_row(
                 format!("customize-tab-{id}"),
                 tab_label(tab),
@@ -430,7 +435,19 @@ pub(super) fn popover_view(
                 false,
                 false,
                 move |s: &mut State, tx| {
-                    toggle(s, vec![choice], !visible, tx);
+                    if tab == RightPanelTab::Missions && visible {
+                        if s.current_scope(&toggle_scope)
+                            && s.status_services.customize.popover_open
+                        {
+                            s.status_services.customize.confirm_disable_missions = true;
+                            tx.instant();
+                        }
+                    } else {
+                        if tab == RightPanelTab::Missions {
+                            s.status_services.customize.confirm_disable_missions = false;
+                        }
+                        toggle(s, vec![choice], !visible, tx);
+                    }
                 },
                 None,
             );
@@ -440,6 +457,84 @@ pub(super) fn popover_view(
                 visible,
                 tab == RightPanelTab::Missions,
             ));
+            if tab == RightPanelTab::Missions && visible && state.confirm_disable_missions {
+                let title = t("alertDialog.fallbackTitle.warning");
+                let message = t("missions.activation.disableConfirm");
+                let confirm_toggle = set_visibility.clone();
+                let confirm_scope = s.input_scope.clone();
+                let cancel_scope = s.input_scope.clone();
+                let modal_scope = s.input_scope.clone();
+                rows.push(
+                    col()
+                        .key("customize-missions-disable-confirm-dialog")
+                        .full_width()
+                        .inset_surface()
+                        .pad(Space::Sm)
+                        .separate(Space::Xs)
+                        .role("alertdialog")
+                        .label(title)
+                        .description(message)
+                        .focus_return("customize-tab-missions")
+                        .modal_tx(true, move |s: &mut State, tx| {
+                            if s.current_scope(&modal_scope) {
+                                s.status_services.customize.confirm_disable_missions = false;
+                                tx.return_focus("customize-tab-missions", tx.focus_visible());
+                                tx.instant();
+                            }
+                        })
+                        .child(text(title).text_role(TextRole::Button).role("heading"))
+                        .child(text(message).text_role(TextRole::Small).wrap())
+                        .child(
+                            layout::action_row()
+                                .child(
+                                    chrome::secondary_action_tx(
+                                        t("alertDialog.actions.cancel"),
+                                        false,
+                                        move |s: &mut State, tx| {
+                                            if s.current_scope(&cancel_scope) {
+                                                s.status_services
+                                                    .customize
+                                                    .confirm_disable_missions = false;
+                                                tx.return_focus(
+                                                    "customize-tab-missions",
+                                                    tx.focus_visible(),
+                                                );
+                                                tx.instant();
+                                            }
+                                        },
+                                    )
+                                    .key("customize-missions-disable-cancel")
+                                    .autofocus(),
+                                )
+                                .child(
+                                    chrome::primary_action_tx(
+                                        t("alertDialog.actions.confirm"),
+                                        false,
+                                        move |s: &mut State, tx| {
+                                            if s.current_scope(&confirm_scope)
+                                                && s.status_services.customize.popover_open
+                                            {
+                                                s.status_services
+                                                    .customize
+                                                    .confirm_disable_missions = false;
+                                                confirm_toggle(
+                                                    s,
+                                                    vec![Visibility::Tab(RightPanelTab::Missions)],
+                                                    false,
+                                                    tx,
+                                                );
+                                                tx.return_focus(
+                                                    "customize-tab-missions",
+                                                    tx.focus_visible(),
+                                                );
+                                            }
+                                        },
+                                    )
+                                    .key("customize-missions-disable-confirm"),
+                                ),
+                        ),
+                );
+            }
         }
     }
 
@@ -456,6 +551,7 @@ pub(super) fn popover_view(
         t("instanceShell.rightPanel.customize.reset"),
         move |s: &mut State, tx| {
             if s.current_scope(&scope_reset) {
+                s.status_services.customize.confirm_disable_missions = false;
                 reset();
                 tx.instant();
             }
@@ -463,6 +559,7 @@ pub(super) fn popover_view(
         move |s: &mut State, tx| {
             if s.current_scope(&scope_dismiss) {
                 s.status_services.customize.popover_open = false;
+                s.status_services.customize.confirm_disable_missions = false;
                 s.panel_scripts.forget_pending();
                 tx.return_focus("right-panel-customize-toggle", false);
             }
@@ -1176,5 +1273,93 @@ mod tests {
         assert!(!from_newer_rune.is_section_hidden(SECTION_MCP));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disabling_missions_requires_confirmation_while_enabling_toggles_directly() {
+        reset();
+        let mut state = crate::init();
+        state.status_services.customize.popover_open = true;
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, _| {
+                crate::strings::with_locale("en", || {
+                    rune::el().full_width().full_height().children(popover_view(
+                        s,
+                        360.0,
+                        false,
+                        &[
+                            RightPanelTab::Status,
+                            RightPanelTab::Files,
+                            RightPanelTab::Missions,
+                        ],
+                        &[SECTION_TOKENS, SECTION_MCP],
+                    ))
+                })
+            },
+            (360.0, 560.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+
+        // Clicking Missions while visible opens the disable confirmation dialog without hiding it.
+        let (x, y) = rt.find("customize-tab-missions").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(
+            !current().is_tab_hidden("missions"),
+            "Missions must remain enabled until confirmation is accepted"
+        );
+        assert!(
+            rt.find("customize-missions-disable-confirm-dialog")
+                .is_some()
+        );
+        let expected_copy = crate::strings::with_locale("en", || {
+            t("missions.activation.disableConfirm").to_owned()
+        });
+        assert!(
+            rt.accessibility_json().to_string().contains(&expected_copy),
+            "confirmation dialog must display missions.activation.disableConfirm"
+        );
+
+        // Cancel dismisses the dialog and keeps Missions enabled.
+        let (cx, cy) = rt.find("customize-missions-disable-cancel").unwrap();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.02);
+        assert!(
+            rt.find("customize-missions-disable-confirm-dialog")
+                .is_none()
+        );
+        assert!(!current().is_tab_hidden("missions"));
+
+        // Reopen and confirm -> hides Missions and closes the confirmation dialog.
+        let (x, y) = rt.find("customize-tab-missions").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let (ok_x, ok_y) = rt.find("customize-missions-disable-confirm").unwrap();
+        rt.pointer_down(ok_x, ok_y);
+        rt.pointer_up(ok_x, ok_y);
+        rt.frame(0.02);
+        assert!(
+            rt.find("customize-missions-disable-confirm-dialog")
+                .is_none()
+        );
+        assert!(current().is_tab_hidden("missions"));
+
+        // Re-enabling Missions toggles directly without a confirmation dialog.
+        let (x, y) = rt.find("customize-tab-missions").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(
+            rt.find("customize-missions-disable-confirm-dialog")
+                .is_none()
+        );
+        assert!(!current().is_tab_hidden("missions"));
+
+        reset();
     }
 }

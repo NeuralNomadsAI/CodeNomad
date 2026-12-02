@@ -12,7 +12,7 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, bounded,
-    folders::{Folder, Folders},
+    folders::{CreatedFolder, Folder, Folders},
 };
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use std::rc::Rc;
@@ -30,6 +30,13 @@ pub(super) const PARENT_BUTTON: &str = "directory-browser-parent";
 pub(super) const HOME_BUTTON: &str = "directory-browser-home";
 pub(super) const GO_BUTTON: &str = "directory-browser-go";
 pub(super) const RETRY_BUTTON: &str = "directory-browser-retry";
+pub(super) const NEW_FOLDER_BUTTON: &str = "directory-browser-new-folder";
+pub(super) const NEW_FOLDER_PANEL: &str = "directory-browser-new-folder-panel";
+pub(super) const NEW_FOLDER_INPUT: &str = "directory-browser-new-folder-input";
+#[cfg(test)]
+pub(super) const NEW_FOLDER_FOCUS: &str = "directory-browser-new-folder-input/value/input";
+pub(super) const NEW_FOLDER_CONFIRM: &str = "directory-browser-new-folder-confirm";
+pub(super) const NEW_FOLDER_CANCEL: &str = "directory-browser-new-folder-cancel";
 pub(super) const CANCEL_BUTTON: &str = "directory-browser-cancel";
 pub(super) const OPEN_BUTTON: &str = "directory-browser-open";
 pub(super) const UP_ROW: &str = "directory-browser-row-up";
@@ -53,6 +60,12 @@ struct InFlight {
     rx: Receiver<Result<Folders, String>>,
 }
 
+struct CreateInFlight {
+    request_id: u64,
+    connection_generation: u64,
+    rx: Receiver<Result<CreatedFolder, String>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Browser {
     open: bool,
@@ -62,6 +75,7 @@ pub(crate) struct Browser {
     request_id: u64,
     in_flight: Option<InFlight>,
     current_path: String,
+    current_server_path: Option<String>,
     parent_path: Option<String>,
     home_path: Option<String>,
     folders: Vec<Folder>,
@@ -70,6 +84,11 @@ pub(crate) struct Browser {
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
     error: Option<String>,
+    create_open: bool,
+    create_name: TextEdit,
+    create_error: Option<String>,
+    create_request_id: u64,
+    create_in_flight: Option<CreateInFlight>,
     return_focus: Option<String>,
     pending_restore_focus: Option<String>,
     on_select: Option<SelectCallback>,
@@ -83,6 +102,7 @@ impl Browser {
         self.backend = None;
         self.in_flight = None;
         self.current_path.clear();
+        self.current_server_path = None;
         self.parent_path = None;
         self.home_path = None;
         self.folders.clear();
@@ -91,6 +111,10 @@ impl Browser {
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
         self.error = None;
+        self.create_open = false;
+        self.create_name = TextEdit::new("");
+        self.create_error = None;
+        self.create_in_flight = None;
         self.return_focus = None;
         self.pending_restore_focus = None;
         self.on_select = None;
@@ -104,6 +128,14 @@ impl Browser {
 
     pub(super) fn is_loading(&self) -> bool {
         self.in_flight.is_some()
+    }
+
+    pub(super) fn is_creating(&self) -> bool {
+        self.create_in_flight.is_some()
+    }
+
+    pub(super) fn can_create_folder(&self) -> bool {
+        !self.is_loading() && !self.is_creating() && !self.current_path.is_empty()
     }
 
     pub(super) fn effective_target_path(&self) -> Option<String> {
@@ -144,7 +176,10 @@ pub(crate) fn is_open(s: &State) -> bool {
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {
-    is_open(s) && s.shell.directory_browser.path_input.is_composing()
+    is_open(s)
+        && (s.shell.directory_browser.path_input.is_composing()
+            || (s.shell.directory_browser.create_open
+                && s.shell.directory_browser.create_name.is_composing()))
 }
 
 pub(crate) fn can_open(s: &State) -> bool {
@@ -261,11 +296,103 @@ pub(super) fn navigate(s: &mut State, path: Option<String>, tx: &mut Tx) {
     if !is_open(s) {
         return;
     }
-    s.shell.directory_browser.selected = None;
-    s.shell.directory_browser.ignore_pointer_hover = true;
-    s.shell.directory_browser.error = None;
+    let browser = &mut s.shell.directory_browser;
+    browser.selected = None;
+    browser.ignore_pointer_hover = true;
+    browser.error = None;
+    browser.create_open = false;
+    browser.create_name = TextEdit::new("");
+    browser.create_error = None;
+    browser.create_in_flight = None;
     start_load(s, path, false);
     tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
+    tx.instant();
+}
+
+fn is_valid_folder_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.starts_with('~')
+        && !name.contains(['/', '\\', '\0'])
+}
+
+pub(super) fn open_create_folder(s: &mut State, tx: &mut Tx) {
+    if !is_open(s) || !s.shell.directory_browser.can_create_folder() {
+        return;
+    }
+    let browser = &mut s.shell.directory_browser;
+    browser.create_open = true;
+    browser.create_name = TextEdit::new("");
+    browser.create_error = None;
+    tx.focus_when_shown(NEW_FOLDER_INPUT, true);
+    tx.instant();
+}
+
+pub(super) fn cancel_create_folder(s: &mut State, tx: &mut Tx) {
+    if !is_open(s)
+        || !s.shell.directory_browser.create_open
+        || s.shell.directory_browser.is_creating()
+    {
+        return;
+    }
+    let browser = &mut s.shell.directory_browser;
+    browser.create_open = false;
+    browser.create_name = TextEdit::new("");
+    browser.create_error = None;
+    tx.return_focus(NEW_FOLDER_BUTTON, tx.focus_visible());
+    tx.instant();
+}
+
+pub(super) fn submit_create_folder(s: &mut State, tx: &mut Tx) {
+    if !is_open(s)
+        || !s.shell.directory_browser.create_open
+        || !s.shell.directory_browser.can_create_folder()
+    {
+        return;
+    }
+    let name = s.shell.directory_browser.create_name.text.trim().to_owned();
+    if !is_valid_folder_name(&name) {
+        s.shell.directory_browser.create_error = Some(format!(
+            "{} {}",
+            t("directoryBrowser.createFolder.invalidNameMessage"),
+            t("directoryBrowser.createFolder.invalidNameDetail"),
+        ));
+        tx.instant();
+        return;
+    }
+    let Some(backend) = s.shell.directory_browser.backend.clone() else {
+        return;
+    };
+    let parent = s
+        .shell
+        .directory_browser
+        .current_server_path
+        .clone()
+        .or_else(|| {
+            (!s.shell.directory_browser.current_path.is_empty())
+                .then(|| s.shell.directory_browser.current_path.clone())
+        });
+    let connection_generation = s.shell.directory_browser.connection_generation;
+    s.shell.directory_browser.create_request_id =
+        s.shell.directory_browser.create_request_id.wrapping_add(1);
+    let request_id = s.shell.directory_browser.create_request_id;
+    let (out, rx) = bounded(1);
+    let wake = s.wake.clone();
+    s.shell.directory_browser.create_error = None;
+    s.shell.directory_browser.create_in_flight = Some(CreateInFlight {
+        request_id,
+        connection_generation,
+        rx,
+    });
+    platform::spawn(async move {
+        let result = backend
+            .create_folder(parent.as_deref(), &name)
+            .await
+            .map_err(|err| err.to_string());
+        let _ = out.send(result).await;
+        wake();
+    });
     tx.instant();
 }
 
@@ -435,6 +562,38 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.instant();
         return true;
     }
+    if let Some(create) = s.shell.directory_browser.create_in_flight.as_ref()
+        && let Ok(result) = create.rx.try_recv()
+    {
+        let finished = s
+            .shell
+            .directory_browser
+            .create_in_flight
+            .take()
+            .expect("in-flight folder creation");
+        if finished.request_id == s.shell.directory_browser.create_request_id
+            && finished.connection_generation == s.shell.directory_browser.connection_generation
+        {
+            match result {
+                Ok(created) => {
+                    navigate(s, Some(created.path), tx);
+                    tx.focus_when_shown(PATH_FIELD, true);
+                }
+                Err(err) => {
+                    let message = err.trim();
+                    s.shell.directory_browser.create_error = Some(
+                        if message.is_empty() || message.contains(char::is_control) {
+                            t("directoryBrowser.createFolder.errorFallback").to_owned()
+                        } else {
+                            message.to_owned()
+                        },
+                    );
+                }
+            }
+            tx.instant();
+            changed = true;
+        }
+    }
     let Some(in_flight) = s.shell.directory_browser.in_flight.as_ref() else {
         return changed;
     };
@@ -458,6 +617,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let next_path = listing.absolute.unwrap_or_default();
             let browser = &mut s.shell.directory_browser;
             browser.current_path = next_path.clone();
+            browser.current_server_path = (!next_path.is_empty()).then_some(listing.current);
             browser.parent_path = listing.parent;
             browser.home_path = listing.home;
             browser.folders = listing.folders;
@@ -563,6 +723,15 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !is_open(s) || is_composing(s) || blocked_by_higher_modal(s) {
         return false;
     }
+    if s.shell.directory_browser.create_open {
+        if event.key == Key::Escape && event.mods == Mods::default() {
+            if !tx.key_repeat() {
+                cancel_create_folder(s, tx);
+            }
+            return true;
+        }
+        return false;
+    }
     if event.key == Key::Escape && event.mods == Mods::default() {
         if !tx.key_repeat() {
             close(s, tx);
@@ -598,6 +767,7 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                         | HOME_BUTTON
                         | GO_BUTTON
                         | RETRY_BUTTON
+                        | NEW_FOLDER_BUTTON
                         | CANCEL_BUTTON
                         | OPEN_BUTTON
                 )
@@ -621,6 +791,11 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 #[cfg(test)]
 pub(super) fn set_path_input_for_test(s: &mut State, path: &str) {
     s.shell.directory_browser.path_input.replace_text(path);
+}
+
+#[cfg(test)]
+pub(super) fn set_create_name_for_test(s: &mut State, name: &str) {
+    s.shell.directory_browser.create_name.replace_text(name);
 }
 
 #[cfg(test)]

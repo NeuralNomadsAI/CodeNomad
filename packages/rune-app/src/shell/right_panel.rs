@@ -297,7 +297,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .and_then(|at| scripts.get(at).cloned());
                 }
                 if let Some(tab) = tabs_for_click.get(index).copied() {
-                    s.status_services.customize.popover_open = false;
+                    s.status_services.close_customization();
                     workspace::set_right_panel_tab(s, tab);
                 }
                 tx.instant();
@@ -313,8 +313,11 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         touch,
         move |s: &mut State, _tx: &mut Tx| {
             if s.current_scope(&scope_customize) {
-                s.status_services.customize.popover_open =
-                    !s.status_services.customize.popover_open;
+                if s.status_services.customize.popover_open {
+                    s.status_services.close_customization();
+                } else {
+                    s.status_services.customize.popover_open = true;
+                }
             }
         },
     );

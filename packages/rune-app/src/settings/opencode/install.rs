@@ -1,7 +1,9 @@
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
-    settings::{OpenCodeStatus, install_opencode, local_opencode_offer, opencode_status},
+    settings::{
+        LegacyReplacement, OpenCodeStatus, install_opencode, local_opencode_offer, opencode_status,
+    },
 };
 
 const FAILED: &str = "settings.opencode.setup.actionFailed";
@@ -36,6 +38,7 @@ struct Offer {
     latest: Option<String>,
     shared: bool,
     foreign: bool,
+    legacy: Option<LegacyReplacement>,
 }
 
 impl Offer {
@@ -49,6 +52,7 @@ impl Offer {
             latest: status.latest.clone(),
             shared: status.needs_shared_installation,
             foreign: status.foreign_installation,
+            legacy: status.legacy_replacement.clone(),
         })
     }
 }
@@ -153,6 +157,7 @@ impl Install {
         }
         let (out, input) = bounded(1);
         let backend = backend.clone();
+        let replace_legacy = expected.legacy;
         self.write = Some((backend.client_id.clone(), input));
         #[cfg(target_os = "android")]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -167,7 +172,9 @@ impl Install {
             let (error, status) = if !marker_ok {
                 (Some(FAILED), None)
             } else {
-                let error = install_opencode(&backend).await.err();
+                let error = install_opencode(&backend, replace_legacy.as_ref())
+                    .await
+                    .err();
                 let status = opencode_status(&backend, true).await.ok();
                 (error, status)
             };

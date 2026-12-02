@@ -1,7 +1,9 @@
 use super::{
-    CANCEL_BUTTON, DIALOG_KEY, GO_BUTTON, HOME_BUTTON, LIST_KEY, OPEN_BUTTON, PARENT_BUTTON,
-    PATH_FIELD, RETRY_BUTTON, RowSelection, UP_ROW, blocked_by_higher_modal, close,
-    confirm_current, folder_row_key, handle_key, is_open, navigate, retry, submit_path_input,
+    CANCEL_BUTTON, DIALOG_KEY, GO_BUTTON, HOME_BUTTON, LIST_KEY, NEW_FOLDER_BUTTON,
+    NEW_FOLDER_CANCEL, NEW_FOLDER_CONFIRM, NEW_FOLDER_INPUT, NEW_FOLDER_PANEL, OPEN_BUTTON,
+    PARENT_BUTTON, PATH_FIELD, RETRY_BUTTON, RowSelection, UP_ROW, blocked_by_higher_modal,
+    cancel_create_folder, close, confirm_current, folder_row_key, handle_key, is_open, navigate,
+    open_create_folder, retry, submit_create_folder, submit_path_input,
 };
 use crate::{
     State,
@@ -11,7 +13,7 @@ use crate::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit, kit,
+    Space, TextRole, field_kit, kit,
     layout::{self, Layout},
     shell::command_palette as list_theme,
 };
@@ -29,6 +31,8 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         .unwrap_or_else(|| s.input_scope.clone());
     let render_locale = locale();
     let loading = browser.is_loading();
+    let creating = browser.is_creating();
+    let busy = loading || creating;
     let title = t("directoryBrowser.goTo");
 
     let active_descendant = browser.selected.as_ref().map(|sel| match sel {
@@ -77,14 +81,14 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
 
     let parent_target = browser.parent_path.clone();
     let home_target = browser.home_path.clone();
-    let home_disabled = loading
+    let home_disabled = busy
         || home_target.is_none()
         || home_target.as_deref() == Some(browser.current_path.as_str());
 
     let mut nav_actions = layout::action_row().separate(Space::Sm).child(button_tx(
         PARENT_BUTTON,
         t("directoryBrowser.goToParent"),
-        loading || parent_target.is_none(),
+        busy || parent_target.is_none(),
         screen::action_tx(&scope, move |s, tx| {
             if let Some(parent) = parent_target.clone() {
                 navigate(s, Some(parent), tx);
@@ -104,11 +108,97 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     nav_actions = nav_actions.child(button_tx(
         GO_BUTTON,
         t("directoryBrowser.goToTypedPath"),
-        loading || browser.path_input.text.trim().is_empty(),
+        busy || browser.path_input.text.trim().is_empty(),
         screen::action_tx(&scope, move |s, tx| {
             with_locale(render_locale, || submit_path_input(s, tx));
         }),
     ));
+
+    let create_panel = browser.create_open.then(|| {
+        let name_field = layout::hinted_field(
+            &browser.create_name,
+            t("directoryBrowser.createFolder.inputPlaceholder"),
+        )
+        .label(t("directoryBrowser.createFolder.inputLabel"))
+        .autofill(PATH_AUTOFILL)
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope) && !s.shell.directory_browser.is_creating() {
+                    &mut s.shell.directory_browser.create_name
+                } else {
+                    &mut s.rejected_edit
+                }
+            }
+        })
+        .on_change(screen::action_tx(&scope, |s, _| {
+            s.shell.directory_browser.create_error = None;
+        }))
+        .on_submit({
+            let scope = scope.clone();
+            move |s: &mut State, tx| {
+                if s.current_scope(&scope) {
+                    with_locale(render_locale, || submit_create_folder(s, tx));
+                }
+            }
+        })
+        .on_key({
+            let scope = scope.clone();
+            move |s: &mut State, event, tx| {
+                s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
+            }
+        })
+        .build(&field_kit(layout::dark()))
+        .key(NEW_FOLDER_INPUT)
+        .literal_direction();
+
+        let mut panel = col()
+            .key(NEW_FOLDER_PANEL)
+            .full_width()
+            .inset_surface()
+            .pad(Space::Sm)
+            .separate(Space::Sm)
+            .role("region")
+            .label(t("directoryBrowser.createFolder.title"))
+            .child(
+                text(t("directoryBrowser.createFolder.title"))
+                    .text_role(TextRole::Button)
+                    .role("heading"),
+            )
+            .child(name_field);
+        if let Some(err) = &browser.create_error {
+            panel = panel.child(
+                text(err.as_str())
+                    .text_role(TextRole::Small)
+                    .wrap()
+                    .role("alert"),
+            );
+        }
+        panel.child(
+            layout::action_row()
+                .separate(Space::Sm)
+                .child(button_tx(
+                    NEW_FOLDER_CANCEL,
+                    t("directoryBrowser.createFolder.cancelLabel"),
+                    creating,
+                    screen::action_tx(&scope, move |s, tx| {
+                        with_locale(render_locale, || cancel_create_folder(s, tx));
+                    }),
+                ))
+                .child(button_tx(
+                    NEW_FOLDER_CONFIRM,
+                    if creating {
+                        t("directoryBrowser.creating")
+                    } else {
+                        t("directoryBrowser.createFolder.confirmLabel")
+                    },
+                    creating || browser.create_name.text.trim().is_empty(),
+                    screen::action_tx(&scope, move |s, tx| {
+                        with_locale(render_locale, || submit_create_folder(s, tx));
+                    }),
+                )),
+        )
+    });
 
     let mut rows: Vec<El> = Vec::new();
     if let Some(error) = &browser.error {
@@ -142,7 +232,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                 Some(t("directoryBrowser.upOneLevel")),
                 None,
                 browser.selected == Some(RowSelection::Parent),
-                loading,
+                busy,
                 move |s: &mut State, hovered, _| {
                     if hovered
                         && s.current_scope(&hover_scope)
@@ -157,7 +247,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     }
                 },
             );
-            if !loading {
+            if !busy {
                 up_row = up_row.on_pointer_move(move |s: &mut State, p| {
                     if !s.current_scope(&move_scope) {
                         return;
@@ -186,7 +276,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     None,
                     None,
                     browser.selected == Some(RowSelection::Folder(index)),
-                    loading,
+                    busy,
                     move |s: &mut State, hovered, _| {
                         if hovered
                             && s.current_scope(&hover_scope)
@@ -202,7 +292,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     },
                 )
                 .literal_direction();
-                if !loading {
+                if !busy {
                     row_el = row_el.on_pointer_move(move |s: &mut State, p| {
                         if !s.current_scope(&move_scope) {
                             return;
@@ -221,9 +311,21 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     }
 
     let list = list_theme::list(title, browser.viewport.1, rows).key(LIST_KEY);
-    let can_confirm = !loading && browser.effective_target_path().is_some();
+    let can_confirm = !busy && browser.effective_target_path().is_some();
     let footer = layout::action_row()
         .separate(Space::Sm)
+        .child(button_tx(
+            NEW_FOLDER_BUTTON,
+            if creating {
+                t("directoryBrowser.creating")
+            } else {
+                t("directoryBrowser.newFolder")
+            },
+            !browser.can_create_folder() || browser.create_open,
+            screen::action_tx(&scope, move |s, tx| {
+                with_locale(render_locale, || open_create_folder(s, tx));
+            }),
+        ))
         .child(button_tx(
             CANCEL_BUTTON,
             t("directoryBrowser.close"),
@@ -249,6 +351,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         })
         .child(path_field)
         .child(nav_actions)
+        .children(create_panel)
         .child(list)
         .child(footer);
 

@@ -688,6 +688,7 @@ mod tests {
                 state: "ready",
                 restart: None,
                 can_upgrade: false,
+                legacy_replacement: None,
                 needs_shared_installation: false,
                 foreign_installation: false,
                 has_installation_source: true,

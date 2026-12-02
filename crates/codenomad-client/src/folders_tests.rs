@@ -1,4 +1,4 @@
-use crate::folders::{Folder, Folders, parse};
+use crate::folders::{CreatedFolder, Folder, Folders, parse, parse_created};
 use serde_json::json;
 
 fn folder(name: &str, path: &str) -> Folder {
@@ -22,6 +22,7 @@ fn an_unrestricted_server_lists_absolute_folders_with_a_parent_and_a_home() {
     assert_eq!(
         listing,
         Folders {
+            current: "D:\\work".into(),
             absolute: Some("D:\\work".into()),
             parent: Some("D:\\".into()),
             home: Some("C:\\Users\\me".into()),
@@ -83,4 +84,112 @@ fn a_reply_without_its_metadata_or_with_too_many_folders_is_refused() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn created_folder_parser_validates_path() {
+    assert_eq!(
+        parse_created(&json!({"path": "src/new", "absolutePath": "/srv/root/src/new"})).unwrap(),
+        CreatedFolder {
+            path: "src/new".into(),
+            absolute_path: Some("/srv/root/src/new".into()),
+        }
+    );
+    assert!(parse_created(&json!({"path": ""})).is_err());
+    assert!(parse_created(&json!({"path": "bad\npath"})).is_err());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn create_folder_posts_payload_and_surfaces_server_errors() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let server = tokio::spawn(async move {
+            let responses = [
+                (
+                    "201 Created",
+                    "application/json",
+                    r#"{"path":"/work/demo","absolutePath":"/work/demo"}"#,
+                ),
+                ("409 Conflict", "text/plain; charset=utf-8", "Folder already exists"),
+                (
+                    "500 Internal Server Error",
+                    "application/json",
+                    r#"{"message":"Invalid folder creation request"}"#,
+                ),
+            ];
+            for (status, content_type, body) in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = stream.read(&mut tmp).await.unwrap();
+                    raw.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+                let content_len = head
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while raw.len() < header_end + content_len {
+                    let n = stream.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&tmp[..n]);
+                }
+                let req_body = String::from_utf8_lossy(
+                    &raw[header_end..header_end + content_len.min(raw.len() - header_end)],
+                )
+                .into_owned();
+                captured_srv.lock().unwrap().push(req_body);
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+
+        let backend = crate::backend::Backend::connect(&format!("http://{addr}"), "")
+            .await
+            .unwrap();
+        let created = backend.create_folder(Some("/work"), "demo").await.unwrap();
+        assert_eq!(created.path, "/work/demo");
+        assert_eq!(created.absolute_path.as_deref(), Some("/work/demo"));
+
+        let conflict = backend
+            .create_folder(Some("/work"), "demo")
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.to_string(), "Folder already exists");
+
+        let server_err = backend.create_folder(None, "bad").await.unwrap_err();
+        assert_eq!(server_err.to_string(), "Invalid folder creation request");
+
+        server.await.unwrap();
+        let bodies = captured.lock().unwrap();
+        let first: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        assert_eq!(first, json!({"parentPath": "/work", "name": "demo"}));
+        let third: serde_json::Value = serde_json::from_str(&bodies[2]).unwrap();
+        assert_eq!(third, json!({"name": "bad"}));
+    });
 }

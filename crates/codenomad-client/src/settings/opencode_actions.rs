@@ -25,12 +25,24 @@ pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
             .is_none_or(|id| meta["serverId"] == id))
 }
 
-pub async fn install_opencode(backend: &Backend) -> Result<(), &'static str> {
+pub async fn install_opencode(
+    backend: &Backend,
+    replace_legacy: Option<&super::LegacyReplacement>,
+) -> Result<(), &'static str> {
+    let body = match replace_legacy {
+        Some(legacy) => serde_json::json!({
+            "replaceLegacy": {
+                "path": legacy.path,
+                "version": legacy.version,
+            }
+        }),
+        None => serde_json::json!({}),
+    };
     let response = backend
         .client
         .post(format!("{}api/opencode/update", backend.base))
         .timeout(Duration::from_secs(300))
-        .json(&serde_json::json!({}))
+        .json(&body)
         .send()
         .await
         .map_err(|_| FAILED)?;

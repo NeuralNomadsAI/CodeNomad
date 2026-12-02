@@ -88,6 +88,7 @@ impl Status {
             state: "connected",
             restart: Some("settings.opencode.setup.restartAvailable"),
             can_upgrade: false,
+            legacy_replacement: None,
             needs_shared_installation: false,
             foreign_installation: false,
             has_installation_source: true,
@@ -240,18 +241,29 @@ impl Status {
         let Some(confirm) = &self.confirm else {
             return false;
         };
+        let kind_valid = match &confirm.kind {
+            ConfirmKind::RestartTroubleshooting => self
+                .extras
+                .as_ref()
+                .is_some_and(|extras| extras.can_restart),
+            ConfirmKind::ReloadConfig => {
+                self.flight.is_none()
+                    && self.extras.as_ref().is_some_and(|extras| extras.can_reload)
+            }
+            ConfirmKind::LegacyReplacement(legacy) => {
+                self.flight.is_none()
+                    && self.value.as_ref().is_some_and(|status| {
+                        install::Install::offered(status)
+                            && status.legacy_replacement.as_ref() == Some(legacy)
+                    })
+            }
+        };
         let still_valid = !self.failed
             && prefs.can_retry()
             && !prefs.opencode_install.busy()
             && self.service_flight.is_none()
             && confirm.expected_binary == prefs.opencode_binary()
-            && self
-                .extras
-                .as_ref()
-                .is_some_and(|extras| match confirm.kind {
-                    ConfirmKind::RestartTroubleshooting => extras.can_restart,
-                    ConfirmKind::ReloadConfig => extras.can_reload && self.flight.is_none(),
-                });
+            && kind_valid;
         if !still_valid {
             self.confirm = None;
             return true;
@@ -425,6 +437,7 @@ pub(super) fn view<S: 'static>(
     status_mut: impl Fn(&mut S) -> &mut Status + 'static,
 ) -> El {
     let status_mut = Rc::new(status_mut);
+    let start = Rc::new(start);
     let install = &prefs.opencode_install;
     let action_pending = install.busy() || status.service_flight.is_some();
     let checking = status.flight.is_some();
@@ -516,7 +529,13 @@ pub(super) fn view<S: 'static>(
             }
         }
         if !status.failed && install::Install::offered(snapshot) {
-            let label = if snapshot.foreign_installation {
+            let label = if let Some(legacy) = &snapshot.legacy_replacement {
+                rune_theme_codenomad::catalogue::format(
+                    crate::strings::locale(),
+                    "settings.opencode.setup.legacy.action",
+                    &[("version", legacy.version.as_str())],
+                )
+            } else if snapshot.foreign_installation {
                 t("settings.opencode.setup.foreign.install").into()
             } else if snapshot.needs_shared_installation {
                 t("settings.opencode.setup.sharedInstall").into()
@@ -529,10 +548,26 @@ pub(super) fn view<S: 'static>(
                     &[("version", snapshot.latest.as_deref().unwrap_or(""))],
                 )
             };
-            primary_actions.push(
-                chrome::primary_action(&label, pending || !prefs.can_retry(), start)
+            let disabled = pending || !prefs.can_retry();
+            if let Some(legacy) = snapshot.legacy_replacement.clone() {
+                let open_legacy_confirm = status_mut.clone();
+                let expected_binary = prefs.opencode_binary();
+                primary_actions.push(
+                    chrome::primary_action(&label, disabled, move |s: &mut S| {
+                        open_legacy_confirm(s).confirm = Some(ConfirmState {
+                            kind: ConfirmKind::LegacyReplacement(legacy.clone()),
+                            expected_binary: expected_binary.clone(),
+                        });
+                    })
                     .key("opencode-install"),
-            );
+                );
+            } else {
+                let start_install = start.clone();
+                primary_actions.push(
+                    chrome::primary_action(&label, disabled, move |s: &mut S| start_install(s))
+                        .key("opencode-install"),
+                );
+            }
         }
         if !status.failed && extras.is_some_and(SetupExtras::can_connect) {
             let access = status_mut.clone();
@@ -591,6 +626,89 @@ pub(super) fn view<S: 'static>(
     }
     if !primary_actions.is_empty() {
         card = card.child(layout::action_row().children(primary_actions));
+    }
+    if let Some(ConfirmState {
+        kind: ConfirmKind::LegacyReplacement(legacy),
+        ..
+    }) = &status.confirm
+    {
+        let loc = crate::strings::locale();
+        let title = rune_theme_codenomad::catalogue::format(
+            loc,
+            "settings.opencode.setup.legacy.title",
+            &[("version", legacy.version.as_str())],
+        );
+        let desc = rune_theme_codenomad::catalogue::format(
+            loc,
+            "settings.opencode.setup.legacy.confirm",
+            &[
+                ("version", legacy.version.as_str()),
+                ("path", legacy.path.as_str()),
+            ],
+        );
+        let action_label = rune_theme_codenomad::catalogue::format(
+            loc,
+            "settings.opencode.setup.legacy.action",
+            &[("version", legacy.version.as_str())],
+        );
+        let expected_legacy = legacy.clone();
+        let accept = status_mut.clone();
+        let start_install = start.clone();
+        let cancel = status_mut.clone();
+        let dismiss_modal = status_mut.clone();
+        card = card.child(
+            col()
+                .key("opencode-legacy-confirm")
+                .role("alertdialog")
+                .label(&title)
+                .description(&desc)
+                .focus_return("opencode-install")
+                .modal_tx(true, move |s: &mut S, _| {
+                    dismiss_modal(s).confirm = None;
+                })
+                .full_width()
+                .inset_surface()
+                .pad(Space::Sm)
+                .separate(Space::Sm)
+                .child(text(&title).text_role(TextRole::Button).role("heading"))
+                .child(text(&desc).text_role(TextRole::Small).wrap())
+                .child(
+                    layout::action_row()
+                        .child(
+                            chrome::secondary_action(
+                                t("alertDialog.actions.cancel"),
+                                false,
+                                move |s: &mut S| {
+                                    cancel(s).confirm = None;
+                                },
+                            )
+                            .key("opencode-legacy-confirm-cancel")
+                            .autofocus(),
+                        )
+                        .child(
+                            chrome::primary_action(
+                                &action_label,
+                                pending || !prefs.can_retry(),
+                                move |s: &mut S| {
+                                    let st = accept(s);
+                                    let still_matches = st.confirm.as_ref().is_some_and(|c| {
+                                        c.kind
+                                            == ConfirmKind::LegacyReplacement(
+                                                expected_legacy.clone(),
+                                            )
+                                    }) && st.value.as_ref().is_some_and(|v| {
+                                        v.legacy_replacement.as_ref() == Some(&expected_legacy)
+                                    });
+                                    st.confirm = None;
+                                    if still_matches {
+                                        start_install(s);
+                                    }
+                                },
+                            )
+                            .key("opencode-legacy-confirm-proceed"),
+                        ),
+                ),
+        );
     }
     card = card.child(layout::action_row().child(chrome::secondary_action(
         t("settings.opencode.setup.check"),
@@ -669,21 +787,23 @@ pub(super) fn view<S: 'static>(
         }
         troubleshooting_body = troubleshooting_body.child(troubleshooting_actions);
 
-        if let Some(confirm) = &status.confirm {
-            let (desc_key, confirm_label_key, trigger_key, action) = match confirm.kind {
-                ConfirmKind::RestartTroubleshooting => (
+        if let Some(confirm) = &status.confirm
+            && let Some((desc_key, confirm_label_key, trigger_key, action)) = match confirm.kind {
+                ConfirmKind::RestartTroubleshooting => Some((
                     "settings.opencode.setup.restartDescription",
                     "settings.opencode.setup.restartTroubleshooting",
                     "opencode-troubleshooting-restart",
                     ServiceAction::Restart,
-                ),
-                ConfirmKind::ReloadConfig => (
+                )),
+                ConfirmKind::ReloadConfig => Some((
                     "settings.opencode.setup.reloadDescription",
                     "settings.opencode.setup.reload",
                     "opencode-troubleshooting-reload",
                     ServiceAction::Reload,
-                ),
-            };
+                )),
+                ConfirmKind::LegacyReplacement(_) => None,
+            }
+        {
             let accept = status_mut.clone();
             let cancel = status_mut.clone();
             let dismiss_modal = status_mut.clone();
@@ -741,7 +861,12 @@ pub(super) fn view<S: 'static>(
                 move |s: &mut S| {
                     let status = toggle_troubleshooting(s);
                     status.troubleshooting_open = !status.troubleshooting_open;
-                    if !status.troubleshooting_open {
+                    if !status.troubleshooting_open
+                        && matches!(
+                            status.confirm.as_ref().map(|c| &c.kind),
+                            Some(ConfirmKind::RestartTroubleshooting | ConfirmKind::ReloadConfig)
+                        )
+                    {
                         status.confirm = None;
                     }
                 },
@@ -1367,5 +1492,245 @@ fn opencode_binary_change_cancels_in_flight_service_action_and_disables_selector
         }
         assert!(!status.action_error);
         assert!(status.feedback.is_none());
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn opencode_legacy_replacement_confirms_and_submits_replace_legacy_payload() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let log_srv = requests.clone();
+        let replaced = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let replaced_srv = replaced.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let log = log_srv.clone();
+                let replaced = replaced_srv.clone();
+                tokio::spawn(async move {
+                    let mut raw = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end = loop {
+                        let Ok(n) = stream.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        raw.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+                    let content_len = head
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    while raw.len() < header_end + content_len {
+                        let Ok(n) = stream.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        raw.extend_from_slice(&tmp[..n]);
+                    }
+                    let first = head.lines().next().unwrap_or_default().to_owned();
+                    let body = String::from_utf8_lossy(
+                        &raw[header_end..header_end + content_len.min(raw.len() - header_end)],
+                    )
+                    .into_owned();
+                    log.lock().unwrap().push((first.clone(), body.clone()));
+                    let reply = if first.starts_with("GET /api/meta") {
+                        serde_json::json!({"localRequest": true})
+                    } else if first.starts_with("POST /api/opencode/update") {
+                        replaced.store(true, std::sync::atomic::Ordering::SeqCst);
+                        serde_json::json!({"success": true, "version": "2.4.2"})
+                    } else if replaced.load(std::sync::atomic::Ordering::SeqCst) {
+                        serde_json::json!({
+                            "state": "ready",
+                            "serviceState": "ready",
+                            "currentVersion": "2.4.2",
+                            "daemonVersion": "2.4.2",
+                            "minimumVersion": "2.2.3",
+                            "recommendedVersion": "2.4.2",
+                            "latestVersion": "2.4.2",
+                            "updateAvailable": false,
+                            "canUpgrade": false,
+                            "binaryPath": "/usr/local/bin/opencode"
+                        })
+                    } else {
+                        serde_json::json!({
+                            "state": "update_required",
+                            "currentVersion": "1.15.1",
+                            "minimumVersion": "2.2.3",
+                            "recommendedVersion": "2.4.2",
+                            "latestVersion": "2.4.2",
+                            "updateAvailable": true,
+                            "canUpgrade": true,
+                            "binaryPath": "/usr/local/bin/opencode",
+                            "legacyReplacement": {
+                                "path": "/usr/local/bin/opencode",
+                                "version": "1.15.1"
+                            }
+                        })
+                    };
+                    let bytes = reply.to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bytes}",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+
+        let mut prefs = Preferences::default();
+        prefs.fixture();
+        prefs.fixture_locale("en");
+        let backend =
+            crate::backend::Backend::unauthenticated(&format!("http://127.0.0.1:{port}")).unwrap();
+        prefs.bind(Some(backend));
+        let wake: rune::Waker = std::sync::Arc::new(|| {});
+        let mut status = Status::default();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while status.value.is_none() {
+            status.step(&mut prefs, &wake);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out reading initial legacy status"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(status.value.as_ref().unwrap().can_upgrade);
+        assert!(status.value.as_ref().unwrap().legacy_replacement.is_some());
+
+        struct Harness {
+            status: Status,
+            prefs: Preferences,
+            wake: rune::Waker,
+        }
+        let mut rt = rune::Runtime::new(
+            Harness {
+                status,
+                prefs,
+                wake: wake.clone(),
+            },
+            |s, cx| {
+                rune_theme_codenomad::settings::render(cx, true, None, |_| {
+                    crate::strings::with_locale("en", || {
+                        view(
+                            &s.status,
+                            &s.prefs,
+                            |h: &mut Harness| h.status.start(&mut h.prefs, Some(h.wake.clone())),
+                            |_: &mut Harness| {},
+                            |h: &mut Harness| &mut h.status,
+                        )
+                    })
+                })
+            },
+            (780.0, 640.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.02);
+
+        let (x, y) = rt.find("opencode-install").expect("legacy replace button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+
+        // Confirmation alertdialog appears using settings.opencode.setup.legacy.confirm, no POST yet.
+        assert!(rt.find("opencode-legacy-confirm").is_some());
+        let expected_confirm = rune_theme_codenomad::catalogue::format(
+            "en",
+            "settings.opencode.setup.legacy.confirm",
+            &[("version", "1.15.1"), ("path", "/usr/local/bin/opencode")],
+        );
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains(&expected_confirm),
+            "confirmation dialog must display settings.opencode.setup.legacy.confirm"
+        );
+        assert!(
+            !requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(first, _)| first.starts_with("POST /api/opencode/update")),
+            "must not POST before user confirms"
+        );
+
+        // Cancel button autofocuses; Escape dismisses without posting.
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        assert_eq!(focused.as_deref(), Some("opencode-legacy-confirm-cancel"));
+        rt.key(rune::Key::Escape.into());
+        rt.frame(0.02);
+        assert!(rt.find("opencode-legacy-confirm").is_none());
+
+        // Reopen and confirm -> verifies local offer and POSTs replaceLegacy payload.
+        let (x, y) = rt
+            .find("opencode-install")
+            .expect("legacy replace button after cancel");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let (x, y) = rt
+            .find("opencode-legacy-confirm-proceed")
+            .expect("legacy confirm proceed");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.find("opencode-legacy-confirm").is_none());
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let mut done = false;
+            rt.update(|s, _| {
+                s.prefs.poll();
+                s.status.step(&mut s.prefs, &wake);
+                done = !s.prefs.opencode_install.busy()
+                    && s.status.value.as_ref().and_then(|v| v.current.as_deref()) == Some("2.4.2");
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out completing legacy replacement install"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let log = requests.lock().unwrap();
+        let (_, post_body) = log
+            .iter()
+            .find(|(first, _)| first.starts_with("POST /api/opencode/update"))
+            .expect("POST /api/opencode/update");
+        let parsed: serde_json::Value = serde_json::from_str(post_body).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "replaceLegacy": {
+                    "path": "/usr/local/bin/opencode",
+                    "version": "1.15.1"
+                }
+            })
+        );
     });
 }
