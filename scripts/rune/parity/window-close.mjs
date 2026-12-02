@@ -107,7 +107,7 @@ try {
       walk(actual.accessibility)
       const node=nodes.find(n=>n.key==='window-close')
       assert.equal(node?.role,'button');assert.equal(node.name,'Close')
-      assert.equal(node.description,'Close')
+      assert.equal(node.description,undefined)
       assert.deepEqual(node.bounds,[0,0,24,24])
       assert(node.actions.includes('click')&&node.actions.includes('focus'))
       assert.equal(Boolean(node.states?.includes('focused')),state==='focus')
