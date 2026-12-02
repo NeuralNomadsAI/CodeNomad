@@ -35,6 +35,80 @@ pub fn queued_inline_actions_fit(width: f32) -> bool {
     width <= 0.0 || width >= QUEUED_INLINE_ACTIONS_MIN_WIDTH
 }
 
+/// Keeps Rune's default 2-viewport overscan and 1.75-viewport indexed edge while removing the
+/// 32-row stick-bottom floor for confirmed tall transcripts; compact, sparse, or unknown estimates
+/// delegate directly to `layout::transcript_rows` so Rune's 32-row pinned floor stays intact.
+const TRANSCRIPT_OVERSCAN_VIEWPORTS: f32 = 2.0;
+const TRANSCRIPT_OVERSCAN_EDGE_VIEWPORTS: f32 = 1.75;
+const ESTIMATE_CARD_OVERHEAD: f32 = 56.0;
+const ESTIMATE_CODE_FENCE_OVERHEAD: f32 = 44.0;
+const ESTIMATE_COMPACT_ITEM: f32 = 36.0;
+const ESTIMATE_CHARS_PER_LINE: usize = 88;
+const ESTIMATE_ROW_CAP: f32 = 560.0;
+const ESTIMATE_MAX_HEIGHT: f32 = 448.0;
+const ESTIMATE_SAFETY_FACTOR: f32 = 0.80;
+const ESTIMATE_BUCKET: f32 = 64.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct RowEstimateMetrics {
+    pub line_height: f32,
+    pub card_overhead: f32,
+    pub code_fence_overhead: f32,
+    pub compact_item: f32,
+    pub chars_per_line: usize,
+    pub row_cap: f32,
+}
+
+pub fn row_estimate_metrics() -> RowEstimateMetrics {
+    RowEstimateMetrics {
+        line_height: tokens(dark()).text(TextRole::Body).line_px(),
+        card_overhead: ESTIMATE_CARD_OVERHEAD,
+        code_fence_overhead: ESTIMATE_CODE_FENCE_OVERHEAD,
+        compact_item: ESTIMATE_COMPACT_ITEM,
+        chars_per_line: ESTIMATE_CHARS_PER_LINE,
+        row_cap: ESTIMATE_ROW_CAP,
+    }
+}
+
+/// Quantizes an average painted row height into coarse theme buckets, returning `None` when the
+/// conservative estimate falls at or below the theme's `TouchTarget` baseline.
+pub fn quantize_row_estimate(average_px: f32) -> Option<f32> {
+    if !(average_px.is_finite() && average_px > 0.0) {
+        return None;
+    }
+    let baseline = tokens(dark()).length(Length::TouchTarget).px();
+    let scaled = average_px * ESTIMATE_SAFETY_FACTOR;
+    let quantized = ((scaled / ESTIMATE_BUCKET).floor() * ESTIMATE_BUCKET).min(ESTIMATE_MAX_HEIGHT);
+    (quantized > baseline).then_some(quantized)
+}
+
+pub fn message_rows<S: 'static>(
+    count: usize,
+    estimated_row_height: Option<f32>,
+    key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
+    let appearance = dark();
+    let fallback_height = tokens(appearance).length(Length::TouchTarget).px();
+    let Some(estimate) = estimated_row_height.filter(|h| h.is_finite() && *h > fallback_height)
+    else {
+        return layout::transcript_rows(count, key, build);
+    };
+    let palette = crate::palettes::current();
+    col()
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(count, estimate, key, move |state, index| {
+            crate::palettes::with_resolved(palette.clone(), || {
+                layout::with_appearance(appearance, || build(state, index))
+            })
+        })
+        .virtual_overscan(
+            TRANSCRIPT_OVERSCAN_VIEWPORTS,
+            TRANSCRIPT_OVERSCAN_EDGE_VIEWPORTS,
+        )
+}
+
 // Lucide glyphs matching Solid's tool-call.tsx and message-section.tsx.
 static CHECK: Icon = Icon {
     name: "lucide-check",

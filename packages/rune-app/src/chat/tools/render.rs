@@ -356,7 +356,7 @@ fn render_body(
             .then(|| search::view(s, parts[0]))
             .flatten();
     let has_result_list = result_list.is_some();
-    let rich_diff = !active && !nested && tool_diff::candidate(tool, parts[0]);
+    let rich_diff = expanded && !active && !nested && check_diff_candidate(tool, parts[0]);
     let wrap_key = format!("{key}-wrap");
     let wrap = !s.transcript_display.toggled(&wrap_key);
     let shared_wrap = expanded
@@ -1255,6 +1255,118 @@ fn render_error(
                 false,
             ))
     })
+}
+
+#[cfg(test)]
+static TEST_DIFF_CANDIDATE_ACTIVE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static TEST_DIFF_CANDIDATE_COUNTERS: std::sync::Mutex<Vec<(std::thread::ThreadId, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn check_diff_candidate(tool: &Tool, output: &str) -> bool {
+    #[cfg(test)]
+    if TEST_DIFF_CANDIDATE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        let me = std::thread::current().id();
+        let mut slots = TEST_DIFF_CANDIDATE_COUNTERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = slots.iter_mut().find(|slot| slot.0 == me) {
+            slot.1 += 1;
+        }
+    }
+    tool_diff::candidate(tool, output)
+}
+
+#[cfg(test)]
+fn with_diff_candidate_count<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    use std::sync::atomic::Ordering;
+    let me = std::thread::current().id();
+    {
+        let mut slots = TEST_DIFF_CANDIDATE_COUNTERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        slots.retain(|slot| slot.0 != me);
+        slots.push((me, 0));
+    }
+    TEST_DIFF_CANDIDATE_ACTIVE.fetch_add(1, Ordering::Relaxed);
+    struct Reset(std::thread::ThreadId);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_DIFF_CANDIDATE_ACTIVE.fetch_sub(1, Ordering::Relaxed);
+            let mut slots = TEST_DIFF_CANDIDATE_COUNTERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            slots.retain(|slot| slot.0 != self.0);
+        }
+    }
+    let guard = Reset(me);
+    let out = f();
+    let count = {
+        let slots = TEST_DIFF_CANDIDATE_COUNTERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        slots
+            .iter()
+            .find(|slot| slot.0 == me)
+            .map_or(0, |slot| slot.1)
+    };
+    drop(guard);
+    (out, count)
+}
+
+#[cfg(test)]
+#[test]
+fn collapsed_edit_card_skips_diff_candidate_scan() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        serde_json::json!({
+            "toolCallExpansionDefaults": {
+                "tools": { "edit": "collapsed" }
+            }
+        }),
+    );
+    let patch = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,3 @@\n fn f() {\n-    let old = 1;\n+    let next = 2;\n }\n";
+    let msg: crate::history::Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-diff",
+        "type": "assistant",
+        "time": {"created": 1, "completed": 2},
+        "content": [{
+            "type": "tool",
+            "id": "edit-1",
+            "name": "edit",
+            "state": {
+                "status": "completed",
+                "input": {"filePath": "src/lib.rs"},
+                "content": [{"type": "text", "text": "ok"}],
+                "metadata": {"diff": patch}
+            }
+        }]
+    }))
+    .expect("edit message")
+    .into();
+    let tool = match &msg.parts[0] {
+        crate::content::Part::Tool(tool) => tool,
+        _ => panic!("expected tool part"),
+    };
+    let (_, collapsed_scans) = with_diff_candidate_count(|| {
+        crate::strings::with_locale("en", || view(&s, &msg.id, tool, false))
+    });
+    assert_eq!(
+        collapsed_scans, 0,
+        "collapsed edit card must not run diff candidate scanning"
+    );
+
+    let key = tool_key(&msg.id, &tool.id);
+    Display::set_expanded(&mut s, &key, true);
+    let (_, expanded_scans) = with_diff_candidate_count(|| {
+        crate::strings::with_locale("en", || view(&s, &msg.id, tool, false))
+    });
+    assert!(
+        expanded_scans >= 1,
+        "expanded edit card must evaluate diff candidate scanning"
+    );
 }
 
 #[cfg(test)]
