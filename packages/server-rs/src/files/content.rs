@@ -11,17 +11,23 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use cap_std::{ambient_authority, fs::Dir};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::VecDeque,
+    ffi::OsString,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 const FILE_TOO_LARGE_MESSAGE: &str = "Selected file is too large to attach";
 const FILE_TOO_LARGE_CODE: &str = "file_too_large";
 const NOT_A_FILE_MESSAGE: &str = "Selected path is not a file";
 const OUTSIDE_ROOT_MESSAGE: &str = "Access outside of root is not allowed";
+const NOT_LOCAL_FILE_MESSAGE: &str = "Path is not a local file";
+const TOO_MANY_LINKS_MESSAGE: &str = "Too many symbolic links";
+const MAX_SYMLINK_HOPS: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Encoding {
@@ -108,13 +114,13 @@ pub async fn workspace_content(
     if key.is_empty() {
         return Err(error(Status::BAD_REQUEST, "Path is required"));
     }
-    let rel = workspace_path(&w.path, key, false)?;
     let _slot = app.file_reader.acquire().await.map_err(|_| unavailable())?;
     let w_read = w.clone();
-    let rel_read = rel.clone();
+    let key_read = key.to_owned();
     let contents = tokio::task::spawn_blocking(move || -> Result<String, Error> {
         root(&w_read)?;
-        let bytes = match links::read(&w_read.path, &rel_read, MAX) {
+        let rel = workspace_path(&w_read.path, &key_read, false)?;
+        let bytes = match links::read(&w_read.path, &rel, MAX) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return Err(unavailable()),
             Err(err) if err.1.0["error"] == FILE_TOO_LARGE_MESSAGE => return Err(too_large_json()),
@@ -141,6 +147,7 @@ pub struct FilesystemContentQuery {
     encoding: Option<String>,
 }
 
+#[derive(Debug)]
 enum FsReadError {
     OutsideRoot,
     NotFile,
@@ -162,24 +169,95 @@ impl FsReadError {
     }
 }
 
-/// Read a regular file with stat-first and post-open `fstat` checks plus a hard byte cap.
-fn read_bounded_path(path: &Path, max: usize) -> Result<Vec<u8>, FsReadError> {
-    let meta = std::fs::metadata(path).map_err(|err| FsReadError::Io("stat", path.to_path_buf(), err))?;
-    if !meta.is_file() {
-        return Err(FsReadError::NotFile);
+fn scope_violation(confined_root: Option<&Path>) -> FsReadError {
+    if confined_root.is_some() { FsReadError::OutsideRoot } else { FsReadError::Message(NOT_LOCAL_FILE_MESSAGE) }
+}
+
+fn is_link_metadata(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
     }
-    if meta.len() > max as u64 {
-        return Err(FsReadError::TooLarge);
-    }
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
     }
-    let file = opts.open(path).map_err(|err| FsReadError::Io("open", path.to_path_buf(), err))?;
-    let file_meta = file.metadata().map_err(|err| FsReadError::Io("stat", path.to_path_buf(), err))?;
+    false
+}
+
+fn is_link_open_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    if err.raw_os_error() == Some(libc::ELOOP) {
+        return true;
+    }
+    let _ = err;
+    false
+}
+
+fn is_dir_open_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    if err.raw_os_error() == Some(libc::EISDIR) {
+        return true;
+    }
+    err.kind() == io::ErrorKind::IsADirectory
+}
+
+#[cfg(windows)]
+fn verify_handle_final_path(file: &std::fs::File, confined_root: Option<&Path>) -> Result<(), FsReadError> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW};
+
+    let handle = file.as_raw_handle();
+    let mut buf = vec![0u16; 260];
+    let len = loop {
+        // SAFETY: `handle` is live for the duration of `file` and `buf` has capacity `buf.len()`.
+        let n = unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, FILE_NAME_NORMALIZED) };
+        if n == 0 {
+            return Err(scope_violation(confined_root));
+        }
+        if (n as usize) < buf.len() {
+            break n as usize;
+        }
+        buf.resize(n as usize + 1, 0);
+    };
+    let final_os = OsString::from_wide(&buf[..len]);
+    let resolved = dunce::simplified(Path::new(&final_os));
+    let Some(resolved_str) = resolved.to_str() else {
+        return Err(scope_violation(confined_root));
+    };
+    if !paths::local_absolute(resolved_str) {
+        return Err(scope_violation(confined_root));
+    }
+    if let Some(root_dir) = confined_root
+        && !paths::under(root_dir, resolved)
+    {
+        return Err(FsReadError::OutsideRoot);
+    }
+    Ok(())
+}
+
+/// Verify an already-opened handle (post-open `fstat`, Windows reparse/final-path guard) and read bounded bytes.
+fn read_open_file(
+    file: std::fs::File,
+    shown: &Path,
+    confined_root: Option<&Path>,
+    max: usize,
+) -> Result<Vec<u8>, FsReadError> {
+    let file_meta = file.metadata().map_err(|err| FsReadError::Io("stat", shown.to_path_buf(), err))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if file_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(scope_violation(confined_root));
+        }
+        verify_handle_final_path(&file, confined_root)?;
+    }
+    #[cfg(not(windows))]
+    let _ = confined_root;
     if !file_meta.is_file() {
         return Err(FsReadError::NotFile);
     }
@@ -189,11 +267,249 @@ fn read_bounded_path(path: &Path, max: usize) -> Result<Vec<u8>, FsReadError> {
     let mut bytes = Vec::new();
     file.take(max as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|err| FsReadError::Io("read", path.to_path_buf(), err))?;
+        .map_err(|err| FsReadError::Io("read", shown.to_path_buf(), err))?;
     if bytes.len() > max {
         return Err(FsReadError::TooLarge);
     }
     Ok(bytes)
+}
+
+#[derive(Clone, Debug)]
+enum WalkComponent {
+    Parent,
+    Normal(OsString),
+}
+
+enum ParsedLinkTarget {
+    Absolute { base: PathBuf, tail: Vec<WalkComponent>, trailing_sep: bool },
+    Relative { tail: Vec<WalkComponent>, trailing_sep: bool },
+}
+
+fn strip_root_normal_components(root_dir: &Path, path: &Path) -> Option<Vec<OsString>> {
+    if !paths::under(root_dir, path) {
+        return None;
+    }
+    let root_len = root_dir.components().count();
+    let mut out = Vec::new();
+    for comp in path.components().skip(root_len) {
+        match comp {
+            Component::Normal(seg) => out.push(seg.to_os_string()),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn strip_root_prefix_components(root_dir: &Path, path: &Path) -> Option<Vec<WalkComponent>> {
+    let mut parts = path.components();
+    for expected in root_dir.components() {
+        let actual = parts.next()?;
+        #[cfg(windows)]
+        let matches = expected.as_os_str().to_string_lossy().to_lowercase()
+            == actual.as_os_str().to_string_lossy().to_lowercase();
+        #[cfg(not(windows))]
+        let matches = expected == actual;
+        if !matches {
+            return None;
+        }
+    }
+    let mut tail = Vec::new();
+    for comp in parts {
+        match comp {
+            Component::Normal(seg) => tail.push(WalkComponent::Normal(seg.to_os_string())),
+            Component::ParentDir => tail.push(WalkComponent::Parent),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(tail)
+}
+
+/// Validate a symlink/junction target strictly before issuing any OS call against it.
+/// Refuses UNC shares, verbatim/device/pipe prefixes, ADS, drive/root-relative forms, and out-of-root targets.
+fn parse_link_target(target: &Path, confined_root: Option<&Path>) -> Result<ParsedLinkTarget, FsReadError> {
+    let simplified = dunce::simplified(target);
+    let Some(raw) = simplified.to_str() else {
+        return Err(scope_violation(confined_root));
+    };
+    if raw.is_empty() || raw.len() > 32_768 || raw.contains('\0') || raw.starts_with("\\\\") || raw.starts_with("//") {
+        return Err(scope_violation(confined_root));
+    }
+    let trailing_sep = raw.ends_with('/') || (cfg!(windows) && raw.ends_with('\\'));
+
+    #[cfg(windows)]
+    let is_absolute = {
+        let b = raw.as_bytes();
+        let has_drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+        if has_drive {
+            if b.len() < 3 || !matches!(b[2], b'\\' | b'/') || raw[2..].contains(':') {
+                return Err(scope_violation(confined_root));
+            }
+            true
+        } else if raw.starts_with(['\\', '/']) || raw.contains(':') {
+            return Err(scope_violation(confined_root));
+        } else {
+            false
+        }
+    };
+    #[cfg(not(windows))]
+    let is_absolute = raw.starts_with('/');
+
+    if is_absolute {
+        let lex = browse::normalize(raw);
+        if !paths::local_absolute(&lex) {
+            return Err(scope_violation(confined_root));
+        }
+        if let Some(root_dir) = confined_root {
+            if !paths::under(root_dir, Path::new(&lex)) {
+                return Err(FsReadError::OutsideRoot);
+            }
+            let tail = strip_root_prefix_components(root_dir, simplified).ok_or(FsReadError::OutsideRoot)?;
+            return Ok(ParsedLinkTarget::Absolute { base: root_dir.to_path_buf(), tail, trailing_sep });
+        }
+        let mut base = PathBuf::new();
+        let mut tail = Vec::new();
+        for comp in simplified.components() {
+            match comp {
+                Component::Prefix(p) => base.push(p.as_os_str()),
+                Component::RootDir => base.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => tail.push(WalkComponent::Parent),
+                Component::Normal(seg) => tail.push(WalkComponent::Normal(seg.to_os_string())),
+            }
+        }
+        return Ok(ParsedLinkTarget::Absolute { base, tail, trailing_sep });
+    }
+
+    let mut tail = Vec::new();
+    for comp in simplified.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => tail.push(WalkComponent::Parent),
+            Component::Normal(seg) => tail.push(WalkComponent::Normal(seg.to_os_string())),
+            Component::Prefix(_) | Component::RootDir => return Err(scope_violation(confined_root)),
+        }
+    }
+    Ok(ParsedLinkTarget::Relative { tail, trailing_sep })
+}
+
+/// Walk path components hop-by-hop with `symlink_metadata` + `read_link` before any `canonicalize` or `open`,
+/// preventing SMB/pipe I/O on link targets and blocking out-of-root permission oracles.
+fn walk_local_links(candidate: &Path, confined_root: Option<&Path>, max: usize) -> Result<PathBuf, FsReadError> {
+    let (mut cur, mut pending): (PathBuf, VecDeque<WalkComponent>) = if let Some(root_dir) = confined_root {
+        let initial = strip_root_normal_components(root_dir, candidate).ok_or(FsReadError::OutsideRoot)?;
+        (root_dir.to_path_buf(), initial.into_iter().map(WalkComponent::Normal).collect())
+    } else {
+        let mut base = PathBuf::new();
+        let mut queue = VecDeque::new();
+        for comp in candidate.components() {
+            match comp {
+                Component::Prefix(p) => base.push(p.as_os_str()),
+                Component::RootDir => base.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::Normal(seg) => queue.push_back(WalkComponent::Normal(seg.to_os_string())),
+                Component::ParentDir => return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE)),
+            }
+        }
+        (base, queue)
+    };
+
+    if pending.is_empty() {
+        return Err(FsReadError::NotFile);
+    }
+
+    let mut hops_left = MAX_SYMLINK_HOPS;
+    let mut followed_link = false;
+
+    while let Some(comp) = pending.pop_front() {
+        match comp {
+            WalkComponent::Parent => {
+                if let Some(root_dir) = confined_root {
+                    if cur == root_dir || !cur.pop() || !paths::under(root_dir, &cur) {
+                        return Err(FsReadError::OutsideRoot);
+                    }
+                } else {
+                    cur.pop();
+                }
+            }
+            WalkComponent::Normal(seg) => {
+                cur.push(&seg);
+                let Some(cur_str) = cur.to_str() else {
+                    return Err(scope_violation(confined_root));
+                };
+                if !paths::local_absolute(cur_str) {
+                    return Err(scope_violation(confined_root));
+                }
+                if let Some(root_dir) = confined_root
+                    && !paths::under(root_dir, &cur)
+                {
+                    return Err(FsReadError::OutsideRoot);
+                }
+
+                let meta = match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) => meta,
+                    Err(err) => {
+                        if confined_root.is_some() && followed_link {
+                            return Err(FsReadError::OutsideRoot);
+                        }
+                        return Err(FsReadError::Io("open", cur, err));
+                    }
+                };
+
+                if is_link_metadata(&meta) {
+                    followed_link = true;
+                    let Some(next_hops) = hops_left.checked_sub(1) else {
+                        return Err(if confined_root.is_some() {
+                            FsReadError::OutsideRoot
+                        } else {
+                            FsReadError::Message(TOO_MANY_LINKS_MESSAGE)
+                        });
+                    };
+                    hops_left = next_hops;
+                    let target = std::fs::read_link(&cur).map_err(|_| scope_violation(confined_root))?;
+                    let parsed = parse_link_target(&target, confined_root)?;
+                    let (tail, trailing_sep) = match parsed {
+                        ParsedLinkTarget::Absolute { base, tail, trailing_sep } => {
+                            cur = base;
+                            (tail, trailing_sep)
+                        }
+                        ParsedLinkTarget::Relative { tail, trailing_sep } => {
+                            cur.pop();
+                            (tail, trailing_sep)
+                        }
+                    };
+                    if trailing_sep && pending.is_empty() {
+                        return Err(FsReadError::NotFile);
+                    }
+                    for item in tail.into_iter().rev() {
+                        pending.push_front(item);
+                    }
+                    continue;
+                }
+
+                if !pending.is_empty() {
+                    if !meta.is_dir() {
+                        if confined_root.is_some() && followed_link {
+                            return Err(FsReadError::OutsideRoot);
+                        }
+                        return Err(FsReadError::Io("open", cur, io::Error::from(io::ErrorKind::NotADirectory)));
+                    }
+                    continue;
+                }
+
+                if !meta.is_file() {
+                    return Err(FsReadError::NotFile);
+                }
+                if meta.len() > max as u64 {
+                    return Err(FsReadError::TooLarge);
+                }
+                return Ok(cur);
+            }
+        }
+    }
+
+    Err(FsReadError::NotFile)
 }
 
 fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf, FsReadError> {
@@ -246,39 +562,85 @@ fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf,
     Ok(candidate)
 }
 
-fn resolve_restricted_file(root_dir: &Path, input: &str) -> Result<PathBuf, FsReadError> {
-    let candidate = resolve_restricted_candidate(root_dir, input)?;
-    match dunce::canonicalize(&candidate) {
-        Ok(canonical) => {
-            if !paths::under(root_dir, &canonical) {
-                return Err(FsReadError::OutsideRoot);
-            }
-            Ok(canonical)
-        }
-        Err(err) if is_missing_or_not_dir(&err) => {
-            // Reject escaping/dangling symlinks without leaking whether targets outside root exist.
-            if paths::resolve_under(root_dir, &candidate).is_none() {
-                return Err(FsReadError::OutsideRoot);
-            }
-            Err(FsReadError::Io("open", candidate, err))
-        }
-        Err(err) => Err(FsReadError::Io("open", candidate, err)),
+fn read_restricted_file(root_dir: &Path, input: &str, max: usize) -> Result<Vec<u8>, FsReadError> {
+    if dunce::canonicalize(root_dir).ok().as_deref() != Some(root_dir) {
+        return Err(FsReadError::OutsideRoot);
     }
-}
-
-fn resolve_unrestricted_file(resolved: &str) -> Result<PathBuf, FsReadError> {
-    if resolved == browse::DRIVES {
+    let candidate = resolve_restricted_candidate(root_dir, input)?;
+    let resolved = walk_local_links(&candidate, Some(root_dir), max)?;
+    let rel_parts = strip_root_normal_components(root_dir, &resolved).ok_or(FsReadError::OutsideRoot)?;
+    if rel_parts.is_empty() {
         return Err(FsReadError::NotFile);
     }
-    if !paths::local_absolute(resolved) {
-        return Err(FsReadError::Message("Path is not a local file"));
+    let mut rel = PathBuf::new();
+    for seg in rel_parts {
+        rel.push(seg);
     }
-    let candidate = PathBuf::from(resolved);
-    let canonical = dunce::canonicalize(&candidate).map_err(|err| FsReadError::Io("open", candidate, err))?;
-    if !canonical.to_str().is_some_and(paths::local_absolute) {
-        return Err(FsReadError::Message("Path is not a local file"));
+
+    let dir = Dir::open_ambient_dir(root_dir, ambient_authority()).map_err(|_| FsReadError::OutsideRoot)?;
+    let mut cap_opts = cap_std::fs::OpenOptions::new();
+    cap_opts.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        cap_opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
     }
-    Ok(canonical)
+    #[cfg(windows)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        cap_opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match dir.open_with(&rel, &cap_opts) {
+        Ok(file) => file.into_std(),
+        Err(err) if is_link_open_error(&err) => return Err(FsReadError::OutsideRoot),
+        Err(err) if is_dir_open_error(&err) => return Err(FsReadError::NotFile),
+        Err(err) if is_missing_or_not_dir(&err) => return Err(FsReadError::Io("open", resolved, err)),
+        Err(err) => {
+            if let Ok(meta) = dir.symlink_metadata(&rel) {
+                if meta.is_symlink() {
+                    return Err(FsReadError::OutsideRoot);
+                }
+                if !meta.is_file() {
+                    return Err(FsReadError::NotFile);
+                }
+            }
+            return Err(FsReadError::Io("open", resolved, err));
+        }
+    };
+    read_open_file(file, &resolved, Some(root_dir), max)
+}
+
+fn read_unrestricted_file(resolved_input: &str, max: usize) -> Result<Vec<u8>, FsReadError> {
+    if resolved_input == browse::DRIVES {
+        return Err(FsReadError::NotFile);
+    }
+    if !paths::local_absolute(resolved_input) {
+        return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE));
+    }
+    let candidate = PathBuf::from(resolved_input);
+    let resolved = walk_local_links(&candidate, None, max)?;
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match opts.open(&resolved) {
+        Ok(file) => file,
+        Err(err) if is_link_open_error(&err) => return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE)),
+        Err(err) if is_dir_open_error(&err) => return Err(FsReadError::NotFile),
+        Err(err) => return Err(FsReadError::Io("open", resolved, err)),
+    };
+    read_open_file(file, &resolved, None, max)
 }
 
 /// `GET /api/filesystem/files/content`: read a file under the configured filesystem root
@@ -302,7 +664,7 @@ pub async fn filesystem_content(
     };
 
     if app.unrestricted && (raw_path.starts_with("\\\\") || raw_path.starts_with("//")) {
-        return browse::text(Status::BAD_REQUEST, "Path is not a local file");
+        return browse::text(Status::BAD_REQUEST, NOT_LOCAL_FILE_MESSAGE);
     }
 
     let Ok(_slot) = app.file_reader.acquire().await else {
@@ -315,12 +677,11 @@ pub async fn filesystem_content(
     let unrestricted_resolved = unrestricted.then(|| browse::resolve_unrestricted(&app, Some(raw_path)));
 
     let result = tokio::task::spawn_blocking(move || -> Result<(String, String), FsReadError> {
-        let target = if let Some(resolved) = unrestricted_resolved {
-            resolve_unrestricted_file(&resolved)?
+        let bytes = if let Some(resolved) = unrestricted_resolved {
+            read_unrestricted_file(&resolved, MAX)?
         } else {
-            resolve_restricted_file(&root_dir, &input)?
+            read_restricted_file(&root_dir, &input, MAX)?
         };
-        let bytes = read_bounded_path(&target, MAX)?;
         let tag = version(&bytes);
         let contents = decode_contents(bytes, encoding);
         Ok((contents, tag))

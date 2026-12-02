@@ -522,3 +522,209 @@ async fn filesystem_content_unrestricted_reads_local_absolute_and_rejects_unc_an
 
     server.abort();
 }
+
+#[test]
+fn link_target_validation_rejects_unc_pipes_devices_and_out_of_root_without_io() {
+    let root = Path::new(if cfg!(windows) { r"C:\sandbox\root" } else { "/sandbox/root" });
+
+    // UNC, named pipes, verbatim non-local targets, and NUL bytes are always rejected in both modes.
+    for target in [
+        r"\\attacker\share\secret.txt",
+        r"\\?\UNC\attacker\share\secret.txt",
+        "//attacker/share/secret.txt",
+        r"\\.\pipe\evil",
+        r"\\?\pipe\evil",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\secret.txt",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\secret.txt",
+        "bad\0target",
+        "",
+    ] {
+        assert!(
+            matches!(parse_link_target(Path::new(target), Some(root)), Err(FsReadError::OutsideRoot)),
+            "restricted mode must reject {target:?} as OutsideRoot"
+        );
+        assert!(
+            matches!(parse_link_target(Path::new(target), None), Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE))),
+            "unrestricted mode must reject {target:?} as not local"
+        );
+    }
+
+    #[cfg(windows)]
+    {
+        for target in [
+            r"\??\pipe\evil",
+            r"C:\Windows\CON",
+            r"C:\NUL.txt",
+            r"C:\sandbox\root\file.txt:ads",
+            r"C:relative.txt",
+            r"\root-relative.txt",
+        ] {
+            assert!(
+                matches!(parse_link_target(Path::new(target), Some(root)), Err(FsReadError::OutsideRoot)),
+                "restricted mode must reject Windows target {target:?}"
+            );
+            assert!(
+                matches!(parse_link_target(Path::new(target), None), Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE))),
+                "unrestricted mode must reject Windows target {target:?}"
+            );
+        }
+        for outside in [r"C:\other\secret.txt", r"C:\sandbox\root\..\other\secret.txt", r"C:\sandbox\other\..\root\x"] {
+            assert!(
+                matches!(parse_link_target(Path::new(outside), Some(root)), Err(FsReadError::OutsideRoot)),
+                "restricted mode must reject outside target {outside:?}"
+            );
+        }
+        assert!(parse_link_target(Path::new(r"\\?\C:\sandbox\root\sub\ok.txt"), Some(root)).is_ok());
+    }
+
+    #[cfg(not(windows))]
+    {
+        for outside in ["/other/secret.txt", "/sandbox/root/../other/secret.txt", "/sandbox/other/../root/x"] {
+            assert!(
+                matches!(parse_link_target(Path::new(outside), Some(root)), Err(FsReadError::OutsideRoot)),
+                "restricted mode must reject outside target {outside:?}"
+            );
+        }
+        assert!(parse_link_target(Path::new("/sandbox/root/sub/ok.txt"), Some(root)).is_ok());
+    }
+}
+
+#[tokio::test]
+async fn filesystem_content_rejects_symlink_loops_dangling_links_and_chained_escapes() {
+    let dir = crate::shared::test_dir("files-content-link-guards");
+    let _cleanup = CleanupDir(dir.clone());
+    let base_dir = dunce::canonicalize(&dir).unwrap();
+    let root_dir = base_dir.join("root");
+    let outside_dir = base_dir.join("outside");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(outside_dir.join("secret.txt"), "secret\n").unwrap();
+
+    // Chained escape: root/hop1 -> root/hop2 -> outside
+    let hop2 = root_dir.join("hop2");
+    let hop1 = root_dir.join("hop1");
+    make_dir_link(&hop2, &outside_dir);
+    make_dir_link(&hop1, &hop2);
+
+    // 2-node symlink/junction loop: root/loop_a <-> root/loop_b
+    let loop_a = root_dir.join("loop_a");
+    let loop_b = root_dir.join("loop_b");
+    make_dir_link(&loop_a, &loop_b);
+    make_dir_link(&loop_b, &loop_a);
+
+    // Dangling link inside root: root/dangling -> root/missing-target
+    let dangling = root_dir.join("dangling");
+    make_dir_link(&dangling, &root_dir.join("missing-target"));
+
+    // Optional on-disk file symlinks targeting UNC / pipe paths (always works on Unix, works on Windows with Developer Mode).
+    let unc_link = root_dir.join("unc-link.txt");
+    let pipe_link = root_dir.join("pipe-link.txt");
+    let made_unc_link = {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(r"\\attacker\share\secret.txt", &unc_link).is_ok()
+                && std::os::unix::fs::symlink(r"\\.\pipe\evil", &pipe_link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(r"\\attacker\share\secret.txt", &unc_link).is_ok()
+                && std::os::windows::fs::symlink_file(r"\\.\pipe\evil", &pipe_link).is_ok()
+        }
+    };
+
+    // Restricted router
+    let restricted_app =
+        make_app(&base_dir, &root_dir, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let (r_base, r_server) = spawn_router(restricted_app).await;
+    // Unrestricted router
+    let unrestricted_app =
+        make_app(&base_dir, &root_dir, true, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let (u_base, u_server) = spawn_router(unrestricted_app).await;
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let r_url = format!("{r_base}/api/filesystem/files/content");
+    let u_url = format!("{u_base}/api/filesystem/files/content");
+
+    // 1. Chained escape, loop, and dangling link all fail with OutsideRoot in restricted mode (no EPERM/ENOENT leak).
+    for bad in ["hop1/secret.txt", "hop1/missing.txt", "loop_a/file.txt", "dangling/file.txt"] {
+        let res = client.get(&r_url).query(&[("path", bad)]).send().await.unwrap();
+        assert_eq!(res.status(), Status::BAD_REQUEST, "restricted expected 400 for {bad}");
+        assert_eq!(res.text().await.unwrap(), OUTSIDE_ROOT_MESSAGE, "restricted for {bad}");
+    }
+
+    // 2. Loop in unrestricted mode hits hop cap cleanly without hanging.
+    let loop_abs = loop_a.join("file.txt").to_string_lossy().into_owned();
+    let loop_res = client.get(&u_url).query(&[("path", loop_abs.as_str())]).send().await.unwrap();
+    assert_eq!(loop_res.status(), Status::BAD_REQUEST);
+    assert_eq!(loop_res.text().await.unwrap(), TOO_MANY_LINKS_MESSAGE);
+
+    // 3. On-disk UNC/pipe symlinks are rejected before touching any external target in both modes.
+    if made_unc_link {
+        for (name, path) in [("unc-link.txt", &unc_link), ("pipe-link.txt", &pipe_link)] {
+            let r_res = client.get(&r_url).query(&[("path", name)]).send().await.unwrap();
+            assert_eq!(r_res.status(), Status::BAD_REQUEST);
+            assert_eq!(r_res.text().await.unwrap(), OUTSIDE_ROOT_MESSAGE);
+
+            let abs = path.to_string_lossy().into_owned();
+            let u_res = client.get(&u_url).query(&[("path", abs.as_str())]).send().await.unwrap();
+            assert_eq!(u_res.status(), Status::BAD_REQUEST);
+            assert_eq!(u_res.text().await.unwrap(), NOT_LOCAL_FILE_MESSAGE);
+        }
+    }
+
+    // 4. On Unix, a symlink pointing into an unreadable out-of-root directory returns OutsideRoot (never EPERM).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked_out = base_dir.join("locked-outside");
+        std::fs::create_dir_all(&locked_out).unwrap();
+        std::fs::write(locked_out.join("secret.txt"), "locked\n").unwrap();
+        std::fs::set_permissions(&locked_out, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let locked_link = root_dir.join("locked-escape");
+        make_dir_link(&locked_link, &locked_out);
+
+        let res = client.get(&r_url).query(&[("path", "locked-escape/secret.txt")]).send().await.unwrap();
+        assert_eq!(res.status(), Status::BAD_REQUEST);
+        assert_eq!(res.text().await.unwrap(), OUTSIDE_ROOT_MESSAGE);
+
+        remove_dir_link(&locked_link);
+        let _ = std::fs::set_permissions(&locked_out, std::fs::Permissions::from_mode(0o700));
+    }
+
+    remove_dir_link(&hop1);
+    remove_dir_link(&hop2);
+    remove_dir_link(&loop_a);
+    remove_dir_link(&loop_b);
+    remove_dir_link(&dangling);
+    let _ = std::fs::remove_file(&unc_link);
+    let _ = std::fs::remove_file(&pipe_link);
+    r_server.abort();
+    u_server.abort();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn workspace_content_handles_mixed_case_absolute_path_inside_spawn_blocking() {
+    let dir = crate::shared::test_dir("files-content-ws-case");
+    let _cleanup = CleanupDir(dir.clone());
+    let root_dir = dunce::canonicalize(&dir).unwrap();
+    let ws_dir = root_dir.join("Project");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let file = ws_dir.join("note.txt");
+    std::fs::write(&file, "mixed case ok\n").unwrap();
+
+    let app = make_app(&root_dir, &root_dir, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let id = add_workspace(&app, &ws_dir);
+    let (base, server) = spawn_router(app).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let ws_url = format!("{base}/api/workspaces/{id}/files/content");
+
+    // Flip drive-letter and folder casing so `workspace_path` enters its `dunce::canonicalize` ancestor branch.
+    let swapped = file.to_string_lossy().replace('\\', "/").to_lowercase();
+    let res = client.get(&ws_url).query(&[("path", swapped.as_str())]).send().await.unwrap();
+    assert_eq!(res.status(), Status::OK);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["contents"], "mixed case ok\n");
+
+    server.abort();
+}
