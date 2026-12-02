@@ -441,7 +441,6 @@ jobs:
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
       android_version_code: ${{ steps.android.outputs.code }}
-      android_version_attempt: ${{ steps.android.outputs.attempt }}
     steps:
       - name: Create or reuse draft release
         id: release
@@ -574,7 +573,7 @@ jobs:
             echo "Computed Android versionCode ${CODE} is out of bounds" >&2
             exit 1
           fi
-          printf 'code=%s\nattempt=%s\n' "$CODE" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'code=%s\n' "$CODE" >> "$GITHUB_OUTPUT"
 
   build-rune-web:
     needs: [gate, prepare-release]
@@ -1409,8 +1408,8 @@ jobs:
           import os, posixpath, shutil, sys, tarfile
           tar_path, stage_dir = sys.argv[1:3]
           stage_real = os.path.realpath(stage_dir)
-          with tarfile.open(tar_path, "r:gz") as tf:
-              for m in tf.getmembers():
+          with tarfile.open(tar_path, "r|gz") as tf:
+              for m in tf:
                   if not (m.isreg() or m.isdir()):
                       raise SystemExit(f"Refusing non-regular/non-directory entry in macOS tarball: {m.name} (type={m.type!r})")
                   if posixpath.isabs(m.name):
@@ -2030,12 +2029,10 @@ jobs:
     steps:
       - name: Require a version allocation for this Android build
         shell: bash
-        env:
-          VERSION_ATTEMPT: ${{ needs.prepare-release.outputs.android_version_attempt }}
         run: |
           set -euo pipefail
-          if [[ -z "$ANDROID_VERSION_CODE" || "$VERSION_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
-            echo "Re-run all jobs to allocate a fresh versionCode before rebuilding the Android APK." >&2
+          if [[ ! "$ANDROID_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || (( ANDROID_VERSION_CODE > 2100000000 )); then
+            echo "Invalid or missing Android versionCode allocation from prepare-release." >&2
             exit 1
           fi
 
@@ -2224,107 +2221,226 @@ jobs:
             echo "Stable Rune releases with Android enabled require a release APK" >&2
             exit 1
           fi
-          XMLTREE=$("${ANDROID_BUILD_TOOLS}/aapt2" dump xmltree "$APK" --file AndroidManifest.xml)
-          BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK")
-          python3 - "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_RELEASE" "$XMLTREE" "$BADGING" <<'PY'
-          import re, sys
+          VERIFIER="${RUNNER_TEMP}/verify-android-manifest.py"
+          rm -f "$VERIFIER"
+          cat > "$VERIFIER" <<'PY'
+          import re, struct, sys, zipfile
 
-          exp_pkg, exp_code_str, exp_ver, req_release_str, xmltree, badging = sys.argv[1:7]
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          RES_STRING_POOL_TYPE = 0x0001
+          RES_XML_TYPE = 0x0003
+          RES_XML_START_ELEMENT_TYPE = 0x0102
+          RES_XML_END_ELEMENT_TYPE = 0x0103
+          RES_XML_RESOURCE_MAP_TYPE = 0x0180
+          TYPE_STRING = 0x03
+          TYPE_INT_DEC = 0x10
+          TYPE_INT_HEX = 0x11
+          TYPE_INT_BOOLEAN = 0x12
+
+          def parse_string_pool(data, start, header_size, size):
+              if header_size < 28 or size < header_size:
+                  raise SystemExit("Invalid AXML string pool header")
+              string_count, _style_count, flags, strings_start, _styles_start = struct.unpack_from("<5I", data, start + 8)
+              is_utf8 = bool(flags & 0x0100)
+              offsets_end = start + header_size + string_count * 4
+              pool_base = start + strings_start
+              chunk_end = start + size
+              if offsets_end > chunk_end or pool_base > chunk_end:
+                  raise SystemExit("AXML string pool bounds overflow")
+              strings = []
+              for i in range(string_count):
+                  (rel_off,) = struct.unpack_from("<I", data, start + header_size + i * 4)
+                  pos = pool_base + rel_off
+                  if pos >= chunk_end:
+                      raise SystemExit("AXML string offset out of bounds")
+                  if is_utf8:
+                      b0 = data[pos]; pos += 1
+                      if b0 & 0x80:
+                          pos += 1
+                      if pos >= chunk_end:
+                          raise SystemExit("Truncated UTF-8 string length in AXML")
+                      b1 = data[pos]; pos += 1
+                      if b1 & 0x80:
+                          if pos >= chunk_end:
+                              raise SystemExit("Truncated UTF-8 byte length in AXML")
+                          byte_len = ((b1 & 0x7F) << 8) | data[pos]
+                          pos += 1
+                      else:
+                          byte_len = b1
+                      if pos + byte_len >= chunk_end or data[pos + byte_len] != 0:
+                          raise SystemExit("Unterminated UTF-8 string in AXML")
+                      strings.append(data[pos:pos + byte_len].decode("utf-8"))
+                  else:
+                      if pos + 2 > chunk_end:
+                          raise SystemExit("Truncated UTF-16 string length in AXML")
+                      (u0,) = struct.unpack_from("<H", data, pos); pos += 2
+                      if u0 & 0x8000:
+                          if pos + 2 > chunk_end:
+                              raise SystemExit("Truncated UTF-16 high length in AXML")
+                          (u1,) = struct.unpack_from("<H", data, pos); pos += 2
+                          char_len = ((u0 & 0x7FFF) << 16) | u1
+                      else:
+                          char_len = u0
+                      byte_len = char_len * 2
+                      if pos + byte_len + 2 > chunk_end or data[pos + byte_len:pos + byte_len + 2] != b"\x00\x00":
+                          raise SystemExit("Unterminated UTF-16 string in AXML")
+                      strings.append(data[pos:pos + byte_len].decode("utf-16-le"))
+              return strings
+
+          def verify_binary_manifest(apk_path, exp_pkg, exp_code, exp_ver, req_release):
+              with zipfile.ZipFile(apk_path, "r") as zf:
+                  manifests = [info for info in zf.infolist() if info.filename == "AndroidManifest.xml"]
+                  if len(manifests) != 1:
+                      raise SystemExit(f"Expected exactly one AndroidManifest.xml in APK, found {len(manifests)}")
+                  data = zf.read(manifests[0])
+              if len(data) < 8:
+                  raise SystemExit("AndroidManifest.xml is truncated")
+              root_type, root_header, root_size = struct.unpack_from("<HHI", data, 0)
+              if root_type != RES_XML_TYPE or root_header < 8 or root_size != len(data):
+                  raise SystemExit(f"Invalid binary AndroidManifest.xml header (type={root_type:#x}, size={root_size}, len={len(data)})")
+
+              strings = None
+              res_map = []
+              stack = []
+              manifest_seen = 0
+              app_seen = 0
+              seen_manifest_attrs = {}
+              seen_debuggable = False
+
+              def get_str(idx):
+                  if idx == -1:
+                      return ""
+                  if strings is None or idx < 0 or idx >= len(strings):
+                      raise SystemExit(f"Invalid AXML string index: {idx}")
+                  return strings[idx]
+
+              pos = root_header
+              while pos < root_size:
+                  if pos + 8 > root_size:
+                      raise SystemExit("Truncated AXML chunk header")
+                  ctype, cheader, csize = struct.unpack_from("<HHI", data, pos)
+                  if cheader < 8 or csize < cheader or pos + csize > root_size:
+                      raise SystemExit(f"Malformed AXML chunk at {pos} (type={ctype:#x}, header={cheader}, size={csize})")
+                  if ctype == RES_STRING_POOL_TYPE:
+                      if strings is not None:
+                          raise SystemExit("Duplicate AXML string pool")
+                      strings = parse_string_pool(data, pos, cheader, csize)
+                  elif ctype == RES_XML_RESOURCE_MAP_TYPE:
+                      body_len = csize - cheader
+                      if body_len % 4 != 0:
+                          raise SystemExit("Misaligned AXML resource map")
+                      res_map = list(struct.unpack_from(f"<{body_len // 4}I", data, pos + cheader))
+                  elif ctype == RES_XML_START_ELEMENT_TYPE:
+                      if cheader < 16 or pos + cheader + 20 > pos + csize:
+                          raise SystemExit("Truncated AXML start element")
+                      ns_idx, name_idx, attr_start, attr_size, attr_count, _id_i, _cls_i, _sty_i = struct.unpack_from("<iiHHHHHH", data, pos + cheader)
+                      elem_ns = get_str(ns_idx)
+                      elem_name = get_str(name_idx)
+                      stack.append((elem_ns, elem_name))
+                      is_manifest = (len(stack) == 1 and elem_ns == "" and elem_name == "manifest")
+                      is_app = (len(stack) == 2 and stack[0] == ("", "manifest") and elem_ns == "" and elem_name == "application")
+                      if is_manifest:
+                          manifest_seen += 1
+                      elif is_app:
+                          app_seen += 1
+                      if attr_count > 0:
+                          if attr_size < 20:
+                              raise SystemExit(f"Invalid AXML attribute size: {attr_size}")
+                          attrs_base = pos + cheader + attr_start
+                          if attrs_base + attr_count * attr_size > pos + csize:
+                              raise SystemExit("AXML attributes exceed element chunk bounds")
+                          for i in range(attr_count):
+                              a_ns_idx, a_name_idx, a_raw_idx, _v_size, _v_res0, v_type, v_data = struct.unpack_from("<iiiHBBi", data, attrs_base + i * attr_size)
+                              a_ns = get_str(a_ns_idx)
+                              a_name = get_str(a_name_idx)
+                              res_id = res_map[a_name_idx] if 0 <= a_name_idx < len(res_map) else 0
+                              if is_manifest:
+                                  if a_ns == "" and a_name == "package":
+                                      if "package" in seen_manifest_attrs:
+                                          raise SystemExit("Duplicate manifest package attribute")
+                                      if v_type != TYPE_STRING:
+                                          raise SystemExit(f"Manifest package attribute is not a string (type={v_type:#x})")
+                                      val = get_str(v_data)
+                                      if a_raw_idx != -1 and get_str(a_raw_idx) != val:
+                                          raise SystemExit("Manifest package raw/typed string mismatch")
+                                      seen_manifest_attrs["package"] = val
+                                  elif res_id == 0x0101021B or (a_ns == ANDROID_NS and a_name == "versionCode"):
+                                      if "versionCode" in seen_manifest_attrs:
+                                          raise SystemExit("Duplicate manifest versionCode attribute")
+                                      if a_ns != ANDROID_NS or res_id != 0x0101021B or v_type not in (TYPE_INT_DEC, TYPE_INT_HEX):
+                                          raise SystemExit(f"Invalid manifest versionCode attribute (ns={a_ns!r}, res={res_id:#x}, type={v_type:#x})")
+                                      seen_manifest_attrs["versionCode"] = v_data
+                                  elif res_id == 0x01010576 or (a_ns == ANDROID_NS and a_name == "versionCodeMajor"):
+                                      if "versionCodeMajor" in seen_manifest_attrs:
+                                          raise SystemExit("Duplicate manifest versionCodeMajor attribute")
+                                      if a_ns != ANDROID_NS or res_id != 0x01010576 or v_type not in (TYPE_INT_DEC, TYPE_INT_HEX):
+                                          raise SystemExit(f"Invalid manifest versionCodeMajor attribute (ns={a_ns!r}, res={res_id:#x}, type={v_type:#x})")
+                                      seen_manifest_attrs["versionCodeMajor"] = v_data
+                                  elif res_id == 0x0101021C or (a_ns == ANDROID_NS and a_name == "versionName"):
+                                      if "versionName" in seen_manifest_attrs:
+                                          raise SystemExit("Duplicate manifest versionName attribute")
+                                      if a_ns != ANDROID_NS or res_id != 0x0101021C or v_type != TYPE_STRING:
+                                          raise SystemExit(f"Invalid manifest versionName attribute (ns={a_ns!r}, res={res_id:#x}, type={v_type:#x})")
+                                      val = get_str(v_data)
+                                      if a_raw_idx != -1 and get_str(a_raw_idx) != val:
+                                          raise SystemExit("Manifest versionName raw/typed string mismatch")
+                                      seen_manifest_attrs["versionName"] = val
+                              elif is_app:
+                                  if res_id == 0x0101000F or (a_ns == ANDROID_NS and a_name == "debuggable"):
+                                      if seen_debuggable:
+                                          raise SystemExit("Duplicate application debuggable attribute")
+                                      seen_debuggable = True
+                                      if req_release and (v_type != TYPE_INT_BOOLEAN or v_data != 0):
+                                          raise SystemExit(f"Refusing debuggable release APK (type={v_type:#x}, data={v_data:#x})")
+                  elif ctype == RES_XML_END_ELEMENT_TYPE:
+                      if cheader < 16 or pos + cheader + 8 > pos + csize or not stack:
+                          raise SystemExit("Malformed AXML end element")
+                      end_ns_idx, end_name_idx = struct.unpack_from("<ii", data, pos + cheader)
+                      popped = stack.pop()
+                      if popped != (get_str(end_ns_idx), get_str(end_name_idx)):
+                          raise SystemExit(f"Mismatched AXML end element: {popped}")
+                  pos += csize
+
+              if stack or manifest_seen != 1 or app_seen != 1:
+                  raise SystemExit(f"Invalid AndroidManifest.xml structure (unclosed={len(stack)}, manifest={manifest_seen}, application={app_seen})")
+              if seen_manifest_attrs.get("package") != exp_pkg:
+                  raise SystemExit(f"Binary manifest package mismatch: got {seen_manifest_attrs.get('package')!r}, expected {exp_pkg!r}")
+              if seen_manifest_attrs.get("versionCode") != exp_code:
+                  raise SystemExit(f"Binary manifest versionCode mismatch: got {seen_manifest_attrs.get('versionCode')!r}, expected {exp_code}")
+              if seen_manifest_attrs.get("versionCodeMajor", 0) != 0:
+                  raise SystemExit(f"Binary manifest versionCodeMajor must be absent or 0: got {seen_manifest_attrs.get('versionCodeMajor')!r}")
+              if seen_manifest_attrs.get("versionName") != exp_ver:
+                  raise SystemExit(f"Binary manifest versionName mismatch: got {seen_manifest_attrs.get('versionName')!r}, expected {exp_ver!r}")
+
+          def verify_badging(badging, exp_pkg, exp_code_str, exp_ver, req_release):
+              pkg_lines = [l for l in badging.splitlines() if l.startswith("package: ")]
+              if len(pkg_lines) != 1:
+                  raise SystemExit(f"Expected exactly one package: line in aapt2 badging, found {len(pkg_lines)}")
+              pkg_line = pkg_lines[0]
+              if not re.fullmatch(r"package:(?: [A-Za-z0-9_]+='[^']*')+", pkg_line):
+                  raise SystemExit(f"Malformed package: line in aapt2 badging: {pkg_line!r}")
+              fields = {}
+              for m in re.finditer(r" ([A-Za-z0-9_]+)='([^']*)'", pkg_line):
+                  k, v = m.group(1), m.group(2)
+                  if k in fields:
+                      raise SystemExit(f"Duplicate key {k!r} in aapt2 badging package: line")
+                  fields[k] = v
+              if fields.get("name") != exp_pkg or fields.get("versionCode") != exp_code_str or fields.get("versionName") != exp_ver:
+                  raise SystemExit(f"APK badging package header mismatch: {pkg_line}")
+              if fields.get("versionCodeMajor", "0") != "0":
+                  raise SystemExit(f"APK badging versionCodeMajor must be absent or 0: {pkg_line}")
+              if req_release and any(l.strip() == "application-debuggable" for l in badging.splitlines()):
+                  raise SystemExit("Refusing debuggable release APK (aapt2 badging)")
+
+          apk_path, exp_pkg, exp_code_str, exp_ver, req_release_str, badging = sys.argv[1:7]
           exp_code = int(exp_code_str)
           req_release = (req_release_str == "true")
-
-          def parse_int_attr(raw):
-              m = re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?(0x[0-9a-fA-F]+|-?\d+)", raw.strip())
-              if not m:
-                  raise SystemExit(f"Non-numeric Android manifest integer attribute: {raw!r}")
-              return int(m.group(1), 0)
-
-          def parse_str_attr(raw):
-              m = re.match(r'^"((?:[^"\\]|\\.)*)"', raw.strip())
-              if not m:
-                  raise SystemExit(f"Malformed Android manifest string attribute: {raw!r}")
-              return m.group(1).replace(r'\"', '"').replace(r'\\', '\\')
-
-          stack = []
-          manifest_attrs = {}
-          app_attrs = {}
-          manifest_seen = 0
-          app_seen = 0
-          for line in xmltree.splitlines():
-              stripped = line.lstrip(" ")
-              indent = len(line) - len(stripped)
-              if stripped.startswith("E: "):
-                  elem = stripped[3:].split()[0]
-                  while stack and stack[-1][0] >= indent:
-                      stack.pop()
-                  stack.append((indent, elem))
-                  if len(stack) == 1 and elem == "manifest":
-                      manifest_seen += 1
-                  elif len(stack) == 2 and stack[0][1] == "manifest" and elem == "application":
-                      app_seen += 1
-              elif stripped.startswith("A: ") and stack:
-                  body = stripped[3:]
-                  if "=" not in body:
-                      continue
-                  k, v = body.split("=", 1)
-                  k = k.strip()
-                  v = v.strip()
-                  if len(stack) == 1 and stack[0][1] == "manifest":
-                      if k in manifest_attrs:
-                          raise SystemExit(f"Duplicate manifest attribute: {k}")
-                      manifest_attrs[k] = v
-                  elif len(stack) == 2 and stack[0][1] == "manifest" and stack[1][1] == "application":
-                      if k in app_attrs:
-                          raise SystemExit(f"Duplicate application attribute: {k}")
-                      app_attrs[k] = v
-
-          if manifest_seen != 1 or app_seen != 1:
-              raise SystemExit(f"Unexpected AndroidManifest.xml structure (manifest={manifest_seen}, application={app_seen})")
-
-          def find_attr(attrs, res_id=None, exact=None):
-              hits = []
-              for k, v in attrs.items():
-                  if exact is not None and k == exact:
-                      hits.append(v)
-                  elif res_id is not None and f"({res_id})" in k:
-                      hits.append(v)
-              if len(hits) > 1:
-                  raise SystemExit(f"Ambiguous Android manifest attribute ({exact or res_id})")
-              return hits[0] if hits else None
-
-          pkg_raw = find_attr(manifest_attrs, exact="package")
-          if pkg_raw is None or parse_str_attr(pkg_raw) != exp_pkg:
-              raise SystemExit(f"APK manifest package mismatch: got {pkg_raw!r}, expected {exp_pkg!r}")
-
-          ver_code_raw = find_attr(manifest_attrs, res_id="0x0101021b")
-          if ver_code_raw is None or parse_int_attr(ver_code_raw) != exp_code:
-              raise SystemExit(f"APK manifest versionCode mismatch: got {ver_code_raw!r}, expected {exp_code}")
-
-          ver_code_major_raw = find_attr(manifest_attrs, res_id="0x01010576")
-          if ver_code_major_raw is not None and parse_int_attr(ver_code_major_raw) != 0:
-              raise SystemExit(f"APK manifest versionCodeMajor must be absent or 0: got {ver_code_major_raw!r}")
-
-          ver_name_raw = find_attr(manifest_attrs, res_id="0x0101021c")
-          if ver_name_raw is None or parse_str_attr(ver_name_raw) != exp_ver:
-              raise SystemExit(f"APK manifest versionName mismatch: got {ver_name_raw!r}, expected {exp_ver!r}")
-
-          debug_raw = find_attr(app_attrs, res_id="0x0101000f")
-          if req_release and debug_raw is not None:
-              m_bool = re.fullmatch(r"(?:\(type 0x12\))?(0x[0-9a-fA-F]+|true|false)", debug_raw.strip(), re.I)
-              if not m_bool or m_bool.group(1).lower() not in ("0x0", "0x00000000", "false"):
-                  raise SystemExit(f"Refusing debuggable release APK (android:debuggable={debug_raw!r})")
-
-          pkg_lines = [l for l in badging.splitlines() if l.startswith("package: ")]
-          if len(pkg_lines) != 1:
-              raise SystemExit(f"Expected exactly one package: line in aapt2 badging, found {len(pkg_lines)}")
-          fields = dict(re.findall(r"([A-Za-z0-9_]+)='([^']*)'", pkg_lines[0]))
-          if fields.get("name") != exp_pkg or fields.get("versionCode") != exp_code_str or fields.get("versionName") != exp_ver:
-              raise SystemExit(f"APK badging package header mismatch: {pkg_lines[0]}")
-          if fields.get("versionCodeMajor", "0") != "0":
-              raise SystemExit(f"APK badging versionCodeMajor must be absent or 0: {pkg_lines[0]}")
-          if req_release and any(l.strip() == "application-debuggable" for l in badging.splitlines()):
-              raise SystemExit("Refusing debuggable release APK (aapt2 badging)")
+          verify_binary_manifest(apk_path, exp_pkg, exp_code, exp_ver, req_release)
+          verify_badging(badging, exp_pkg, exp_code_str, exp_ver, req_release)
           PY
+          chmod 400 "$VERIFIER"
+          BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK")
+          python3 "$VERIFIER" "$APK" "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_RELEASE" "$BADGING"
 
       - name: Sign Android APK with stable keystore when configured
         id: android-signing
@@ -2416,107 +2532,13 @@ jobs:
             echo "Stable Rune releases with Android enabled require a signed release APK" >&2
             exit 1
           fi
-          XMLTREE=$("${ANDROID_BUILD_TOOLS}/aapt2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
+          VERIFIER="${RUNNER_TEMP}/verify-android-manifest.py"
+          if [[ ! -f "$VERIFIER" || -L "$VERIFIER" ]]; then
+            echo "Missing Android manifest verifier script" >&2
+            exit 1
+          fi
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK_PATH")
-          python3 - "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_SIGNED" "$XMLTREE" "$BADGING" <<'PY'
-          import re, sys
-
-          exp_pkg, exp_code_str, exp_ver, req_release_str, xmltree, badging = sys.argv[1:7]
-          exp_code = int(exp_code_str)
-          req_release = (req_release_str == "true")
-
-          def parse_int_attr(raw):
-              m = re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?(0x[0-9a-fA-F]+|-?\d+)", raw.strip())
-              if not m:
-                  raise SystemExit(f"Non-numeric Android manifest integer attribute: {raw!r}")
-              return int(m.group(1), 0)
-
-          def parse_str_attr(raw):
-              m = re.match(r'^"((?:[^"\\]|\\.)*)"', raw.strip())
-              if not m:
-                  raise SystemExit(f"Malformed Android manifest string attribute: {raw!r}")
-              return m.group(1).replace(r'\"', '"').replace(r'\\', '\\')
-
-          stack = []
-          manifest_attrs = {}
-          app_attrs = {}
-          manifest_seen = 0
-          app_seen = 0
-          for line in xmltree.splitlines():
-              stripped = line.lstrip(" ")
-              indent = len(line) - len(stripped)
-              if stripped.startswith("E: "):
-                  elem = stripped[3:].split()[0]
-                  while stack and stack[-1][0] >= indent:
-                      stack.pop()
-                  stack.append((indent, elem))
-                  if len(stack) == 1 and elem == "manifest":
-                      manifest_seen += 1
-                  elif len(stack) == 2 and stack[0][1] == "manifest" and elem == "application":
-                      app_seen += 1
-              elif stripped.startswith("A: ") and stack:
-                  body = stripped[3:]
-                  if "=" not in body:
-                      continue
-                  k, v = body.split("=", 1)
-                  k = k.strip()
-                  v = v.strip()
-                  if len(stack) == 1 and stack[0][1] == "manifest":
-                      if k in manifest_attrs:
-                          raise SystemExit(f"Duplicate manifest attribute: {k}")
-                      manifest_attrs[k] = v
-                  elif len(stack) == 2 and stack[0][1] == "manifest" and stack[1][1] == "application":
-                      if k in app_attrs:
-                          raise SystemExit(f"Duplicate application attribute: {k}")
-                      app_attrs[k] = v
-
-          if manifest_seen != 1 or app_seen != 1:
-              raise SystemExit(f"Unexpected AndroidManifest.xml structure (manifest={manifest_seen}, application={app_seen})")
-
-          def find_attr(attrs, res_id=None, exact=None):
-              hits = []
-              for k, v in attrs.items():
-                  if exact is not None and k == exact:
-                      hits.append(v)
-                  elif res_id is not None and f"({res_id})" in k:
-                      hits.append(v)
-              if len(hits) > 1:
-                  raise SystemExit(f"Ambiguous Android manifest attribute ({exact or res_id})")
-              return hits[0] if hits else None
-
-          pkg_raw = find_attr(manifest_attrs, exact="package")
-          if pkg_raw is None or parse_str_attr(pkg_raw) != exp_pkg:
-              raise SystemExit(f"APK manifest package mismatch: got {pkg_raw!r}, expected {exp_pkg!r}")
-
-          ver_code_raw = find_attr(manifest_attrs, res_id="0x0101021b")
-          if ver_code_raw is None or parse_int_attr(ver_code_raw) != exp_code:
-              raise SystemExit(f"APK manifest versionCode mismatch: got {ver_code_raw!r}, expected {exp_code}")
-
-          ver_code_major_raw = find_attr(manifest_attrs, res_id="0x01010576")
-          if ver_code_major_raw is not None and parse_int_attr(ver_code_major_raw) != 0:
-              raise SystemExit(f"APK manifest versionCodeMajor must be absent or 0: got {ver_code_major_raw!r}")
-
-          ver_name_raw = find_attr(manifest_attrs, res_id="0x0101021c")
-          if ver_name_raw is None or parse_str_attr(ver_name_raw) != exp_ver:
-              raise SystemExit(f"APK manifest versionName mismatch: got {ver_name_raw!r}, expected {exp_ver!r}")
-
-          debug_raw = find_attr(app_attrs, res_id="0x0101000f")
-          if req_release and debug_raw is not None:
-              m_bool = re.fullmatch(r"(?:\(type 0x12\))?(0x[0-9a-fA-F]+|true|false)", debug_raw.strip(), re.I)
-              if not m_bool or m_bool.group(1).lower() not in ("0x0", "0x00000000", "false"):
-                  raise SystemExit(f"Refusing debuggable signed APK (android:debuggable={debug_raw!r})")
-
-          pkg_lines = [l for l in badging.splitlines() if l.startswith("package: ")]
-          if len(pkg_lines) != 1:
-              raise SystemExit(f"Expected exactly one package: line in aapt2 badging, found {len(pkg_lines)}")
-          fields = dict(re.findall(r"([A-Za-z0-9_]+)='([^']*)'", pkg_lines[0]))
-          if fields.get("name") != exp_pkg or fields.get("versionCode") != exp_code_str or fields.get("versionName") != exp_ver:
-              raise SystemExit(f"APK badging package header mismatch: {pkg_lines[0]}")
-          if fields.get("versionCodeMajor", "0") != "0":
-              raise SystemExit(f"APK badging versionCodeMajor must be absent or 0: {pkg_lines[0]}")
-          if req_release and any(l.strip() == "application-debuggable" for l in badging.splitlines()):
-              raise SystemExit("Refusing debuggable signed APK (aapt2 badging)")
-          PY
+          python3 "$VERIFIER" "$APK_PATH" "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_SIGNED" "$BADGING"
           if [[ "$ANDROID_SIGNED" == true ]]; then
             if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Missing expected Android signing certificate SHA-256 digest" >&2
