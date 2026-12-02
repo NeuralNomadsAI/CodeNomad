@@ -1,10 +1,18 @@
-# External right-panel extensions — APIs 1 to 4
+# External right-panel extensions
 
 CodeNomad panel extensions are independently distributed right-panel **UI
 addons**. Open **Customize right panel → Extensions** to browse/search installed
 addons and the official catalogue together, choose an addon, review the
 downloaded package and confirm installation, which applies immediately. Manual
 ZIP installation serves offline/unlisted packages.
+
+On Rune, the native right-panel extension runtime is the Luau panel script
+engine ([Rune panel scripts](#rune-panel-scripts)) implemented in
+`crates/codenomad-panel-script`, hosted in `packages/rune-app/src/panel_scripts.rs`
+and `packages/rune-app/src/panel_scripts/import.rs`, and stored/validated by
+`packages/server-rs/src/extensions/scripts.rs`. The sections below also specify
+the HTML extension package format (APIs 1 to 4) read by the backend for existing
+profile installations.
 
 Extensions list rows carry install, version-change and removal icons beside
 ZIP/refresh actions; disposal never replays a mutation.
@@ -578,17 +586,39 @@ host, OS version and each summary's `real` line in the review.
 
 ## Agent conventions
 
-- Right-panel customization keeps Extensions below a separator in a native disclosure, collapsed on each popup opening. Expanding mounts one compact searchable list combining installed and online addons, deduplicated by ID; collapse, dismissal and inactive/instance changes dispose its requests and confirmations; never add separate list modes or a floating extension window. The per-addon checkbox above the disclosure is the sole activation control, including for disabled installed addons; never add a manager switch or a per-window visibility gate. Reset changes built-in layout only, never addon consent. Keep metadata on hover/focus and technical consent details folded; retain explicit trust and digest-bound replacement/removal. Installation and activation are profile-wide. Legacy folder grants never become general consent.
-- External panel extensions use `components/panel-extensions/` and `styles/panels/panel-extensions.css`. The official online catalogue is in `NeuralNomadsAI/CodeNomad-Extensions`; metadata discovery never downloads author code. Inspect/install revalidate the exact index/manifest/digest and use bounded credential-free HTTPS GitHub release downloads, never client-provided URLs. Never import author JavaScript into the main renderer or expose native/OpenCode bridges. ZIPs contain only a manifest and a self-contained HTML panel; install/replacement revokes activation. API versions cover only the public `window.codenomad` contract; never make internal Solid modules or import paths part of it.
-- Extension API 3 requires explicit `repository.workItems.read` consent. `work-items-channel.ts` takes only kind/query/page/number from addons; the project folder, remote, provider and credentials stay host-side in `server/src/forge/` (CLI sign-ins or anonymous REST on the public forges only, never stored tokens, never `--paginate`, never addon text inside forge query syntax, never anonymous requests to other hosts). Opening uses the server-built forge page through `openExternalUrl`, rate-limited; never open addon-supplied URLs. Each API version carries exactly its own capability.
-- API 4 worktree writes happen only after the host's own dialog; addons never name a branch, remote, revision or worktree.
-- Extension API 4 is a finite permission set (`PANEL_EXTENSION_API4_PERMISSIONS` in `panel-extensions/contract.ts`): one permission = one capability, fixed methods, one install sentence in every locale and its own server-side check. Adding a permission means a new contract entry, schema case, bridge object, route and sentence together; never a registry, a pass-through method or an author-chosen session/Location. `api4-channel.ts` owns the 19.5 s deadline, four-request cap and mount/session fencing for every API 4 method except `workItems`, which keeps the API 3 channel and its limits; keep APIs 1 to 3 on their exact tuples and channels. Worktree placement follows [WORKTREE_SESSION_PLACEMENT.md](WORKTREE_SESSION_PLACEMENT.md).
-- Extension API 1 stays context-only; API 2 requires explicit `session.assets.read` consent. `assets-channel.ts` derives session authority from the current mounted host, never author selectors, and exposes only bounded asset pages/exact digest-bound embedded reads. Use the presence-owned history bundle's fixed `assets`/`assetRead` methods, never transcript stores, generic RPC, remote downloads or filesystem fallbacks. Recheck consent and Location ownership after IO; revoke old-port/session/reconnect results. Gallery HTML belongs in the independent catalogue repository; never add it to the application renderer.
+- Right-panel customization (`packages/rune-app/src/shell/right_panel_customize.rs`) keeps Extensions below a separator in a disclosure collapsed on each popup opening. Expanding mounts one compact searchable list combining installed and online addons, deduplicated by ID; collapse, dismissal and inactive/instance changes dispose its requests and confirmations; never add separate list modes or a floating extension window. The per-addon checkbox above the disclosure is the sole activation control, including for disabled installed addons; never add a manager switch or a per-window visibility gate. Reset changes built-in layout only, never addon consent. Keep metadata on hover/focus and technical consent details folded; retain explicit trust and digest-bound replacement/removal. Installation and activation are profile-wide.
+- The native Rune panel extension runtime is the Luau panel script engine in `crates/codenomad-panel-script` (`src/lib.rs`, built on `rune-luau` and `rune_theme_codenomad::panel_script`), hosted in `packages/rune-app/src/panel_scripts.rs` and `packages/rune-app/src/panel_scripts/import.rs`, and backed by `packages/server-rs/src/extensions/scripts.rs`.
+- Official online catalogues live in `NeuralNomadsAI/CodeNomad-Extensions` (`rune/catalog.json` for Luau panel scripts); metadata discovery never downloads author code. Inspect/install revalidate the exact index, manifest and SHA-256 digest and use bounded credential-free HTTPS GitHub release downloads (`github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`), never client-provided URLs. Install or replacement revokes activation.
+- Never grant Luau scripts ambient filesystem, network or OpenCode access: every capability is gated by its manifest permission and exposed exclusively through `require("@codenomad")` and server-side `/api/panel-scripts/{id}/call` validation.
 
 ## Rune panel scripts
 
-Rune's Extensions manager inspects local Luau ZIPs through `POST /api/panel-scripts/inspect`. The package contains `manifest.json`, `init.luau` and up to 15 additional root `.luau` modules; limits are 2 MiB for both the ZIP and the total expanded content, including a 4 KiB manifest. The backend parses in memory, never extracts paths, and returns metadata and the digest without running code. `POST /api/panel-scripts` receives the reviewed bytes, digest, observed installed digest (or `null`) and explicit acknowledgement. New or replaced scripts start disabled.
+Luau panel scripts are the native right-panel extension runtime for Rune (`crates/codenomad-panel-script/src/lib.rs`, `packages/rune-app/src/panel_scripts.rs`, `packages/rune-app/src/panel_scripts/import.rs`, `packages/server-rs/src/extensions/scripts.rs`).
 
-`GET /api/panel-scripts/solid` reads metadata from the profile's Solid stores, excluding IDs already installed as Luau. An official catalogue package with the same ID and GitHub repository is offered for explicit review. Catalogue installation checks the exact release and reviewed manifest, the observed Solid digest for continuity, and the absence of an installed Luau version. Solid packages, grants, preferences and notes stay in their own stores.
+### Package layout and limits
 
-The browser can select, review and install packages on its connected backend. Script activation and execution are available on the native Rune host.
+A Luau panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), `init.luau`, and up to 15 additional root `.luau` modules (16 modules total, matching `^[a-z][a-z0-9_-]{0,39}\.luau$`). Both the ZIP and the total expanded content are bounded to 2 MiB; the profile store (`panel-scripts.json`, locked with `panel-scripts.lock`, separate from HTML `panel-extensions/`) is capped at 16 MiB.
+
+### Permissions and `@codenomad` API
+
+A manifest must include `session.context` and may request any unique subset of the 7 finite permissions enforced by both `crates/codenomad-panel-script/src/lib.rs` and `packages/server-rs/src/extensions/scripts.rs`:
+
+| Permission | `@codenomad` methods |
+|---|---|
+| `session.context` | `codenomad.context()` (session ID, locale, appearance) |
+| `session.images.read` | `codenomad.images.status`, `codenomad.images.list` |
+| `session.images.prompts` | Image prompt metadata returned with image reads |
+| `composer.prefill` | `codenomad.composer.prefill` |
+| `images.conversation` | `codenomad.conversation.status`, `codenomad.conversation.open`, `codenomad.conversation.startNew` |
+| `opencode.designAgent` | Design agent access on the backend |
+| `panel.preferences` | `codenomad.preferences.get`, `codenomad.preferences.set` (4 KiB limit) |
+
+Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.
+
+### Inspection, installation and `panel.html` migration path
+
+- **Local ZIP inspection (`POST /api/panel-scripts/inspect`)**: `packages/rune-app/src/panel_scripts/import.rs` picks a `.zip` file (`application/zip` on Android), uploads the bytes for in-memory parsing without extracting paths or running code, and displays the manifest, permissions and SHA-256 digest for explicit user review.
+- **Installation (`POST /api/panel-scripts`)**: receives the reviewed bytes, digest, observed installed digest (or `null`) and explicit acknowledgement. New or replaced scripts start disabled.
+- **Catalogue (`GET /api/panel-scripts/catalog`, `POST /api/panel-scripts/catalog/install`)**: resolves official Luau releases from `NeuralNomadsAI/CodeNomad-Extensions` (`rune/catalog.json`), verifying release name, manifest and digest before persisting.
+- **Existing `panel.html` installs (`GET /api/panel-scripts/solid`)**: reads metadata from the profile's existing HTML extension stores, excluding IDs already installed as Luau. When an official Luau catalogue package shares the same ID and GitHub repository, it is offered for explicit review and installation (checking the observed HTML digest for continuity and the absence of an installed Luau version). Existing HTML packages, grants, preferences and notes stay untouched in their own stores.
+- **Host support**: Rune Web can select, inspect, review and install packages on its connected backend (`GET/POST /api/panel-scripts`, `POST /api/panel-scripts/inspect`, `GET/POST /api/panel-scripts/catalog*`, `GET/PATCH/DELETE /api/panel-scripts/{id}`); script activation and Luau execution run on the native Rune host (`GET /api/panel-scripts/{id}/sources`, `POST /api/panel-scripts/{id}/call`).
