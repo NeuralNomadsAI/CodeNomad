@@ -702,7 +702,7 @@ test("process manager spawns the backend with Electron's plain-Node runtime vari
   }
 })
 
-test("process manager keeps incomplete shutdown terminal and interrupts a pending startup", async () => {
+test("process manager keeps incomplete shutdown terminal and interrupts a pending startup", async (t) => {
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier === "electron") {
@@ -739,6 +739,19 @@ test("process manager keeps incomplete shutdown terminal and interrupts a pendin
     const shutdown = pending.shutdown()
     await assert.rejects(startup, /startup interrupted by shutdown/)
     await shutdown
+
+    await t.test("a pre-spawn failure remains available to late loading windows", async () => {
+      const failed = new CliProcessManager()
+      const failure = new Error("Missing packaged backend")
+      ;(failed as any).resolveCliEntry = async () => { throw failure }
+      const errors: Error[] = []
+      failed.on("error", error => errors.push(error))
+      await assert.rejects(failed.start({ dev: false }), failure)
+      assert.deepEqual(errors, [failure])
+      assert.equal(failed.getStatus().state, "error")
+      assert.equal(failed.getStatus().error, failure.message)
+      await failed.shutdown()
+    })
   } finally {
     hooks.deregister()
   }

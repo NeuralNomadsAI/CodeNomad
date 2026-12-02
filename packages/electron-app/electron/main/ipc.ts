@@ -21,6 +21,7 @@ interface CliIPCDependencies {
   resolveRemote(sender: IpcMainInvokeEvent["sender"]): BrowserWindow | undefined
   resolveDictation?(event: IpcMainInvokeEvent): BrowserWindow | undefined
   getAllowedOrigins(window: BrowserWindow): string[]
+  getLoadingUrl(): string
   openRemoteWindow(payload: { id: string; name: string; baseUrl: string; entryUrl?: string; proxySessionId?: string; skipTlsVerify: boolean; requireLoad?: boolean }): Promise<void>
   newWindow(): Promise<unknown>
   /**
@@ -66,11 +67,11 @@ export function setupCliIPC(cliManager: CliProcessManager, dependencies: CliIPCD
     validateMainFrame(event, record.window, dependencies.getAllowedOrigins(record.window))
     return record
   }
-  const settings = (event: IpcMainInvokeEvent): BrowserWindow => {
+  const settings = (event: IpcMainInvokeEvent, allowedFileUrl?: string): BrowserWindow => {
     const record = dependencies.resolveLocal(event.sender)
     const window = record?.window ?? dependencies.resolvePreferences?.(event.sender)
     if (!window) throw new Error("Native settings operation requires a local application window")
-    validateMainFrame(event, window, dependencies.getAllowedOrigins(window))
+    validateMainFrame(event, window, dependencies.getAllowedOrigins(window), allowedFileUrl)
     return window
   }
   const anyTrusted = (event: IpcMainInvokeEvent): BrowserWindow => {
@@ -94,7 +95,7 @@ export function setupCliIPC(cliManager: CliProcessManager, dependencies: CliIPCD
     return false
   }
 
-  ipcMain.handle("cli:getStatus", async (event) => { settings(event); return cliManager.getStatus() })
+  ipcMain.handle("cli:getStatus", async (event) => { settings(event, dependencies.getLoadingUrl()); return cliManager.getStatus() })
   ipcMain.handle("cli:restart", async (event) => { settings(event); return cliManager.restart({ dev: process.env.NODE_ENV === "development" }) })
   ipcMain.handle("cli:renewManagedSession", async (event) => {
     const window = settings(event)
