@@ -99,6 +99,57 @@ fn pump_glib_nonblocking(max_iterations: usize) {
 }
 
 impl PlatformWebView {
+    pub(crate) fn page_op(
+        &self,
+        op: crate::PageOp,
+        expected_document: Option<&str>,
+        callback: crate::SnapshotCallback,
+    ) -> Result<(), WebViewError> {
+        if matches!(op, crate::PageOp::SetFileChooserIntercept { .. }) {
+            callback(Ok("{}".into()));
+            return Ok(());
+        }
+        let script = crate::page::webkit_script(&op, expected_document)?;
+        let state = self
+            .inner
+            .try_borrow()
+            .map_err(|_| WebViewError::RuntimeInitFailed)?;
+        if state.disposed
+            || state.restricted
+            || (!op.is_cleanup() && state.last_visible != Some(true))
+        {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        drop(state);
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        view.run_javascript_in_world(
+            &script,
+            "codenomad-browser",
+            None::<&gio::Cancellable>,
+            move |value| {
+                let text = value
+                    .ok()
+                    .and_then(|value| value.js_value())
+                    .map(|value| value.to_str().to_string());
+                callback(text.ok_or(WebViewError::RuntimeInitFailed));
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn read_diagnostics(&self, _after: u64) -> Result<String, WebViewError> {
+        Err(WebViewError::UnsupportedPlatform)
+    }
+
+    pub(crate) fn restart_diagnostics(&self) {}
+
+    pub(crate) fn title(&self) -> Option<String> {
+        self.webview.as_ref()?.title().map(|s| s.to_string())
+    }
+
     pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
         let state = self
             .inner

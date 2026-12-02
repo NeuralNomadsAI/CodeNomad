@@ -35,8 +35,12 @@ impl Refs {
         )
     }
 
-    fn resolve(&self, reference: &str) -> Option<u64> {
-        let wanted = reference.strip_prefix('e')?.parse::<u64>().ok()?;
+    pub(super) fn resolve(&self, reference: &str) -> Option<u64> {
+        let wanted = reference
+            .trim_start_matches('@')
+            .strip_prefix('e')?
+            .parse::<u64>()
+            .ok()?;
         self.0
             .iter()
             .find_map(|(&node, &reference)| (reference == wanted).then_some(node))
@@ -167,6 +171,27 @@ fn render(
         // CDP may expose form values separately from their accessible names.
         // WebKit's shared reader already masks password values.
         let value = if cdp { "" } else { text("value") };
+        let states = render_states(node, role, cdp);
+        let interactive = matches!(
+            role,
+            "button"
+                | "link"
+                | "textbox"
+                | "searchbox"
+                | "combobox"
+                | "checkbox"
+                | "radio"
+                | "switch"
+                | "slider"
+                | "spinbutton"
+                | "tab"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+                | "option"
+                | "treeitem"
+                | "listbox"
+        );
         let visible = node["ignored"] != true
             && !matches!(
                 role,
@@ -174,6 +199,7 @@ fn render(
             )
             && (!name.is_empty()
                 || !value.is_empty()
+                || interactive
                 || !matches!(role, "StaticText" | "paragraph" | "text"));
         let matches = query.as_ref().is_none_or(|query| {
             [role, name, value]
@@ -196,6 +222,9 @@ fn render(
             if !value.is_empty() {
                 line.push_str(&format!(" value={}", quote(value)));
             }
+            if !states.is_empty() {
+                line.push_str(&states);
+            }
             let units = line.encode_utf16().count() + 1;
             if units > budget {
                 collapsed = true;
@@ -214,6 +243,98 @@ fn render(
         }
     }
     Ok(json!({"snapshot":output.trim_end(), "collapsed":collapsed, "url":url}))
+}
+
+fn render_states(node: &Value, role: &str, cdp: bool) -> String {
+    let Some(properties) = node["properties"].as_array() else {
+        return String::new();
+    };
+    let get = |wanted: &str| -> Option<&Value> {
+        properties.iter().find_map(|prop| {
+            if prop["name"].as_str() != Some(wanted) {
+                return None;
+            }
+            if cdp {
+                prop["value"].get("value")
+            } else {
+                prop.get("value")
+            }
+        })
+    };
+    let is_true =
+        |value: Option<&Value>| value.is_some_and(|v| v == true || v.as_str() == Some("true"));
+    let mut out = String::new();
+    if matches!(
+        role,
+        "checkbox" | "radio" | "switch" | "menuitemcheckbox" | "menuitemradio"
+    ) && let Some(checked) = get("checked")
+    {
+        if checked == true || checked.as_str() == Some("true") {
+            out.push_str(" checked");
+        } else if checked.as_str() == Some("mixed") {
+            out.push_str(" checked=mixed");
+        } else {
+            out.push_str(" unchecked");
+        }
+    }
+    if let Some(pressed) = get("pressed") {
+        if pressed == true || pressed.as_str() == Some("true") {
+            out.push_str(" pressed");
+        } else if pressed.as_str() == Some("mixed") {
+            out.push_str(" pressed=mixed");
+        }
+    }
+    if let Some(expanded) = get("expanded") {
+        if expanded == true || expanded.as_str() == Some("true") {
+            out.push_str(" expanded");
+        } else {
+            out.push_str(" collapsed");
+        }
+    }
+    if is_true(get("selected")) {
+        out.push_str(" selected");
+    }
+    for state in [
+        "disabled",
+        "focused",
+        "required",
+        "readonly",
+        "multiselectable",
+        "modal",
+        "busy",
+    ] {
+        if is_true(get(state)) {
+            out.push(' ');
+            out.push_str(state);
+        }
+    }
+    if get("invalid")
+        .and_then(Value::as_str)
+        .is_some_and(|v| v != "false")
+    {
+        out.push_str(" invalid");
+    }
+    if !matches!(
+        role,
+        "textbox" | "searchbox" | "spinbutton" | "Date" | "DateTime" | "InputTime"
+    ) && get("editable")
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.is_empty())
+    {
+        out.push_str(" editable");
+    }
+    if role == "heading"
+        && let Some(level) = get("level").and_then(Value::as_u64)
+    {
+        out.push_str(&format!(" level={level}"));
+    }
+    if role == "link"
+        && let Some(url) = get("url").and_then(Value::as_str).filter(|u| !u.is_empty())
+    {
+        let clipped: String = url.chars().take(120).collect();
+        out.push_str(&format!(" url={}", json!(clipped)));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -273,5 +394,29 @@ mod tests {
         let next = receive_at(&tree("new", "Second"), &json!({}), &mut document, false).unwrap();
         assert!(!next["snapshot"].as_str().unwrap().contains(&old));
         assert!(receive_at(&tree("new", "Second"), &retry(), &mut document, false).is_err());
+    }
+
+    #[test]
+    fn snapshot_renders_checked_disabled_and_selected_states_and_resolves_at_refs() {
+        let doc = json!({"nodes":[
+            {"nodeId":"1", "role":{"value":"RootWebArea"}, "childIds":["2","3","4"]},
+            {"nodeId":"2", "backendDOMNodeId":51, "role":{"value":"checkbox"}, "name":{"value":"Agree"},
+             "properties":[{"name":"checked","value":{"value":"true"}}]},
+            {"nodeId":"3", "backendDOMNodeId":52, "role":{"value":"radio"}, "name":{"value":"Choice B"},
+             "properties":[{"name":"checked","value":{"value":"false"}},{"name":"disabled","value":{"value":true}}]},
+            {"nodeId":"4", "backendDOMNodeId":53, "role":{"value":"option"}, "name":{"value":"US"},
+             "properties":[{"name":"selected","value":{"value":true}}]}
+        ]});
+        let mut refs = Refs::default();
+        let result = render(&doc, &json!({}), "https://example.test/", true, &mut refs).unwrap();
+        let text = result["snapshot"].as_str().unwrap();
+        let id = format!("e{}", refs.0[&51]);
+        assert!(
+            text.contains(&format!(r#"- checkbox "Agree" [{id}] checked"#)),
+            "{text}"
+        );
+        assert!(text.contains("unchecked disabled"), "{text}");
+        assert!(text.contains("selected"), "{text}");
+        assert_eq!(refs.resolve(&format!("@{id}")), Some(51));
     }
 }

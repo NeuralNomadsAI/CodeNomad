@@ -5,15 +5,62 @@ use std::{
 };
 
 use codenomad_client::{Receiver, Sender, Wake, bounded, http::random_uuid_v4, previews};
+use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::{PlatformHost, ViewKind, WebViewEvent, native_browser_hold, native_browser_snapshot};
+use super::{
+    PlatformHost, ViewKind, WebViewEvent, native_browser_hold,
+    native_browser_page::{self, PageBegin, PageRunner},
+    native_browser_snapshot,
+};
 use crate::{State, backend::Backend};
 
-const CAPACITY: usize = 16;
+const CAPACITY: usize = 32;
 type Reply = Result<Value, String>;
 type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
+
+enum Message {
+    Request(Request),
+    Step(PageStep),
+}
+
+enum PageStep {
+    Begin {
+        params: Value,
+        expires: Instant,
+        cancelled: Cancelled,
+        reply: Sender<Result<(u64, PageBegin), String>>,
+    },
+    Check {
+        lease: u64,
+        reply: Sender<Result<String, String>>,
+    },
+    ResolveRef {
+        lease: u64,
+        reference: String,
+        reply: Sender<Result<u64, String>>,
+    },
+    Op {
+        lease: u64,
+        op: PageOp,
+        reply: Sender<Reply>,
+    },
+    Snapshot {
+        lease: u64,
+        command: Value,
+        reply: Sender<Reply>,
+    },
+    Diagnostics {
+        lease: u64,
+        after: u64,
+        reply: Sender<Reply>,
+    },
+    End {
+        lease: u64,
+    },
+}
+
 struct Request {
     method: String,
     params: Value,
@@ -32,7 +79,7 @@ impl Request {
     }
 }
 
-static CHANNEL: Mutex<Option<(Sender<Request>, Wake)>> = Mutex::new(None);
+static CHANNEL: Mutex<Option<(Sender<Message>, Wake)>> = Mutex::new(None);
 
 pub(crate) fn accept(method: &str, params: Value, expires: Instant, cancelled: Cancelled) -> Reply {
     crate::platform::block_on(submit(method, params, expires, cancelled))
@@ -64,15 +111,31 @@ async fn submit(method: &str, params: Value, expires: Instant, cancelled: Cancel
         .unwrap()
         .clone()
         .ok_or("Browser preview window is unavailable")?;
+    if method == "browser.execute"
+        && params["command"]["action"]
+            .as_str()
+            .is_some_and(native_browser_page::is_page_action)
+    {
+        let command = params["command"].clone();
+        let mut runner = BridgeRunner {
+            sender,
+            wake,
+            params,
+            expires,
+            cancelled,
+            lease: None,
+        };
+        return native_browser_page::execute(&mut runner, &command, expires).await;
+    }
     let (reply, result) = bounded(1);
     sender
-        .try_send(Request {
+        .try_send(Message::Request(Request {
             method: method.to_owned(),
             params,
             expires,
             cancelled,
             reply,
-        })
+        }))
         .map_err(|_| "Browser preview window is unavailable or busy")?;
     wake();
     codenomad_client::runtime::recv_timeout(
@@ -83,26 +146,188 @@ async fn submit(method: &str, params: Value, expires: Instant, cancelled: Cancel
     .ok_or_else(|| String::from("Browser preview request expired"))?
 }
 
-pub(super) struct Bridge {
-    inbox: Receiver<Request>,
-    flight: Option<Navigation>,
-    snapshot: Option<Snapshot>,
+struct BridgeRunner {
+    sender: Sender<Message>,
+    wake: Wake,
+    params: Value,
+    expires: Instant,
+    cancelled: Cancelled,
+    lease: Option<u64>,
 }
 
-struct Snapshot {
-    request: Request,
+impl BridgeRunner {
+    fn live(&self) -> Result<(), String> {
+        if (self.cancelled)() || Instant::now() >= self.expires {
+            return Err("Browser preview request expired".into());
+        }
+        Ok(())
+    }
+
+    async fn round_trip<T>(
+        &self,
+        step: PageStep,
+        rx: Receiver<Result<T, String>>,
+    ) -> Result<T, String> {
+        self.live()?;
+        self.sender
+            .try_send(Message::Step(step))
+            .map_err(|_| "Browser preview window is unavailable or busy")?;
+        (self.wake)();
+        codenomad_client::runtime::recv_timeout(
+            &rx,
+            self.expires.saturating_duration_since(Instant::now()),
+        )
+        .await
+        .ok_or_else(|| String::from("Browser preview request expired"))?
+    }
+}
+
+impl Drop for BridgeRunner {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            let _ = self.sender.try_send(Message::Step(PageStep::End { lease }));
+            (self.wake)();
+        }
+    }
+}
+
+impl PageRunner for BridgeRunner {
+    async fn begin(&mut self) -> Result<PageBegin, String> {
+        let (reply, rx) = bounded(1);
+        let (lease, info) = self
+            .round_trip(
+                PageStep::Begin {
+                    params: self.params.clone(),
+                    expires: self.expires,
+                    cancelled: self.cancelled.clone(),
+                    reply,
+                },
+                rx,
+            )
+            .await?;
+        self.lease = Some(lease);
+        Ok(info)
+    }
+
+    async fn resolve_ref(&mut self, reference: &str) -> Result<u64, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        let (reply, rx) = bounded(1);
+        self.round_trip(
+            PageStep::ResolveRef {
+                lease,
+                reference: reference.to_owned(),
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+
+    async fn check(&mut self) -> Result<String, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        let (reply, rx) = bounded(1);
+        self.round_trip(PageStep::Check { lease, reply }, rx).await
+    }
+
+    async fn op(&mut self, op: PageOp) -> Result<Value, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        let (reply, rx) = bounded(1);
+        self.round_trip(PageStep::Op { lease, op, reply }, rx).await
+    }
+
+    async fn snapshot(&mut self, command: Value) -> Result<Value, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        let (reply, rx) = bounded(1);
+        self.round_trip(
+            PageStep::Snapshot {
+                lease,
+                command,
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+
+    async fn diagnostics(&mut self, after: u64) -> Result<Value, String> {
+        let lease = self.lease.ok_or("Browser preview target changed")?;
+        let (reply, rx) = bounded(1);
+        self.round_trip(
+            PageStep::Diagnostics {
+                lease,
+                after,
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+
+    async fn end(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            let _ = self.sender.try_send(Message::Step(PageStep::End { lease }));
+            (self.wake)();
+        }
+    }
+}
+
+pub(super) struct Bridge {
+    inbox: Receiver<Message>,
+    flight: Option<Navigation>,
+    lease: Option<Lease>,
+    next_lease: u64,
+}
+
+struct Lease {
+    id: u64,
+    params: Value,
     view: View,
+    session: String,
+    workspace: String,
     document: String,
-    content: Receiver<Result<String, codenomad_desktop_webview::WebViewError>>,
+    expires: Instant,
+    cancelled: Cancelled,
+    file_chooser_intercepted: bool,
+    inflight: Option<InFlight>,
+}
+
+impl Lease {
+    fn live(&self) -> bool {
+        Instant::now() < self.expires && !(self.cancelled)()
+    }
+}
+
+enum InFlightKind {
+    Snapshot(Value),
+    Screenshot,
+    Op { is_cleanup: bool },
+}
+
+struct InFlight {
+    kind: InFlightKind,
+    content: Receiver<Result<String, WebViewError>>,
+    reply: Sender<Reply>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavKind {
+    Open,
+    Navigate,
+    Back,
+    Forward,
+    Reload,
 }
 
 struct Navigation {
     request: Request,
+    kind: NavKind,
     view: View,
     session: String,
     workspace: String,
     registration: String,
     first_navigation: u64,
+    initial_revision: u64,
+    expected_url: Option<String>,
 }
 
 /// The window whose native view serves a request's session.
@@ -163,7 +388,8 @@ impl Bridge {
         Self {
             inbox,
             flight: None,
-            snapshot: None,
+            lease: None,
+            next_lease: 0,
         }
     }
 }
@@ -261,61 +487,402 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             );
         }
     }
-    if let Some(snapshot) = bridge.snapshot.take() {
-        let owned = route(s, &snapshot.request.params).is_some_and(|(backend, view)| {
-            view == snapshot.view && showing(s, view, &backend.session)
-        });
-        let current = platform(s, snapshot.view).map(PlatformHost::document);
-        if !snapshot.request.live()
-            || !owned
-            || !current.is_some_and(|doc| {
-                doc.visible && !doc.loading && doc.witness() == snapshot.document
-            })
-        {
-            snapshot
-                .request
-                .answer(Err("Browser preview target changed".into()));
-        } else {
-            match snapshot.content.try_recv() {
-                Ok(Ok(content)) => {
-                    let result = match platform_mut(s, snapshot.view) {
-                        Some(platform) => native_browser_snapshot::receive(
-                            &content,
-                            &snapshot.request.params["command"],
-                            platform.document_mut(),
-                        ),
-                        None => Err("Browser preview target changed".into()),
-                    };
-                    snapshot.request.answer(result);
-                }
-                Err(codenomad_client::TryRecvError::Empty) => {
-                    tx.wake_after(
-                        snapshot
-                            .request
-                            .expires
-                            .saturating_duration_since(Instant::now()),
-                    );
-                    bridge.snapshot = Some(snapshot);
-                }
-                _ => snapshot
-                    .request
-                    .answer(Err("Browser preview snapshot is unavailable".into())),
-            }
-        }
+    if let Some(lease) = bridge.lease.take() {
+        bridge.lease = poll_lease(s, tx, lease);
     }
     let mut changed = false;
     for _ in 0..CAPACITY {
-        let Ok(request) = bridge.inbox.try_recv() else {
+        let Ok(message) = bridge.inbox.try_recv() else {
             break;
         };
-        if !request.live() {
-            request.answer(Err("Browser preview request expired".into()));
-            continue;
+        match message {
+            Message::Request(request) => {
+                if !request.live() {
+                    request.answer(Err("Browser preview request expired".into()));
+                    continue;
+                }
+                changed |= dispatch(s, tx, &mut bridge, request);
+            }
+            Message::Step(step) => {
+                dispatch_step(s, tx, &mut bridge, step);
+            }
         }
-        changed |= dispatch(s, tx, &mut bridge, request);
     }
     s.preview.native_browser_bridge = Some(bridge);
     changed
+}
+
+fn release_lease(s: &State, lease: Lease) {
+    if let Some(inflight) = lease.inflight {
+        let _ = inflight
+            .reply
+            .try_send(Err("Browser preview target changed".into()));
+    }
+    if lease.file_chooser_intercepted
+        && let Some(webview) = platform(s, lease.view).and_then(PlatformHost::webview)
+    {
+        let _ = webview.page_op(PageOp::ReleaseHandles, None, |_| {});
+        let _ = webview.page_op(
+            PageOp::SetFileChooserIntercept { enabled: false },
+            None,
+            |_| {},
+        );
+    }
+}
+
+fn lease_valid(s: &State, lease: &Lease, allow_changed: bool) -> bool {
+    let owned = route(s, &lease.params).is_some_and(|(backend, view)| {
+        view == lease.view
+            && backend.workspace == lease.workspace
+            && backend.session == lease.session
+            && showing(s, view, &backend.session)
+    });
+    if !lease.live() || !owned {
+        return false;
+    }
+    if allow_changed {
+        return true;
+    }
+    platform(s, lease.view)
+        .map(PlatformHost::document)
+        .is_some_and(|doc| {
+            doc.visible && doc.ready && !doc.loading && doc.witness() == lease.document
+        })
+}
+
+fn poll_lease(s: &mut State, tx: &mut Tx, mut lease: Lease) -> Option<Lease> {
+    let allow_changed = lease
+        .inflight
+        .as_ref()
+        .is_some_and(|f| matches!(f.kind, InFlightKind::Op { is_cleanup: true }));
+    if !lease_valid(s, &lease, allow_changed) {
+        release_lease(s, lease);
+        return None;
+    }
+    if let Some(inflight) = lease.inflight.take() {
+        match inflight.content.try_recv() {
+            Ok(Ok(raw)) => {
+                let result = finish_inflight(s, lease.view, inflight.kind, &raw);
+                let _ = inflight.reply.try_send(result);
+            }
+            Ok(Err(WebViewError::UnsupportedPlatform)) => {
+                let _ = inflight.reply.try_send(Err(
+                    "This browser action is not supported on this platform".into(),
+                ));
+            }
+            Ok(Err(_)) | Err(codenomad_client::TryRecvError::Closed) => {
+                let _ = inflight
+                    .reply
+                    .try_send(Err("Browser preview operation failed".into()));
+            }
+            Err(codenomad_client::TryRecvError::Empty) => {
+                tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                lease.inflight = Some(inflight);
+            }
+        }
+    } else {
+        tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+    }
+    Some(lease)
+}
+
+fn finish_inflight(s: &mut State, view: View, kind: InFlightKind, raw: &str) -> Reply {
+    match kind {
+        InFlightKind::Snapshot(command) => match platform_mut(s, view) {
+            Some(platform) => {
+                native_browser_snapshot::receive(raw, &command, platform.document_mut())
+            }
+            None => Err("Browser preview target changed".into()),
+        },
+        InFlightKind::Screenshot => {
+            let parsed: Value = serde_json::from_str(raw)
+                .map_err(|_| "Browser screenshot is unavailable".to_string())?;
+            let data = parsed["data"]
+                .as_str()
+                .filter(|data| !data.is_empty() && data.len() <= 16 * 1024 * 1024)
+                .ok_or_else(|| "Browser screenshot is unavailable or too large".to_string())?;
+            let url = platform(s, view)
+                .map(|p| p.document().url.clone())
+                .unwrap_or_default();
+            Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
+        }
+        InFlightKind::Op { .. } => {
+            let parsed: Value = serde_json::from_str(raw)
+                .map_err(|_| "Invalid browser page response".to_string())?;
+            if cfg!(target_os = "windows") {
+                return Ok(parsed);
+            }
+            // WebKit reader returns `{"document": "<token>", "result": {...}}`.
+            let token = parsed["document"]
+                .as_str()
+                .filter(|t| !t.is_empty() && t.len() <= 128)
+                .ok_or_else(|| "Browser preview target changed".to_string())?;
+            let Some(platform) = platform_mut(s, view) else {
+                return Err("Browser preview target changed".into());
+            };
+            let doc = platform.document_mut();
+            match doc.read_token.as_deref() {
+                Some(prev) if prev != token => {
+                    doc.revision += 1;
+                    doc.read_token = Some(token.to_owned());
+                    doc.refs = Default::default();
+                    return Err("Browser page document changed; inspect again".into());
+                }
+                None => doc.read_token = Some(token.to_owned()),
+                _ => {}
+            }
+            let result = parsed["result"].clone();
+            if result["error"]["code"] == "unsupported" {
+                return Err("This browser action is not supported in WebKit previews".into());
+            }
+            Ok(result)
+        }
+    }
+}
+
+fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep) {
+    match step {
+        PageStep::Begin {
+            params,
+            expires,
+            cancelled,
+            reply,
+        } => {
+            if Instant::now() >= expires || cancelled() {
+                let _ = reply.try_send(Err("Browser preview request expired".into()));
+                return;
+            }
+            let Some((backend, view)) = route(s, &params) else {
+                let _ = reply.try_send(Err(
+                    "No visible local window has the owning project tab".into()
+                ));
+                return;
+            };
+            let Some(doc) = platform(s, view).map(PlatformHost::document) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            let showing = showing(s, view, &backend.session);
+            let blocked = is_blocked(s, view, showing);
+            if blocked
+                || bridge.flight.is_some()
+                || bridge.lease.is_some()
+                || !showing
+                || !doc.ready
+                || !doc.visible
+                || doc.loading
+                || params["target"] != doc.witness()
+            {
+                let _ = reply.try_send(Err("Browser preview target changed or is busy".into()));
+                return;
+            }
+            bridge.next_lease += 1;
+            let id = bridge.next_lease;
+            let info = PageBegin {
+                url: doc.url.clone(),
+                is_cdp: cfg!(target_os = "windows"),
+            };
+            bridge.lease = Some(Lease {
+                id,
+                params,
+                view,
+                session: backend.session,
+                workspace: backend.workspace,
+                document: doc.witness(),
+                expires,
+                cancelled,
+                file_chooser_intercepted: false,
+                inflight: None,
+            });
+            tx.wake_after(expires.saturating_duration_since(Instant::now()));
+            let _ = reply.try_send(Ok((id, info)));
+        }
+        PageStep::Check { lease: id, reply } => {
+            let Some(lease) = bridge.lease.as_ref().filter(|l| l.id == id) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            if !lease_valid(s, lease, false) {
+                if let Some(lease) = bridge.lease.take() {
+                    release_lease(s, lease);
+                }
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            }
+            let url = platform(s, lease.view)
+                .map(|p| p.document().url.clone())
+                .unwrap_or_default();
+            let _ = reply.try_send(Ok(url));
+        }
+        PageStep::ResolveRef {
+            lease: id,
+            reference,
+            reply,
+        } => {
+            let Some(lease) = bridge.lease.as_ref().filter(|l| l.id == id) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            if !lease_valid(s, lease, false) {
+                if let Some(lease) = bridge.lease.take() {
+                    release_lease(s, lease);
+                }
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            }
+            let resolved = platform(s, lease.view)
+                .and_then(|p| p.document().refs.resolve(&reference))
+                .ok_or_else(|| "Unknown or stale ref in this preview".to_string());
+            let _ = reply.try_send(resolved);
+        }
+        PageStep::Diagnostics {
+            lease: id,
+            after,
+            reply,
+        } => {
+            let Some(lease) = bridge.lease.as_ref().filter(|l| l.id == id) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            if !lease_valid(s, lease, false) {
+                if let Some(lease) = bridge.lease.take() {
+                    release_lease(s, lease);
+                }
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            }
+            let result = match platform(s, lease.view).and_then(PlatformHost::webview) {
+                Some(webview) => match webview.read_diagnostics(after) {
+                    Ok(raw) => serde_json::from_str(&raw)
+                        .map_err(|_| "Browser diagnostics are unavailable".to_string()),
+                    Err(WebViewError::UnsupportedPlatform) => {
+                        Err("Browser diagnostics are unavailable in WebKit previews".into())
+                    }
+                    Err(_) => Err("Browser diagnostics are unavailable".into()),
+                },
+                None => Err("Browser preview target changed".into()),
+            };
+            let _ = reply.try_send(result);
+        }
+        PageStep::Snapshot {
+            lease: id,
+            command,
+            reply,
+        } => {
+            let Some(lease) = bridge.lease.as_mut().filter(|l| l.id == id) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            if lease.inflight.is_some() || !lease_valid(s, lease, false) {
+                if let Some(lease) = bridge.lease.take() {
+                    release_lease(s, lease);
+                }
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            }
+            let (sender, content) = bounded(1);
+            let wake = s.wake.clone();
+            let started = platform(s, lease.view).map(|p| {
+                p.snapshot(move |result| {
+                    let _ = sender.try_send(result);
+                    wake();
+                })
+            });
+            match started {
+                Some(Ok(())) => {
+                    tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                    lease.inflight = Some(InFlight {
+                        kind: InFlightKind::Snapshot(command),
+                        content,
+                        reply,
+                    });
+                }
+                _ => {
+                    let _ = reply.try_send(Err("Browser preview snapshot is unavailable".into()));
+                }
+            }
+        }
+        PageStep::Op {
+            lease: id,
+            op,
+            reply,
+        } => {
+            let is_cleanup = matches!(
+                op,
+                PageOp::ReleaseHandles | PageOp::SetFileChooserIntercept { enabled: false }
+            );
+            let Some(lease) = bridge.lease.as_mut().filter(|l| l.id == id) else {
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            };
+            if lease.inflight.is_some() || !lease_valid(s, lease, is_cleanup) {
+                if !is_cleanup && let Some(lease) = bridge.lease.take() {
+                    release_lease(s, lease);
+                }
+                let _ = reply.try_send(Err("Browser preview target changed".into()));
+                return;
+            }
+            if matches!(op, PageOp::SetFileChooserIntercept { enabled: true }) {
+                lease.file_chooser_intercepted = true;
+            } else if matches!(op, PageOp::SetFileChooserIntercept { enabled: false }) {
+                lease.file_chooser_intercepted = false;
+            }
+            let is_screenshot = matches!(op, PageOp::Screenshot);
+            let expected_doc =
+                platform(s, lease.view).and_then(|p| p.document().read_token.clone());
+            let (sender, content) = bounded(1);
+            let wake = s.wake.clone();
+            let started = platform(s, lease.view)
+                .and_then(PlatformHost::webview)
+                .map(|webview| {
+                    webview.page_op(op, expected_doc.as_deref(), move |result| {
+                        let _ = sender.try_send(result);
+                        wake();
+                    })
+                });
+            match started {
+                Some(Ok(())) => {
+                    tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                    lease.inflight = Some(InFlight {
+                        kind: if is_screenshot {
+                            InFlightKind::Screenshot
+                        } else {
+                            InFlightKind::Op { is_cleanup }
+                        },
+                        content,
+                        reply,
+                    });
+                }
+                Some(Err(WebViewError::UnsupportedPlatform)) => {
+                    let _ = reply.try_send(Err(
+                        "This browser action is not supported on this platform".into(),
+                    ));
+                }
+                _ => {
+                    let _ = reply.try_send(Err("Browser preview operation failed".into()));
+                }
+            }
+        }
+        PageStep::End { lease: id } => {
+            if bridge.lease.as_ref().is_some_and(|l| l.id == id)
+                && let Some(lease) = bridge.lease.take()
+            {
+                release_lease(s, lease);
+            }
+        }
+    }
+}
+
+fn is_blocked(s: &State, view: View, showing: bool) -> bool {
+    match view {
+        View::Main => {
+            super::is_occluded(s)
+                || super::is_active_sidecar(s)
+                || super::conflict_for_active(s).is_some()
+        }
+        // Opening shows a main-window preview, but never reveals a hidden floating window.
+        View::Floating => !showing,
+    }
 }
 
 fn allows_workspace(params: &Value, workspace: &str) -> bool {
@@ -354,9 +921,19 @@ fn confirm(s: &State, flight: Navigation) -> Option<Navigation> {
         flight
             .request
             .answer(Err("Browser preview navigation changed".into()));
-    } else if doc.navigation == flight.first_navigation && !doc.loading && doc.visible && doc.ready
+    } else if !doc.loading
+        && doc.visible
+        && doc.ready
+        && (doc.navigation == flight.first_navigation
+            || (matches!(flight.kind, NavKind::Back | NavKind::Forward)
+                && doc.revision > flight.initial_revision)
+            || (matches!(flight.kind, NavKind::Open | NavKind::Navigate)
+                && doc.revision > flight.initial_revision
+                && flight.expected_url.as_deref() == Some(doc.url.as_str())))
     {
-        let result = if doc.success && previews::is_allowed_url(&doc.url) {
+        let full_load = doc.navigation == flight.first_navigation;
+        let ok = (!full_load || doc.success) && previews::is_allowed_url(&doc.url);
+        let result = if ok {
             Ok(json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()}))
         } else {
             Err("Browser preview navigation did not complete".into())
@@ -383,8 +960,12 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
     if request.method == "browser.probe" {
         let available = showing && doc.ready && doc.visible && !doc.registration.is_empty();
         let result = if available {
+            let title = platform(s, view)
+                .and_then(PlatformHost::webview)
+                .and_then(|v| v.title())
+                .unwrap_or_default();
             json!({"owns":true,"available":true, "target":doc.witness(), "registration":doc.registration,
-                "loading":doc.loading, "url":doc.url, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward})
+                "loading":doc.loading, "url":doc.url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward})
         } else {
             json!({"owns":true,"available":false})
         };
@@ -392,26 +973,24 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         return false;
     }
     let command = &request.params["command"];
-    let opening = command["action"] == "open";
-    let snapshot = command["action"] == "snapshot";
-    if !opening && !snapshot && command["action"] != "navigate" {
-        request.answer(Err(
-            "This browser action is not implemented by the Rune preview host".into(),
-        ));
-        return false;
-    }
-    let blocked = match view {
-        View::Main => {
-            super::is_occluded(s)
-                || super::is_active_sidecar(s)
-                || super::conflict_for_active(s).is_some()
+    let nav_kind = match command["action"].as_str() {
+        Some("open") => NavKind::Open,
+        Some("navigate") => NavKind::Navigate,
+        Some("back") => NavKind::Back,
+        Some("forward") => NavKind::Forward,
+        Some("reload") => NavKind::Reload,
+        _ => {
+            request.answer(Err(
+                "This browser action is not implemented by the Rune preview host".into(),
+            ));
+            return false;
         }
-        // Opening shows a main-window preview, but never reveals a hidden floating window.
-        View::Floating => !showing,
     };
+    let opening = nav_kind == NavKind::Open;
+    let blocked = is_blocked(s, view, showing);
     if blocked
         || bridge.flight.is_some()
-        || bridge.snapshot.is_some()
+        || bridge.lease.is_some()
         || (is_target(s, view, &backend.session) && doc.loading)
         || (!opening
             && (!showing
@@ -422,30 +1001,42 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         request.answer(Err("Browser preview target changed or is busy".into()));
         return false;
     }
-    if snapshot {
-        let document = doc.witness();
-        let (sender, content) = bounded(1);
-        let wake = s.wake.clone();
-        let started = platform(s, view).map(|platform| {
-            platform.snapshot(move |result| {
-                let _ = sender.try_send(result);
-                wake();
-            })
-        });
-        match started {
-            Some(Ok(())) => {
-                tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
-                bridge.snapshot = Some(Snapshot {
-                    request,
-                    view,
-                    document,
-                    content,
-                });
-            }
-            _ => request.answer(Err("Browser preview snapshot is unavailable".into())),
+
+    let old = (doc.registration.clone(), doc.navigation, doc.revision);
+    if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {
+        if nav_kind == NavKind::Back && !doc.can_go_back {
+            request.answer(Err("No previous page in browser history".into()));
+            return false;
         }
-        return false;
+        if nav_kind == NavKind::Forward && !doc.can_go_forward {
+            request.answer(Err("No next page in browser history".into()));
+            return false;
+        }
+        let Some(host) = platform_mut(s, view) else {
+            request.answer(Err("Browser preview target changed".into()));
+            return false;
+        };
+        match nav_kind {
+            NavKind::Back => host.go_back(),
+            NavKind::Forward => host.go_forward(),
+            NavKind::Reload => host.reload(),
+            _ => {}
+        }
+        tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
+        bridge.flight = Some(Navigation {
+            request,
+            kind: nav_kind,
+            view,
+            registration: old.0,
+            first_navigation: old.1 + 1,
+            initial_revision: old.2,
+            expected_url: None,
+            session: backend.session,
+            workspace: backend.workspace,
+        });
+        return true;
     }
+
     let Some(url) = command["url"]
         .as_str()
         .filter(|url| previews::is_allowed_url(url))
@@ -454,6 +1045,10 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         request.answer(Err("Browser preview requires an HTTP(S) URL".into()));
         return false;
     };
+    if opening && let Some(webview) = platform(s, view).and_then(PlatformHost::webview) {
+        // Drop old-page diagnostics on explicit open dispatch, including fragment-only opens (#1742).
+        webview.restart_diagnostics();
+    }
     if showing && doc.url == url {
         if doc.success {
             request.answer(Ok(
@@ -464,7 +1059,6 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         }
         return false;
     }
-    let old = (doc.registration.clone(), doc.navigation);
     match view {
         View::Main => {
             let key = super::active_tab_key(s);
@@ -483,9 +1077,12 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
     tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
     bridge.flight = Some(Navigation {
         request,
+        kind: nav_kind,
         view,
         registration,
         first_navigation,
+        initial_revision: old.2,
+        expected_url: Some(url),
         session: backend.session,
         workspace: backend.workspace,
     });

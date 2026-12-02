@@ -5,7 +5,9 @@
 //! `HRESULT 0x8007139F` (`ERROR_INVALID_STATE`).
 mod cdp;
 mod comment;
+mod diagnostics;
 mod mobile;
+mod page;
 
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
@@ -107,6 +109,7 @@ struct Inner {
     last_visible: Option<bool>,
     current_origin: Option<String>,
     navigation: Option<u64>,
+    diagnostics: diagnostics::Buffer,
     events: VecDeque<WebViewEvent>,
     wake: Wake,
 }
@@ -219,6 +222,66 @@ pub(crate) struct PlatformWebView {
 }
 
 impl PlatformWebView {
+    pub(crate) fn page_op(
+        &self,
+        op: crate::PageOp,
+        _expected_document: Option<&str>,
+        callback: crate::SnapshotCallback,
+    ) -> Result<(), WebViewError> {
+        let view = {
+            let state = self
+                .inner
+                .try_borrow()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if state.disposed
+                || state.restricted
+                || state.kind != ViewKind::WebPreview
+                || (!op.is_cleanup() && state.last_visible != Some(true))
+            {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            state
+                .webview
+                .clone()
+                .ok_or(WebViewError::RuntimeInitFailed)?
+        };
+        page::execute(view, op, callback)
+    }
+
+    pub(crate) fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
+        let buffer = {
+            let state = self
+                .inner
+                .try_borrow()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if state.disposed
+                || state.restricted
+                || state.kind != ViewKind::WebPreview
+                || state.last_visible != Some(true)
+                || state.webview.is_none()
+            {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            state.diagnostics.clone()
+        };
+        Ok(buffer.read(after).to_string())
+    }
+
+    pub(crate) fn restart_diagnostics(&self) {
+        if let Ok(state) = self.inner.try_borrow() {
+            state.diagnostics.restart(None);
+        }
+    }
+
+    pub(crate) fn title(&self) -> Option<String> {
+        let view = self.inner.try_borrow().ok()?.webview.clone()?;
+        let mut raw = PWSTR::null();
+        // SAFETY: `view` is a live STA COM pointer and `take_pwstr` frees the CoTaskMem string.
+        unsafe { view.DocumentTitle(&mut raw) }
+            .ok()
+            .map(|()| take_pwstr(raw))
+    }
+
     pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
         let view = {
             let state = self
@@ -297,6 +360,7 @@ impl PlatformWebView {
             last_visible: Some(false),
             current_origin: initial_origin,
             navigation: None,
+            diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
             wake,
         }));
@@ -574,17 +638,21 @@ fn on_controller_created(
         }
     };
 
-    let (kind, restricted, cookies) = match inner.try_borrow_mut() {
+    let (kind, restricted, cookies, diag_buffer) = match inner.try_borrow_mut() {
         Ok(mut guard) => (
             guard.kind,
             guard.restricted,
             std::mem::take(&mut guard.initial_cookies),
+            guard.diagnostics.clone(),
         ),
         Err(_) => return,
     };
     configure_settings(&webview, kind, restricted);
     seed_initial_cookies(&webview, &cookies);
     install_handlers(inner, &webview);
+    if kind == ViewKind::WebPreview && !restricted {
+        diagnostics::install(&webview, &diag_buffer);
+    }
 
     let (pending_url, pending_bounds, pending_visible) = match inner.try_borrow_mut() {
         Ok(mut guard) => {
@@ -660,6 +728,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                                 && guard.navigation != Some(navigation)
                             {
                                 guard.navigation = Some(navigation);
+                                guard.diagnostics.restart(Some(navigation));
                                 guard.push_event(WebViewEvent::NavigationStarting(uri));
                             }
                             true
