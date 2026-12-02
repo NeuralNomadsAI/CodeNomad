@@ -92,12 +92,14 @@ fn result(value: Value) -> Response {
 fn authorized(app: &Shared, headers: &HeaderMap) -> bool {
     let Some(secret) = app.bridge_token.as_deref() else { return false };
     let got = headers.get("x-codenomad-automation-token").map_or(&[][..], |v| v.as_bytes());
-    got.len() == secret.len()
-        && bool::from(secret.as_bytes().ct_eq(got))
-        && !headers.keys().any(|k| {
-            matches!(k.as_str(), "origin" | "referer" | "cookie" | "forwarded" | "x-forwarded-for")
-                || k.as_str().starts_with("sec-")
-        })
+    got.len() == secret.len() && bool::from(secret.as_bytes().ct_eq(got)) && !browser_or_forwarded(headers)
+}
+
+/// A browser always sends `sec-fetch-site`; Node's `fetch` sends `sec-fetch-mode` too, so only the former marks a browser.
+pub(crate) fn browser_or_forwarded(headers: &HeaderMap) -> bool {
+    headers.keys().any(|k| {
+        matches!(k.as_str(), "origin" | "referer" | "cookie" | "forwarded" | "x-forwarded-for" | "sec-fetch-site")
+    })
 }
 
 async fn handle(State(app): State<Shared>, request: Request) -> Response {
@@ -256,4 +258,27 @@ async fn owned(app: &Shared, location: &Value, strict: bool) -> Option<bool> {
         }
     }
     (!unreadable).then_some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn headers(names: &[&'static str]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for name in names {
+            map.insert(*name, HeaderValue::from_static("x"));
+        }
+        map
+    }
+
+    #[test]
+    fn node_and_bun_fetch_reach_the_bridge_and_browsers_do_not() {
+        // Node's fetch (undici) always sends `sec-fetch-mode`; Bun's sends none.
+        assert!(!super::browser_or_forwarded(&headers(&["sec-fetch-mode", "accept-language"])));
+        assert!(!super::browser_or_forwarded(&headers(&[])));
+        for browser in ["sec-fetch-site", "origin", "referer", "cookie", "forwarded", "x-forwarded-for"] {
+            assert!(super::browser_or_forwarded(&headers(&["sec-fetch-mode", browser])), "{browser}");
+        }
+    }
 }
