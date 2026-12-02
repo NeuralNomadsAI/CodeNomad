@@ -707,7 +707,6 @@ pub fn can_send(s: &State) -> bool {
             .is_none_or(|a| !a.blocks_prompt(stream_disconnected))
 }
 
-#[track_caller]
 pub(crate) fn refuse_send(s: &mut State) {
     if s.composer.pending()
         || s.composer.unconfirmed.is_some()
@@ -718,15 +717,20 @@ pub(crate) fn refuse_send(s: &mut State) {
         return;
     }
     s.composer.send_error = true;
-    eprintln!(
-        "Composer submission failed locally at {}",
-        std::panic::Location::caller()
-    );
+    eprintln!("Composer submission failed locally");
+}
+
+pub(super) fn refuse_send_if_transport_failed(s: &mut State) {
+    if matches!(s.phase, Phase::Failed) {
+        refuse_send(s);
+    }
 }
 
 pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
     if can_send(s) {
         send(s, tx, false);
+    } else {
+        refuse_send_if_transport_failed(s);
     }
 }
 
@@ -1553,7 +1557,7 @@ mod tests {
         assert!(rt.state.composer.unconfirmed_id().is_none());
         assert!(rt.state.composer.send_error);
         assert_eq!(rt.state.draft.text, "keep this");
-        rt.update(|s, tx| super::super::view::changed(s, tx));
+        rt.update(super::super::view::changed);
         assert!(!rt.state.composer.send_error);
     }
 
