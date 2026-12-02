@@ -1431,7 +1431,11 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if Action::Clear.matches(s, event, tx) {
+    if !s.composer.picker.open()
+        && !super::menu::more_open(s)
+        && !crate::settings::transcript_filters::is_open(s)
+        && Action::Clear.matches(s, event, tx)
+    {
         if !tx.key_repeat() {
             super::menu::clear(s, tx);
         }

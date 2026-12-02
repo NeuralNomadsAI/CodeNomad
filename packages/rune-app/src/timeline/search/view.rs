@@ -187,19 +187,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                 }
             })
             .on_change(change)
-            .on_key(|s: &mut State, event, tx| {
-                if !super::state(s).query.is_composing() {
-                    let previous =
-                        crate::settings::matches_shortcut(s, "search-prev-result", event, tx);
-                    if previous
-                        || crate::settings::matches_shortcut(s, "search-next-result", event, tx)
-                    {
-                        super::move_match(s, tx, !previous);
-                        return true;
-                    }
-                }
-                super::keys(s, event, tx)
-            }),
+            .on_key(super::keys),
     )
     .key(super::FIELD);
     let pending = model.is_pending(s.transcript_display.timeline.online);
@@ -276,10 +264,11 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             !has_hits,
             screen::action_tx(&scope, |s, tx| super::move_match(s, tx, true)),
         )
-        .help(crate::settings::with_shortcut_label(
+        .help(crate::settings::with_shortcut_label_excluding(
             s,
             t("messageSection.search.nextAriaLabel"),
             "search-next-result",
+            &["search-prev-result"],
         ))
         .key("history-search-next"),
     );
@@ -571,6 +560,26 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             .role("region")
             .label_static(t("messageSection.search.ariaLabel"))
             .drawn_rect_into(&model.frame.0)
+            .on_key_preview({
+                let scope = scope.clone();
+                move |s: &mut State, event, tx| {
+                    if !s.current_scope(&scope)
+                        || super::state(s).query.is_composing()
+                        || (event.key == rune::Key::Enter && !tx.focus_within(super::FIELD))
+                    {
+                        return false;
+                    }
+                    let previous =
+                        crate::settings::matches_shortcut(s, "search-prev-result", event, tx);
+                    if previous
+                        || crate::settings::matches_shortcut(s, "search-next-result", event, tx)
+                    {
+                        super::move_match(s, tx, !previous);
+                        return true;
+                    }
+                    false
+                }
+            })
             .child(toolbar)
             .child(search_bar)
             .child(frame),

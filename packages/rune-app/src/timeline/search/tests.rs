@@ -901,7 +901,76 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
     rt.frame(0.016);
     assert_eq!(state(&mut rt.state).selected, Some(0));
 
-    // Explicit disable ([]) disables search navigation keys.
+    // Physical-key slot overrides (e.g. Ctrl+Shift+7 -> Digit7 sending '&') work while the query
+    // input is focused because search navigation runs in panel on_key_preview before TextInput strips
+    // physical_key.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({
+                "search-next-result": [{"key": "Digit7", "ctrl": true, "shift": true}],
+                "search-prev-result": [{"key": "F4"}]
+            }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    rt.key_with(
+        KeyEvent {
+            key: Key::Command('&'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                cmd: !cfg!(target_os = "macos"),
+                ..Mods::default()
+            },
+        },
+        rune::PhysicalKeyCode::Digit7,
+        Some('7'),
+    );
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(1));
+    rt.key(KeyEvent {
+        key: Key::Function(4),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+
+    // When both directions share a chord, Previous wins dispatch so Next does not advertise it.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({
+                "search-next-result": [{"key": "F3"}],
+                "search-prev-result": [{"key": "F3"}]
+            }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let prev_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-prev"))
+        .and_then(|el| el.help);
+    let next_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-next"))
+        .and_then(|el| el.help);
+    assert!(
+        prev_help.as_deref().is_some_and(|h| h.contains("(F3)")),
+        "prev button should advertise shared chord, got {prev_help:?}"
+    );
+    assert!(
+        next_help.as_deref().is_none_or(|h| !h.contains("(F3)")),
+        "next button must not advertise chord shadowed by prev, got {next_help:?}"
+    );
+
+    // Explicit disable ([]) disables search navigation keys and removes chords from both tooltips.
     rt.update(|s, _| {
         crate::settings::fixture_shortcuts(
             s,
@@ -911,7 +980,27 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
             }),
         );
     });
-    rt.frame(0.016);
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let prev_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-prev"))
+        .and_then(|el| el.help);
+    let next_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-next"))
+        .and_then(|el| el.help);
+    assert!(
+        prev_help.as_deref().is_none_or(|h| !h.contains('(')),
+        "disabled prev tooltip must drop shortcut chord, got {prev_help:?}"
+    );
+    assert!(
+        next_help.as_deref().is_none_or(|h| !h.contains('(')),
+        "disabled next tooltip must drop shortcut chord, got {next_help:?}"
+    );
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),
