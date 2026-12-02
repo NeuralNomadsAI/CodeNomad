@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "सर्भरको ठेगाना वा लिङ्क",
   "folderSelection.browseMenu.errorCredentials": "ठेगानाबाट प्रयोगकर्ता नाम र पासवर्ड हटाउनुहोस्।",
   "folderSelection.browseMenu.errorInvalid": "http(s) ठेगाना वा जोडी बनाउने लिङ्क प्रविष्ट गर्नुहोस्।",
+  "folderSelection.browseMenu.pairedComputer": "जोडिएको कम्प्युटर",
+  "folderSelection.browseMenu.remoteComputer": "टाढाको कम्प्युटर",
   "folderSelection.browseMenu.skipTls": "TLS प्रमाणीकरण छोड्नुहोस्",
   "folderSelection.browseMenu.thisComputer": "यो कम्प्युटर",
   "folderSelection.browseMenu.title": "ब्राउज गर्नुहोस्",

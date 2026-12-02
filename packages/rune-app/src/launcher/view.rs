@@ -7,7 +7,7 @@ use crate::{
     strings::{locale, t},
     workspace,
 };
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, field_kit, git_panel, launcher as theme,
     layout::{self, Layout, literal_field},
@@ -294,56 +294,25 @@ fn hero_section(s: &State) -> El {
     theme::hero(t("folderSelection.logoAlt"), t("window.title.main"), links)
 }
 
-fn source_display(l: &launcher::Launcher) -> (bool, std::borrow::Cow<'_, str>) {
+/// The computer whose folders this launcher lists, as an icon and a name: a saved server
+/// profile, the computer a paired device remote-controls, a computer this client reaches
+/// from elsewhere, or this one.
+fn source_display(l: &launcher::Launcher) -> (&'static rune::Icon, &str) {
     if let Some(selected) = l.saved_server.as_ref() {
-        return (true, std::borrow::Cow::Borrowed(&selected.profile.name));
+        (&theme::GLOBE, &selected.profile.name)
+    } else if l.is_paired_session() {
+        (
+            &theme::MONITOR_SMARTPHONE,
+            t("folderSelection.browseMenu.pairedComputer"),
+        )
+    } else if launcher::remote_client(l) {
+        (
+            &theme::LAPTOP,
+            t("folderSelection.browseMenu.remoteComputer"),
+        )
+    } else {
+        (&theme::LAPTOP, t("folderSelection.browseMenu.thisComputer"))
     }
-    let is_remote = !crate::platform::local_server_available()
-        || cfg!(any(target_os = "android", target_os = "ios"))
-        || l.is_paired_session()
-        || l.connection
-            .as_ref()
-            .is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base));
-    if !is_remote {
-        return (
-            false,
-            std::borrow::Cow::Borrowed(t("folderSelection.browseMenu.thisComputer")),
-        );
-    }
-    let connection_base = l
-        .connection
-        .as_ref()
-        .map(|backend| backend.base.as_str())
-        .filter(|base| !base.trim().is_empty());
-    let paired_origin = {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            l.saved_pairing_origin
-                .as_deref()
-                .filter(|origin| !origin.trim().is_empty())
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            None::<&str>
-        }
-    };
-    let origin = paired_origin
-        .or_else(|| {
-            connection_base.filter(|base| {
-                !l.is_paired_session() || !codenomad_client::http::is_loopback_http_url(base)
-            })
-        })
-        .or_else(|| {
-            let addr = l.address.text.trim();
-            (!addr.is_empty()).then_some(addr)
-        })
-        .or(connection_base);
-    let label = origin
-        .map(codenomad_client::settings::servers::link_default_name)
-        .filter(|name| !name.trim().is_empty())
-        .map(std::borrow::Cow::Owned)
-        .unwrap_or_else(|| std::borrow::Cow::Borrowed(t("remoteBrowse.serverRoot")));
-    (true, label)
 }
 
 pub fn view(s: &State) -> El {
@@ -503,24 +472,15 @@ pub fn view(s: &State) -> El {
         Vec::new()
     };
     let remote = l.saved_server.as_ref();
-    let (is_remote, source_label) = source_display(l);
+    let (source_icon, source_label) = source_display(l);
     let browse_count = recent::format_item_count(1 + sidecars.len());
-    let browse_help = (!is_remote && crate::platform::folder_picker_available()).then(|| {
-        settings::with_shortcut_label(
-            s,
-            t("folderSelection.browseMenu.thisComputer"),
-            "browse-folder",
-        )
-    });
+    let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
+        .then(|| settings::with_shortcut_label(s, source_label, "browse-folder"));
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
     let mut browse_body = col().full_width().child(theme::browse_row(
         "browse",
-        if is_remote {
-            &theme::GLOBE
-        } else {
-            &theme::LAPTOP
-        },
-        source_label.as_ref(),
+        source_icon,
+        source_label,
         None,
         browse_help,
         l.pending || waiting,
@@ -625,18 +585,7 @@ pub fn view(s: &State) -> El {
             }),
         )
     });
-    let recent_header_right = Some(if is_remote {
-        let indicator = theme::menu_icon(&theme::GLOBE)
-            .role("img")
-            .label(source_label.as_ref())
-            .help(source_label.as_ref());
-        match retry {
-            Some(retry) => row().separate(Space::Sm).child(retry).child(indicator),
-            None => indicator,
-        }
-    } else {
-        theme::recent_header_right(retry, source_label.as_ref())
-    });
+    let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
 
     let recent_body = if recents.is_empty() {
         theme::empty_state(t("newInstanceLauncher.empty"))

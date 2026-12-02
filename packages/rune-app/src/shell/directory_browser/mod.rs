@@ -8,7 +8,7 @@ use crate::{
     launcher, platform,
     shell::{Panels, shortcuts},
     strings::t,
-    workspace::{self, Tab},
+    workspace,
 };
 use codenomad_client::{
     Receiver, bounded,
@@ -322,8 +322,9 @@ pub(super) fn confirm_path(s: &mut State, path: String, tx: &mut Tx) {
 }
 
 pub(crate) fn open_workspace_folder(s: &mut State, path: &str, tx: &mut Tx) -> bool {
-    if let Some(index) = open_tab_index_for_path(s, path) {
-        workspace::select_index(s, index, tx);
+    // Only a tab of the browsed server: another server may hold the same path.
+    if let Some(key) = workspace::open_project_tab(s, path) {
+        workspace::select(s, &key, tx);
         return true;
     }
     if s.screen.launcher().is_some_and(|l| l.pending) {
@@ -356,15 +357,6 @@ pub(crate) fn normalize_folder_key(path: &str) -> String {
     } else {
         stripped.to_owned()
     }
-}
-
-pub(crate) fn open_tab_index_for_path(s: &State, path: &str) -> Option<usize> {
-    let target = normalize_folder_key(path);
-    let snapshot = s.workspace.as_ref()?.snapshot();
-    snapshot.tabs.iter().position(|tab| match tab {
-        Tab::Workspace(w) if !w.temporary => normalize_folder_key(&w.folder) == target,
-        _ => false,
-    })
 }
 
 fn start_load(s: &mut State, path: Option<String>, fallback_on_error: bool) {

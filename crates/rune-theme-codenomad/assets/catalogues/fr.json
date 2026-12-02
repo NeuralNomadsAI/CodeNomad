@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "Adresse ou lien du serveur",
   "folderSelection.browseMenu.errorCredentials": "Retirez l’identifiant et le mot de passe de l’adresse.",
   "folderSelection.browseMenu.errorInvalid": "Saisissez une adresse http(s) ou un lien d’appairage.",
+  "folderSelection.browseMenu.pairedComputer": "Ordinateur appairé",
+  "folderSelection.browseMenu.remoteComputer": "Ordinateur distant",
   "folderSelection.browseMenu.skipTls": "Ignorer la vérification TLS",
   "folderSelection.browseMenu.thisComputer": "Cet ordinateur",
   "folderSelection.browseMenu.title": "Parcourir",

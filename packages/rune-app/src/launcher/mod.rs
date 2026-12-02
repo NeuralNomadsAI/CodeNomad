@@ -96,14 +96,41 @@ pub(crate) use version::{
 };
 pub(crate) use visits::Visits;
 
+/// Whether the server sees this client from another machine (`localRequest: false`); while
+/// the server has not said, whether the connection leaves the loopback interface.
+pub(crate) fn remote_client(l: &Launcher) -> bool {
+    match l.version_meta.as_ref().and_then(|meta| meta.local_request) {
+        Some(local) => !local,
+        None => l
+            .connection
+            .as_ref()
+            .is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base)),
+    }
+}
+
+/// Whether the launcher's folders live on another computer: a saved server profile (reached
+/// through a local relay address), a paired computer or a remote one.
+pub(crate) fn remote_host(l: &Launcher) -> bool {
+    l.saved_server.is_some() || l.is_paired_session() || remote_client(l)
+}
+
+/// Whether this machine's folder picker can choose the launcher's folders: not when they
+/// live on another computer.
+pub(crate) fn local_picker(s: &State) -> bool {
+    crate::platform::folder_picker_available() && !s.screen.launcher().is_some_and(remote_host)
+}
+
 /// Browse: this machine's folder picker where it has one, else the connected server's folders.
+/// Another computer opens the full folder browser, which can open the chosen folder.
 pub fn browse(s: &mut State, tx: &mut Tx) {
-    if s.screen
-        .launcher()
-        .is_some_and(|l| l.saved_server.is_some())
-    {
+    let Some(l) = s.screen.launcher() else {
+        return;
+    };
+    if l.saved_server.is_some() {
         folders::toggle(s);
-    } else if crate::platform::folder_picker_available() {
+    } else if remote_host(l) {
+        crate::shell::directory_browser::open(s, None, tx);
+    } else if local_picker(s) {
         crate::platform::browse(s, tx);
     } else {
         folders::toggle(s);

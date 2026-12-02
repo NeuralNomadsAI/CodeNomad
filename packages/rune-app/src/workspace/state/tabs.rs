@@ -590,11 +590,21 @@ fn current_backend_scope(s: &State) -> (Option<String>, Option<String>) {
 }
 
 pub fn open_tab_for_folder(s: &State, folder: &str) -> Option<String> {
+    open_tab_on_current_server(s, folder, true)
+}
+
+/// The open, non-temporary project tab for `folder` on the launcher's current server.
+pub fn open_project_tab(s: &State, folder: &str) -> Option<String> {
+    open_tab_on_current_server(s, folder, false)
+}
+
+fn open_tab_on_current_server(s: &State, folder: &str, temporary: bool) -> Option<String> {
     let ui = s.workspace.as_ref()?;
     let (backend_id, server_id) = current_backend_scope(s);
     ui.entries.iter().find_map(|entry| match &entry.saved {
         Tab::Workspace(w)
-            if super::same_folder(&w.folder, folder)
+            if (temporary || !w.temporary)
+                && super::same_folder(&w.folder, folder)
                 && w.backend_id == backend_id
                 && (backend_id.is_none() || w.server_id == server_id) =>
         {

@@ -125,6 +125,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "Требуется вход",
   "folderSelection.browseMenu.title": "Обзор",
   "folderSelection.browseMenu.thisComputer": "Этот компьютер",
+  "folderSelection.browseMenu.pairedComputer": "Сопряжённый компьютер",
+  "folderSelection.browseMenu.remoteComputer": "Удалённый компьютер",
   "folderSelection.newSidecar": "Новый SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "Действия с проектом",

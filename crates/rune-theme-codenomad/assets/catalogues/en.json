@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "Server address or link",
   "folderSelection.browseMenu.errorCredentials": "Remove the user name and password from the address.",
   "folderSelection.browseMenu.errorInvalid": "Enter an http(s) address or a pairing link.",
+  "folderSelection.browseMenu.pairedComputer": "Paired computer",
+  "folderSelection.browseMenu.remoteComputer": "Remote computer",
   "folderSelection.browseMenu.skipTls": "Skip TLS verification",
   "folderSelection.browseMenu.thisComputer": "This computer",
   "folderSelection.browseMenu.title": "Browse",

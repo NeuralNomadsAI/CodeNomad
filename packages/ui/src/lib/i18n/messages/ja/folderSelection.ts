@@ -119,6 +119,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "ログインが必要です",
   "folderSelection.browseMenu.title": "参照",
   "folderSelection.browseMenu.thisComputer": "このコンピューター",
+  "folderSelection.browseMenu.pairedComputer": "ペアリング済みのコンピューター",
+  "folderSelection.browseMenu.remoteComputer": "リモートコンピューター",
   "folderSelection.newSidecar": "新しい SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "プロジェクトの操作",

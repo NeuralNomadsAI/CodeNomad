@@ -44,6 +44,8 @@ pub(crate) struct VersionMeta {
     pub update_pending: bool,
     pub servers_manageable: Option<bool>,
     pub secret_entry_allowed: Option<bool>,
+    /// The server saw this client on its own machine (`localRequest`).
+    pub local_request: Option<bool>,
 }
 
 impl VersionMeta {
@@ -110,6 +112,7 @@ impl VersionMeta {
             update_pending,
             servers_manageable,
             secret_entry_allowed,
+            local_request: local,
         };
         (meta.server_version.is_some()
             || meta.ui_version.is_some()

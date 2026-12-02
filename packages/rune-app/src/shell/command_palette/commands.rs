@@ -622,7 +622,7 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         }
         "browse-folder" => {
             if workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending) {
-                if crate::platform::folder_picker_available() {
+                if crate::launcher::local_picker(s) {
                     crate::platform::browse(s, tx);
                 } else {
                     directory_browser::open(s, None, tx);

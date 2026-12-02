@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "Адрес или ссылка сервера",
   "folderSelection.browseMenu.errorCredentials": "Уберите из адреса имя пользователя и пароль.",
   "folderSelection.browseMenu.errorInvalid": "Введите адрес http(s) или ссылку сопряжения.",
+  "folderSelection.browseMenu.pairedComputer": "Сопряжённый компьютер",
+  "folderSelection.browseMenu.remoteComputer": "Удалённый компьютер",
   "folderSelection.browseMenu.skipTls": "Пропустить проверку TLS",
   "folderSelection.browseMenu.thisComputer": "Этот компьютер",
   "folderSelection.browseMenu.title": "Обзор",

@@ -123,6 +123,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "נדרשת התחברות",
   "folderSelection.browseMenu.title": "עיון",
   "folderSelection.browseMenu.thisComputer": "המחשב הזה",
+  "folderSelection.browseMenu.pairedComputer": "מחשב מצומד",
+  "folderSelection.browseMenu.remoteComputer": "מחשב מרוחק",
   "folderSelection.newSidecar": "SideCar חדש",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "פעולות הפרויקט",

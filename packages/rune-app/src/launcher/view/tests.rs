@@ -1764,107 +1764,138 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
 }
 
 #[test]
-fn home_source_label_shows_this_computer_locally_and_remote_host_for_remote_connections() {
+fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off_the_local_picker()
+{
     crate::strings::with_locale("en", || {
-        // Desktop loopback keeps "This computer" across Browse and Recent tabs.
-        let mut local_state = connected_home_state();
-        settings::fixture_state(
-            &mut local_state,
-            serde_json::json!({
-                "locale": "en",
-                "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
-            }),
-        );
-        let mut local_rt = Runtime::new(
-            local_state,
-            crate::view,
-            (1120.0, 800.0),
-            Env::new(false, 1.0),
-        );
-        local_rt.frame(0.0);
-        local_rt.frame(0.02);
-        let local_els = local_rt.elements();
+        let render = |mut s: State| {
+            settings::fixture_state(
+                &mut s,
+                serde_json::json!({
+                    "locale": "en",
+                    "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
+                }),
+            );
+            let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
+            rt.frame(0.0);
+            rt.frame(0.02);
+            rt.elements()
+        };
+        let check = |els: &[rune::ElementInfo], label: &str, other: &[&str]| {
+            let browse = els
+                .iter()
+                .find(|el| el.key.as_deref() == Some("browse"))
+                .expect("browse row");
+            assert_eq!(browse.label.as_deref(), Some(label));
+            let prefix = format!("{label} ·");
+            assert!(
+                els.iter()
+                    .any(|el| el.text.as_deref() == Some(prefix.as_str())),
+                "recent row must show source prefix {prefix:?}"
+            );
+            assert!(
+                els.iter()
+                    .any(|el| el.role == "img" && el.label.as_deref() == Some(label)),
+                "recent header must show the {label:?} source indicator"
+            );
+            for other in other {
+                assert!(
+                    els.iter().all(|el| el.label.as_deref() != Some(*other)
+                        && el.text.as_deref() != Some(format!("{other} ·").as_str())),
+                    "{other:?} must not appear alongside {label:?}"
+                );
+            }
+        };
         let this_computer = t("folderSelection.browseMenu.thisComputer");
-        let local_browse = local_els
-            .iter()
-            .find(|el| el.key.as_deref() == Some("browse"))
-            .expect("local browse row");
-        assert_eq!(local_browse.label.as_deref(), Some(this_computer));
-        let local_prefix = format!("{this_computer} ·");
-        assert!(
-            local_els
-                .iter()
-                .any(|el| el.text.as_deref() == Some(local_prefix.as_str())),
-            "local recent row must show local source prefix"
+        let remote_computer = t("folderSelection.browseMenu.remoteComputer");
+        let paired_computer = t("folderSelection.browseMenu.pairedComputer");
+
+        // Desktop loopback keeps "This computer" and this machine's folder picker.
+        let local = connected_home_state();
+        assert_eq!(
+            launcher::local_picker(&local),
+            crate::platform::folder_picker_available()
         );
-        assert!(
-            local_els
-                .iter()
-                .any(|el| el.role == "img" && el.label.as_deref() == Some(this_computer)),
-            "local recent header must show local source indicator"
+        check(
+            &render(local),
+            this_computer,
+            &[remote_computer, paired_computer],
         );
 
-        // Remote HTTPS backend with saved_server == None shows the remote host instead of "This computer".
-        let mut remote_state = connected_home_state();
-        if let Some(l) = remote_state.screen.launcher_mut() {
+        // A server reached from elsewhere: before its metadata (non-loopback address) and
+        // once it reports localRequest: false.
+        let mut remote = connected_home_state();
+        if let Some(l) = remote.screen.launcher_mut() {
             l.connection = Some(
                 crate::backend::Backend::unauthenticated("https://workstation.example:9898/")
                     .unwrap(),
             );
-            l.address = rune::TextEdit::new("https://workstation.example:9898/");
         }
-        settings::fixture_state(
-            &mut remote_state,
-            serde_json::json!({
-                "locale": "en",
-                "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
-            }),
+        assert!(!launcher::local_picker(&remote));
+        check(
+            &render(remote),
+            remote_computer,
+            &[this_computer, paired_computer],
         );
-        let mut remote_rt = Runtime::new(
-            remote_state,
-            crate::view,
-            (1120.0, 800.0),
-            Env::new(false, 1.0),
-        );
-        remote_rt.frame(0.0);
-        remote_rt.frame(0.02);
-        let remote_els = remote_rt.elements();
-        let expected_host = "workstation.example:9898";
-        let remote_browse = remote_els
-            .iter()
-            .find(|el| el.key.as_deref() == Some("browse"))
-            .expect("remote browse row");
-        assert_eq!(remote_browse.label.as_deref(), Some(expected_host));
-        assert_ne!(remote_browse.label.as_deref(), Some(this_computer));
-        assert!(
-            remote_browse.help.is_none(),
-            "remote browse row must not show desktop local folder-picker shortcut tooltip"
-        );
-        let remote_prefix = format!("{expected_host} ·");
-        assert!(
-            remote_els
-                .iter()
-                .any(|el| el.text.as_deref() == Some(remote_prefix.as_str())),
-            "remote recent row must show remote host prefix {remote_prefix:?}"
-        );
-        assert!(
-            remote_els
-                .iter()
-                .all(|el| el.text.as_deref() != Some(local_prefix.as_str())),
-            "remote recent row must not show local source prefix"
-        );
-        assert!(
-            remote_els
-                .iter()
-                .any(|el| el.role == "img" && el.label.as_deref() == Some(expected_host)),
-            "remote recent header must show remote host indicator"
+        let mut remote = connected_home_state();
+        if let Some(l) = remote.screen.launcher_mut() {
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.1".into()),
+                local_request: Some(false),
+                ..Default::default()
+            });
+        }
+        assert!(!launcher::local_picker(&remote));
+        check(
+            &render(remote),
+            remote_computer,
+            &[this_computer, paired_computer],
         );
 
-        // Paired remote session preserves the paired server origin host label.
+        // A server that reports no localRequest keeps the address check.
+        let mut remote = connected_home_state();
+        if let Some(l) = remote.screen.launcher_mut() {
+            l.connection = Some(
+                crate::backend::Backend::unauthenticated("https://workstation.example:9898/")
+                    .unwrap(),
+            );
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.1".into()),
+                ..Default::default()
+            });
+        }
+        assert!(!launcher::local_picker(&remote));
+
+        // A saved server profile, reached through a local relay address, keeps its name.
+        let mut saved = connected_home_state();
+        if let Some(l) = saved.screen.launcher_mut() {
+            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+                codenomad_client::settings::servers::RemoteServerProfile {
+                    id: "saved-b".into(),
+                    name: "Saved B".into(),
+                    base_url: "https://saved-b.example:9898".into(),
+                    skip_tls_verify: false,
+                    ssh: None,
+                    extra: Default::default(),
+                },
+                holding_backend(),
+                "srv-saved-b".into(),
+            ));
+        }
+        assert!(!launcher::local_picker(&saved));
+        let saved_els = render(saved);
+        assert_eq!(
+            saved_els
+                .iter()
+                .find(|el| el.key.as_deref() == Some("browse"))
+                .and_then(|el| el.label.as_deref()),
+            Some("Saved B")
+        );
+
+        // A paired device names the computer it remote-controls.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut paired_state = connected_home_state();
-            if let Some(l) = paired_state.screen.launcher_mut() {
+            let mut paired = connected_home_state();
+            if let Some(l) = paired.screen.launcher_mut() {
                 l.connection = Some(
                     crate::backend::Backend::connect_with_device_cookie(
                         "https://studio.tailnet.ts.net",
@@ -1874,26 +1905,12 @@ fn home_source_label_shows_this_computer_locally_and_remote_host_for_remote_conn
                 );
                 l.saved_pairing_origin = Some("https://studio.tailnet.ts.net".into());
             }
-            let mut paired_rt = Runtime::new(
-                paired_state,
-                crate::view,
-                (1120.0, 800.0),
-                Env::new(false, 1.0),
+            assert!(!launcher::local_picker(&paired));
+            check(
+                &render(paired),
+                paired_computer,
+                &[this_computer, remote_computer],
             );
-            paired_rt.frame(0.0);
-            paired_rt.frame(0.02);
-            let paired_els = paired_rt.elements();
-            let paired_browse = paired_els
-                .iter()
-                .find(|el| el.key.as_deref() == Some("browse"))
-                .expect("paired browse row");
-            assert_eq!(
-                paired_browse.label.as_deref(),
-                Some("studio.tailnet.ts.net")
-            );
-            assert!(paired_els.iter().any(|el| {
-                el.role == "img" && el.label.as_deref() == Some("studio.tailnet.ts.net")
-            }));
         }
     });
 }

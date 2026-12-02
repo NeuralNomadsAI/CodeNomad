@@ -4,8 +4,8 @@ mod icons;
 pub mod menu;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
-    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, PLUS,
-    SCAN_QR_CODE, STAR, TRASH,
+    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
+    MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, STAR, TRASH,
 };
 
 use crate::{
@@ -55,8 +55,12 @@ pub fn hinted_literal_field(edit: &rune::TextEdit, hint: &str) -> rune_kit::Text
     layout::literal_field(edit).placeholder(hint)
 }
 
-pub fn recent_header_right(retry: Option<El>, source_label: &str) -> El {
-    let source = source_indicator(source_label);
+pub fn recent_header_right(
+    retry: Option<El>,
+    source_glyph: &'static Icon,
+    source_label: &str,
+) -> El {
+    let source = source_indicator(source_glyph, source_label);
     match retry {
         Some(retry) => row()
             .center_y()
@@ -624,10 +628,10 @@ pub fn server_add_skip_tls<S: 'static>(
     item
 }
 
-pub fn source_indicator(label: &str) -> El {
+pub fn source_indicator(glyph: &'static Icon, label: &str) -> El {
     let t = tokens(dark());
     let size = t.length(Length::Icon).px();
-    icon(&LAPTOP, size)
+    icon(glyph, size)
         .color(t.color("text-muted"))
         .role("img")
         .label(label)

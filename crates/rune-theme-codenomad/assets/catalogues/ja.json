@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "サーバーのアドレスまたはリンク",
   "folderSelection.browseMenu.errorCredentials": "アドレスからユーザー名とパスワードを削除してください。",
   "folderSelection.browseMenu.errorInvalid": "http(s) のアドレスまたはペアリングリンクを入力してください。",
+  "folderSelection.browseMenu.pairedComputer": "ペアリング済みのコンピューター",
+  "folderSelection.browseMenu.remoteComputer": "リモートコンピューター",
   "folderSelection.browseMenu.skipTls": "TLS 検証をスキップ",
   "folderSelection.browseMenu.thisComputer": "このコンピューター",
   "folderSelection.browseMenu.title": "参照",

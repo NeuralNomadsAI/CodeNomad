@@ -121,6 +121,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "साइन इन आवश्यक छ",
   "folderSelection.browseMenu.title": "ब्राउज गर्नुहोस्",
   "folderSelection.browseMenu.thisComputer": "यो कम्प्युटर",
+  "folderSelection.browseMenu.pairedComputer": "जोडिएको कम्प्युटर",
+  "folderSelection.browseMenu.remoteComputer": "टाढाको कम्प्युटर",
   "folderSelection.newSidecar": "नयाँ SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "परियोजनाका कार्यहरू",

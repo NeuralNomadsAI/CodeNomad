@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "Sunucu adresi veya bağlantısı",
   "folderSelection.browseMenu.errorCredentials": "Adresten kullanıcı adını ve parolayı kaldırın.",
   "folderSelection.browseMenu.errorInvalid": "Bir http(s) adresi veya eşleştirme bağlantısı girin.",
+  "folderSelection.browseMenu.pairedComputer": "Eşleştirilmiş bilgisayar",
+  "folderSelection.browseMenu.remoteComputer": "Uzak bilgisayar",
   "folderSelection.browseMenu.skipTls": "TLS doğrulamasını atla",
   "folderSelection.browseMenu.thisComputer": "Bu bilgisayar",
   "folderSelection.browseMenu.title": "Gözat",

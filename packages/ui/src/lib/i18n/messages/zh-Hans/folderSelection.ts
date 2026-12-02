@@ -119,6 +119,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "需要登录",
   "folderSelection.browseMenu.title": "浏览",
   "folderSelection.browseMenu.thisComputer": "此电脑",
+  "folderSelection.browseMenu.pairedComputer": "已配对的计算机",
+  "folderSelection.browseMenu.remoteComputer": "远程计算机",
   "folderSelection.newSidecar": "新建 SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "项目操作",

@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "כתובת או קישור של השרת",
   "folderSelection.browseMenu.errorCredentials": "הסירו את שם המשתמש והסיסמה מהכתובת.",
   "folderSelection.browseMenu.errorInvalid": "הזינו כתובת http(s) או קישור צימוד.",
+  "folderSelection.browseMenu.pairedComputer": "מחשב מצומד",
+  "folderSelection.browseMenu.remoteComputer": "מחשב מרוחק",
   "folderSelection.browseMenu.skipTls": "דילוג על אימות TLS",
   "folderSelection.browseMenu.thisComputer": "המחשב הזה",
   "folderSelection.browseMenu.title": "עיון",

@@ -489,7 +489,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let ready =
                 workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending);
             if ready {
-                if crate::platform::folder_picker_available() {
+                if crate::launcher::local_picker(s) {
                     crate::platform::browse(s, tx);
                 } else {
                     super::directory_browser::open(s, None, tx);

@@ -314,6 +314,8 @@
   "folderSelection.browseMenu.addField": "Dirección o enlace del servidor",
   "folderSelection.browseMenu.errorCredentials": "Quita el usuario y la contraseña de la dirección.",
   "folderSelection.browseMenu.errorInvalid": "Introduce una dirección http(s) o un enlace de emparejamiento.",
+  "folderSelection.browseMenu.pairedComputer": "Equipo emparejado",
+  "folderSelection.browseMenu.remoteComputer": "Equipo remoto",
   "folderSelection.browseMenu.skipTls": "Omitir la verificación TLS",
   "folderSelection.browseMenu.thisComputer": "Este equipo",
   "folderSelection.browseMenu.title": "Explorar",
