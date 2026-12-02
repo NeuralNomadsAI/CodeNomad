@@ -2,6 +2,7 @@
 //! `<config_dir>/logs/server.log` by default, rotates to `server.previous.log` at 5 MiB,
 //! and abandons silently when the file cannot be opened or written.
 use std::{
+    cell::Cell,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -16,6 +17,26 @@ pub const LOG_FILE_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 static GLOBAL: Mutex<Option<ServerLog>> = Mutex::new(None);
 
+thread_local! {
+    static IN_LOG: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Prevents self-deadlock if a panic fires while the current thread holds `GLOBAL`
+/// and the global panic hook re-enters `host::log_file::error`.
+struct ReentrancyGuard;
+
+impl ReentrancyGuard {
+    fn enter() -> Option<Self> {
+        IN_LOG.with(|flag| if flag.replace(true) { None } else { Some(Self) })
+    }
+}
+
+impl Drop for ReentrancyGuard {
+    fn drop(&mut self) {
+        IN_LOG.with(|flag| flag.set(false));
+    }
+}
+
 /// Resolved log destination from `--log-destination` / `CLI_LOG_DESTINATION`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -25,16 +46,6 @@ pub enum Destination {
     File(PathBuf),
     /// Explicit `--log-destination stdout` / `CLI_LOG_DESTINATION=stdout`: log file disabled.
     Stdout,
-}
-
-impl Destination {
-    /// Target file path, or `None` when file logging is disabled (`stdout`).
-    pub fn file_path(&self) -> Option<&Path> {
-        match self {
-            Self::Default(path) | Self::File(path) => Some(path),
-            Self::Stdout => None,
-        }
-    }
 }
 
 /// Minimum severity recorded to the server log file (`--log-level` / `CLI_LOG_LEVEL`).
@@ -111,11 +122,51 @@ pub fn format_line(timestamp: DateTime<Utc>, level: Level, component: &str, mess
     format!("{ts} [{}] [{component}] {body}\n", level.label())
 }
 
+/// Refuses an existing symlink, non-directory, or Windows reparse point (junction) before
+/// creating or modifying permissions under a private directory.
+fn reject_link_or_reparse_dir(path: &Path) -> io::Result<()> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::other("Private directory must be physical"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("Private directory must not be a reparse point"));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an existing symlink or Windows reparse point at a private log file path.
+fn reject_link_or_reparse_file(path: &Path) -> io::Result<()> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::other("Server log file must not be a symlink"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("Server log file must not be a reparse point"));
+        }
+    }
+    Ok(())
+}
+
 /// Synchronous, size-rotating log file. Logging never fails its caller: a file that cannot be
 /// opened or written stops being written.
 pub struct LogFile {
     path: PathBuf,
     max_bytes: u64,
+    /// When set (default `<config_dir>/logs/server.log`), both this config directory and its
+    /// `logs` directory must pass `data_owner::protect` before any directory or file is created.
+    private_config_dir: Option<PathBuf>,
     file: Option<File>,
     size: u64,
     failed: bool,
@@ -123,23 +174,45 @@ pub struct LogFile {
 
 impl LogFile {
     pub fn open(path: PathBuf) -> Self {
-        Self::with_max_bytes(path, LOG_FILE_MAX_BYTES)
+        Self::with_protection(path, LOG_FILE_MAX_BYTES, None)
     }
 
+    #[cfg(test)]
     pub fn with_max_bytes(path: PathBuf, max_bytes: u64) -> Self {
-        Self { path, max_bytes, file: None, size: 0, failed: false }
+        Self::with_protection(path, max_bytes, None)
+    }
+
+    fn with_protection(path: PathBuf, max_bytes: u64, private_config_dir: Option<PathBuf>) -> Self {
+        Self { path, max_bytes, private_config_dir, file: None, size: 0, failed: false }
     }
 
     fn ensure_open(&mut self) -> io::Result<()> {
         if self.file.is_some() {
             return Ok(());
         }
-        if let Some(parent) = self.path.parent()
+        if let Some(config_dir) = &self.private_config_dir {
+            reject_link_or_reparse_dir(config_dir)?;
+            crate::shared::data_owner::protect(config_dir)?;
+            if let Some(logs_dir) = self.path.parent()
+                && !logs_dir.as_os_str().is_empty()
+            {
+                reject_link_or_reparse_dir(logs_dir)?;
+                crate::shared::data_owner::protect(logs_dir)?;
+            }
+            reject_link_or_reparse_file(&self.path)?;
+        } else if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&self.path)?;
         self.size = file.metadata()?.len();
         self.file = Some(file);
         Ok(())
@@ -188,7 +261,14 @@ pub struct ServerLog {
 
 impl ServerLog {
     pub fn new(destination: &Destination, level: Level) -> Self {
-        let file = destination.file_path().map(|path| LogFile::open(path.to_path_buf()));
+        let file = match destination {
+            Destination::Default(path) => {
+                let config_dir = path.parent().and_then(Path::parent).map(Path::to_path_buf);
+                Some(LogFile::with_protection(path.clone(), LOG_FILE_MAX_BYTES, config_dir))
+            }
+            Destination::File(path) => Some(LogFile::open(path.clone())),
+            Destination::Stdout => None,
+        };
         Self { level, file }
     }
 
@@ -206,7 +286,16 @@ impl ServerLog {
 
 /// Initializes the process-wide server log from `launch` and records startup.
 pub fn init(launch: &super::Launch) {
-    let mut logger = ServerLog::new(&launch.log_destination, launch.log_level);
+    let Some(_reentry) = ReentrancyGuard::enter() else {
+        return;
+    };
+    let mut logger = match &launch.log_destination {
+        Destination::Default(path) => ServerLog {
+            level: launch.log_level,
+            file: Some(LogFile::with_protection(path.clone(), LOG_FILE_MAX_BYTES, Some(launch.settings.base.clone()))),
+        },
+        other => ServerLog::new(other, launch.log_level),
+    };
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     logger.log(
         Level::Info,
@@ -224,6 +313,9 @@ pub fn init(launch: &super::Launch) {
 }
 
 pub fn log(level: Level, component: &str, message: &str) {
+    let Some(_reentry) = ReentrancyGuard::enter() else {
+        return;
+    };
     // Format outside the mutex so timestamping never holds the lock.
     let line = format_line(Utc::now(), level, component, message);
     let mut guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -269,7 +361,6 @@ mod tests {
             resolve_destination(Some(OsStr::new("/var/log/custom.log")), config_dir),
             Destination::File(PathBuf::from("/var/log/custom.log"))
         );
-        assert_eq!(Destination::Stdout.file_path(), None);
         assert_eq!(
             previous_log_file(Path::new("/cfg/logs/server.log")),
             PathBuf::from("/cfg/logs/server.previous.log")
@@ -287,7 +378,8 @@ mod tests {
         logger.log(Level::Info, "http", "Mission plugin snapshot is unavailable workspaceId=w1");
         logger.log(Level::Error, "app", "Shutdown incomplete");
 
-        let content = fs::read_to_string(server_log_file(&dir)).unwrap();
+        let log_path = server_log_file(&dir);
+        let content = fs::read_to_string(&log_path).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 2, "{content}");
         let info_re = Regex::new(
@@ -298,6 +390,18 @@ mod tests {
             Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[ERROR\] \[app\] Shutdown incomplete$").unwrap();
         assert!(info_re.is_match(lines[0]), "unexpected info line: {}", lines[0]);
         assert!(err_re.is_match(lines[1]), "unexpected error line: {}", lines[1]);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(dir.join("logs")).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&log_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            assert!(crate::shared::data_owner::dacl_protected(&dir).unwrap());
+            assert!(crate::shared::data_owner::dacl_protected(&dir.join("logs")).unwrap());
+        }
 
         let disabled_dir = crate::shared::test_dir("log-stdout-disabled");
         let mut stdout_only = ServerLog::new(&Destination::Stdout, Level::Trace);
@@ -369,6 +473,104 @@ mod tests {
         dir_log.write_raw("cannot open dir as file\n");
         assert!(dir_log.failed);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn default_log_refuses_symlink_or_junction_config_and_logs_dir() {
+        let dir = crate::shared::test_dir("log-reparse");
+        let make_dir_link = |link: &Path, target: &Path| {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, link).unwrap();
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let status = std::process::Command::new("cmd")
+                    .creation_flags(0x0800_0000)
+                    .args(["/C", "mklink", "/J"])
+                    .arg(link)
+                    .arg(target)
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "mklink /J failed");
+            }
+        };
+
+        // Case 1: `<config_dir>` itself is a symlink/junction -> never create `logs/` or write crash lines into target.
+        let target_cfg = dir.join("target-cfg");
+        let link_cfg = dir.join("link-cfg");
+        fs::create_dir_all(&target_cfg).unwrap();
+        make_dir_link(&link_cfg, &target_cfg);
+
+        let mut cfg_logger = ServerLog::new(&resolve_destination(None, &link_cfg), Level::Info);
+        cfg_logger.log(Level::Info, "app", "Starting CodeNomad CLI server");
+        cfg_logger.log(Level::Error, "app", "CLI server crashed err=rejected");
+        assert!(!target_cfg.join("logs").exists(), "must not create logs/ inside symlink/junction config_dir");
+        assert!(cfg_logger.file.as_ref().unwrap().failed);
+
+        // Case 2: `<config_dir>` is physical, `<config_dir>/logs` is a symlink/junction -> never write into target.
+        let physical_cfg = dir.join("physical-cfg");
+        let target_logs = dir.join("target-logs");
+        fs::create_dir_all(&physical_cfg).unwrap();
+        fs::create_dir_all(&target_logs).unwrap();
+        let link_logs = physical_cfg.join("logs");
+        make_dir_link(&link_logs, &target_logs);
+
+        let mut logs_logger = ServerLog::new(&resolve_destination(None, &physical_cfg), Level::Info);
+        logs_logger.log(Level::Info, "app", "Starting CodeNomad CLI server");
+        logs_logger.log(Level::Error, "app", "CLI server crashed err=rejected");
+        assert!(!target_logs.join("server.log").exists(), "must not create server.log inside symlink/junction logs/");
+        assert!(logs_logger.file.as_ref().unwrap().failed);
+
+        // Remove links before deleting the scratch root.
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_dir(&link_cfg);
+            let _ = fs::remove_dir(&link_logs);
+        }
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&link_cfg);
+            let _ = fs::remove_file(&link_logs);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reentrant_logging_and_panic_while_global_is_held_do_not_deadlock() {
+        crate::automation::diagnostics::install();
+        let dir = crate::shared::test_dir("log-reentrant");
+        let file = dir.join("reentrant.log");
+
+        struct ResetGlobal;
+        impl Drop for ResetGlobal {
+            fn drop(&mut self) {
+                *GLOBAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        let _reset = ResetGlobal;
+        *GLOBAL.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(ServerLog::new(&Destination::File(file.clone()), Level::Info));
+
+        // Hold both the re-entrancy guard and `GLOBAL`, verify direct re-entrant logging returns
+        // immediately, then panic so the global diagnostics panic hook re-enters `log_file::error`.
+        let panicked = std::panic::catch_unwind(|| {
+            let _reentry = ReentrancyGuard::enter().expect("outer re-entrancy guard");
+            let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+            error("app", "re-entrant direct");
+            panic!("simulated panic while holding GLOBAL");
+        });
+        assert!(panicked.is_err());
+
+        // Unwinding dropped `_reentry` and poisoned `GLOBAL`; subsequent logging must recover cleanly.
+        info("app", "subsequent after panic");
+        drop(_reset);
+
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.lines().any(|line| line.ends_with("[INFO] [app] subsequent after panic")), "{content}");
+        assert!(!content.contains("re-entrant direct"), "{content}");
         let _ = fs::remove_dir_all(dir);
     }
 }
