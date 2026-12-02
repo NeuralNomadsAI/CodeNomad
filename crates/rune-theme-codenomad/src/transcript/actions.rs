@@ -56,6 +56,7 @@ fn bare_action<S: 'static>(
 
 #[derive(Clone, Copy)]
 pub enum QueuedActionIcon {
+    Copy,
     Steer,
     Requeue,
     Edit,
@@ -65,6 +66,7 @@ pub enum QueuedActionIcon {
 impl QueuedActionIcon {
     fn glyph(self) -> &'static Icon {
         match self {
+            Self::Copy => kit(dark()).glyph.copy,
             Self::Steer => &PLAY,
             Self::Requeue => &UNDO,
             Self::Edit => &shell_icons::PENCIL,

@@ -427,3 +427,70 @@ fn error_dialog_renders_alertdialog_and_dismisses_on_ok_enter_and_escape() {
         assert!(!rt.state, "error_dialog must dismiss on {mode}");
     }
 }
+
+#[test]
+fn queued_copy_icon_and_four_inline_actions_fit_at_threshold() {
+    assert!(queued_inline_actions_fit(0.0));
+    assert!(!queued_inline_actions_fit(447.0));
+    assert!(queued_inline_actions_fit(448.0));
+
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                let actions = vec![
+                    QueuedActionIcon::Copy
+                        .button("Copy", false, |_: &mut (), _| {})
+                        .key("queued-copy-q1"),
+                    QueuedActionIcon::Steer
+                        .button("Steer now", false, |_: &mut (), _| {})
+                        .key("queued-delivery-q1"),
+                    QueuedActionIcon::Edit
+                        .button("Edit queued prompt", false, |_: &mut (), _| {})
+                        .key("queued-edit-q1"),
+                    QueuedActionIcon::Remove
+                        .button("Remove queued prompt", false, |_: &mut (), _| {})
+                        .key("queued-remove-q1"),
+                ];
+                let _menu_icon = QueuedActionIcon::Copy.menu_icon();
+                message_card(
+                    "q1".into(),
+                    true,
+                    message_header_with_status(
+                        true,
+                        "You",
+                        Some("12/02/2026, 07:46 PM"),
+                        Some(queued_badge("QUEUED").key("queued-badge-q1")),
+                        actions,
+                        true,
+                    ),
+                )
+            })
+        },
+        (448.0, 96.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let badge = rect("queued-badge-q1");
+    let copy = rect("queued-copy-q1");
+    let delivery = rect("queued-delivery-q1");
+    let edit = rect("queued-edit-q1");
+    let remove = rect("queued-remove-q1");
+    assert!(
+        badge[0] + badge[2] <= copy[0] + 0.5,
+        "badge must not overlap inline Copy button at threshold: badge={badge:?}, copy={copy:?}"
+    );
+    assert!(copy[0] < delivery[0] && delivery[0] < edit[0] && edit[0] < remove[0]);
+    assert!(
+        remove[0] + remove[2] <= 448.0,
+        "all four inline queued actions must fit within 448px: remove={remove:?}"
+    );
+}

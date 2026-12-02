@@ -23,6 +23,8 @@ use rune_theme_codenomad::{
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
+const COPY_FEEDBACK_SECONDS: f64 = 2.0;
+
 #[derive(Default)]
 pub(crate) struct Queue {
     backend: Option<Backend>,
@@ -30,6 +32,7 @@ pub(crate) struct Queue {
     stale: bool,
     busy: Option<Job>,
     saved_edit: Option<String>,
+    copied: Option<(String, f64)>,
     error: Option<&'static str>,
     error_item: Option<String>,
     announce_error: Option<&'static str>,
@@ -110,6 +113,7 @@ impl Queue {
         self.items.clear();
         self.stale = false;
         self.saved_edit = None;
+        self.copied = None;
         self.error = None;
         self.error_item = None;
         self.announce_error = None;
@@ -223,6 +227,7 @@ impl Queue {
         self.items = items;
         self.stale = false;
         self.saved_edit = None;
+        self.copied = None;
         self.error = None;
         self.error_item = None;
         self.announce_error = None;
@@ -289,18 +294,43 @@ pub(super) fn pending_row<'a>(s: &'a State, id: &str) -> Option<&'a QueuedPrompt
         .find(|item| item.id == id)
 }
 
+pub(super) fn can_copy(item: &QueuedPrompt) -> bool {
+    !item.text.trim().is_empty()
+}
+
+pub(super) fn is_copied(s: &State, id: &str) -> bool {
+    s.transcript_display
+        .queue
+        .copied
+        .as_ref()
+        .is_some_and(|(copied_id, _)| copied_id == id)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
+    Copy,
     Delivery(Delivery),
     Edit,
     Remove,
 }
 
-pub(super) fn invoke(s: &mut State, id: &str, action: Action) {
+pub(super) fn invoke(s: &mut State, id: &str, action: Action, tx: &mut Tx) {
     let Some(item) = pending_row(s, id) else {
         return;
     };
     let intent = match action {
+        Action::Copy => {
+            if can_copy(item) {
+                let source = item.text.clone();
+                s.transcript_display.children.cancel_copy();
+                tx.copy(source);
+                let until = tx.clock() + COPY_FEEDBACK_SECONDS;
+                s.transcript_display.queue.copied = Some((id.to_owned(), until));
+                tx.wake_at(until);
+                s.revision += 1;
+            }
+            return;
+        }
         Action::Delivery(delivery) if delivery != item.delivery => Intent::UpdateDelivery {
             id: id.to_owned(),
             delivery,
@@ -501,6 +531,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         changed = true;
     }
+    if let Some((copied_id, until)) = &s.transcript_display.queue.copied {
+        let exists = s
+            .transcript_display
+            .queue
+            .items
+            .iter()
+            .any(|item| item.id == *copied_id);
+        if !exists || tx.clock() >= *until {
+            s.transcript_display.queue.copied = None;
+            s.revision += 1;
+            changed = true;
+        } else {
+            tx.wake_at(*until);
+        }
+    }
     if let Some(error) = s.transcript_display.queue.announce_error.take() {
         layout::announce_alert(tx, t(error));
         changed = true;
@@ -632,7 +677,12 @@ pub(super) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> El {
     let badge = (item.delivery == Delivery::Queue).then(|| {
         transcript::queued_badge(t("messageItem.status.queued")).key(format!("queued-badge-{id}"))
     });
-    let reveal = touch || message_actions::queued_actions_open(s, id);
+    let focused = s
+        .transcript_display
+        .focused_key()
+        .and_then(focused_action_owner)
+        == Some(id.as_str());
+    let reveal = touch || message_actions::queued_actions_open(s, id) || focused;
     let header = transcript::message_header_with_status(
         true,
         t("messageItem.speaker.you"),
@@ -685,7 +735,8 @@ pub(super) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> El {
 }
 
 pub(super) fn focused_action_owner(key: &str) -> Option<&str> {
-    key.strip_prefix("queued-delivery-")
+    key.strip_prefix("queued-copy-")
+        .or_else(|| key.strip_prefix("queued-delivery-"))
         .or_else(|| key.strip_prefix("queued-edit-"))
         .or_else(|| key.strip_prefix("queued-remove-"))
         .or_else(|| {

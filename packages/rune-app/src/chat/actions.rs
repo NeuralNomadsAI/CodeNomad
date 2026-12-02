@@ -136,6 +136,9 @@ impl SessionDisplay {
 
 fn transcript_action_owner(key: Option<&str>) -> Option<&str> {
     let key = key?;
+    if let Some(rest) = super::queue::focused_action_owner(key) {
+        return Some(rest);
+    }
     if let Some(rest) = key
         .strip_prefix("copy-message-")
         .or_else(|| key.strip_prefix("fork-message-"))
