@@ -1278,6 +1278,12 @@ impl HistoryFence {
         self.placement_current() && self.history_current()
     }
 
+    pub fn matches_backend_connection(&self, candidate: &Backend) -> bool {
+        self.backend.base == candidate.base
+            && self.backend.workspace == candidate.workspace
+            && self.backend.client.same_connection(&candidate.client)
+    }
+
     pub fn history_current(&self) -> bool {
         let b = &self.backend;
         !self.revoked.load(Ordering::SeqCst)

@@ -284,6 +284,11 @@ impl Reading {
         self.jump.as_deref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn passage_message(&self) -> Option<&str> {
+        self.passage.as_ref().map(|p| p.message.as_str())
+    }
+
     pub(super) fn pending_scroll_commit(&self) -> bool {
         self.scroll_state.get().pending_scroll_commit
     }

@@ -90,8 +90,9 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
         };
     }
     s.shell.wanted = item.wanted_panels;
+    let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
-        crate::launcher::saved_server::activate(l, item.selected_server.clone());
+        server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
         crate::launcher::set_project(l, item.project.clone());
         l.sessions = std::mem::take(&mut item.sessions);
         l.listed_sessions = std::mem::take(&mut item.listed_sessions);
@@ -111,6 +112,9 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             .sidebar_edits
             .take()
             .unwrap_or_else(|| (TextEdit::new(""), false, TextEdit::new(""), false));
+    }
+    if server_switched {
+        s.session_snapshots.clear();
     }
     let cached_lock = match &ui.entries[ui.active].saved {
         Tab::Workspace(saved) => saved.active_session_id.as_deref().and_then(|session_id| {
@@ -889,6 +893,29 @@ fn detach_entry(
     }
     let removed_binding = removed.binding.take();
     let removed_project = removed.project.take();
+    let removed_workspace_id =
+        removed_project
+            .as_ref()
+            .map(|p| p.id.clone())
+            .or_else(|| match &removed.saved {
+                Tab::Workspace(w) => w.workspace_id.clone(),
+                _ => None,
+            });
+    if let Some(workspace_id) = removed_workspace_id.as_deref()
+        && !ui.entries.iter().any(|entry| {
+            entry
+                .project
+                .as_ref()
+                .map(|p| p.id.as_str())
+                .or_else(|| match &entry.saved {
+                    Tab::Workspace(w) => w.workspace_id.as_deref(),
+                    _ => None,
+                })
+                == Some(workspace_id)
+        })
+    {
+        s.session_snapshots.remove_workspace(workspace_id);
+    }
     let next_active = selection_after_removal(ui, index);
     s.notifications.forget_tab(id);
     let (propagate_to_active, propagate_locks) =

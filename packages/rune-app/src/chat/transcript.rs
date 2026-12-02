@@ -454,7 +454,7 @@ pub fn rows(s: &State, touch: bool) -> El {
             crate::strings::with_locale(locale, || {
                 if i < committed {
                     let (body, nonempty) =
-                        build_message_with_groups(s, i, &s.messages[i], None, &groups, touch);
+                        build_message_with_groups(s, &s.messages, i, None, &groups, touch, false);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
                     #[cfg(not(test))]
@@ -518,11 +518,18 @@ pub fn rows_for_preview(
                 let Some((snap, _)) = crate::launcher::pending_warm_preview(s) else {
                     return col();
                 };
-                let Some(row) = snap.messages.get(i) else {
+                if i >= snap.messages.len() {
                     return col();
-                };
-                let (body, _) =
-                    build_message_with_groups(s, i, row, Some(&owned_backend), &groups, touch);
+                }
+                let (body, _) = build_message_with_groups(
+                    s,
+                    &snap.messages,
+                    i,
+                    Some(&owned_backend),
+                    &groups,
+                    touch,
+                    true,
+                );
                 body
             })
         },
@@ -533,7 +540,7 @@ pub fn rows_for_preview(
 
 #[cfg(test)]
 pub fn message(s: &State, i: usize) -> El {
-    build_message_with_groups(s, i, &s.messages[i], None, &Groups::project(s), false).0
+    build_message_with_groups(s, &s.messages, i, None, &Groups::project(s), false, false).0
 }
 
 fn message_timestamp(
@@ -736,19 +743,21 @@ pub(super) fn is_hidden_control_row(m: &crate::Message) -> bool {
 
 fn build_message_with_groups(
     s: &State,
+    rows: &[crate::history::Row],
     i: usize,
-    m: &crate::Message,
     backend_override: Option<&crate::backend::Backend>,
     groups: &Groups,
     touch: bool,
+    preview: bool,
 ) -> (El, bool) {
+    let m = &rows[i];
     if let Some(context) = context::view(s, m) {
         return (context, super::anchors::context_visible(s, &m.role));
     }
     if is_hidden_control_row(m) {
         return (col().key(m.id.clone()), false);
     }
-    let tracks = crate::timeline::demanded(s);
+    let tracks = !preview && crate::timeline::demanded(s);
     let blocks = tracks
         .then(|| super::anchors::blocks(m, super::anchors::steps(s, &m.id), false))
         .unwrap_or_default();
@@ -849,12 +858,30 @@ fn build_message_with_groups(
             )
     };
 
+    let wrap_passage =
+        |body: El,
+         key: String,
+         mode: Option<crate::settings::TranscriptRow>,
+         block: Option<codenomad_client::timeline::Marker<'_>>| {
+            if preview {
+                body.key(key)
+            } else {
+                super::reading::passage(s, body, &m.id, key, mode, block)
+            }
+        };
+    let render_file_chip = |file: &crate::content::File| {
+        if preview {
+            super::attachments::file_chip_static(s, file)
+        } else {
+            super::attachments::file_chip(s, file)
+        }
+    };
+
     if is_user {
         let mut view = transcript::message_card(m.id.clone(), true, make_header(false, &m.id));
         if !m.body.is_empty() {
             let key = format!("body-{}", m.id);
-            view = view.child(super::reading::passage(
-                s,
+            view = view.child(wrap_passage(
                 rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                     document::prose_claimed(
                         s,
@@ -866,7 +893,6 @@ fn build_message_with_groups(
                         Some(&text_claimed),
                     )
                 }),
-                &m.id,
                 key,
                 None,
                 marker(None),
@@ -895,8 +921,7 @@ fn build_message_with_groups(
                     ordinal += 1;
                     if visible && !body.text.trim().is_empty() {
                         view = flush_attachments(view, &mut attachments);
-                        let passage = super::reading::passage(
-                            s,
+                        let passage = wrap_passage(
                             rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                                 document::prose_claimed(
                                     s,
@@ -908,7 +933,6 @@ fn build_message_with_groups(
                                     Some(&text_claimed),
                                 )
                             }),
-                            &m.id,
                             key,
                             None,
                             marker(Some(index)),
@@ -925,7 +949,7 @@ fn build_message_with_groups(
                 }
                 Part::File(file) if visible => {
                     attachments.push(wrap_reveal(
-                        super::attachments::file_chip(s, file),
+                        render_file_chip(file),
                         index,
                         &mut reveal_start,
                     ));
@@ -969,13 +993,12 @@ fn build_message_with_groups(
         };
         let header = Some(make_header(first, &scope_id));
         let card = transcript::assistant_content_card(header).children(std::mem::take(pending));
-        items.push(super::reading::observe_long_reply(
-            s,
-            card,
-            &m.id,
-            content_segments,
-            std::mem::take(streaming),
-        ));
+        let is_streaming = std::mem::take(streaming);
+        items.push(if preview {
+            card.key(format!("reply-segment-{content_segments}"))
+        } else {
+            super::reading::observe_long_reply(s, card, &m.id, content_segments, is_streaming)
+        });
         content_segments += 1;
     };
 
@@ -983,8 +1006,7 @@ fn build_message_with_groups(
         agent_meta_attached = true;
         streaming_segment = !m.completed;
         let key = format!("body-{}", m.id);
-        pending_content.push(super::reading::passage(
-            s,
+        pending_content.push(wrap_passage(
             rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                 document::prose_claimed(
                     s,
@@ -996,7 +1018,6 @@ fn build_message_with_groups(
                     Some(&text_claimed),
                 )
             }),
-            &m.id,
             key,
             None,
             marker(None),
@@ -1020,8 +1041,7 @@ fn build_message_with_groups(
                 if visible && !body.text.trim().is_empty() {
                     streaming_segment |= streaming_part == Some(index);
                     agent_meta_attached = true;
-                    let el = super::reading::passage(
-                        s,
+                    let el = wrap_passage(
                         rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                             document::prose_claimed(
                                 s,
@@ -1033,14 +1053,13 @@ fn build_message_with_groups(
                                 Some(&text_claimed),
                             )
                         }),
-                        &m.id,
                         key,
                         None,
                         marker(Some(index)),
                     );
                     pending_content.push(wrap_reveal(el, index, &mut reveal_start));
                     if usage_after == Some(index) {
-                        pending_content.extend(super::usage::message(s, i, index));
+                        pending_content.extend(super::usage::message_in(s, rows, i, index));
                     }
                 }
             }
@@ -1049,7 +1068,7 @@ fn build_message_with_groups(
                 pending_content.push(wrap_reveal(el, index, &mut reveal_start));
             }
             Part::File(file) if visible => {
-                let el = super::attachments::file_chip(s, file);
+                let el = render_file_chip(file);
                 pending_content.push(wrap_reveal(el, index, &mut reveal_start));
             }
             Part::Tool(tool)
@@ -1071,10 +1090,8 @@ fn build_message_with_groups(
                             &mut marker,
                         )
                     }
-                    None => Some(super::reading::passage(
-                        s,
+                    None => Some(wrap_passage(
                         tools::view(s, &m.id, tool, touch),
-                        &m.id,
                         tools::tool_key(&m.id, &tool.id),
                         Some(crate::settings::TranscriptRow::tool(&tool.name)),
                         marker(Some(index)),

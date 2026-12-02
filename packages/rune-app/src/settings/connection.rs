@@ -79,6 +79,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         }
         if expired.client.relayed() {
             drop(prefs);
+            s.session_snapshots.clear();
+            crate::launcher::clear_pending_warm_preview(s, None);
             if let Some(launcher) = s.screen.launcher_mut() {
                 launcher.authentication_required = true;
                 launcher.password_required = true;
@@ -108,6 +110,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             launcher.start_managed_renewal(expired)
         });
         drop(prefs);
+        s.session_snapshots.clear();
+        crate::launcher::clear_pending_warm_preview(s, None);
         if renewing {
             s.phase = crate::Phase::Reconnecting;
             s.command_palette.dismiss();

@@ -813,3 +813,140 @@ fn shared_outline_in_saved_cache_and_two_inactive_timelines_is_evicted_without_l
     assert_eq!(after.get(Pool::Rendered), 0);
     assert_eq!(after.total(), transcript_weight);
 }
+
+#[test]
+fn session_snapshots_are_measured_in_window_caches_and_evicted_under_pressure() {
+    let mut s = crate::init();
+    s.messages.push(message_with_size("active-msg", 4_000));
+    let active_bytes = crate::history::retained_bytes(&s.messages);
+    let large_row = |id: &str| -> crate::history::Row {
+        crate::history::decode_message(&serde_json::json!({
+            "id": id,
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [
+                { "type": "reasoning", "text": "x".repeat(96 * 1024) },
+                { "type": "text", "text": format!("summary-{id}") }
+            ]
+        }))
+        .unwrap()
+        .into()
+    };
+    s.session_snapshots
+        .fixture_save_warm("ws-a", "ses-old", &[large_row("m-old")]);
+    s.session_snapshots
+        .fixture_save_warm("ws-a", "ses-new", &[large_row("m-new")]);
+
+    let before = measure(&s);
+    assert_eq!(
+        before.get(Pool::WindowCaches),
+        s.session_snapshots.retained_bytes()
+    );
+    assert!(before.get(Pool::WindowCaches) > 192 * 1024);
+
+    let after = enforce_with(
+        &mut s,
+        Limits {
+            global_bytes: active_bytes + 128 * 1024,
+            inactive_history_bytes: usize::MAX,
+            inactive_history_rows: usize::MAX,
+        },
+    );
+    assert!(
+        after.total() <= active_bytes + 128 * 1024,
+        "memory pressure must evict oldest warm snapshots down to budget"
+    );
+    assert_eq!(
+        after.get(Pool::WindowCaches),
+        s.session_snapshots.retained_bytes()
+    );
+    assert_eq!(s.messages.len(), 1, "active transcript stays untouched");
+}
+
+#[test]
+fn detach_entry_evicts_workspace_warm_snapshots_only_when_last_tab_closes() {
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    s.phase = crate::Phase::Ready;
+    let project_a = crate::catalog::Project {
+        id: "ws-a".into(),
+        path: "/repo-a".into(),
+        temporary: false,
+    };
+    let project_b = crate::catalog::Project {
+        id: "ws-b".into(),
+        path: "/repo-b".into(),
+        temporary: false,
+    };
+    let mut ui = Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let mut rt = rune::Runtime::new(
+        s,
+        |_, _| rune::col(),
+        (800.0, 600.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, _| {
+        if let Some(l) = s.screen.launcher_mut() {
+            crate::launcher::set_project(l, Some(project_a.clone()));
+        }
+        crate::workspace::opened(s, &project_a);
+    });
+    let first_a = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+    rt.update(|s, _| {
+        if let Some(l) = s.screen.launcher_mut() {
+            crate::launcher::set_project(l, Some(project_a.clone()));
+        }
+        crate::workspace::opened(s, &project_a);
+    });
+    let second_a = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    assert_ne!(first_a, second_a);
+    rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+    rt.update(|s, _| {
+        if let Some(l) = s.screen.launcher_mut() {
+            crate::launcher::set_project(l, Some(project_b.clone()));
+        }
+        crate::workspace::opened(s, &project_b);
+    });
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().entries_slice().len(),
+        3
+    );
+
+    rt.state.session_snapshots.fixture_save_warm(
+        "ws-a",
+        "ses-a",
+        &[message_with_size("a1", 8_000)],
+    );
+    rt.state.session_snapshots.fixture_save_warm(
+        "ws-b",
+        "ses-b",
+        &[message_with_size("b1", 8_000)],
+    );
+    let both_bytes = rt.state.session_snapshots.retained_bytes();
+    assert!(both_bytes >= 16_000);
+
+    // Closing the first tab of ws-a keeps ws-a's warm snapshots while second_a remains open.
+    rt.update(|s, tx| crate::workspace::close_ordinary(s, &first_a, tx));
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().entries_slice().len(),
+        2,
+        "closing first_a must remove one tab"
+    );
+    assert_eq!(rt.state.session_snapshots.retained_bytes(), both_bytes);
+
+    // Closing the last tab of ws-a evicts ws-a's warm snapshots while preserving ws-b's.
+    rt.update(|s, tx| crate::workspace::close_ordinary(s, &second_a, tx));
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().entries_slice().len(),
+        1,
+        "closing second_a must leave only ws-b tab"
+    );
+    let after_bytes = rt.state.session_snapshots.retained_bytes();
+    assert!(
+        after_bytes > 0 && after_bytes < both_bytes,
+        "evicting last ws-a tab must drop ws-a snapshots ({both_bytes} -> {after_bytes}) while keeping ws-b"
+    );
+}

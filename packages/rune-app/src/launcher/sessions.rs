@@ -73,6 +73,10 @@ pub(super) struct MissionNavigation {
 }
 
 impl ColdSelection {
+    pub(super) fn clear_warm(&mut self) {
+        self.warm = None;
+    }
+
     pub(super) fn placement_current(&self) -> bool {
         self.fence.placement_current()
     }
@@ -158,6 +162,13 @@ pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
 pub(crate) fn pending_warm_preview(
     s: &State,
 ) -> Option<(&crate::chat::session_cache::Snapshot, &Backend)> {
+    if !s
+        .workspace
+        .as_ref()
+        .is_none_or(|ui| ui.transcript_cache_readable())
+    {
+        return None;
+    }
     let l = s.screen.launcher()?;
     let selection = l.cold_selection.as_ref()?;
     (l.selection_ticket == Some(s.notifications.navigation_ticket())
@@ -171,6 +182,15 @@ pub(crate) fn pending_warm_preview(
             .map(|snap| (snap, &selection.candidate))
     })
     .flatten()
+}
+
+pub(crate) fn clear_pending_warm_preview(s: &mut State, session_id: Option<&str>) {
+    if let Some(l) = s.screen.launcher_mut()
+        && let Some(selection) = l.cold_selection.as_mut()
+        && session_id.is_none_or(|id| selection.id == id)
+    {
+        selection.clear_warm();
+    }
 }
 
 fn cursor_hash(cursor: &str) -> u64 {
@@ -679,6 +699,14 @@ pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
     }
 }
 
+fn finish_session_switch(s: &State, tx: &mut Tx) {
+    tx.instant();
+    if let Some((warm, _)) = pending_warm_preview(s) {
+        let bookmark = warm.bookmark.clone();
+        crate::chat::reading::Reading::restore(&bookmark, tx);
+    }
+}
+
 pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
     if !s.screen.is_launcher()
         && crate::workspace::active_session(s) == Some(id.as_str())
@@ -696,6 +724,7 @@ pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>
             false,
             None,
         );
+        finish_session_switch(s, tx);
     }
 }
 
@@ -729,6 +758,7 @@ pub(crate) fn choose_mission_conversation(
                 question,
             }),
         );
+        finish_session_switch(s, tx);
     }
 }
 
@@ -776,11 +806,7 @@ pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>,
         }
     } else {
         choose_from(s, vec![(id, None)], s.shell.floating_sessions(), ticket);
-        tx.instant();
-        if let Some((warm, _)) = pending_warm_preview(s) {
-            let bookmark = warm.bookmark.clone();
-            crate::chat::reading::Reading::restore(&bookmark, tx);
-        }
+        finish_session_switch(s, tx);
     }
 }
 fn choose_from(
@@ -874,10 +900,10 @@ fn choose_from_inner(
     let warm_preview = known
         .as_ref()
         .filter(|_| may_restore_warm)
-        .and_then(|(_, row)| {
+        .and_then(|(candidate, row)| {
             let server = b.client.server_identity()?;
             s.session_snapshots
-                .peek_warm_session(server, &p.path, &row.id)
+                .peek_warm_session(candidate, server, &p.path, &row.id)
         });
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
     let Some(l) = s.screen.launcher_mut() else {
@@ -1174,6 +1200,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
         s.session_snapshots.remove_session(&project_id, id);
         s.saved_form_drafts.remove_session(&project_id, id);
     }
+    clear_pending_warm_preview(s, Some(id));
     clear_conversation_only(s);
     s.files = None;
     s.show_launcher();

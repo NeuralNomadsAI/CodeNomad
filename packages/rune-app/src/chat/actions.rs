@@ -332,7 +332,7 @@ impl Display {
         self.active.toggled.contains(key)
     }
 
-    pub(super) fn expanded(&self, key: &str, default: bool) -> bool {
+    pub(crate) fn expanded(&self, key: &str, default: bool) -> bool {
         self.active
             .expansion
             .get(key)

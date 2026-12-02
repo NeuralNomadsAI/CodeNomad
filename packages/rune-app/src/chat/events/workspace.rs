@@ -128,6 +128,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             } = &event
             {
                 s.session_snapshots.remove_workspace(workspace_id);
+                crate::launcher::clear_pending_warm_preview(s, None);
                 s.saved_form_drafts.remove_workspace(workspace_id);
                 s.temporary
                     .queue_stopped(workspace_id.clone(), *deleted, *temporary_retained);
@@ -138,6 +139,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             } = &event
             {
                 s.session_snapshots.remove_session(workspace_id, session_id);
+                crate::launcher::clear_pending_warm_preview(s, Some(session_id));
                 s.loading_from_connected_workspace = false;
                 s.composer.clear_optimistic(None);
                 s.status_permissions.online(false);

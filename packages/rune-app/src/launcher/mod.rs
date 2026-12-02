@@ -39,7 +39,7 @@ mod sessions;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
-pub(crate) use sessions::{pending_selection, pending_warm_preview};
+pub(crate) use sessions::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
 
 pub(crate) fn selection_pending(s: &State) -> bool {
     s.screen.launcher().is_some_and(|launcher| launcher.pending)

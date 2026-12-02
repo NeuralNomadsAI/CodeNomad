@@ -135,6 +135,56 @@ async fn ux_fixture(
                     let rows = match id {
                         "ses-warm" => (*warm_rows).clone(),
                         "ses-cold" => (*cold_rows).clone(),
+                        "ses-usage-a" => vec![
+                            json!({
+                                "id": "ua-00",
+                                "type": "user",
+                                "time": { "created": 1_700_000_000_000u64 },
+                                "text": "Departing prompt"
+                            }),
+                            json!({
+                                "id": "ua-01",
+                                "type": "assistant",
+                                "agent": "build",
+                                "model": { "providerID": "fixture", "id": "fixture" },
+                                "time": { "created": 1_700_000_001_000u64, "completed": 1_700_000_001_500u64 },
+                                "cost": 42.50,
+                                "tokens": { "input": 99999, "output": 88888, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+                                "content": [
+                                    { "type": "text", "text": "Departing assistant reply with expensive usage" }
+                                ]
+                            }),
+                        ],
+                        "ses-usage-b" => vec![
+                            json!({
+                                "id": "ub-00",
+                                "type": "user",
+                                "time": { "created": 1_700_000_002_000u64 },
+                                "text": "Incoming warm prompt",
+                                "content": [
+                                    { "type": "text", "text": "Incoming warm prompt" },
+                                    {
+                                        "type": "file",
+                                        "id": "file-ub-00",
+                                        "filename": "notes.txt",
+                                        "mime": "text/plain",
+                                        "url": "data:text/plain;base64,aGVsbG8="
+                                    }
+                                ]
+                            }),
+                            json!({
+                                "id": "ub-01",
+                                "type": "assistant",
+                                "agent": "build",
+                                "model": { "providerID": "fixture", "id": "fixture" },
+                                "time": { "created": 1_700_000_003_000u64, "completed": 1_700_000_003_500u64 },
+                                "cost": 0.01,
+                                "tokens": { "input": 123, "output": 45, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+                                "content": [
+                                    { "type": "text", "text": "Incoming warm assistant reply" }
+                                ]
+                            }),
+                        ],
                         _ => vec![json!({
                             "id": "a-00",
                             "type": "user",
@@ -218,7 +268,14 @@ async fn ux_fixture(
                 } else if path == "/api/panel-scripts" {
                     json!([])
                 } else if path.ends_with("/instance/api/session") {
-                    let rows = ["ses-a", "ses-warm", "ses-cold"].map(session_record);
+                    let rows = [
+                        "ses-a",
+                        "ses-warm",
+                        "ses-cold",
+                        "ses-usage-a",
+                        "ses-usage-b",
+                    ]
+                    .map(session_record);
                     json!({
                         "data": rows,
                         "cursor": {}
@@ -268,6 +325,7 @@ fn ux_state(backend: &Backend) -> (State, Backend) {
     };
     let mut state = crate::init();
     crate::gallery::shell::fixture(&mut state);
+    crate::settings::fixture_transcript(&mut state, json!({}));
     let mut ui = crate::workspace::Ui::new();
     ui.fixture_ready();
     state.workspace = Some(ui);
@@ -275,13 +333,19 @@ fn ux_state(backend: &Backend) -> (State, Backend) {
     let launcher = state.screen.launcher_mut().unwrap();
     launcher.connection = Some(backend.clone());
     launcher.project = Some(project.clone());
-    launcher.sessions = ["ses-a", "ses-warm", "ses-cold"]
-        .into_iter()
-        .map(|id| Session {
-            id: id.into(),
-            title: id.into(),
-        })
-        .collect();
+    launcher.sessions = [
+        "ses-a",
+        "ses-warm",
+        "ses-cold",
+        "ses-usage-a",
+        "ses-usage-b",
+    ]
+    .into_iter()
+    .map(|id| Session {
+        id: id.into(),
+        title: id.into(),
+    })
+    .collect();
     super::connection::watch_catalogue(launcher);
     let initial = Backend {
         workspace: project.id.clone(),
@@ -486,7 +550,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
             rt.frame(1.0 / 60.0);
         };
 
-        // Settle ses-a first so SSE hub is active.
+        // Settle ses-a first so SSE hub is active and initial preferences bootstrap has finished.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
         let deadline = Instant::now() + Duration::from_secs(5);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
@@ -495,6 +559,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
                 .reader
                 .as_ref()
                 .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            || rt.find("history").is_none()
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
@@ -517,9 +582,13 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
 
         // Frame 0 (cold): non-black loading skeleton + composer shell paint immediately.
         rt.frame(1.0 / 60.0);
+        let frame0_els = rt.elements();
+        let frame0_keys: Vec<_> = frame0_els.iter().filter_map(|e| e.key.as_deref()).collect();
         assert!(
             rt.find("history-loading-skeleton").is_some(),
-            "cold switch Frame 0 must paint the non-black loading skeleton"
+            "cold switch Frame 0 must paint the non-black loading skeleton (pending={:?}, warm={}, keys={frame0_keys:?})",
+            super::pending_selection(&rt.state),
+            super::pending_warm_preview(&rt.state).is_some(),
         );
         assert!(
             rt.find("pending-composer-shell").is_some(),
@@ -727,5 +796,285 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
             }
             other => panic!("expected preserved mid-tail anchor after backfill, got {other:?}"),
         }
+    });
+}
+
+#[test]
+fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::settings::fixture_transcript(
+            &mut state,
+            json!({"showUsageMetrics": true, "usageMetricsExpansion": "expanded"}),
+        );
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+
+        // Visit ses-usage-b (warm target) then ses-usage-a (departing session with distinct usage).
+        for id in ["ses-usage-b", "ses-usage-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            rt.frame(1.0 / 60.0);
+        }
+        let departing_passage = rt
+            .state
+            .transcript_display
+            .reading()
+            .passage_message()
+            .map(str::to_owned);
+
+        // Re-apply expanded usage preference in case fixture /api/config refreshed defaults.
+        crate::settings::fixture_transcript(
+            &mut rt.state,
+            json!({"showUsageMetrics": true, "usageMetricsExpansion": "expanded"}),
+        );
+        assert_eq!(
+            crate::settings::message_usage_visibility(&rt.state),
+            "expanded"
+        );
+        // Gate placement and switch to warm ses-usage-b; inspect Frame 0.
+        let (_release_placement, placement_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        rt.update(|s, tx| super::choose(s, "ses-usage-b".into(), tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        rt.frame(1.0 / 60.0);
+
+        // 1. Incoming usage key renders for ub-01, NEVER departing ua-01's key or numbers,
+        //    and `.inert()` prevents hit-testing interactive controls during preview.
+        let elements = rt.elements();
+        let keys: Vec<Option<&str>> = elements.iter().map(|el| el.key.as_deref()).collect();
+        assert!(
+            keys.contains(&Some("toggle-message-usage-ub-01")),
+            "Frame-0 warm preview must render incoming session usage (ub-01)"
+        );
+        assert!(
+            !keys.contains(&Some("toggle-message-usage-ua-01")),
+            "Frame-0 warm preview must never leak departing session usage key (ua-01)"
+        );
+        let toggle_el = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("toggle-message-usage-ub-01"))
+            .expect("usage toggle element exists in layout tree");
+        let [x, y, w, h] = toggle_el.rect;
+        let before_expanded = rt
+            .state
+            .transcript_display
+            .expanded("message-usage-ub-01", true);
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state
+                .transcript_display
+                .expanded("message-usage-ub-01", true),
+            before_expanded,
+            "Frame-0 warm preview history must be inert so clicks never mutate departing Display state"
+        );
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            !a11y.contains("42.50") && !a11y.contains("99,999") && !a11y.contains("99999"),
+            "Frame-0 warm preview must not leak departing session token/cost figures"
+        );
+        // 2. Preview renders static file chip (no live download button targeting departing backend).
+        assert!(
+            !keys.contains(&Some("download-file-ub-00")),
+            "Frame-0 warm preview must render static file chip without live download button"
+        );
+        // 3. Departing session's Reading.passage is untouched (never overwritten with ub-* IDs).
+        let after_passage = rt
+            .state
+            .transcript_display
+            .reading()
+            .passage_message()
+            .map(str::to_owned);
+        assert_eq!(
+            after_passage, departing_passage,
+            "Frame-0 warm preview must never mutate departing session Reading.passage"
+        );
+    });
+}
+
+#[test]
+fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+
+        for id in ["ses-warm", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+
+        // Gate placement and trigger pending warm preview.
+        let (_release_placement, placement_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+
+        // 1. Deleting / retiring the pending session clears ColdSelection.warm immediately.
+        super::clear_pending_warm_preview(&mut rt.state, Some("ses-other"));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        super::clear_pending_warm_preview(&mut rt.state, Some("ses-warm"));
+        assert!(super::pending_warm_preview(&rt.state).is_none());
+
+        // 2. Re-trigger warm preview, then forget_saved clears both cache and pending warm preview.
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        crate::chat::session_cache::forget_saved(&mut rt.state, false);
+        assert!(super::pending_warm_preview(&rt.state).is_none());
+        assert_eq!(rt.state.session_snapshots.retained_bytes(), 0);
+
+        // 3. Re-warm ses-warm, trigger pending preview, then revoke auth via settings::authentication_required.
+        *gates.placement.lock().unwrap() = None;
+        for id in ["ses-warm", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not re-settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        let (_hold_placement, gate2) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(gate2);
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        let expired = rt
+            .state
+            .screen
+            .launcher()
+            .and_then(|l| l.connection.clone())
+            .unwrap();
+        assert!(crate::settings::authentication_required(
+            &mut rt.state,
+            &expired
+        ));
+        assert_eq!(rt.state.session_snapshots.retained_bytes(), 0);
+        assert!(super::pending_warm_preview(&rt.state).is_none());
+    });
+}
+
+#[test]
+fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_zero() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+
+        // Settle ses-warm and scroll up to mid-history.
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-warm")
+            || rt.state.messages.len() != 24
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-warm");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        for _ in 0..8 {
+            rt.wheel(700.0, 420.0, 180.0);
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+
+        // Switch away to ses-a so ses-warm is cached with its mid-history bookmark.
+        rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-a")
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-a");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+
+        // Gate placement and test both choose_child_ticket and choose_mission_conversation.
+        let (_release_placement, placement_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+
+        rt.update(|s, tx| super::choose_child_ticket(s, "ses-warm".into(), None, tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("history-loading-skeleton").is_none());
+        assert_eq!(
+            rt.scroll_at_bottom("history"),
+            Some(false),
+            "choose_child_ticket must restore warm mid-history bookmark on Frame 0"
+        );
+
+        rt.update(|s, tx| super::choose_mission_conversation(s, "ses-warm".into(), None, None, tx));
+        assert!(super::pending_warm_preview(&rt.state).is_some());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("history-loading-skeleton").is_none());
+        assert_eq!(
+            rt.scroll_at_bottom("history"),
+            Some(false),
+            "choose_mission_conversation must restore warm mid-history bookmark on Frame 0"
+        );
     });
 }

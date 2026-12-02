@@ -115,8 +115,17 @@ impl Actions {
         }
     }
     pub(crate) fn seed_backend(&mut self, backend: Backend) {
-        if self.backend.is_none() {
-            self.backend = Some(backend);
+        if !self.backend.as_ref().is_some_and(|old| {
+            old.base == backend.base
+                && old.workspace == backend.workspace
+                && old.session == backend.session
+                && old.client.same_connection(&backend.client)
+                && old.session_directory == backend.session_directory
+        }) {
+            *self = Self {
+                backend: Some(backend),
+                ..Self::default()
+            };
         }
     }
 
@@ -699,4 +708,59 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         });
     }
     changed
+}
+
+#[cfg(test)]
+#[test]
+fn seed_backend_replaces_stale_connection_or_worktree_without_refreshing() {
+    let base = Backend {
+        workspace: "ws-1".into(),
+        session: "ses-1".into(),
+        session_directory: Some("/repo/wt-a".into()),
+        ..Backend::unauthenticated("http://127.0.0.1:4110").unwrap()
+    };
+    let mut actions = Actions::default();
+    actions.seed_backend(base.clone());
+    actions.boundary = Some("m-old".into());
+    actions.boundary_confirmed = true;
+    assert!(!actions.refresh_boundary);
+
+    // Identical scope keeps existing state intact and does not arm refresh.
+    actions.seed_backend(base.clone());
+    assert_eq!(actions.boundary.as_deref(), Some("m-old"));
+    assert!(!actions.refresh_boundary);
+
+    // Same session on a new worktree directory replaces backend & clears stale state without refresh.
+    let moved = Backend {
+        session_directory: Some("/repo/wt-b".into()),
+        ..base.clone()
+    };
+    actions.seed_backend(moved.clone());
+    assert_eq!(
+        actions
+            .backend
+            .as_ref()
+            .and_then(|b| b.session_directory.as_deref()),
+        Some("/repo/wt-b")
+    );
+    assert!(actions.boundary.is_none());
+    assert!(!actions.refresh_boundary);
+
+    // Re-authenticated client connection on the same session also replaces backend without refresh.
+    actions.boundary = Some("m-stale".into());
+    let reauthed = Backend {
+        workspace: "ws-1".into(),
+        session: "ses-1".into(),
+        session_directory: Some("/repo/wt-b".into()),
+        ..Backend::unauthenticated("http://127.0.0.1:4110").unwrap()
+    };
+    actions.seed_backend(reauthed.clone());
+    assert!(
+        actions
+            .backend
+            .as_ref()
+            .is_some_and(|b| b.client.same_connection(&reauthed.client))
+    );
+    assert!(actions.boundary.is_none());
+    assert!(!actions.refresh_boundary);
 }

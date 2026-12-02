@@ -168,6 +168,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     hydrated: false,
                     bookmark: crate::chat::reading::Bookmark::Latest,
                 }),
+                warm_bytes: 0,
                 bytes,
             })
         })

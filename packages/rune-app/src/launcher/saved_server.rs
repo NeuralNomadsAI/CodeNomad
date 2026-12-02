@@ -89,9 +89,12 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
     Some(selected)
 }
 
-pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) {
+pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     if l.saved_server.is_none() && selected.is_none() {
-        return;
+        return false;
+    }
+    if let Some(selection) = l.cold_selection.as_mut() {
+        selection.clear_warm();
     }
     if l.saved_server.is_none() {
         l.home_server = Connection::capture(l);
@@ -134,6 +137,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) {
     l.disconnected.clear();
     l.connection_generation = l.connection_generation.wrapping_add(1);
     connection::watch_catalogue(l);
+    true
 }
 
 pub(crate) fn select(
@@ -166,7 +170,7 @@ pub(crate) fn select(
     if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
         return false;
     }
-    activate(
+    let switched = activate(
         l,
         Some(Selection {
             profile,
@@ -180,6 +184,9 @@ pub(crate) fn select(
     );
     l.folder = TextEdit::default();
     connect(l);
+    if switched {
+        s.session_snapshots.clear();
+    }
     s.show_launcher();
     tx.focus("browse", true);
     true
@@ -199,9 +206,12 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
             .saved_server
             .as_ref()
             .is_some_and(|selection| selection.expected_server.is_some());
-        activate(l, None);
+        let switched = activate(l, None);
         l.folder = TextEdit::default();
         l.error = None;
+        if switched {
+            s.session_snapshots.clear();
+        }
         if restore {
             crate::workspace::cancel_saved_server_restore(s);
         }

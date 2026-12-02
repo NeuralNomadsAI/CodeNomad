@@ -157,6 +157,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         .role("region")
         .label(t("settings.voice.conversation.title"));
     let history = if let Some((warm, candidate)) = crate::launcher::pending_warm_preview(s) {
+        let history = history.inert();
         if warm.messages.is_empty() && !warm.can_older {
             history.child(branded_empty_state(s, cx, false, "history"))
         } else {
