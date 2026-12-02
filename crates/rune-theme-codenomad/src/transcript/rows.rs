@@ -6,14 +6,14 @@ use crate::{
 use rune::{El, col};
 
 const INLINE_ACTIONS_MIN_WIDTH: f32 = 280.0;
-const QUEUED_INLINE_ACTIONS_MIN_WIDTH: f32 = 420.0;
+const QUEUED_INLINE_ACTIONS_MIN_WIDTH: f32 = 448.0;
 
 /// Whether the transcript lane is wide enough to show message actions inline.
 pub fn inline_actions_fit(width: f32) -> bool {
     width <= 0.0 || width >= INLINE_ACTIONS_MIN_WIDTH
 }
 
-/// The queue badge needs additional space alongside the speaker and timestamp.
+/// The queue badge and four inline actions need additional space alongside the speaker and timestamp.
 pub fn queued_inline_actions_fit(width: f32) -> bool {
     width <= 0.0 || width >= QUEUED_INLINE_ACTIONS_MIN_WIDTH
 }

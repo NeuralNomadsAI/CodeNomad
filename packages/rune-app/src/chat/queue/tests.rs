@@ -107,6 +107,11 @@ fn narrow_queued_actions_dispatch_by_keyboard_and_disable_while_busy() {
         settle(&mut rt);
         press(&mut rt, Key::Enter);
         assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some("Copy"))
+        );
+        assert!(
             rt.elements().iter().any(|e| {
                 e.role == "menuitem" && e.label.as_deref() == Some("Edit queued prompt")
             })
@@ -122,7 +127,7 @@ fn narrow_queued_actions_dispatch_by_keyboard_and_disable_while_busy() {
         assert!(
             rt.elements()
                 .iter()
-                .any(|e| { e.key.as_deref() == Some("queued-delivery-q1") && e.focused })
+                .any(|e| { e.key.as_deref() == Some("queued-copy-q1") && e.focused })
         );
         rt.set_viewport((320.0, 914.0), 1.0);
         settle(&mut rt);
@@ -132,6 +137,7 @@ fn narrow_queued_actions_dispatch_by_keyboard_and_disable_while_busy() {
                 .any(|e| { e.key.as_deref() == Some("queued-actions-q1:trigger") && e.focused })
         );
         press(&mut rt, Key::Enter);
+        press(&mut rt, Key::Down);
         press(&mut rt, Key::Enter);
         rt.update_if(crate::chat::message_actions::poll);
         assert!(rt.state.transcript_display.queue.pending());
@@ -192,6 +198,7 @@ fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft
 
         // Badge and controls render for queued items.
         assert!(rt.find("queued-badge-q1").is_some());
+        assert!(rt.find("queued-copy-q1").is_some());
         assert!(rt.find("queued-delivery-q1").is_some());
         assert!(rt.find("queued-edit-q1").is_some());
         assert!(rt.find("queued-remove-q1").is_some());
@@ -1259,4 +1266,238 @@ fn prompt_sent_while_streaming_clears_pending_card_when_committed_message_arrive
         rt.state.messages.iter().any(|row| row.id == prompt_id),
         "P0-2: delivered message must appear in committed transcript rows"
     );
+}
+
+#[test]
+fn queued_copy_works_inline_and_in_overflow_with_transient_feedback_without_mutating() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![
+                queued("q1", Delivery::Queue, "Copy this follow-up"),
+                queued("q2", Delivery::Steer, "   "),
+            ],
+        );
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+
+        // Inline order matches Legacy UI: Copy, Steer now, Edit, Remove.
+        let copy_x = rt.find("queued-copy-q1").expect("queued-copy-q1").0;
+        let delivery_x = rt.find("queued-delivery-q1").expect("queued-delivery-q1").0;
+        let edit_x = rt.find("queued-edit-q1").expect("queued-edit-q1").0;
+        let remove_x = rt.find("queued-remove-q1").expect("queued-remove-q1").0;
+        assert!(copy_x < delivery_x && delivery_x < edit_x && edit_x < remove_x);
+
+        // Whitespace-only queued prompt omits Copy while keeping queue controls.
+        assert!(rt.find("queued-copy-q2").is_none());
+        assert!(rt.find("queued-delivery-q2").is_some());
+
+        let button_label = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.label)
+        };
+        assert_eq!(button_label(&rt, "queued-copy-q1").as_deref(), Some("Copy"));
+
+        // Clicking inline Copy copies the queued text without mutating or removing the row.
+        click(&mut rt, "queued-copy-q1");
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some("Copy this follow-up")
+        );
+        assert_eq!(
+            button_label(&rt, "queued-copy-q1").as_deref(),
+            Some("Copied!")
+        );
+        assert_eq!(rt.state.transcript_display.queue.items().len(), 2);
+        assert_eq!(
+            rt.state.transcript_display.queue.items()[0].text,
+            "Copy this follow-up"
+        );
+        assert!(!rt.state.transcript_display.queue.pending());
+        http.quiet().await;
+
+        // Transient "Copied!" label reverts to "Copy" after the 2s feedback window.
+        rt.frame(COPY_FEEDBACK_SECONDS + 0.1);
+        rt.update_if(poll);
+        rt.frame(0.02);
+        assert_eq!(button_label(&rt, "queued-copy-q1").as_deref(), Some("Copy"));
+
+        // Narrow overflow menu exposes Copy first and keeps it usable even while queue is stale.
+        rt.set_viewport((320.0, 914.0), 1.0);
+        settle(&mut rt);
+        assert!(rt.find("queued-copy-q1").is_none());
+        rt.update(|s, _| s.transcript_display.queue.failed());
+        settle(&mut rt);
+
+        click(&mut rt, "queued-actions-q1:trigger");
+        let menu_labels: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "menuitem")
+            .filter_map(|e| e.label)
+            .collect();
+        assert_eq!(
+            menu_labels,
+            vec![
+                "Copy",
+                "Steer now",
+                "Edit queued prompt",
+                "Remove queued prompt",
+            ]
+        );
+
+        let fresh_clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&fresh_clipboard);
+        click(&mut rt, "queued-actions-q1:item:copy");
+        rt.update_if(crate::chat::message_actions::poll);
+        assert_eq!(
+            fresh_clipboard.text().as_deref().map(String::as_str),
+            Some("Copy this follow-up")
+        );
+        assert_eq!(rt.state.transcript_display.queue.items().len(), 2);
+        http.quiet().await;
+
+        // Re-opening the overflow menu within 2s shows "Copied!", then reverts after timeout.
+        click(&mut rt, "queued-actions-q1:trigger");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some("Copied!"))
+        );
+        rt.frame(COPY_FEEDBACK_SECONDS + 0.1);
+        rt.update_if(poll);
+        rt.frame(0.02);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some("Copy"))
+        );
+    });
+}
+
+#[test]
+fn queued_actions_focus_ownership_and_keyboard_navigation_across_all_four_actions() {
+    assert_eq!(focused_action_owner("queued-copy-q1"), Some("q1"));
+    assert_eq!(focused_action_owner("queued-delivery-q1"), Some("q1"));
+    assert_eq!(focused_action_owner("queued-edit-q1"), Some("q1"));
+    assert_eq!(focused_action_owner("queued-remove-q1"), Some("q1"));
+    assert_eq!(
+        focused_action_owner("queued-actions-q1:trigger"),
+        Some("q1")
+    );
+    assert_eq!(focused_action_owner("copy-message-q1"), None);
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![queued("q1", Delivery::Queue, "Keyboard follow-up")],
+        );
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+
+        let press = |rt: &mut Runtime<State>, key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.update(|s, tx| {
+                let _ = crate::transcript_state::Display::poll(s, false, tx.clock(), tx);
+            });
+            settle(rt);
+        };
+        let focused_key = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key)
+        };
+
+        // Focusing queued-copy-q1 reveals the header actions without hover and Enter copies text.
+        rt.update(|_, tx| tx.focus("queued-copy-q1", true));
+        rt.update(|s, tx| {
+            let _ = crate::transcript_state::Display::poll(s, false, tx.clock(), tx);
+        });
+        settle(&mut rt);
+        let elements = rt.elements();
+        let copy_el = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("queued-copy-q1"))
+            .expect("queued-copy-q1 element");
+        let parent_path = copy_el.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        let actions_opacity = elements
+            .iter()
+            .find(|e| e.path == parent_path)
+            .expect("queued actions wrapper")
+            .opacity;
+        assert_eq!(actions_opacity, 1.0, "focused queued Copy reveals actions");
+
+        press(&mut rt, Key::Enter);
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some("Keyboard follow-up")
+        );
+        assert_eq!(rt.state.transcript_display.queue.items().len(), 1);
+        http.quiet().await;
+
+        // Tab walks cleanly across all four inline queued actions.
+        assert_eq!(focused_key(&rt).as_deref(), Some("queued-copy-q1"));
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("queued-delivery-q1"));
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("queued-edit-q1"));
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("queued-remove-q1"));
+
+        // Resizing narrow from queued-copy-q1 preserves focus on the overflow trigger.
+        rt.update(|_, tx| tx.focus("queued-copy-q1", true));
+        settle(&mut rt);
+        rt.set_viewport((320.0, 914.0), 1.0);
+        settle(&mut rt);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("queued-actions-q1:trigger")
+        );
+
+        // Opening the overflow menu navigates all four actions by ArrowDown.
+        press(&mut rt, Key::Enter);
+        let focused_menu_label = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.role == "menuitem" && e.focused)
+                .and_then(|e| e.label)
+        };
+        assert_eq!(focused_menu_label(&rt).as_deref(), Some("Copied!"));
+        press(&mut rt, Key::Down);
+        assert_eq!(focused_menu_label(&rt).as_deref(), Some("Steer now"));
+        press(&mut rt, Key::Down);
+        assert_eq!(
+            focused_menu_label(&rt).as_deref(),
+            Some("Edit queued prompt")
+        );
+        press(&mut rt, Key::Down);
+        assert_eq!(
+            focused_menu_label(&rt).as_deref(),
+            Some("Remove queued prompt")
+        );
+
+        // Closing the menu and widening restores focus to queued-copy-q1.
+        press(&mut rt, Key::Escape);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("queued-actions-q1:trigger")
+        );
+        rt.set_viewport((1000.0, 914.0), 1.0);
+        settle(&mut rt);
+        assert_eq!(focused_key(&rt).as_deref(), Some("queued-copy-q1"));
+    });
 }

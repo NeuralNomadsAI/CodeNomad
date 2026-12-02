@@ -411,7 +411,21 @@ fn queued_entries(s: &State, item: &QueuedPrompt) -> Vec<ActionEntry> {
         ),
     };
     let unavailable = !queue::available(s);
-    [
+    let mut entries = Vec::with_capacity(4);
+    if queue::can_copy(item) {
+        entries.push((
+            "copy",
+            QueuedActionIcon::Copy,
+            if queue::is_copied(s, &item.id) {
+                "messageItem.actions.copied"
+            } else {
+                "messageItem.actions.copy"
+            },
+            queue::Action::Copy,
+            false,
+        ));
+    }
+    entries.extend([
         (
             "delivery",
             glyph,
@@ -433,23 +447,35 @@ fn queued_entries(s: &State, item: &QueuedPrompt) -> Vec<ActionEntry> {
             queue::Action::Remove,
             unavailable,
         ),
-    ]
-    .into_iter()
-    .map(|(key, glyph, label, action, disabled)| {
-        let id = item.id.clone();
-        ActionEntry {
-            kind: ActionKind::Queued(glyph),
-            menu_key: key,
-            inline_key: format!("queued-{key}-{id}"),
-            label: t(label),
-            description: None,
-            disabled,
-            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
-                queue::invoke(s, &id, action)
-            })),
-        }
-    })
-    .collect()
+    ]);
+    entries
+        .into_iter()
+        .map(|(key, glyph, label, action, disabled)| {
+            let id = item.id.clone();
+            ActionEntry {
+                kind: ActionKind::Queued(glyph),
+                menu_key: key,
+                inline_key: format!("queued-{key}-{id}"),
+                label: t(label),
+                description: None,
+                disabled,
+                press: Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
+                    queue::invoke(s, &id, action, tx)
+                })),
+            }
+        })
+        .collect()
+}
+
+fn queued_inline_focus_target(s: &State, id: &str) -> Option<String> {
+    let item = queue::pending_row(s, id)?;
+    if queue::can_copy(item) {
+        Some(format!("queued-copy-{id}"))
+    } else if queue::available(s) {
+        Some(format!("queued-delivery-{id}"))
+    } else {
+        None
+    }
 }
 
 fn controls(
@@ -487,9 +513,9 @@ fn controls(
                 if !open
                     && let Target::Queued(id) = &target
                     && !queue_is_narrow(s)
-                    && queue::available(s)
+                    && let Some(inline_key) = queued_inline_focus_target(s, id)
                 {
-                    tx.return_focus(format!("queued-delivery-{id}"), tx.focus_visible());
+                    tx.return_focus(inline_key, tx.focus_visible());
                 }
                 s.transcript_display.messages.open_menu = next;
                 s.revision += 1;
@@ -562,8 +588,8 @@ pub(in crate::chat) fn resize_queue_focus(s: &State, from: f32, to: f32, tx: &mu
     }
     let target = if !is_inline {
         format!("queued-actions-{id}:trigger")
-    } else if queue::available(s) {
-        format!("queued-delivery-{id}")
+    } else if let Some(inline_key) = queued_inline_focus_target(s, id) {
+        inline_key
     } else {
         return;
     };
