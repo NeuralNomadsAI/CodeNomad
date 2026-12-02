@@ -172,7 +172,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         #[cfg(target_os = "android")]
                         let changed = changed
                             | s.info
-                                .poll_apk_open(&prefs, tx, |s: &mut Window| Some(&mut s.info));
+                                .poll_apk_open(&prefs, tx, |s: &mut Window| Some(&mut *s.info));
                         changed
                     });
                 let stats_changed = prefs.window_wake.clone().is_some_and(|wake| {
@@ -239,7 +239,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             prefs.window_wake.as_ref(),
                             tx,
                             true,
-                            |s: &mut Window| &mut s.providers,
+                            |s: &mut Window| &mut *s.providers,
                         )
                     } else {
                         s.providers.cancel_on_hide()

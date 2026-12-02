@@ -24,7 +24,7 @@ pub(super) fn view(
             actions_width,
             cx.touch_controls(),
             layers,
-            |s: &mut Window| &mut s.general,
+            |s: &mut Window| &mut *s.general,
         ))
         .child(super::super::memory::view(
             prefs,
@@ -48,7 +48,7 @@ pub(super) fn view(
             |s: &mut Window| s.general.startup_help = !s.general.startup_help,
             s.data_profiles
                 .view(prefs.window_wake.clone(), |s: &mut Window| {
-                    &mut s.data_profiles
+                    &mut *s.data_profiles
                 }),
         ))
         .child(

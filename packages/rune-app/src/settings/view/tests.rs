@@ -6,6 +6,15 @@ use rune::{Env, Runtime};
 use serde_json::Value;
 
 #[test]
+fn settings_window_stays_compact_for_windows_debug_stack() {
+    let size = std::mem::size_of::<Window>();
+    assert!(
+        size <= 2 * 1024,
+        "settings::view::Window grew to {size} bytes; keep section sub-states boxed to stay within Windows's debug stack"
+    );
+}
+
+#[test]
 fn long_reply_switch_is_enabled_with_keyboard_help() {
     fn find_switch(tree: &Value) -> Option<&Value> {
         if tree["role"] == "check-box" && tree["name"] == "Hold long assistant replies" {

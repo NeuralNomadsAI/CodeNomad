@@ -47,31 +47,31 @@ pub(crate) struct Window {
     after_palette_save: Option<(u64, AfterPaletteSave)>,
     closing: bool,
     narrow: NarrowState,
-    general: super::general::Controls,
+    general: Box<super::general::Controls>,
     transcript_picker: Cell<Option<super::TranscriptRow>>,
     behavior: super::behavior::General,
     memory_help: super::ExternalLink,
-    memory_editor: super::memory::editor::Editor,
+    memory_editor: Box<super::memory::editor::Editor>,
     seen_revision: u64,
     section: Section,
     pending_section: Option<Section>,
     recording_shortcut: bool,
     shortcut_capture: super::shortcuts::editor::Capture,
-    shortcut_filter: rune::TextEdit,
-    pub(super) opencode: opencode::Status,
-    logging: opencode::logging::Logging,
-    pub(super) providers: providers::Catalog,
-    missions: super::missions::Missions,
-    speech: super::speech::Speech,
-    servers: super::servers::Servers,
-    sidecars: super::sidecars::SideCarsSection,
-    data_profiles: super::data_profiles::DataProfiles,
-    stats: super::stats::Dashboard,
-    remote: remote::Remote,
-    info: info::Info,
+    shortcut_filter: Box<rune::TextEdit>,
+    pub(super) opencode: Box<opencode::Status>,
+    logging: Box<opencode::logging::Logging>,
+    pub(super) providers: Box<providers::Catalog>,
+    missions: Box<super::missions::Missions>,
+    speech: Box<super::speech::Speech>,
+    servers: Box<super::servers::Servers>,
+    sidecars: Box<super::sidecars::SideCarsSection>,
+    data_profiles: Box<super::data_profiles::DataProfiles>,
+    stats: Box<super::stats::Dashboard>,
+    remote: Box<remote::Remote>,
+    info: Box<info::Info>,
     host_support: super::host_support::HostSupport,
-    config_files: super::config_files::Editor,
-    environment: super::advanced::environment::Editor,
+    config_files: Box<super::config_files::Editor>,
+    environment: Box<super::advanced::environment::Editor>,
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
     notification_sweep: notification_settings::RoutingSweep,
@@ -210,7 +210,7 @@ impl Window {
     ) -> Self {
         self.close_request = Some(request);
         if let Some(editor) = editor {
-            self.memory_editor = editor;
+            self.memory_editor = Box::new(editor);
             self.narrow.close_picker();
             self.confirm_close = Some(CloseConfirm::Memory);
         }
@@ -219,7 +219,7 @@ impl Window {
             .as_ref()
             .and_then(|request| request.config_reopen.borrow_mut().take())
         {
-            self.config_files = editor;
+            self.config_files = Box::new(editor);
             self.section = Section::ConfigFiles;
             self.narrow.close_picker();
             self.confirm_close = (self.config_files.dirty() && !self.config_files.busy())
@@ -230,7 +230,7 @@ impl Window {
             .as_ref()
             .and_then(|request| request.palette_reopen.borrow_mut().take())
         {
-            self.general = general;
+            self.general = Box::new(general);
             self.section = Section::General;
             self.narrow.close_picker();
             let prefs = self.shared.borrow();
@@ -350,7 +350,7 @@ impl Window {
         self.section = next;
         let mut prefs = self.shared.borrow_mut();
         if self.section != Section::OpenCode {
-            self.opencode = opencode::Status::default();
+            *self.opencode = opencode::Status::default();
             self.logging.close();
             prefs.hide_opencode();
         }
@@ -493,14 +493,14 @@ impl Window {
             return false;
         };
         if self.memory_editor.has_unsaved() {
-            *request.reopen.borrow_mut() = Some(std::mem::take(&mut self.memory_editor));
+            *request.reopen.borrow_mut() = Some(std::mem::take(self.memory_editor.as_mut()));
         }
         if self.config_files.dirty() || self.config_files.busy() {
             self.config_files.suspend();
-            *request.config_reopen.borrow_mut() = Some(std::mem::take(&mut self.config_files));
+            *request.config_reopen.borrow_mut() = Some(std::mem::take(self.config_files.as_mut()));
         }
         if self.general.dirty() || palette_saving {
-            *request.palette_reopen.borrow_mut() = Some(std::mem::take(&mut self.general));
+            *request.palette_reopen.borrow_mut() = Some(std::mem::take(self.general.as_mut()));
         }
         let mut prefs = self.shared.borrow_mut();
         prefs.window_wake = None;
@@ -643,7 +643,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     super::shortcuts::editor::view(
                         &s.shared,
                         &s.shortcut_filter,
-                        |s: &mut Window| &mut s.shortcut_filter,
+                        |s: &mut Window| &mut *s.shortcut_filter,
                         s.recording_shortcut,
                         &s.shortcut_capture,
                         |s| {
@@ -662,7 +662,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         &s.shared,
                         wake.clone(),
                         &mut layers,
-                        |s: &mut Window| &mut s.opencode,
+                        |s: &mut Window| &mut *s.opencode,
                     );
                     (
                         "opencode",
@@ -673,27 +673,27 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &prefs,
                                 Window::start_opencode_install,
                                 |s: &mut Window| s.check_opencode(Some(true)),
-                                |s| &mut s.opencode,
+                                |s| &mut *s.opencode,
                             ))
                             .child(opencode::executable_view(
                                 &s.opencode,
                                 &prefs,
                                 &s.shared,
                                 wake.clone(),
-                                |s: &mut Window| &mut s.opencode,
+                                |s: &mut Window| &mut *s.opencode,
                             ))
                             .child(opencode::login_start_view(
                                 &s.opencode,
                                 &prefs,
                                 &s.shared,
                                 wake,
-                                |s: &mut Window| &mut s.opencode,
+                                |s: &mut Window| &mut *s.opencode,
                             ))
                             .child(s.logging.view(
                                 &s.shared,
                                 &mut layers,
                                 logs_action,
-                                |s: &mut Window| &mut s.logging,
+                                |s: &mut Window| &mut *s.logging,
                             )),
                     )
                 }
@@ -745,7 +745,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         &s.shared,
                         !s.closing && s.confirm_close.is_none(),
                         &mut layers,
-                        |s: &mut Window| &mut s.speech,
+                        |s: &mut Window| &mut *s.speech,
                     ),
                 ),
                 Section::Providers => (
@@ -770,7 +770,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             (s.section == Section::Missions
                                 && !s.closing
                                 && s.confirm_close.is_none())
-                            .then_some(&mut s.missions)
+                            .then_some(&mut *s.missions)
                         },
                     ),
                 ),
@@ -784,14 +784,14 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.host_support.saved_profile_open(&prefs),
                         s.section == Section::Servers && !s.closing && s.confirm_close.is_none(),
                         &mut layers,
-                        |s: &mut Window| &mut s.servers,
+                        |s: &mut Window| &mut *s.servers,
                     ),
                 ),
                 Section::Stats => (
                     "stats",
                     super::stats::view(cx, &s.stats, &mut layers, |s: &mut Window| {
                         (s.section == Section::Stats && !s.closing && s.confirm_close.is_none())
-                            .then_some(&mut s.stats)
+                            .then_some(&mut *s.stats)
                     }),
                 ),
                 Section::SideCars => (
@@ -801,7 +801,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             &s.shared,
                             s.host_support.is_local(&prefs),
                             s.host_support.sidecars_allowed(&prefs),
-                            |s: &mut Window| &mut s.sidecars,
+                            |s: &mut Window| &mut *s.sidecars,
                         )
                     }),
                 ),
@@ -813,16 +813,18 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             (s.section == Section::Remote
                                 && !s.closing
                                 && s.confirm_close.is_none())
-                            .then_some(&mut s.remote)
+                            .then_some(&mut *s.remote)
                         },
-                        |s: &mut Window| &mut s.remote,
+                        |s: &mut Window| &mut *s.remote,
                     ),
                 ),
                 Section::ConfigFiles => (
                     "config-files",
                     if s.host_support.config_files(&prefs) {
                         s.config_files
-                            .view(&mut layers, &s.shared, |s: &mut Window| &mut s.config_files)
+                            .view(&mut layers, &s.shared, |s: &mut Window| {
+                                &mut *s.config_files
+                            })
                     } else if initial_connecting {
                         text(t("rune.loading")).role("status")
                     } else if prefs.transport_lost()
@@ -849,7 +851,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             .children(s.config_files.has_editor().then(|| {
                                 s.config_files
                                     .view(&mut layers, &s.shared, |s: &mut Window| {
-                                        &mut s.config_files
+                                        &mut *s.config_files
                                     })
                             }))
                     } else if s.host_support.config_files_failed(&prefs) {
@@ -887,7 +889,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         ))
                         .child(
                             s.environment
-                                .view(&prefs, &s.shared, |s: &mut Window| &mut s.environment),
+                                .view(&prefs, &s.shared, |s: &mut Window| &mut *s.environment),
                         ),
                 ),
                 Section::Info => (
@@ -897,7 +899,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         &mut layers,
                         |s: &mut Window| {
                             (s.section == Section::Info && s.confirm_close.is_none() && !s.closing)
-                                .then_some(&mut s.info)
+                                .then_some(&mut *s.info)
                         },
                         Some(|s: &mut Window| {
                             if s.section == Section::Info && s.confirm_close.is_none() && !s.closing
@@ -913,7 +915,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         };
         if let Some(editor) = prefs.memory.editor_view(
             &s.memory_editor,
-            |s: &mut Window| &mut s.memory_editor,
+            |s: &mut Window| &mut *s.memory_editor,
             |s: &mut Window, action| {
                 super::memory::review_action(&mut s.shared.borrow_mut(), action)
             },

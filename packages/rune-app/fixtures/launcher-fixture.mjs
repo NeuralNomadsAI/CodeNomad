@@ -66,7 +66,7 @@ const gitPanel=process.argv.includes('--git-panel'),gitOutput=gitPanel?process.e
 const placeWorktree=process.argv.includes('--place-worktree'),moves=[]
 const placementAmbiguous=process.argv.includes('--placement-ambiguity')
 const placementBusy=process.argv.includes('--placement-busy')
-let activePlacementChecks=0
+let activePlacementChecks=0,inFlightPlacements=0
 let failedPlacementActivity=false
 assert(!placeWorktree||gitPanel,'Placement uses the isolated Git panel fixture')
 assert(!placementAmbiguous||placeWorktree,'Ambiguity requires placement mode')
@@ -333,7 +333,7 @@ const upstream=createServer(async(req,res)=>{
         res.statusCode=503
         return json({error:'Synthetic activity outage'})
       }
-      return json({data:gitPanel&&placementBusy&&activePlacementChecks++===0?{ses_child:{}}:{}})
+      return json({data:gitPanel&&placementBusy&&inFlightPlacements>0&&activePlacementChecks++===0?{ses_child:{}}:{}})
     }
     if(gitCount&&url.pathname==='/api/worktree')return json(Array.from({length:gitCount},(_,i)=>({directory:i?path.join(profile,`absent-checkout-${i}`):project})))
     if(url.pathname==='/api/session'&&req.method==='GET') {
@@ -572,7 +572,12 @@ try{
     }
   }else {
     if(gitPanel)await signIn(origin)
-    clientRelay=await createAttestedRelay(origin,serverPid,{requireClientAttestation:true,substitutePassword:backendPassword,isolateSessionCookie:true})
+    clientRelay=await createAttestedRelay(origin,serverPid,{requireClientAttestation:true,substitutePassword:backendPassword,isolateSessionCookie:true,onRequest:(req,res,url)=>{
+      if(gitPanel&&placementBusy&&req.method==='POST'&&/\/sessions\/[^/]+\/worktree$/.test(url.pathname)){
+        inFlightPlacements++
+        res.once('close',()=>{inFlightPlacements=Math.max(0,inFlightPlacements-1)})
+      }
+    }})
     const args=gitPanel?'--probe-git-panel':filesState?'--probe-files-state':workspaceClaims?'--probe-workspace-claims':controls?'--probe-controls':'--probe-launcher'
     client=spawnFixtureChild(clientBinary,[args],{cwd:profile,windowsHide:true,stdio:[filesState||gitPanel?'pipe':'ignore','pipe','pipe'],env:{...clientEnv,RUNE_BACKEND:`${clientRelay.origin}/`,RUNE_PASSWORD:RELAY_PLACEHOLDER_PASSWORD,RUNE_TEST_FOLDER:project,RUNE_LOCALE:'fr',...(filesState||gitPanel?{RUNE_STATE_DIR:path.join(profile,'rune-state'),RUNE_TEST_DOCUMENT_STATE:documentState?'1':'0'}:{}),...(uncertain?{RUNE_TEST_CREATE_UNCERTAIN:'1'}:{}),...(withTools?{RUNE_TEST_TOOLS:'1'}:{}),...(placeWorktree?{RUNE_TEST_PLACE_WORKTREE:placementAmbiguous?'ambiguous':placementBusy?'busy':'1'}:{})}})
     const clientClosed=new Promise(resolve=>client.once('exit',resolve))

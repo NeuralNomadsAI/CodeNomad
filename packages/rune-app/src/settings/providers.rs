@@ -558,7 +558,7 @@ pub(super) fn view(s: &Window, available: bool, layers: &mut Vec<El>) -> El {
         &s.providers,
         available,
         layers,
-        |s: &mut Window| &mut s.providers,
+        |s: &mut Window| &mut *s.providers,
         Some(|_| true),
     )
 }
