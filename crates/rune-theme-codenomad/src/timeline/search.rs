@@ -299,7 +299,7 @@ pub fn toolbar_wraps(host_width: f32) -> bool {
     host_width > 0.0 && host_width < 520.0
 }
 
-/// Borderless query input matching Solid `.modal-search-input` inside `.modal-search-container` (BA43).
+/// Borderless query input matching Solid `.modal-search-input` inside `.modal-search-container`.
 pub fn build_query(input: rune_kit::TextInput) -> El {
     let mut k = crate::field_kit(layout::dark()).clone();
     k.c.bg_base = rune::Color::TRANSPARENT;
@@ -421,7 +421,7 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
     }
     let width = (w - 2.0 * inset).min(POPOVER_MAX_WIDTH);
     let available = h - 2.0 * inset;
-    // BA72: anchor the search popover to the left edge of the transcript instead of centering it.
+    // Anchor the search popover to the left edge of the transcript instead of centering it.
     let [x, y] = position.unwrap_or([left + inset, top + inset]);
     panel.w(width).max_h(available).pin(
         Some((x - left).clamp(inset, (w - width - inset).max(inset))),
@@ -715,7 +715,7 @@ fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() 
         .expect("search row");
     assert!(
         (98.0..=116.0).contains(&(toolbar.rect[3] + row_el.rect[3])),
-        "BA43: two-row height must be ~100-110px, got {}",
+        "two-row height must be ~100-110px, got {}",
         toolbar.rect[3] + row_el.rect[3]
     );
     assert_eq!(row_el.fill, t.color("surface-field"));

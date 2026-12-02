@@ -50,7 +50,7 @@ fn toolbar_icon_button_state<S: 'static>(
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
-/// Flat borderless `.icon-toggle` matching neighboring session header buttons (BA19).
+/// Flat borderless `.icon-toggle` matching neighboring session header buttons.
 pub fn header_toggle<S: 'static>(
     label: &str,
     active: bool,

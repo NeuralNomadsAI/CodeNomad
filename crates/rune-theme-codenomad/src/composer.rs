@@ -174,7 +174,7 @@ pub fn container(label: &str) -> El {
 }
 
 /// Full-width composer container with `--surface-field` background and a single 1 px top hairline
-/// on the container edge (`BA90`) so attachments or permission banners above the editor stay below
+/// on the container edge so attachments or permission banners above the editor stay below
 /// the resting hairline directly under the overlaid resize handle.
 pub fn container_base(label: &str) -> El {
     let t = tokens(layout::dark());
@@ -201,7 +201,7 @@ pub enum ResizeGesture {
 }
 
 /// Overlaid zero-flow-height horizontal resize handle along the top edge of the composer
-/// (`BA90`/`BA91`, matching Solid `prompt-input.css` `.prompt-resize-handle`):
+/// (matching Solid `prompt-input.css` `.prompt-resize-handle`):
 /// - At rest: transparent (zero flow height, single composer top hairline).
 /// - On hover or drag: full-width 4 px `--accent-primary` bar (`inset-inline: 0`).
 pub fn resize_handle<S: 'static>(
@@ -283,7 +283,7 @@ pub fn attachments_section(bar: El) -> El {
 }
 
 /// Bordered writing-area wrapper around the prompt editor matching Solid's compact ~104 px
-/// input field height, 1 px edge border, and blue focus border (`BA33`).
+/// input field height, 1 px edge border, and blue focus border.
 pub fn editor_slot_focusable<S: 'static>(
     editor: El,
     focused: bool,
@@ -308,7 +308,7 @@ pub fn editor_slot_focusable<S: 'static>(
     if shell_mode || focused {
         slot = slot.border(1.0, border_color).border_layout();
     } else {
-        // Container supplies the single resting top hairline (`BA90`).
+        // Container supplies the single resting top hairline.
         slot = slot
             .border_sides([0.0, 1.0, 1.0, 1.0], border_color)
             .border_layout();

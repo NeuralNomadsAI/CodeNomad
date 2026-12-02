@@ -220,7 +220,7 @@ pub fn header_band(
         .gap(t.space(Space::Xs).px())
         .child(selection_toolbar);
     if let Some(field) = search_field {
-        // BA77: keep the filter field inline to the right of the toolbar icons even when the
+        // Keep the filter field inline to the right of the toolbar icons even when the
         // Missions panel is narrow instead of wrapping onto a second line.
         selection_line = selection_line.child(row().remaining().min_w(40.0).child(field));
     }
@@ -644,7 +644,7 @@ pub fn mission_row<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let title_size = t.number("font-size-sm").px();
-    // BA77: mission row titles stay normal weight (regular 400) even when selected/expanded,
+    // Mission row titles stay normal weight (regular 400) even when selected/expanded,
     // matching Solid `.session-item-base`.
     let title_style = TextStyle::new(title_size, t.number("font-weight-regular").px())
         .lh(title_size * t.number("line-height-normal").px());
@@ -1125,7 +1125,7 @@ pub fn reader_column(content: El) -> El {
     )
 }
 
-/// Standalone info icon row rendered below the Mission Reader header band (BA49).
+/// Standalone info icon row rendered below the Mission Reader header band.
 pub fn reader_info_row(tip: &str) -> El {
     let t = tokens(dark());
     row().full_width().center_y().child(
@@ -1146,7 +1146,7 @@ pub fn reader_info_row(tip: &str) -> El {
     )
 }
 
-/// Section heading inside the Mission Reader body, rendered in white body text (BA49).
+/// Section heading inside the Mission Reader body, rendered in white body text.
 pub fn reader_section_heading(label: &str) -> El {
     let t = tokens(dark());
     text(label)
@@ -1255,7 +1255,7 @@ pub fn reader_open_conversation_button<S: 'static>(
 
 /// Native `<details><summary>` disclosure trigger inside the Mission Reader (`▸ Brief de tâche`,
 /// `▸ Détails techniques`), matching Solid `mission-task-reader.tsx` / `mission-reader.css`
-/// without a full-width bordered button box (`BA92`).
+/// without a full-width bordered button box.
 pub fn reader_disclosure_trigger<S: 'static>(
     label: &str,
     open: bool,
@@ -1295,7 +1295,7 @@ pub fn reader_disclosure_trigger<S: 'static>(
         )
 }
 
-/// Plain text outcome/status line in the Mission Task Reader body (no pill badge, `BA92`).
+/// Plain text outcome/status line in the Mission Task Reader body (no pill badge).
 pub fn reader_status_line(label: &str) -> El {
     let t = tokens(dark());
     text(label)
@@ -1645,17 +1645,17 @@ mod tests {
         let elements = rt.elements();
         let t = tokens(true);
 
-        // BA57: mission row has no hover tooltip while keeping accessible description.
+        // Mission row has no hover tooltip while keeping accessible description.
         let row_btn = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("row-btn"))
             .expect("mission row button");
         assert_eq!(
             row_btn.help, None,
-            "BA57: mission row must not expose hover tooltip"
+            "mission row must not expose hover tooltip"
         );
 
-        // BA49: info icon sits alone below the header band and left-aligned near x=13px.
+        // Info icon sits alone below the header band and left-aligned near x=13px.
         let hdr = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("reader-hdr"))
@@ -1666,17 +1666,17 @@ mod tests {
             .expect("mission reader info icon");
         assert!(
             info.rect[1] >= hdr.rect[1] + hdr.rect[3],
-            "BA49: info icon must sit below the header band: hdr={:?} info={:?}",
+            "info icon must sit below the header band: hdr={:?} info={:?}",
             hdr.rect,
             info.rect
         );
         assert!(
             (info.rect[0] - 13.0).abs() <= 2.0,
-            "BA49: reader column must be left-aligned near ~13px (not centered at 1200px), got {:?}",
+            "reader column must be left-aligned near ~13px (not centered at 1200px), got {:?}",
             info.rect
         );
 
-        // BA49: section headings use white body text.
+        // Section headings use white body text.
         let summary_hdr = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("hdr-summary"))
@@ -1688,7 +1688,7 @@ mod tests {
         );
         assert!(
             (summary_hdr.rect[0] - 13.0).abs() <= 2.0,
-            "BA49: section heading must sit at ~13px left margin, got {:?}",
+            "section heading must sit at ~13px left margin, got {:?}",
             summary_hdr.rect
         );
     }
@@ -1717,7 +1717,7 @@ mod tests {
         assert_eq!(
             heading.text_style.as_ref().map(|f| (f.size, f.weight)),
             Some((12.0, 400.0)),
-            "BA77: Past runs heading must be 12px regular weight (400)"
+            "Past runs heading must be 12px regular weight (400)"
         );
         let row0 = elements
             .iter()
@@ -1730,7 +1730,7 @@ mod tests {
         let stride = row1.rect[1] - row0.rect[1];
         assert!(
             (stride - 18.0).abs() <= 0.5,
-            "BA77: past run rows must advance by 18px (12px * 1.5, 0 gap), got {stride} (row0={:?} row1={:?})",
+            "past run rows must advance by 18px (12px * 1.5, 0 gap), got {stride} (row0={:?} row1={:?})",
             row0.rect,
             row1.rect
         );

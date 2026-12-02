@@ -13,7 +13,7 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Select the timeline rail glyph for a tool marker (`BA44`: terminal `>_` for shell tools,
+/// Select the timeline rail glyph for a tool marker (terminal `>_` for shell tools,
 /// circle `?` for `question`).
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
     let normalized = tool_name
@@ -244,7 +244,7 @@ pub fn rail_scrollbar(rail: El) -> El {
 }
 
 /// Full-height timeline column placed beside the session stack (transcript + composer),
-/// holding the scrollable rail above an optional bottom scroll-corner cell (`BA20`/`BA23`).
+/// holding the scrollable rail above an optional bottom scroll-corner cell.
 pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
     rune::col()
         .key("timeline-rail-column")
@@ -258,7 +258,7 @@ pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
 /// Compact two-button scroll corner (`⤒` / `⤓`) at the foot of the timeline rail column,
 /// matching Solid `.session-scroll-corner` (`packages/ui/src/styles/messaging/session-timeline-rail.css`):
 /// each button keeps half the rail width, while the first icon aligns to its inline end (`pr(2)`)
-/// and the second aligns to its inline start (`pl(2)`) so the two 9 px arrows sit centered with a 4 px gap (`BA89`).
+/// and the second aligns to its inline start (`pl(2)`) so the two 9 px arrows sit centered with a 4 px gap.
 #[allow(clippy::too_many_arguments)]
 pub fn scroll_corner<S: 'static>(
     first_label: &'static str,
@@ -356,7 +356,7 @@ fn row_top(index: usize) -> f32 {
     ((f64::from(height) + f64::from(gap)) * index as f64) as f32
 }
 
-/// Search highlight state for a timeline rail marker (`BA72`, mirrors Solid
+/// Search highlight state for a timeline rail marker (mirrors Solid
 /// `.message-timeline-segment-search-match` and `.message-timeline-segment-search-active`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SearchMark {
@@ -485,7 +485,7 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
     let color = t.color(marker.tone);
     let highlight = t.color("selection-neutral-strong-bg");
     let border = metric("borderTopWidth");
-    // BA72: Solid `.message-timeline-segment-search-match` and `-search-active` yellow states
+    // Solid `.message-timeline-segment-search-match` and `-search-active` yellow states
     // (`packages/ui/src/styles/messaging/message-timeline.css:211-226`): active match is vivid
     // `#facc15` with `#ca8a04` border/halo, other matches are `color-mix(in oklab, #fde047 62%,
     // var(--surface-secondary))` (distinctly darker/muted yellow in dark mode).
@@ -915,31 +915,31 @@ mod tests {
             for (name, el) in [("match", matched), ("active", active)] {
                 assert!(
                     el.fill.a > 0.9 && el.fill.r > 0.3 && el.fill.g > 0.2 && el.fill.r > el.fill.b,
-                    "BA72: {name} marker must paint yellow fill (dark={dark}): {:?}",
+                    "{name} marker must paint yellow fill (dark={dark}): {:?}",
                     el.fill
                 );
                 let bc = el.border_color.expect("yellow search marker border");
                 assert!(
                     bc.r > 0.5 && bc.g > 0.2 && bc.r > bc.b,
-                    "BA72: {name} marker must paint amber/yellow border (dark={dark}): {bc:?}"
+                    "{name} marker must paint amber/yellow border (dark={dark}): {bc:?}"
                 );
             }
             assert_eq!(
                 active.fill,
                 tokens(dark).color("transcript-search-active"),
-                "BA72: active search marker uses exact #facc15 yellow (dark={dark})"
+                "active search marker uses exact #facc15 yellow (dark={dark})"
             );
             if dark {
                 assert!(
                     active.fill.luminance() > matched.fill.luminance() + 0.15,
-                    "BA72: active search marker must be vivid yellow while non-active matches stay muted in dark mode: active={:?} (L={}) match={:?} (L={})",
+                    "active search marker must be vivid yellow while non-active matches stay muted in dark mode: active={:?} (L={}) match={:?} (L={})",
                     active.fill,
                     active.fill.luminance(),
                     matched.fill,
                     matched.fill.luminance()
                 );
             }
-            // BA72: verify the painted crisp spread rings (`blur == 0` outer shadows render as
+            // Verify the painted crisp spread rings (`blur == 0` outer shadows render as
             // `KIND_RECT` rings with `fill[3] == 0`, `border == ring_color`, `params[0] == spread`)
             // and their exact stacking order: outer 4px translucent halo FIRST, inner 2px opaque
             // `#ca8a04` ring SECOND on top.
@@ -975,7 +975,7 @@ mod tests {
                 for i in 0..4 {
                     assert!(
                         (actual[i] - want[i]).abs() < 0.01,
-                        "BA72: {desc} channel {i} mismatch (dark={dark}): actual={actual:?} want={want:?}"
+                        "{desc} channel {i} mismatch (dark={dark}): actual={actual:?} want={want:?}"
                     );
                 }
             };
@@ -986,11 +986,11 @@ mod tests {
             assert_eq!(
                 active_rings.len(),
                 2,
-                "BA72: active search marker must paint 2 concentric rings (dark={dark})"
+                "active search marker must paint 2 concentric rings (dark={dark})"
             );
             assert!(
                 (active_rings[0].params[0] - 4.0).abs() < 0.05,
-                "BA72: outer 4px translucent halo must paint first (dark={dark}): {:?}",
+                "outer 4px translucent halo must paint first (dark={dark}): {:?}",
                 active_rings[0]
             );
             expect_premul(
@@ -1001,7 +1001,7 @@ mod tests {
             );
             assert!(
                 (active_rings[1].params[0] - 2.0).abs() < 0.05,
-                "BA72: inner 2px opaque #ca8a04 ring must paint second on top of halo (dark={dark}): {:?}",
+                "inner 2px opaque #ca8a04 ring must paint second on top of halo (dark={dark}): {:?}",
                 active_rings[1]
             );
             expect_premul(
@@ -1014,11 +1014,11 @@ mod tests {
             assert_eq!(
                 matched_rings.len(),
                 1,
-                "BA72: non-active matched marker must paint 1 ring (dark={dark})"
+                "non-active matched marker must paint 1 ring (dark={dark})"
             );
             assert!(
                 (matched_rings[0].params[0] - 1.0).abs() < 0.05,
-                "BA72: non-active matched ring must be 1px (dark={dark}): {:?}",
+                "non-active matched ring must be 1px (dark={dark}): {:?}",
                 matched_rings[0]
             );
             expect_premul(
@@ -1079,7 +1079,7 @@ mod tests {
         let gap = latest_icon.rect[0] - (first_icon.rect[0] + first_icon.rect[2]);
         assert!(
             (gap - 4.0).abs() <= 0.5,
-            "BA89: gap between scroll arrows must be 4px, got {gap} (first={:?}, latest={:?})",
+            "gap between scroll arrows must be 4px, got {gap} (first={:?}, latest={:?})",
             first_icon.rect,
             latest_icon.rect
         );
@@ -1087,11 +1087,11 @@ mod tests {
         let corner_center = corner.rect[0] + corner.rect[2] * 0.5;
         assert!(
             (group_center - corner_center).abs() <= 0.5,
-            "BA89: arrow pair must stay centered in scroll corner: group={group_center}, corner={corner_center}"
+            "arrow pair must stay centered in scroll corner: group={group_center}, corner={corner_center}"
         );
         assert!(
             (latest_btn.opacity - 0.25).abs() <= 0.01,
-            "BA89: reached end arrow must preserve 0.25 muted opacity, got {}",
+            "reached end arrow must preserve 0.25 muted opacity, got {}",
             latest_btn.opacity
         );
     }

@@ -1507,39 +1507,39 @@ mod tests {
         let menu = elements
             .iter()
             .find(|el| el.key.as_deref() == Some(crate::composer::WORKTREE_MENU))
-            .expect("BA47: worktree menu mounted");
+            .expect("worktree menu mounted");
         assert!(
             menu.rect[2] >= 440.0,
-            "BA47: worktree menu must be >= 440px wide, got {}",
+            "worktree menu must be >= 440px wide, got {}",
             menu.rect[2]
         );
         assert!(
             elements
                 .iter()
                 .any(|el| el.text.as_deref() == Some(".codenomad/worktrees/rune-chat-b6-b9-c5")),
-            "BA69: relative worktree path must be rendered"
+            "relative worktree path must be rendered"
         );
         let row = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("session-worktree-row-wt-1"))
-            .expect("BA69: worktree row");
+            .expect("worktree row");
         assert!(
             row.rect[3] >= 59.0,
-            "BA69: worktree row must be >= 59px tall, got {}",
+            "worktree row must be >= 59px tall, got {}",
             row.rect[3]
         );
         let copy_btn = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("session-worktree-copy-wt-1"))
-            .expect("BA47: copy path action must be rendered on worktree entry");
+            .expect("copy path action must be rendered on worktree entry");
         let delete_btn = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("session-worktree-delete-wt-1"))
-            .expect("BA47: delete action must be rendered on removable worktree entry");
+            .expect("delete action must be rendered on removable worktree entry");
         assert!(
             delete_btn.rect[1] < copy_btn.rect[1]
                 && (delete_btn.rect[0] - copy_btn.rect[0]).abs() < 2.0,
-            "BA69: delete button must be stacked vertically above copy button (delete={:?}, copy={:?})",
+            "delete button must be stacked vertically above copy button (delete={:?}, copy={:?})",
             delete_btn.rect,
             copy_btn.rect
         );

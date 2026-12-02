@@ -1,4 +1,4 @@
-//! Centered modal dialogs with dark translucent backdrop (`BA74`).
+//! Centered modal dialogs with dark translucent backdrop.
 use crate::{
     Space, TextRole, kit,
     layout::{self, Layout, enter_action},
@@ -282,32 +282,32 @@ mod tests {
         let backdrop = elements
             .iter()
             .find(|el| el.key.as_deref() == Some(backdrop_key.as_str()))
-            .unwrap_or_else(|| panic!("BA74: missing dark backdrop {backdrop_key}"));
+            .unwrap_or_else(|| panic!("missing dark backdrop {backdrop_key}"));
         assert_eq!(
             backdrop.fill,
             t.color("overlay-scrim"),
-            "BA74: {dialog_key} backdrop must fill with overlay-scrim"
+            "{dialog_key} backdrop must fill with overlay-scrim"
         );
         assert!(
             (backdrop.rect[2] - viewport.0).abs() <= 1.0
                 && (backdrop.rect[3] - viewport.1).abs() <= 1.0,
-            "BA74: {dialog_key} backdrop must cover full viewport, got {:?}",
+            "{dialog_key} backdrop must cover full viewport, got {:?}",
             backdrop.rect
         );
         let card = elements
             .iter()
             .find(|el| el.key.as_deref() == Some(dialog_key))
-            .unwrap_or_else(|| panic!("BA74: missing dialog card {dialog_key}"));
+            .unwrap_or_else(|| panic!("missing dialog card {dialog_key}"));
         let cx = card.rect[0] + card.rect[2] * 0.5;
         let cy = card.rect[1] + card.rect[3] * 0.5;
         assert!(
             (cx - viewport.0 * 0.5).abs() <= 2.0,
-            "BA74: {dialog_key} must be centered horizontally (cx={cx}, expected {})",
+            "{dialog_key} must be centered horizontally (cx={cx}, expected {})",
             viewport.0 * 0.5
         );
         assert!(
             (cy - viewport.1 * 0.5).abs() <= 2.0,
-            "BA74: {dialog_key} must be centered vertically (cy={cy}, expected {}, rect={:?})",
+            "{dialog_key} must be centered vertically (cy={cy}, expected {}, rect={:?})",
             viewport.1 * 0.5,
             card.rect
         );
@@ -483,7 +483,7 @@ mod tests {
         rt.frame(0.0);
         assert!(
             rt.state,
-            "BA74: clicking the dark overlay scrim outside the card must dismiss the dialog"
+            "clicking the dark overlay scrim outside the card must dismiss the dialog"
         );
     }
 }

@@ -788,7 +788,7 @@ fn form_text_field_inner<S: 'static>(
             composite_srgb(raw_fill, base)
         };
     let mut fill_bgs = effective_backgrounds(fill, base);
-    // BA22: prefer Solid `var(--border-base)` / `var(--border-strong)`, stepping to a discrete
+    // Prefer Solid `var(--border-base)` / `var(--border-strong)`, stepping to a discrete
     // muted-gray blend before brighter fallbacks so borders stay subtle yet >= 3:1 across themes.
     let border_candidates = [
         "border-base",
@@ -1246,7 +1246,7 @@ pub fn form_actions_row(cancel: El, submit: El) -> El {
     actions_row([cancel, submit])
 }
 
-/// Primary submit action button for interruption forms (`BA22`), matching Solid
+/// Primary submit action button for interruption forms, matching Solid
 /// `.selector-button.selector-button-primary` (`--accent-primary` fill, `--text-on-accent` ink)
 /// while preserving WCAG 4.5:1 label contrast across all palettes.
 pub fn primary_button<S: 'static>(

@@ -1394,7 +1394,7 @@ mod tests {
             sort_trigger.rect
         );
 
-        // BA54: tooltip only on truncated session titles, never on untruncated titles.
+        // Tooltip appears only on truncated session titles, never on untruncated titles.
         let short_btn = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("row-short"))
@@ -1405,11 +1405,11 @@ mod tests {
             .expect("long session button");
         assert_eq!(
             short_btn.help, None,
-            "BA54: short row button must not set unconditional tooltip"
+            "short row button must not set unconditional tooltip"
         );
         assert_eq!(
             long_btn.help, None,
-            "BA54: long row button must not set unconditional tooltip"
+            "long row button must not set unconditional tooltip"
         );
         let short_text = elements
             .iter()
@@ -1430,7 +1430,7 @@ mod tests {
                 .help
                 .as_deref()
                 .is_some_and(|h| h.starts_with("Very long session title")),
-            "BA54: truncated session title must expose tooltip: {:?}",
+            "truncated session title must expose tooltip: {:?}",
             long_text.help
         );
     }

@@ -111,7 +111,7 @@ fn searchable_picker_popover<S: 'static>(
     );
 }
 
-/// Square star toggle next to the model search input (`BA21`).
+/// Square star toggle next to the model search input.
 pub fn favorites_toggle_button<S: 'static>(
     label: &str,
     active: bool,
@@ -158,7 +158,7 @@ pub fn favorites_toggle_button<S: 'static>(
     btn
 }
 
-/// Footer action row at the bottom of the model picker (`Manage Providers`, `BA21`).
+/// Footer action row at the bottom of the model picker (`Manage Providers`).
 pub fn manage_providers_footer<S: 'static>(
     label: &str,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
@@ -265,7 +265,7 @@ pub fn model_picker_popover<S: 'static>(
 }
 
 /// Floating popover anchored to `"composer-agent-selector"` with search input and two-line
-/// agent rows (`BA46`), matching Solid `AgentSelector`.
+/// agent rows, matching Solid `AgentSelector`.
 #[allow(clippy::too_many_arguments)]
 pub fn agent_picker_popover<S: 'static>(
     anchor: &str,
@@ -297,7 +297,7 @@ pub fn agent_picker_popover<S: 'static>(
     );
 }
 
-/// Floating popover anchored to `"composer-thinking-selector"` (`BA73`), with 40px rows and a
+/// Floating popover anchored to `"composer-thinking-selector"`, with 40px rows and a
 /// right-aligned blue checkmark matching Solid `ThinkingSelector`.
 #[allow(clippy::too_many_arguments)]
 pub fn thinking_picker_popover<S: 'static>(

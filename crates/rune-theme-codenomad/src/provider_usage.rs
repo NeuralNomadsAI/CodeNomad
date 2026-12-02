@@ -29,7 +29,7 @@ pub fn external_link(label: &str, url: &'static str) -> El {
         .focusable(true)
 }
 
-/// ST16: Provider footer (`Claude`, etc.) aligned to the trailing (right) edge below the usage
+/// Provider footer (`Claude`, etc.) aligned to the trailing (right) edge below the usage
 /// bars in normal weight, matching Solid `ProviderUsagePanel`.
 pub fn provider_footer(name: &str) -> El {
     let t = tokens(layout::dark());
@@ -165,11 +165,11 @@ fn usage_card_uses_secondary_surface_and_middle_dot_before_reset() {
     assert_eq!(
         card_el.fill,
         t.color("surface-secondary"),
-        "BA26: usage card must use --surface-secondary, not --surface-inset"
+        "usage card must use --surface-secondary, not --surface-inset"
     );
     assert!(
         elements.iter().any(|el| el.text.as_deref() == Some("·")),
-        "BA34: usage reading with reset must render a middle dot separator"
+        "usage reading with reset must render a middle dot separator"
     );
     let label = elements
         .iter()
@@ -178,7 +178,7 @@ fn usage_card_uses_secondary_surface_and_middle_dot_before_reset() {
     assert_eq!(
         label.text_style.as_ref().map(|f| f.weight),
         Some(600.0),
-        "BA34: usage window label must be semibold (600), got {:?}",
+        "usage window label must be semibold (600), got {:?}",
         label.text_style
     );
 }

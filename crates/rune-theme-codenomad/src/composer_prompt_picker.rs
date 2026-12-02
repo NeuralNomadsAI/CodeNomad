@@ -1,4 +1,4 @@
-//! Full-width composer `/` command and `@` mention picker (`BA64` / `BA65`), matching Solid
+//! Full-width composer `/` command and `@` mention picker, matching Solid
 //! `UnifiedPicker` and `dropdown.css`.
 use crate::{Space, TextRole, kit, layout, tokens};
 use rune::{Color, El, Icon, ScrollSource, TextStyle, Tx, col, el, row, text};
@@ -244,7 +244,7 @@ pub fn empty_row(message: &str) -> El {
         )
 }
 
-/// Full composer-width floating panel anchored directly above the composer (`BA64` / `BA65`).
+/// Full composer-width floating panel anchored directly above the composer.
 pub fn popover<S: 'static>(
     key: &'static str,
     anchor: &str,
