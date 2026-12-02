@@ -264,7 +264,8 @@ async fn create_owned(
     let endpoint =
         app.native.acquire(tokio::time::Instant::now() + Duration::from_secs(30)).await.map_err(|_| native_error())?;
     let from_slug = from_slug.as_deref().unwrap_or("root");
-    let catalogue = super::inventory::catalogue_at(&app, &w, true, Some(&endpoint), Duration::from_secs(12)).await?;
+    let catalogue =
+        super::inventory::catalogue_at(&app, &w, true, Some(&endpoint), super::inventory::SCAN_TIMEOUT).await?;
     let from = catalogue.get(from_slug)?;
     if !from.creatable_source() {
         return Err(invalid("Source worktree not found"));
@@ -272,7 +273,8 @@ async fn create_owned(
     let mut paths: Vec<_> = catalogue.trees.iter().map(|tree| super::fence::identity(tree.registered())).collect();
     paths.push(super::fence::identity(&catalogue.parent));
     let _admitted = super::fence::enter(&paths).ok_or_else(|| conflict("A worktree is being removed"))?;
-    let confirmed = super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), Duration::from_secs(12)).await?;
+    let confirmed =
+        super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), super::inventory::SCAN_TIMEOUT).await?;
     if confirmed.get(from_slug).ok() != Some(from) || !from.source_live() {
         return Err(conflict("Source worktree changed"));
     }
@@ -490,10 +492,10 @@ async fn create_owned(
         return Err(native_error());
     }
     let read_catalogue_once_retry = || async {
-        match super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), Duration::from_secs(12)).await {
+        match super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), super::inventory::SCAN_TIMEOUT).await {
             Ok(cat) => Ok(cat),
             Err(err) if err.1["error"].as_str() == Some(super::inventory::CONFIG_CHANGED_ERROR) => {
-                super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), Duration::from_secs(12)).await
+                super::inventory::catalogue_at(&app, &w, false, Some(&endpoint), super::inventory::SCAN_TIMEOUT).await
             }
             Err(err) => Err(err),
         }
@@ -615,6 +617,7 @@ async fn inactive<T: std::borrow::Borrow<Value>>(app: &App, members: &[T]) -> Re
 }
 async fn native_move(app: &App, id: &str, where_to: &str) -> Result<(), Error> {
     let body = Some(json!({"directory": where_to}));
+    let _placement_guard = app.begin_session_placement_mutation(Some(id));
     native(app, Method::POST, &format!("/api/session/{id}/move"), &[], body, 16384).await.map(drop)
 }
 
@@ -712,6 +715,11 @@ async fn move_members(
         return Err(conflict("Worktree changed before the session move"));
     }
     let groups = same_location_groups(&active_members)?;
+    let _family_placement_guards: Vec<_> = active_members
+        .iter()
+        .filter_map(|row| row_id(row).ok())
+        .map(|sid| app.begin_session_placement_mutation(Some(sid)))
+        .collect();
     let mut attempted = false;
     let mut invalidation = None;
     let operation = async {
@@ -1155,8 +1163,8 @@ async fn remove_owned(
         }
         return Err(err);
     }
-    let post =
-        super::inventory::catalogue_at(&app, &w, false, final_endpoint.as_ref(), Duration::from_secs(12)).await?;
+    let post = super::inventory::catalogue_at(&app, &w, false, final_endpoint.as_ref(), super::inventory::SCAN_TIMEOUT)
+        .await?;
     if target.registered().exists() || post.get(&slug).is_ok() {
         return Err(native_error());
     }

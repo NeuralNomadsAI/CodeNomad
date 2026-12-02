@@ -349,14 +349,296 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     Ok(None)
 }
 
+#[derive(Clone)]
+pub(crate) enum OwnedProof {
+    Root {
+        directory: String,
+        path: std::path::PathBuf,
+        identity: String,
+    },
+    Linked {
+        directory: String,
+        root: std::path::PathBuf,
+        tree: linked::Tree,
+        root_tree: Option<linked::Tree>,
+        stamp: u64,
+        project: String,
+        authority: ownership::DirectoryAuthority,
+    },
+}
+
+impl OwnedProof {
+    pub(crate) fn directory(&self) -> &str {
+        match self {
+            Self::Root { directory, .. } | Self::Linked { directory, .. } => directory.as_str(),
+        }
+    }
+
+    pub(crate) fn authority(&self) -> Option<ownership::DirectoryAuthority> {
+        match self {
+            Self::Root { .. } => None,
+            Self::Linked { authority, .. } => Some(*authority),
+        }
+    }
+
+    pub(crate) fn same_authority(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Root { directory: d1, path: p1, identity: id1 },
+                Self::Root { directory: d2, path: p2, identity: id2 },
+            ) => d1 == d2 && p1 == p2 && id1 == id2,
+            (
+                Self::Linked {
+                    directory: d1,
+                    root: r1,
+                    tree: t1,
+                    root_tree: rt1,
+                    stamp: s1,
+                    project: p1,
+                    authority: a1,
+                },
+                Self::Linked {
+                    directory: d2,
+                    root: r2,
+                    tree: t2,
+                    root_tree: rt2,
+                    stamp: s2,
+                    project: p2,
+                    authority: a2,
+                },
+            ) => {
+                d1 == d2
+                    && r1 == r2
+                    && s1 == s2
+                    && p1 == p2
+                    && a1 == a2
+                    && t1.same_physical_checkout(t2)
+                    && t1 == t2
+                    && rt1 == rt2
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn watch_paths(&self) -> Vec<std::path::PathBuf> {
+        match self {
+            Self::Root { path, .. } => vec![path.clone()],
+            Self::Linked { root, tree, root_tree, .. } => {
+                let mut paths = tree.watch_paths(None);
+                let root_paths = match root_tree {
+                    Some(rt) => rt.watch_paths(Some(root)),
+                    None => vec![root.clone()],
+                };
+                for path in root_paths {
+                    if !paths.iter().any(|existing| existing == &path) {
+                        paths.push(path);
+                    }
+                }
+                paths
+            }
+        }
+    }
+
+    pub(crate) fn fence_directories(&self) -> Vec<String> {
+        match self {
+            Self::Root { directory, path, .. } => {
+                let mut dirs = vec![directory.clone()];
+                let p = path.to_string_lossy().into_owned();
+                if p != *directory {
+                    dirs.push(p);
+                }
+                dirs
+            }
+            Self::Linked { directory, root, tree, .. } => {
+                let mut dirs = vec![directory.clone()];
+                for candidate in [tree.path.to_string_lossy().into_owned(), root.to_string_lossy().into_owned()] {
+                    if !dirs.iter().any(|existing| existing == &candidate) {
+                        dirs.push(candidate);
+                    }
+                }
+                dirs
+            }
+        }
+    }
+
+    pub(crate) fn live(&self, app: &App) -> bool {
+        match self {
+            Self::Root { directory, path, identity } => {
+                dunce::canonicalize(directory).ok().as_ref() == Some(path)
+                    && crate::files::directory_identity(path).ok().as_deref() == Some(identity.as_str())
+            }
+            Self::Linked { directory, root, tree, root_tree, stamp, project, authority } => {
+                authority.current(app)
+                    && app.linked_events.lock().unwrap().valid(*stamp, Some(project))
+                    && root_tree.as_ref().is_none_or(|rt| rt.live_for(root))
+                    && dunce::canonicalize(directory).ok().is_some_and(|p| tree.owns_path_live(&p))
+            }
+        }
+    }
+}
+
+pub(crate) async fn confirmed_non_git_root(root: &std::path::Path) -> bool {
+    let root_owned = root.to_path_buf();
+    let live = tokio::task::spawn_blocking(move || dunce::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned))
+        .await
+        .unwrap_or(false);
+    live && matches!(ownership::strict_common_directory(root).await, Ok(None))
+}
+
+async fn lookup_owned_tree_proof(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
+    for _ in 0..3 {
+        let authority = ownership::DirectoryAuthority::capture(app, w);
+        let stamp = app.linked_events.lock().unwrap().stamp();
+        let hit = inventory::http_read(app, w, inventory::ReadMode::Validated).await.map_err(|_| ())?;
+        if !authority.current(app) {
+            continue;
+        }
+        let cat = match hit.snapshot {
+            inventory::HttpSnapshot::Git(cat) => cat,
+            inventory::HttpSnapshot::NonGit => {
+                return if confirmed_non_git_root(&w.path).await { Ok(None) } else { Err(()) };
+            }
+            inventory::HttpSnapshot::MissingGit => return Err(()),
+        };
+        let project = cat.project.clone();
+        let (found, root_live) = {
+            let cat = std::sync::Arc::clone(&cat);
+            let dir = directory.to_owned();
+            let opened = w.path.clone();
+            let check_root = hit.from_cache;
+            tokio::task::spawn_blocking(move || {
+                let live = !check_root || cat.root_live_for(&opened);
+                if !live {
+                    return (Err(()), false);
+                }
+                let classified = cat.classify_directory(&dir).map(|opt| {
+                    opt.cloned().map(|tree| {
+                        let root_tree = cat.get("root").ok().cloned();
+                        (tree, root_tree)
+                    })
+                });
+                (classified, true)
+            })
+            .await
+            .unwrap_or((Err(()), false))
+        };
+        if let Ok(Some((tree, root_tree))) = found {
+            if !authority.current(app) {
+                continue;
+            }
+            return Ok(Some((tree, root_tree, stamp, project, authority)));
+        }
+        let needs_refresh = hit.from_cache && (!root_live || !hit.refreshed_on_miss || found.is_err());
+        if needs_refresh {
+            let retry_authority = ownership::DirectoryAuthority::capture(app, w);
+            let retry_stamp = app.linked_events.lock().unwrap().stamp();
+            let retry_mode = if root_live && found.is_ok() {
+                inventory::ReadMode::RefreshOnMiss(hit.generation)
+            } else {
+                inventory::ReadMode::Fresh
+            };
+            let fresh = inventory::http_read(app, w, retry_mode).await.map_err(|_| ())?;
+            if !retry_authority.current(app) {
+                continue;
+            }
+            let cat = match fresh.snapshot {
+                inventory::HttpSnapshot::Git(cat) => cat,
+                inventory::HttpSnapshot::NonGit => {
+                    return if confirmed_non_git_root(&w.path).await { Ok(None) } else { Err(()) };
+                }
+                inventory::HttpSnapshot::MissingGit => return Err(()),
+            };
+            let fresh_project = cat.project.clone();
+            let dir = directory.to_owned();
+            let res = tokio::task::spawn_blocking(move || {
+                cat.classify_directory(&dir).map(|opt| {
+                    opt.cloned().map(|tree| {
+                        let root_tree = cat.get("root").ok().cloned();
+                        (tree, root_tree, retry_stamp, fresh_project, retry_authority)
+                    })
+                })
+            })
+            .await
+            .unwrap_or(Err(()))?;
+            if res.is_some() && !retry_authority.current(app) {
+                continue;
+            }
+            return Ok(res);
+        }
+        return found.map(|_| None);
+    }
+    Err(())
+}
+
+pub(crate) fn is_inventory_warm(app: &App, w: &Workspace) -> bool {
+    inventory::is_http_inventory_warm(app, w.id)
+}
+
+pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
+    if !crate::files::paths::local_absolute(directory) {
+        return Ok(None);
+    }
+    if w.location["directory"] == directory {
+        let dir_owned = directory.to_owned();
+        let expected_path = w.path.clone();
+        let checked = tokio::task::spawn_blocking(move || match dunce::canonicalize(&dir_owned) {
+            Ok(path) if path == expected_path => {
+                crate::files::directory_identity(&path).map(|identity| Some((path, identity))).map_err(|_| ())
+            }
+            Ok(_) => Ok(None),
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                Ok(None)
+            }
+            Err(_) => Err(()),
+        })
+        .await
+        .map_err(|_| ())??;
+        return Ok(checked.map(|(path, identity)| OwnedProof::Root {
+            directory: directory.to_owned(),
+            path,
+            identity,
+        }));
+    }
+    // Enforce lexical confinement under app.scope BEFORE any filesystem access so out-of-scope
+    // paths and aliases cannot be probed or admitted.
+    if !crate::files::paths::under(&app.scope, std::path::Path::new(directory)) {
+        return Ok(None);
+    }
+    let dir_owned = directory.to_owned();
+    let canon = tokio::task::spawn_blocking(move || dunce::canonicalize(&dir_owned)).await.map_err(|_| ())?;
+    let path = match canon {
+        Ok(path) => path,
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(_) => return Err(()),
+    };
+    if !path.starts_with(&app.scope) {
+        return Ok(None);
+    }
+    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
+        OwnedProof::Linked {
+            directory: directory.to_owned(),
+            root: w.path.clone(),
+            tree,
+            root_tree,
+            stamp,
+            project,
+            authority,
+        }
+    }))
+}
+
+pub(crate) async fn owns_checked(app: &App, w: &Workspace, directory: &str) -> Result<bool, ()> {
+    owns_proof(app, w, directory).await.map(|proof| proof.is_some())
+}
+
 pub async fn owns(app: &App, w: &Workspace, directory: &str) -> bool {
-    if w.location["directory"] == directory && dunce::canonicalize(directory).ok().as_ref() == Some(&w.path) {
-        return true;
-    }
-    if !crate::files::paths::canonical(&app.scope, directory).is_some_and(|path| path.starts_with(&app.scope)) {
-        return false;
-    }
-    lookup_owned_tree(app, w, directory).await.ok().flatten().is_some()
+    owns_checked(app, w, directory).await.unwrap_or(false)
 }
 
 #[cfg(test)]

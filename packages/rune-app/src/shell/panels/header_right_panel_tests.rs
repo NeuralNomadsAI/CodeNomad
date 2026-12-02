@@ -1004,16 +1004,17 @@ fn parked_reader_failure_with_online_stream_leaves_connecting_phase() {
     use crate::transport::Event;
     let model = json!({ "id": "m", "providerID": "p" });
     let mut s = project_state(model);
+    s.incoming = None;
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("ses_1"));
+    agent.online = true;
+    agent.known = true;
+    agent.running = false;
+    s.agent = Some(agent);
     let (reader, lane) = crate::chat::reader::Reader::fixture_open();
     s.reader = Some(reader);
     s.phase = Phase::Loading;
     s.stream_offline = true;
     s.conversation_stream_connected = true;
-    if let Some(agent) = s.agent.as_mut() {
-        agent.online = true;
-        agent.known = true;
-        agent.running = false;
-    }
     lane.events.try_send((0, 0, Event::Failed)).unwrap();
     assert!(crate::chat::events::poll_chat(&mut s, 16));
     assert!(s.history_error);

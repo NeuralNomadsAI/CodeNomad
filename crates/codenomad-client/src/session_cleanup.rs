@@ -186,7 +186,34 @@ impl Backend {
         if !valid_id(session_id) || session_id.starts_with("ses_cn_schedule_") {
             return Ok(None);
         }
-        let info = self.session_record_raw(project, session_id).await?;
+        let response = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/session/{session_id}",
+                self.base, project.id
+            ))
+            .send()
+            .await?;
+        let status = response.status();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        if status.as_u16() == 403 {
+            // Only a proven departure (`session_located_elsewhere`) confirms absence; an
+            // unqualified 403 can reflect transient placement/worktree unavailability.
+            let body = read_json(response).await.ok();
+            let confirmed_elsewhere = body
+                .as_ref()
+                .and_then(|v| v.get("reason").and_then(Value::as_str))
+                == Some("session_located_elsewhere");
+            if confirmed_elsewhere {
+                return Ok(None);
+            }
+            return Err("session placement could not be verified".into());
+        }
+        let response = response.error_for_status()?;
+        let body = read_json(response).await?;
+        let info = unwrap_data(&body);
         if info["id"].as_str() != Some(session_id)
             || info["location"].get("workspaceID").is_some()
             || !info["location"]["directory"]
@@ -374,6 +401,64 @@ mod tests {
             }
             assert!(client.await.unwrap().unwrap());
             assert!(saw_directory_query);
+        });
+    }
+
+    #[test]
+    fn session_parent_distinguishes_confirmed_departure_from_unqualified_403() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            let project = Project {
+                id: "ws1".into(),
+                path: "/repo".into(),
+                temporary: false,
+            };
+
+            let task = tokio::spawn({
+                let backend = backend.clone();
+                let project = project.clone();
+                async move { backend.session_parent(&project, "ses_unverified").await }
+            });
+            let _ = serve_once(
+                &listener,
+                403,
+                json!({"error": "Session does not belong to workspace"}),
+            )
+            .await;
+            assert!(
+                task.await.unwrap().is_err(),
+                "unqualified 403 must be treated as transient verification failure, not confirmed absence"
+            );
+
+            let task = tokio::spawn({
+                let backend = backend.clone();
+                let project = project.clone();
+                async move { backend.session_parent(&project, "ses_moved").await }
+            });
+            let _ = serve_once(
+                &listener,
+                403,
+                json!({
+                    "error": "Session does not belong to workspace",
+                    "reason": "session_located_elsewhere"
+                }),
+            )
+            .await;
+            assert_eq!(task.await.unwrap().unwrap(), None);
+
+            let task = tokio::spawn({
+                let backend = backend.clone();
+                let project = project.clone();
+                async move { backend.session_parent(&project, "ses_gone").await }
+            });
+            let _ = serve_once(&listener, 404, json!({"error": "not found"})).await;
+            assert_eq!(task.await.unwrap().unwrap(), None);
         });
     }
 }

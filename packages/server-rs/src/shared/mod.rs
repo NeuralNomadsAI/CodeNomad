@@ -74,7 +74,7 @@ impl CancelWrite {
         Self::new(Box::pin(token.cancelled_owned()))
     }
 
-    fn take(&self) -> Option<AbortFuture> {
+    pub(crate) fn take(&self) -> Option<AbortFuture> {
         self.0.lock().unwrap().take()
     }
 }

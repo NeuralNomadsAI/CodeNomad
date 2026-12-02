@@ -1442,3 +1442,375 @@ fn sh47_sessions_requests_root_only_desc_and_cursor_limit_continuations() {
         assert!(!backend.is_session_archived(&project, "ses_backlog"));
     });
 }
+
+#[test]
+fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping() {
+    run(async {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let scanned_dirs = Arc::new(AtomicUsize::new(0));
+        let scanned_srv = scanned_dirs.clone();
+        let cached_wt_calls = Arc::new(AtomicUsize::new(0));
+        let cached_wt_srv = cached_wt_calls.clone();
+        let fresh_wt_calls = Arc::new(AtomicUsize::new(0));
+        let fresh_wt_srv = fresh_wt_calls.clone();
+        let fresh_mode = Arc::new(AtomicUsize::new(0)); // 0=removed+git, 1=still_listed+git, 2=missing_git
+        let fresh_mode_srv = fresh_mode.clone();
+        let worker = thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut socket) = incoming else {
+                    break;
+                };
+                let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 8192];
+                let n = socket.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let first = head.lines().next().unwrap_or("");
+                let (status, body) =
+                    if first.starts_with("GET /api/workspaces/workspace/worktrees?fresh=true ") {
+                        fresh_wt_srv.fetch_add(1, Ordering::SeqCst);
+                        match fresh_mode_srv.load(Ordering::SeqCst) {
+                            2 => (
+                                "200 OK",
+                                json!({
+                                    "gitAvailable": false,
+                                    "worktrees": [{"directory": "/repo", "directoryOnly": true}]
+                                })
+                                .to_string(),
+                            ),
+                            mode => {
+                                let mut trees = vec![json!({"directory": "/repo"})];
+                                for i in 1..220 {
+                                    if i == 50 && mode == 0 {
+                                        continue;
+                                    }
+                                    trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                                }
+                                (
+                                    "200 OK",
+                                    json!({"isGitRepo": true, "worktrees": trees}).to_string(),
+                                )
+                            }
+                        }
+                    } else if first.starts_with("GET /api/workspaces/workspace/worktrees ") {
+                        // Cached display read ALWAYS still includes `/repo/.wt/50` to prove 403
+                        // confirmation must issue `?fresh=true` instead of reusing the display cache.
+                        cached_wt_srv.fetch_add(1, Ordering::SeqCst);
+                        let mut trees = vec![json!({"directory": "/repo"})];
+                        for i in 1..220 {
+                            trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                        }
+                        (
+                            "200 OK",
+                            json!({"isGitRepo": true, "worktrees": trees}).to_string(),
+                        )
+                    } else if first.starts_with("GET /workspaces/workspace/instance/api/session?") {
+                        scanned_srv.fetch_add(1, Ordering::SeqCst);
+                        if first.contains("directory=%2Frepo%2F.wt%2F50&") {
+                            (
+                                "403 Forbidden",
+                                json!({"error": "Location unavailable"}).to_string(),
+                            )
+                        } else if first.contains("directory=%2Frepo%2F.wt%2F180&") {
+                            (
+                                "200 OK",
+                                json!({
+                                    "data": [{
+                                        "id": "ses_m12",
+                                        "title": "M#12",
+                                        "location": {"directory": "/repo/.wt/180"},
+                                        "time": {"updated": 100}
+                                    }],
+                                    "cursor": {}
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            ("200 OK", json!({"data": [], "cursor": {}}).to_string())
+                        }
+                    } else {
+                        ("404 Not Found", json!({"error": "unexpected"}).to_string())
+                    };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes());
+            }
+        });
+
+        let backend = Backend::connect(&format!("http://{addr}"), "")
+            .await
+            .unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        // 1. Genuinely removed linked worktree (absent on authoritative `isGitRepo: true` `?fresh=true`) is skipped.
+        let page = backend
+            .filter_sessions(&project, Some("M#12"), None, None, None)
+            .await
+            .expect("220 worktrees must not be rejected");
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].session.id, "ses_m12");
+        assert!(page.next.is_none());
+        assert_eq!(scanned_dirs.load(Ordering::SeqCst), 220);
+        assert_eq!(cached_wt_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            fresh_wt_calls.load(Ordering::SeqCst),
+            1,
+            "403 confirmation must issue an authoritative ?fresh=true worktree read"
+        );
+
+        // 2. If a 403 worktree is STILL present in `?fresh=true` inventory, fail instead of silently skipping.
+        fresh_mode.store(1, Ordering::SeqCst);
+        let err = backend
+            .filter_sessions(&project, Some("M#12"), None, None, None)
+            .await
+            .err()
+            .expect(
+                "403 on still-owned worktree must fail search rather than silently dropping it",
+            );
+        assert!(err.is::<crate::catalog::LocationUnavailable>());
+        assert_eq!(fresh_wt_calls.load(Ordering::SeqCst), 2);
+
+        // 3. If `?fresh=true` returns an inconclusive non-Git/missing-Git response, preserve the 403.
+        fresh_mode.store(2, Ordering::SeqCst);
+        let err = backend
+            .filter_sessions(&project, Some("M#12"), None, None, None)
+            .await
+            .err()
+            .expect("inconclusive gitAvailable=false inventory must not swallow a 403");
+        assert!(err.is::<crate::catalog::LocationUnavailable>());
+        assert_eq!(fresh_wt_calls.load(Ordering::SeqCst), 3);
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(addr);
+        let _ = worker.join();
+    });
+}
+
+#[test]
+fn active_sessions_reads_running_ids_and_excludes_schedule_carriers() {
+    run(async {
+        let server = Server::start(vec![
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_android": {},
+                        "ses_cn_schedule_carrier": {}
+                    },
+                    "nextCursor": "opaque-tok-1"
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1&after=opaque-tok-1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_m12": { "type": "running" }
+                    }
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_early": {}
+                    },
+                    "incomplete": true,
+                    "nextCursor": "opaque-tok-2"
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1&after=opaque-tok-2",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_late": {}
+                    }
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_page1": {}
+                    },
+                    "nextCursor": "opaque-tok-3"
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1&after=opaque-tok-3",
+                None,
+                503,
+                json!({ "error": "temporary" }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1&after=opaque-tok-3",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_page2": {}
+                    }
+                }),
+            ),
+            // Unacknowledged response (e.g. TS proxy that ignores `?paginated=1`) stays positive-only.
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "data": {
+                        "ses_legacy_proxy": {}
+                    }
+                }),
+            ),
+            // Malformed `nextCursor` (empty string) must never look terminal/complete.
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_empty_cursor": {}
+                    },
+                    "nextCursor": ""
+                }),
+            ),
+            // Malformed `nextCursor` (wrong type) must never look terminal/complete.
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_bad_cursor_type": {}
+                    },
+                    "nextCursor": 123
+                }),
+            ),
+            // Malformed `incomplete` field must never look complete.
+            reply(
+                "GET /workspaces/workspace/instance/api/session/active?paginated=1",
+                None,
+                200,
+                json!({
+                    "paginated": true,
+                    "data": {
+                        "ses_bad_incomplete": {}
+                    },
+                    "incomplete": "yes"
+                }),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let active = backend.active_sessions(&project).await.unwrap();
+        assert!(active.complete);
+        assert!(active.next_cursor.is_none());
+        assert!(!active.had_unresolved);
+        assert!(active.ids.contains("ses_m12"));
+        assert!(active.ids.contains("ses_android"));
+        assert!(!active.ids.contains("ses_cn_schedule_carrier"));
+        assert_eq!(active.ids.len(), 2);
+
+        let partial = backend.active_sessions(&project).await.unwrap();
+        assert!(
+            !partial.complete,
+            "unresolved ownership on an early page must not be erased by a clean final page"
+        );
+        assert!(partial.had_unresolved);
+        assert!(partial.next_cursor.is_none());
+        assert!(partial.ids.contains("ses_early"));
+        assert!(partial.ids.contains("ses_late"));
+        assert_eq!(partial.ids.len(), 2);
+
+        // When a later page fails transiently, preserve its cursor so the caller resumes
+        // instead of restarting from page 1.
+        let interrupted = backend.active_sessions(&project).await.unwrap();
+        assert!(!interrupted.complete);
+        assert!(!interrupted.had_unresolved);
+        assert_eq!(interrupted.next_cursor.as_deref(), Some("opaque-tok-3"));
+        assert!(interrupted.ids.contains("ses_page1"));
+
+        let resumed = backend
+            .active_sessions_from(&project, interrupted.next_cursor.as_deref())
+            .await
+            .unwrap();
+        assert!(resumed.complete);
+        assert!(resumed.next_cursor.is_none());
+        assert!(resumed.ids.contains("ses_page2"));
+
+        let unacked = backend.active_sessions(&project).await.unwrap();
+        assert!(
+            !unacked.complete,
+            "unacknowledged proxy response must stay positive-only"
+        );
+        assert!(unacked.had_unresolved);
+        assert!(unacked.next_cursor.is_none());
+        assert!(unacked.ids.contains("ses_legacy_proxy"));
+
+        let empty_cursor = backend.active_sessions(&project).await.unwrap();
+        assert!(
+            !empty_cursor.complete,
+            "empty nextCursor must not look terminal"
+        );
+        assert!(empty_cursor.had_unresolved);
+        assert!(empty_cursor.next_cursor.is_none());
+        assert!(empty_cursor.ids.contains("ses_empty_cursor"));
+
+        let bad_cursor = backend.active_sessions(&project).await.unwrap();
+        assert!(
+            !bad_cursor.complete,
+            "non-string nextCursor must not look terminal"
+        );
+        assert!(bad_cursor.had_unresolved);
+        assert!(bad_cursor.next_cursor.is_none());
+        assert!(bad_cursor.ids.contains("ses_bad_cursor_type"));
+
+        let bad_incomplete = backend.active_sessions(&project).await.unwrap();
+        assert!(
+            !bad_incomplete.complete,
+            "non-boolean incomplete must not look complete"
+        );
+        assert!(bad_incomplete.had_unresolved);
+        assert!(bad_incomplete.next_cursor.is_none());
+        assert!(bad_incomplete.ids.contains("ses_bad_incomplete"));
+    });
+}

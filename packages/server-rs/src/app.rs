@@ -54,6 +54,10 @@ pub struct App {
     pub mission_reads: bool,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
+    pub linked_authority_changed: Notify,
+    pub session_placement: Mutex<SessionPlacementTracker>,
+    pub session_placement_changed: Notify,
+    pub active_cursors: Mutex<std::collections::VecDeque<ActiveCursor>>,
     pub mission_bridge: Option<String>,
     /// The published automation bridge token: the Missions fixture's when it runs, else fresh.
     pub bridge_token: Option<String>,
@@ -76,6 +80,71 @@ pub struct App {
     pub temporary_workspaces: Option<crate::temporary_workspaces::TemporaryFolderRegistry>,
     pub service_activation: crate::opencode::service_action::Activation,
     pub live_voice: crate::speech::live::LiveVoiceGateway,
+}
+
+pub struct ActiveCursor {
+    pub token: String,
+    pub workspace_id: Uuid,
+    pub after_session: String,
+    pub prefix_placement_rev: u64,
+}
+
+#[derive(Default)]
+pub struct SessionPlacementTracker {
+    rev: u64,
+    by_session: HashMap<String, u64>,
+    order: std::collections::VecDeque<(String, u64)>,
+    global_fallback_rev: u64,
+    in_flight: HashMap<String, usize>,
+    in_flight_any: usize,
+}
+
+/// RAII guard fencing brokered session moves/deletes through `/api/session/active` publication
+/// from before upstream dispatch until after upstream settlement.
+pub struct PlacementMutationGuard<'a> {
+    app: &'a App,
+    session_id: Option<String>,
+}
+
+impl Drop for PlacementMutationGuard<'_> {
+    fn drop(&mut self) {
+        let mut tracker = self.app.session_placement.lock().unwrap();
+        if let Some(ref sid) = self.session_id {
+            if let Some(count) = tracker.in_flight.get_mut(sid.as_str()) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    tracker.in_flight.remove(sid.as_str());
+                }
+            }
+        } else {
+            tracker.in_flight_any = tracker.in_flight_any.saturating_sub(1);
+        }
+        Self::bump_locked(&mut tracker, self.session_id.as_deref());
+        drop(tracker);
+        self.app.session_placement_changed.notify_waiters();
+    }
+}
+
+impl PlacementMutationGuard<'_> {
+    fn bump_locked(tracker: &mut SessionPlacementTracker, session_id: Option<&str>) {
+        const MAX_TRACKED_PLACEMENT_CHANGES: usize = 2048;
+        tracker.rev = tracker.rev.wrapping_add(1).max(1);
+        let rev = tracker.rev;
+        if let Some(sid) = session_id {
+            tracker.by_session.insert(sid.to_owned(), rev);
+            tracker.order.push_back((sid.to_owned(), rev));
+            while tracker.order.len() > MAX_TRACKED_PLACEMENT_CHANGES {
+                if let Some((old_sid, old_rev)) = tracker.order.pop_front()
+                    && tracker.by_session.get(&old_sid) == Some(&old_rev)
+                {
+                    tracker.by_session.remove(&old_sid);
+                    tracker.global_fallback_rev = tracker.global_fallback_rev.max(old_rev);
+                }
+            }
+        } else {
+            tracker.global_fallback_rev = rev;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -182,6 +251,10 @@ impl App {
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             mission_read_slot: Semaphore::new(1),
             linked_events: Default::default(),
+            linked_authority_changed: Notify::new(),
+            session_placement: Default::default(),
+            session_placement_changed: Notify::new(),
+            active_cursors: Default::default(),
             mission_bridge,
             mission_control_slot: Semaphore::new(1),
             mission_creations: Default::default(),
@@ -194,6 +267,77 @@ impl App {
     }
     pub fn workspace(&self, id: &str) -> Result<Workspace, Error> {
         self.inner.lock().unwrap().workspaces.iter().find(|w| w.id.to_string() == id).cloned().ok_or_else(not_found)
+    }
+    pub fn note_session_placement_change(&self, session_id: Option<&str>) {
+        let mut tracker = self.session_placement.lock().unwrap();
+        PlacementMutationGuard::bump_locked(&mut tracker, session_id);
+        drop(tracker);
+        self.session_placement_changed.notify_waiters();
+    }
+    pub fn begin_session_placement_mutation(&self, session_id: Option<&str>) -> PlacementMutationGuard<'_> {
+        let mut tracker = self.session_placement.lock().unwrap();
+        if let Some(sid) = session_id {
+            *tracker.in_flight.entry(sid.to_owned()).or_insert(0) += 1;
+        } else {
+            tracker.in_flight_any += 1;
+        }
+        PlacementMutationGuard::bump_locked(&mut tracker, session_id);
+        drop(tracker);
+        self.session_placement_changed.notify_waiters();
+        PlacementMutationGuard { app: self, session_id: session_id.map(str::to_owned) }
+    }
+    pub fn session_placement_snapshot(&self) -> u64 {
+        self.session_placement.lock().unwrap().rev
+    }
+    pub fn session_placement_changed_since(&self, since_rev: u64, session_ids: &[String]) -> bool {
+        let tracker = self.session_placement.lock().unwrap();
+        if tracker.in_flight_any > 0 || tracker.global_fallback_rev > since_rev {
+            return true;
+        }
+        session_ids.iter().any(|sid| {
+            tracker.in_flight.contains_key(sid.as_str()) || tracker.by_session.get(sid).is_some_and(|&r| r > since_rev)
+        })
+    }
+    pub fn session_placement_changed_ids(&self, since_rev: u64, session_ids: &[String]) -> Vec<String> {
+        let tracker = self.session_placement.lock().unwrap();
+        if tracker.in_flight_any > 0 || tracker.global_fallback_rev > since_rev {
+            return session_ids.to_vec();
+        }
+        session_ids
+            .iter()
+            .filter(|sid| {
+                tracker.in_flight.contains_key(sid.as_str())
+                    || tracker.by_session.get(sid.as_str()).is_some_and(|&r| r > since_rev)
+            })
+            .cloned()
+            .collect()
+    }
+    pub fn session_placement_changed_at_or_before(&self, since_rev: u64, watermark: &str) -> bool {
+        let tracker = self.session_placement.lock().unwrap();
+        if tracker.in_flight_any > 0 || tracker.global_fallback_rev > since_rev {
+            return true;
+        }
+        tracker.in_flight.keys().any(|sid| sid.as_str() <= watermark)
+            || tracker.by_session.iter().any(|(sid, &r)| r > since_rev && sid.as_str() <= watermark)
+    }
+    pub fn issue_active_cursor(&self, workspace_id: Uuid, after_session: String, prefix_placement_rev: u64) -> String {
+        const MAX_ACTIVE_CURSORS: usize = 64;
+        let token = Uuid::new_v4().to_string();
+        let mut cursors = self.active_cursors.lock().unwrap();
+        if cursors.len() >= MAX_ACTIVE_CURSORS {
+            cursors.pop_front();
+        }
+        cursors.push_back(ActiveCursor { token: token.clone(), workspace_id, after_session, prefix_placement_rev });
+        token
+    }
+    pub fn resolve_active_cursor(&self, workspace_id: Uuid, token: &str) -> Option<(String, u64)> {
+        self.active_cursors
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|entry| entry.token == token && entry.workspace_id == workspace_id)
+            .map(|entry| (entry.after_session.clone(), entry.prefix_placement_rev))
     }
     pub fn current_binary(&self) -> PathBuf {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())

@@ -434,6 +434,11 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         agent.request_agents_once(now, tx);
     }
+    if let Some(agent) = s.agent.as_mut()
+        && agent.online
+    {
+        agent.poll_forms_followup(now, tx);
+    }
     changed |= composer::view::sync_remembered_thinking(s);
     if s.revision != transcript_revision {
         timeline::filters_changed(s);

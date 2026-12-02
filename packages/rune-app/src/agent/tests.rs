@@ -233,6 +233,8 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -651,6 +653,8 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
             jobs,
             permissions,
             permission_mutations: None,
+            form_mutations: None,
+            session_forms: None,
             forms,
             catalog,
             stop,
@@ -932,32 +936,6 @@ fn controls_reject_foreign_pending_and_strip_model_configuration() {
         .is_err()
     );
     assert!(agent_api::forms(&json!({"data":[{"id":"form_x","sessionID":"other","title":"Question","fields":[{"type":"string","key":"value"}]}]}),"ses_one").is_err());
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn accept_global_forms_empty(http: &crate::files::test_http::Http) {
-    let worktrees = http.accept().await;
-    assert!(
-        worktrees
-            .header
-            .starts_with("GET /api/workspaces/owned/worktrees "),
-        "{}",
-        worktrees.header
-    );
-    worktrees
-        .reply(200, json!({"worktrees": [{"directory": "/private"}]}))
-        .await;
-    let pending = http.accept().await;
-    assert!(
-        pending
-            .header
-            .starts_with("GET /api/workspaces/owned/pending-requests?"),
-        "{}",
-        pending.header
-    );
-    pending
-        .reply(200, json!({"supported": true, "directories": []}))
-        .await;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1260,15 +1238,42 @@ fn permission_and_form_reply_bypass_blocked_catalogue_read() {
                 .starts_with("DELETE /workspaces/owned/instance/api/session/session/form/form_1 ")
         );
         delete_form.reply(200, json!({"ok":true})).await;
-        let refresh_form = http.accept().await;
-        assert!(
-            refresh_form
+        // Confirmed form cancellation must unlock immediately on the POST/DELETE outcome before
+        // the separate background reconciliation GET finishes.
+        while ui.forms_lane.busy {
+            wait(wake_rx.recv()).await.unwrap();
+            ui.poll();
+        }
+        assert!(ui.forms.is_empty());
+        assert!(!ui.forms_locked());
+        assert!(!ui.blocked());
+        let (mut got_session_form, mut got_global_form) = (false, false);
+        while !got_session_form || !got_global_form {
+            let req = http.accept().await;
+            if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
-        );
-        refresh_form.reply(200, json!({"data":[]})).await;
-        accept_global_forms_empty(&http).await;
-        while ui.forms_lane.busy {
+            {
+                got_session_form = true;
+                req.reply(200, json!({"data":[]})).await;
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/worktrees ")
+            {
+                req.reply(200, json!({"worktrees": [{"directory": "/private"}]}))
+                    .await;
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/pending-requests?")
+            {
+                got_global_form = true;
+                req.reply(200, json!({"supported": true, "directories": []}))
+                    .await;
+            } else {
+                panic!("unexpected reconciliation request: {}", req.header);
+            }
+        }
+        while ui.forms_lane.reading || ui.session_forms_reading {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -1440,7 +1445,8 @@ fn rejected_form_reply_unlocks_draft_editing_before_followup_snapshot_finishes()
             .text = fixed.clone();
 
         held_refresh.reply(200, form_body).await;
-        accept_global_forms_empty(&http).await;
+        // Failed session-form reconciliation completes directly from the owner's GET /form
+        // without blocking on a workspace-wide global sweep.
         while ui.forms_locked() {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
@@ -1600,8 +1606,9 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
         let perm_one = json!({"data":[{"id":"perm_1","sessionID":"session","action":"bash","resources":["git status"]}]});
         let perm_two = json!({"data":[{"id":"perm_2","sessionID":"session","action":"bash","resources":["git diff"]}]});
         let mut held_form = None;
+        let mut held_global_worktrees = None;
         let (mut got_session, mut got_perm) = (false, false);
-        while !got_session || !got_perm || held_form.is_none() {
+        while !got_session || !got_perm || held_form.is_none() || held_global_worktrees.is_none() {
             let req = http.accept().await;
             if req
                 .header
@@ -1624,6 +1631,11 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
             {
                 held_form = Some(req);
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/worktrees ")
+            {
+                held_global_worktrees = Some(req);
             } else {
                 panic!("unexpected initial request: {}", req.header);
             }
@@ -1633,6 +1645,7 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
             ui.poll();
         }
         let held_form = held_form.unwrap();
+        let held_global_worktrees = held_global_worktrees.unwrap();
         let model_req = http.accept().await;
         assert!(
             model_req
@@ -1676,7 +1689,21 @@ fn permission_publishes_and_accepts_reply_while_forms_read_stalls_or_fails() {
         // Part 2: GET /form FAILS with 500 -> forms remain locked and error=true,
         // yet perm_2 remains unlocked and answerable without waiting on forms!
         held_form.reply(500, json!({"error":"forms down"})).await;
-        while ui.forms_lane.reading || ui.catalog_reading {
+        held_global_worktrees
+            .reply(200, json!({"worktrees":[{"directory":"/private"}]}))
+            .await;
+        let pending_req = http.accept().await;
+        assert!(
+            pending_req
+                .header
+                .starts_with("GET /api/workspaces/owned/pending-requests?"),
+            "{}",
+            pending_req.header
+        );
+        pending_req
+            .reply(200, json!({"supported":true,"directories":[]}))
+            .await;
+        while ui.session_forms_reading || ui.forms_lane.reading || ui.catalog_reading {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -1733,6 +1760,8 @@ fn permission_events_never_invalidate_or_starve_in_flight_forms_read() {
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -1839,6 +1868,8 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -1946,6 +1977,8 @@ fn stale_catalog_response_for_previous_directory_or_generation_is_discarded() {
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -2012,6 +2045,8 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -2164,6 +2199,8 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -2294,6 +2331,8 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
         jobs,
         permissions,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms,
         catalog,
         stop,
@@ -2490,6 +2529,8 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
         jobs: jobs_tx,
         permissions: perm_tx,
         permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
         forms: forms_tx,
         catalog: cat_tx,
         stop: stop_tx,
@@ -2678,42 +2719,43 @@ fn incomplete_global_form_scan_retains_global_form_and_draft_until_scanned_clean
 
         // Pass 2: refresh hits pending-requests status:"error" (e.g. directory changed/unavailable).
         ui.refresh_forms();
-        let req_form = http.accept().await;
-        assert!(
-            req_form
+        let (mut got_form, mut got_pending) = (false, false);
+        while !got_form || !got_pending {
+            let req = http.accept().await;
+            if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
-        );
-        req_form.reply(200, json!({"data":[]})).await;
-        let req_wt = http.accept().await;
-        assert!(
-            req_wt
+            {
+                got_form = true;
+                req.reply(200, json!({"data":[]})).await;
+            } else if req
                 .header
                 .starts_with("GET /api/workspaces/owned/worktrees ")
-        );
-        req_wt
-            .reply(200, json!({"worktrees":[{"directory":"/private"}]}))
-            .await;
-        let req_pending = http.accept().await;
-        assert!(
-            req_pending
+            {
+                req.reply(200, json!({"worktrees":[{"directory":"/private"}]}))
+                    .await;
+            } else if req
                 .header
                 .starts_with("GET /api/workspaces/owned/pending-requests?")
-        );
-        req_pending
-            .reply(
-                200,
-                json!({
-                    "supported": true,
-                    "directories": [{
-                        "directory": "/private",
-                        "status": "error",
-                        "reason": "changed"
-                    }]
-                }),
-            )
-            .await;
-        while ui.forms_lane.reading {
+            {
+                got_pending = true;
+                req.reply(
+                    200,
+                    json!({
+                        "supported": true,
+                        "directories": [{
+                            "directory": "/private",
+                            "status": "error",
+                            "reason": "changed"
+                        }]
+                    }),
+                )
+                .await;
+            } else {
+                panic!("unexpected pass-2 request: {}", req.header);
+            }
+        }
+        while ui.forms_lane.reading || ui.session_forms_reading {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -2742,27 +2784,33 @@ fn incomplete_global_form_scan_retains_global_form_and_draft_until_scanned_clean
 
         // Pass 3: worktree read fails (500) and unscoped /api/form scans a different directory.
         ui.refresh_forms();
-        let req_form = http.accept().await;
-        req_form.reply(200, json!({"data":[]})).await;
-        let req_wt = http.accept().await;
-        assert!(
-            req_wt
+        let (mut got_form, mut got_unscoped) = (false, false);
+        while !got_form || !got_unscoped {
+            let req = http.accept().await;
+            if req
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
+            {
+                got_form = true;
+                req.reply(200, json!({"data":[]})).await;
+            } else if req
                 .header
                 .starts_with("GET /api/workspaces/owned/worktrees ")
-        );
-        req_wt
-            .reply(500, json!({"error":"worktrees unavailable"}))
-            .await;
-        let req_unscoped = http.accept().await;
-        assert!(
-            req_unscoped
+            {
+                req.reply(500, json!({"error":"worktrees unavailable"}))
+                    .await;
+            } else if req
                 .header
                 .starts_with("GET /workspaces/owned/instance/api/form ")
-        );
-        req_unscoped
-            .reply(200, json!({"location":{"directory":"/other"},"data":[]}))
-            .await;
-        while ui.forms_lane.reading {
+            {
+                got_unscoped = true;
+                req.reply(200, json!({"location":{"directory":"/other"},"data":[]}))
+                    .await;
+            } else {
+                panic!("unexpected pass-3 request: {}", req.header);
+            }
+        }
+        while ui.forms_lane.reading || ui.session_forms_reading {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -2782,31 +2830,47 @@ fn incomplete_global_form_scan_retains_global_form_and_draft_until_scanned_clean
 
         // Pass 4: authoritative status:"ok" with empty forms for /private clears form and draft.
         ui.refresh_forms();
-        let req_form = http.accept().await;
-        req_form.reply(200, json!({"data":[]})).await;
-        let req_wt = http.accept().await;
-        req_wt
-            .reply(200, json!({"worktrees":[{"directory":"/private"}]}))
-            .await;
-        let req_pending = http.accept().await;
-        req_pending
-            .reply(
-                200,
-                json!({
-                    "supported": true,
-                    "directories": [{
-                        "directory": "/private",
-                        "status": "ok",
-                        "locations": [{
-                            "location": {"directory": "/private"},
-                            "permissions": [],
-                            "forms": []
+        let (mut got_form, mut got_pending) = (false, false);
+        while !got_form || !got_pending {
+            let req = http.accept().await;
+            if req
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/form ")
+            {
+                got_form = true;
+                req.reply(200, json!({"data":[]})).await;
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/worktrees ")
+            {
+                req.reply(200, json!({"worktrees":[{"directory":"/private"}]}))
+                    .await;
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/pending-requests?")
+            {
+                got_pending = true;
+                req.reply(
+                    200,
+                    json!({
+                        "supported": true,
+                        "directories": [{
+                            "directory": "/private",
+                            "status": "ok",
+                            "locations": [{
+                                "location": {"directory": "/private"},
+                                "permissions": [],
+                                "forms": []
+                            }]
                         }]
-                    }]
-                }),
-            )
-            .await;
-        while ui.forms_lane.reading {
+                    }),
+                )
+                .await;
+            } else {
+                panic!("unexpected pass-4 request: {}", req.header);
+            }
+        }
+        while ui.forms_lane.reading || ui.session_forms_reading {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -2820,4 +2884,717 @@ fn incomplete_global_form_scan_retains_global_form_and_draft_until_scanned_clean
             "draft must be pruned once global form is confirmed gone"
         );
     });
+}
+
+#[test]
+fn incomplete_global_forms_snapshot_schedules_bounded_followups_until_complete() {
+    let (jobs, _incoming) = super::bounded(4);
+    let (stop, _) = super::bounded(1);
+    let (out, results) = super::bounded(4);
+    let (forms_tx, forms_rx) = super::bounded(1);
+    let (mut_tx, mut_rx) = super::bounded(1);
+    let mut handle = super::Handle::test(jobs, stop, results);
+    handle.forms = forms_tx;
+    handle.form_mutations = Some(mut_tx);
+    let mut ui = super::Ui::new(handle);
+    ui.online = true;
+    let generation = ui.forms_lane.generation;
+    assert!(
+        matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == generation),
+        "Ui::new must dispatch the initial forms scan"
+    );
+
+    // 1. Simulate 10 partial passes covering 16 new directories each (160 directories total),
+    //    proving the coverage-based scheduler does not stop prematurely at 8 retries and reaches
+    //    directory 155 on pass 10.
+    let mut clock = 10.0;
+    let mut tx = rune::Tx::default();
+    for pass in 0..10usize {
+        let start = pass * 16;
+        let scanned: Vec<String> = (start..start + 16)
+            .map(|i| {
+                if i == 0 {
+                    "/repo".to_string()
+                } else {
+                    format!("/repo/.wt/{i}")
+                }
+            })
+            .collect();
+        // First 6 passes fail (zero scanned directories, 16 attempted directories each), proving
+        // traversal progress does not stall before healthy worktrees are reached on passes 6..10.
+        let (scanned_dirs, attempted_dirs) = if pass < 6 {
+            (Vec::new(), scanned)
+        } else {
+            (scanned, Vec::new())
+        };
+        let forms = if pass == 9 {
+            vec![Form {
+                id: "form_155".into(),
+                title: "Deep form".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: agent_api::FormOwner::Global(Some(agent_api::FormLocation {
+                    directory: "/repo/.wt/155".into(),
+                    workspace_id: None,
+                })),
+            }]
+        } else {
+            Vec::new()
+        };
+        out.try_send(super::Result::Forms(
+            Some(agent_api::FormsSnapshot {
+                forms,
+                global_complete: false,
+                scanned_global_directories: scanned_dirs,
+                scanned_unscoped_global: false,
+                scanned_other_sessions: Vec::new(),
+                attempted_global_directories: attempted_dirs,
+                external_item_directories: Vec::new(),
+                external_permissions: Vec::new(),
+                external_permissions_known: true,
+                external_permissions_complete: false,
+            }),
+            generation,
+        ))
+        .unwrap();
+        assert!(ui.poll());
+        assert!(!ui.forms_lane.reading);
+        assert!(
+            ui.forms_followup_pending,
+            "pass {pass} made forward coverage progress and must schedule follow-up"
+        );
+        if pass < 9 {
+            ui.poll_forms_followup(clock, &mut tx);
+            assert!(forms_rx.try_recv().is_err());
+            clock += 0.6;
+            ui.poll_forms_followup(clock, &mut tx);
+            assert!(
+                matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == generation),
+                "follow-up {} must dispatch after progress delay",
+                pass + 1
+            );
+            clock += 1.0;
+        }
+    }
+    assert!(
+        ui.forms.iter().any(|f| f.id == "form_155"),
+        "scheduler must reach pass 10 (directory 155) across 160 directories"
+    );
+
+    // 2. While a background forms read is in flight (even with forms read channel occupied),
+    //    Cancel/Answer dispatches immediately on dedicated `form_mutations` and fences stale reads.
+    ui.poll_forms_followup(clock, &mut tx);
+    clock += 0.6;
+    ui.poll_forms_followup(clock, &mut tx);
+    assert!(ui.forms_lane.reading);
+    let stale_gen = ui.forms_lane.generation;
+    ui.act(agent_api::Action::Cancel(
+        "form_155".into(),
+        agent_api::FormOwner::Global(None),
+    ));
+    assert!(
+        ui.forms_lane.busy,
+        "form mutation must dispatch immediately without waiting behind in-flight background read"
+    );
+    assert!(matches!(
+        mut_rx.try_recv(),
+        Ok(super::PendingJob::Act(agent_api::Action::Cancel(id, _), g))
+            if id == "form_155" && g > stale_gen
+    ));
+    let active_gen = ui.forms_lane.generation;
+    // Superseded background read completing must release `forms_lane.reading` while keeping the
+    // active mutation busy and discarding the stale payload.
+    out.try_send(super::Result::Forms(
+        Some(agent_api::FormsSnapshot {
+            forms: Vec::new(),
+            global_complete: true,
+            scanned_global_directories: Vec::new(),
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: Vec::new(),
+            external_item_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        stale_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.forms_lane.busy);
+    assert!(!ui.forms_lane.reading);
+    assert!(
+        ui.forms.iter().any(|f| f.id == "form_155"),
+        "stale read payload must be ignored while mutation is active"
+    );
+
+    // 3. Confirmed Ok outcome unlocks UI immediately (clearing busy/locked/navigation and settling
+    //    `form_155`) and schedules separate background reconciliation on `handle.forms` without
+    //    waiting 50s for a full workspace scan.
+    let _ = forms_rx.try_recv();
+    out.try_send(super::Result::ActFormOutcome(
+        agent_api::FormReplyOutcome::Ok,
+        active_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.forms_mutating());
+    assert!(!ui.forms_locked());
+    assert!(!ui.navigation_blocked());
+    assert!(
+        !ui.forms.iter().any(|f| f.id == "form_155"),
+        "confirmed Ok must immediately remove the settled form"
+    );
+    assert!(
+        matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == active_gen),
+        "confirmed Ok must trigger separate background reconciliation read"
+    );
+    out.try_send(super::Result::Forms(
+        Some(agent_api::FormsSnapshot {
+            forms: Vec::new(),
+            global_complete: true,
+            scanned_global_directories: Vec::new(),
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: Vec::new(),
+            external_item_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        active_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.forms_lane.reading);
+    assert!(!ui.forms_followup_pending);
+    assert_eq!(ui.forms_followup_attempts, 0);
+    ui.poll_forms_followup(clock + 100.0, &mut tx);
+    assert!(forms_rx.try_recv().is_err());
+
+    // 4. Superseded reconciliation read (SSE bumps generation while `reconciling` is true and a
+    //    reconciliation `Result::Forms` is in flight) must release `reading` and immediately
+    //    dispatch the trailing reconciliation read instead of permanently deadlocking Forms.
+    ui.forms_lane.reconciling = true;
+    ui.refresh_forms();
+    let first_reconcile_gen = match forms_rx.try_recv().unwrap() {
+        super::PendingJob::Read(g) => g,
+        _ => panic!("expected reconciliation read"),
+    };
+    assert!(ui.forms_lane.reading);
+    assert!(ui.forms_locked());
+    // SSE hint arrives mid-reconciliation, bumping generation and setting trailing = true.
+    ui.refresh_forms();
+    let second_reconcile_gen = ui.forms_lane.generation;
+    assert!(second_reconcile_gen > first_reconcile_gen);
+    assert!(ui.forms_lane.trailing);
+    // Stale first reconciliation read completes -> must release `reading` and dispatch second read.
+    out.try_send(super::Result::Forms(
+        Some(agent_api::FormsSnapshot::complete(Vec::new())),
+        first_reconcile_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(
+        matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == second_reconcile_gen),
+        "superseded reconciliation read must release lane and dispatch trailing read"
+    );
+    out.try_send(super::Result::Forms(
+        Some(agent_api::FormsSnapshot::complete(Vec::new())),
+        second_reconcile_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.forms_lane.reading);
+    assert!(!ui.forms_lane.reconciling);
+    assert!(!ui.forms_locked());
+
+    // 5. Newly arrived session Forms publish and unlock immediately on the independent
+    //    `session_forms` lane even while a slow global sweep stays stalled on `handle.forms`.
+    let (sf_tx, sf_rx) = super::bounded::<u64>(1);
+    ui.handle.session_forms = Some(sf_tx);
+    ui.refresh_forms();
+    let stall_gen = ui.forms_lane.generation;
+    assert_eq!(sf_rx.try_recv().ok(), Some(stall_gen));
+    assert!(matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == stall_gen));
+    assert!(ui.forms_lane.reading);
+    assert!(ui.session_forms_reading);
+    // While `handle.forms` is STILL occupied with the slow global sweep, an SSE hint triggers
+    // a fresh `session_forms` read that completes immediately and makes the new session Form
+    // visible and actionable without waiting for the stalled global sweep!
+    out.try_send(super::Result::SessionForms(Some(Vec::new()), stall_gen))
+        .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.session_forms_reading);
+    assert!(ui.forms_lane.reading);
+    ui.refresh_forms();
+    let arrived_gen = ui.forms_lane.generation;
+    assert!(arrived_gen > stall_gen);
+    assert_eq!(
+        sf_rx.try_recv().ok(),
+        Some(arrived_gen),
+        "session_forms read must dispatch immediately even while global sweep is stalled"
+    );
+    out.try_send(super::Result::SessionForms(
+        Some(vec![Form {
+            id: "form_urgent_session".into(),
+            title: "Urgent session form".into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+            owner: agent_api::FormOwner::Session,
+        }]),
+        arrived_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.forms.iter().any(|f| f.id == "form_urgent_session"));
+    assert!(
+        !ui.forms_locked(),
+        "newly arrived session Form must be actionable immediately while global sweep is still stalled"
+    );
+    assert!(ui.forms_lane.reading);
+}
+
+#[test]
+fn global_only_sweep_preserves_mission_question_reveal_and_retires_covered_external_items() {
+    let (jobs, _jobs_rx) = super::bounded(4);
+    let (stop, _stop_rx) = super::bounded(1);
+    let (out, results) = super::bounded(8);
+    let (forms_tx, forms_rx) = super::bounded(2);
+    let (sf_tx, sf_rx) = super::bounded(2);
+    let mut handle = super::Handle::test(jobs, stop, results);
+    handle.session_id = "ses_active".into();
+    handle.forms = forms_tx;
+    handle.session_forms = Some(sf_tx);
+    let mut ui = super::Ui::new(handle);
+    ui.online = true;
+    ui.dock_collapsed = true;
+
+    // Drain initial reads and request a Mission question reveal before SessionForms arrives.
+    let _ = forms_rx.try_recv();
+    let _ = sf_rx.try_recv();
+    ui.forms_lane.reading = false;
+    ui.session_forms_reading = false;
+    ui.reveal_mission_question(codenomad_client::missions::RequestIdentity {
+        session_id: "worker".into(),
+        id: "frm_mission_target".into(),
+        form: true,
+    });
+    let gen_after = ui.forms_lane.generation;
+    assert!(matches!(forms_rx.try_recv(), Ok(super::PendingJob::Read(g)) if g == gen_after));
+    assert_eq!(sf_rx.try_recv().ok(), Some(gen_after));
+
+    // 1. GlobalForms arrives FIRST (empty for session forms) while SessionForms is still in flight.
+    //    It must NOT dismiss `mission_question` or mark session forms known!
+    out.try_send(super::Result::GlobalForms(
+        agent_api::FormsSnapshot {
+            forms: vec![Form {
+                id: "frm_other_wt".into(),
+                title: "Other session form".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: agent_api::FormOwner::OtherSession("ses_other".into()),
+            }],
+            global_complete: false,
+            scanned_global_directories: vec!["/repo/.wt/200".into()],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: vec!["/repo/.wt/200".into()],
+            external_item_directories: vec![
+                ("frm_other_wt".into(), "/repo/.wt/200".into()),
+                ("perm_other_wt".into(), "/repo/.wt/200".into()),
+            ],
+            external_permissions: vec![super::Permission {
+                id: "perm_other_wt".into(),
+                session_id: "ses_other".into(),
+                action: "bash".into(),
+                resources: vec!["ls".into()],
+                message: String::new(),
+                supported: true,
+                tool: None,
+                diff: None,
+            }],
+            external_permissions_known: true,
+            external_permissions_complete: false,
+        },
+        gen_after,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(
+        !ui.forms_lane.known,
+        "GlobalForms must not mark session forms known before SessionForms completes"
+    );
+    assert!(ui.forms.iter().any(|f| f.id == "frm_other_wt"));
+    assert!(ui.permissions.iter().any(|p| p.id == "perm_other_wt"));
+
+    // Drive `idle_markers::Tracker` alongside the dock to verify Needs Permission / Needs Input
+    // session and tab badges follow partial directory coverage without leaking stale badges.
+    let mut tracker = crate::workspace::Tracker::default();
+    assert!(tracker.reconcile_agent_pending(&ui, 1.0, true));
+    assert_eq!(
+        tracker.row_status("ses_other", 1.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsPermission),
+        "discovered external permission must light up NeedsPermission badge"
+    );
+    assert!(tracker.any_needs_input());
+    // Also track an item in an uncovered failing worktree (`/repo/.wt/failing`) that must survive.
+    tracker.observe_form_created("ses_failing", "frm_failing_wt".into(), None, 1.0, true);
+    tracker.record_request_dir(true, "frm_failing_wt", "/repo/.wt/failing");
+    tracker.stamp_pending_hint(
+        true,
+        "ses_failing",
+        "frm_failing_wt",
+        codenomad_client::stream::pending_observation(),
+    );
+
+    // 2. SessionForms now arrives with the Mission question -> dock must open and select it!
+    out.try_send(super::Result::SessionForms(
+        Some(vec![Form {
+            id: "frm_mission_target".into(),
+            title: "Mission question".into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+            owner: agent_api::FormOwner::Session,
+        }]),
+        gen_after,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.forms_lane.known);
+    assert_eq!(
+        ui.selected, "frm_mission_target",
+        "pending Mission question reveal must survive an earlier GlobalForms reply"
+    );
+    assert!(!ui.dock_collapsed);
+    tracker.reconcile_agent_pending(&ui, 2.0, true);
+    assert_eq!(
+        tracker.row_status("ses_active", 2.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsInput)
+    );
+
+    // 3. After a normal `refresh_forms()`, a subsequent partial GlobalForms sweep scans
+    //    `/repo/.wt/200` cleanly and returns empty (while `/repo/.wt/failing` stays uncovered):
+    //    `external_request_dirs` must have survived `refresh_forms()` so both the dock AND the
+    //    tracker badges retire for `/repo/.wt/200`, while a newer SSE permission arriving AFTER
+    //    the scan started and the uncovered failing worktree badge are both preserved.
+    ui.refresh_forms();
+    let gen_pass3 = ui.forms_lane.generation;
+    let _ = forms_rx.try_recv();
+    let _ = sf_rx.try_recv();
+    // Simulate a brand-new SSE event arriving in `/repo/.wt/200` AFTER pass 3 started.
+    let newer_sse_obs = codenomad_client::stream::pending_observation();
+    tracker.observe_permission_asked("ses_newer_sse", "perm_newer_sse".into(), None, 3.0, true);
+    tracker.record_request_dir(false, "perm_newer_sse", "/repo/.wt/200");
+    tracker.stamp_pending_hint(false, "ses_newer_sse", "perm_newer_sse", newer_sse_obs);
+
+    out.try_send(super::Result::GlobalForms(
+        agent_api::FormsSnapshot {
+            forms: Vec::new(),
+            global_complete: false,
+            scanned_global_directories: vec!["/repo/.wt/200".into()],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: vec!["/repo/.wt/200".into()],
+            external_item_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: true,
+            external_permissions_complete: false,
+        },
+        gen_pass3,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(
+        !ui.forms.iter().any(|f| f.id == "frm_other_wt"),
+        "settled OtherSession form must retire when its owning directory is scanned clean"
+    );
+    assert!(
+        !ui.permissions.iter().any(|p| p.id == "perm_other_wt"),
+        "settled external permission must retire when its owning directory is scanned clean"
+    );
+    assert!(
+        ui.forms.iter().any(|f| f.id == "frm_mission_target"),
+        "active session form must remain intact across partial global sweep"
+    );
+    assert!(tracker.reconcile_agent_pending(&ui, 4.0, true));
+    assert_eq!(
+        tracker.row_status("ses_other", 4.0, true),
+        None,
+        "partial clean scan of /repo/.wt/200 must clear both NeedsPermission and NeedsInput badges for ses_other"
+    );
+    assert_eq!(
+        tracker.row_status("ses_newer_sse", 4.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsPermission),
+        "newer SSE event observed after the partial scan started must not be pruned"
+    );
+    assert_eq!(
+        tracker.row_status("ses_failing", 4.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsInput),
+        "pending form in an uncovered failing worktree must remain lit"
+    );
+}
+
+#[test]
+fn form_badge_pruning_is_independent_of_dock_cap_and_arrival_order() {
+    for global_first in [true, false] {
+        let (jobs, _jobs_rx) = super::bounded(4);
+        let (stop, _stop_rx) = super::bounded(2);
+        let (out, results) = super::bounded(16);
+        let (forms_tx, forms_rx) = super::bounded(4);
+        let (sf_tx, sf_rx) = super::bounded(4);
+        let mut handle = super::Handle::test(jobs, stop, results);
+        handle.session_id = "ses_active".into();
+        handle.forms = forms_tx;
+        handle.session_forms = Some(sf_tx);
+        let mut ui = super::Ui::new(handle);
+        ui.online = true;
+        let _ = forms_rx.try_recv();
+        let _ = sf_rx.try_recv();
+        ui.forms_lane.reading = false;
+        ui.session_forms_reading = false;
+
+        let mut tracker = crate::workspace::Tracker::default();
+        // Pre-seed badges for all 127 live external sessions + 1 genuinely settled external session.
+        for i in 0..127 {
+            tracker.observe_form_created(
+                &format!("ses_ext_{i}"),
+                format!("frm_ext_{i}"),
+                None,
+                1.0,
+                true,
+            );
+        }
+        tracker.observe_form_created("ses_settled", "frm_settled".into(), None, 1.0, true);
+
+        ui.refresh_forms();
+        let generation = ui.forms_lane.generation;
+        let _ = forms_rx.try_recv();
+        let _ = sf_rx.try_recv();
+
+        let global_forms: Vec<Form> = (0..127)
+            .map(|i| Form {
+                id: format!("frm_ext_{i}"),
+                title: format!("External {i}"),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: agent_api::FormOwner::OtherSession(format!("ses_ext_{i}")),
+            })
+            .collect();
+        let session_forms = vec![
+            Form {
+                id: "frm_own_0".into(),
+                title: "Own 0".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: agent_api::FormOwner::Session,
+            },
+            Form {
+                id: "frm_own_1".into(),
+                title: "Own 1".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: agent_api::FormOwner::Session,
+            },
+        ];
+        let global_result = super::Result::GlobalForms(
+            agent_api::FormsSnapshot {
+                forms: global_forms,
+                global_complete: true,
+                scanned_global_directories: vec!["/repo".into()],
+                scanned_unscoped_global: false,
+                scanned_other_sessions: Vec::new(),
+                attempted_global_directories: vec!["/repo".into()],
+                external_item_directories: Vec::new(),
+                external_permissions: Vec::new(),
+                external_permissions_known: true,
+                external_permissions_complete: true,
+            },
+            generation,
+        );
+        let session_result = super::Result::SessionForms(Some(session_forms), generation);
+
+        if global_first {
+            out.try_send(global_result).unwrap();
+            out.try_send(session_result).unwrap();
+        } else {
+            out.try_send(session_result).unwrap();
+            out.try_send(global_result).unwrap();
+        }
+        // Drain both replies in a single poll, mirroring concurrent worker completion.
+        assert!(ui.poll());
+        assert_eq!(
+            ui.forms.len(),
+            128,
+            "dock display list stays capped at 128 rows (global_first={global_first})"
+        );
+        assert!(
+            ui.forms_complete_rev != 0,
+            "global completeness must not be withdrawn by dock display truncation (global_first={global_first})"
+        );
+
+        tracker.reconcile_agent_pending(&ui, 2.0, true);
+        for i in 0..127 {
+            assert_eq!(
+                tracker.row_status(&format!("ses_ext_{i}"), 2.0, true),
+                Some(crate::workspace::SessionRowStatus::NeedsInput),
+                "still-pending external form #{i} must keep its badge regardless of dock cap or arrival order (global_first={global_first})"
+            );
+        }
+        assert_eq!(
+            tracker.row_status("ses_settled", 2.0, true),
+            None,
+            "genuinely settled external form must still be pruned in both arrival orders (global_first={global_first})"
+        );
+        assert_eq!(
+            tracker.row_status("ses_active", 2.0, true),
+            Some(crate::workspace::SessionRowStatus::NeedsInput)
+        );
+    }
+}
+
+#[test]
+fn permission_badge_pruning_is_independent_of_dock_cap_across_partial_scans() {
+    let (jobs, _jobs_rx) = super::bounded(4);
+    let (stop, _stop_rx) = super::bounded(2);
+    let (out, results) = super::bounded(16);
+    let (forms_tx, forms_rx) = super::bounded(4);
+    let (sf_tx, sf_rx) = super::bounded(4);
+    let mut handle = super::Handle::test(jobs, stop, results);
+    handle.session_id = "ses_active".into();
+    handle.forms = forms_tx;
+    handle.session_forms = Some(sf_tx);
+    let mut ui = super::Ui::new(handle);
+    ui.online = true;
+    let _ = forms_rx.try_recv();
+    let _ = sf_rx.try_recv();
+    ui.forms_lane.reading = false;
+    ui.session_forms_reading = false;
+
+    let mut tracker = crate::workspace::Tracker::default();
+
+    let make_perm = |id: &str, sid: &str| super::Permission {
+        id: id.into(),
+        session_id: sid.into(),
+        action: "bash".into(),
+        resources: vec![],
+        message: String::new(),
+        tool: None,
+        diff: None,
+        supported: true,
+    };
+
+    // Scans 1 & 2: partial scan covers worktree A with `perm_a` still pending so
+    // `external_perms_dir_coverage[A]` advances past `perm_a`'s observation stamp.
+    for tick in [1.0_f64, 2.0_f64] {
+        ui.refresh_forms();
+        let generation = ui.forms_lane.generation;
+        let _ = forms_rx.try_recv();
+        let _ = sf_rx.try_recv();
+        out.try_send(super::Result::GlobalForms(
+            agent_api::FormsSnapshot {
+                forms: Vec::new(),
+                global_complete: false,
+                scanned_global_directories: vec!["/repo/.wt/a".into()],
+                scanned_unscoped_global: false,
+                scanned_other_sessions: Vec::new(),
+                attempted_global_directories: vec!["/repo/.wt/a".into()],
+                external_item_directories: vec![("perm_a".into(), "/repo/.wt/a".into())],
+                external_permissions: vec![make_perm("perm_a", "ses_a")],
+                external_permissions_known: true,
+                external_permissions_complete: false,
+            },
+            generation,
+        ))
+        .unwrap();
+        assert!(ui.poll());
+        tracker.reconcile_agent_pending(&ui, tick, true);
+    }
+    assert_eq!(
+        tracker.row_status("ses_a", 2.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsPermission)
+    );
+
+    // Scan 3: partial scan covers worktree B returning 128 new external permissions, filling the
+    // 128-row dock display cap and evicting `perm_a` from `ui.permissions`.
+    ui.refresh_forms();
+    let generation = ui.forms_lane.generation;
+    let _ = forms_rx.try_recv();
+    let _ = sf_rx.try_recv();
+    let perms_b: Vec<_> = (0..128)
+        .map(|i| make_perm(&format!("perm_b_{i}"), &format!("ses_b_{i}")))
+        .collect();
+    let dirs_b: Vec<_> = (0..128)
+        .map(|i| (format!("perm_b_{i}"), "/repo/.wt/b".into()))
+        .collect();
+    out.try_send(super::Result::GlobalForms(
+        agent_api::FormsSnapshot {
+            forms: Vec::new(),
+            global_complete: false,
+            scanned_global_directories: vec!["/repo/.wt/b".into()],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: vec!["/repo/.wt/b".into()],
+            external_item_directories: dirs_b,
+            external_permissions: perms_b,
+            external_permissions_known: true,
+            external_permissions_complete: false,
+        },
+        generation,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(
+        !ui.permissions.iter().any(|p| p.id == "perm_a"),
+        "perm_a should be evicted from the 128-row dock list once worktree B fills all 128 slots"
+    );
+
+    tracker.reconcile_agent_pending(&ui, 3.0, true);
+    assert_eq!(
+        tracker.row_status("ses_a", 3.0, true),
+        Some(crate::workspace::SessionRowStatus::NeedsPermission),
+        "perm_a's badge must NOT be pruned when worktree B evicts it from the capped dock list"
+    );
+    for i in 0..128 {
+        assert_eq!(
+            tracker.row_status(&format!("ses_b_{i}"), 3.0, true),
+            Some(crate::workspace::SessionRowStatus::NeedsPermission)
+        );
+    }
+
+    // Scan 4: worktree A scans again with `perm_a` genuinely resolved -> badge IS pruned.
+    ui.refresh_forms();
+    let generation = ui.forms_lane.generation;
+    let _ = forms_rx.try_recv();
+    let _ = sf_rx.try_recv();
+    out.try_send(super::Result::GlobalForms(
+        agent_api::FormsSnapshot {
+            forms: Vec::new(),
+            global_complete: false,
+            scanned_global_directories: vec!["/repo/.wt/a".into()],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: vec!["/repo/.wt/a".into()],
+            external_item_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: true,
+            external_permissions_complete: false,
+        },
+        generation,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    tracker.reconcile_agent_pending(&ui, 4.0, true);
+    assert_eq!(
+        tracker.row_status("ses_a", 4.0, true),
+        None,
+        "once worktree A scans clean without perm_a, its badge must prune"
+    );
 }

@@ -16,6 +16,8 @@ pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use persistence::finish;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) use persistence::release_window_store;
+#[cfg(test)]
+pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 pub(crate) use state::contains_project;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]

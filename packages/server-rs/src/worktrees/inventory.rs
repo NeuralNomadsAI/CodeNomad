@@ -5,7 +5,7 @@ use super::linked::{conflict, git, missing, native, native_error, physical};
 use crate::{App, Error, Workspace, files};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
-pub(crate) use cache::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read};
+pub(crate) use cache::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read, is_http_inventory_warm};
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
 };
@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const SCAN_TIMEOUT: Duration = REFRESH_TIMEOUT;
 const ROOT_REGISTRATION_MISSING: &str = "worktree_root_registration_missing";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -630,6 +631,45 @@ impl Tree {
             && self.link_live()
             && identity(dir).ok() == self.identity
     }
+    pub(crate) fn live_for(&self, opened: &Path) -> bool {
+        self.layout.live_for(opened)
+    }
+    /// Every checkout and Git administration directory verified by `live` / `live_for` so a
+    /// publication guard can watch both `.git` markers and worktree admin files (`gitdir`,
+    /// `commondir`, `HEAD`, `config`, `config.worktree`).
+    pub(crate) fn watch_paths(&self, opened: Option<&Path>) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let mut push = |p: PathBuf| {
+            if !paths.iter().any(|existing| existing == &p) {
+                paths.push(p);
+            }
+        };
+        push(self.path.clone());
+        push(self.layout.root.clone());
+        push(self.layout.admin.clone());
+        push(self.layout.common.clone());
+        if let Some(parent) = self.layout.admin.parent() {
+            push(parent.to_path_buf());
+        }
+        if let Some(opened) = opened {
+            let mut cur = opened;
+            loop {
+                push(cur.to_path_buf());
+                if cur == self.layout.root {
+                    break;
+                }
+                let Some(parent) = cur.parent() else { break };
+                if !parent.starts_with(&self.layout.root) {
+                    break;
+                }
+                cur = parent;
+            }
+        }
+        paths
+    }
+    pub(crate) fn owns_path_live(&self, dir: &Path) -> bool {
+        self.owns_path(dir)
+    }
     /// `dir` (physical, possibly not yet existing) lies in this live checkout's project folder.
     /// Only `subagent-depth` (`ownership`) admits such subfolders, as the reference does.
     pub fn contains_live(&self, dir: &Path) -> bool {
@@ -693,6 +733,22 @@ impl Catalogue {
     pub fn by_directory(&self, dir: &str) -> Option<&Tree> {
         let path = physical(dir)?;
         self.trees.iter().find(|t| t.owns_path(&path))
+    }
+    /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
+    /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
+    pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
+        let path = match dunce::canonicalize(dir) {
+            Ok(p) if p.is_dir() => p,
+            Ok(_) => return Ok(None),
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                return Ok(None);
+            }
+            Err(_) => return Err(()),
+        };
+        let Some(tree) = self.trees.iter().find(|t| t.path == path) else {
+            return Ok(None);
+        };
+        if tree.owns_path(&path) { Ok(Some(tree)) } else { Err(()) }
     }
     pub fn by_registered(&self, dir: &str) -> Option<&Tree> {
         let path = physical(dir)?;
@@ -817,7 +873,7 @@ async fn root_at(
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
-    root_at(app, w, true, None, std::time::Duration::from_secs(12), Some(local)).await.is_ok()
+    root_at(app, w, true, None, SCAN_TIMEOUT, Some(local)).await.is_ok()
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await
@@ -830,18 +886,14 @@ async fn catalogue_in(
     scoped: bool,
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
+    let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
     let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
-    catalogue_in_at(
-        app,
-        w,
-        CatalogueRead::discovery(refresh),
-        scoped,
-        Some(&endpoint),
-        Duration::from_secs(12),
-        prechecked_local,
-    )
-    .await
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(native_error());
+    }
+    catalogue_in_at(app, w, CatalogueRead::discovery(refresh), scoped, Some(&endpoint), remaining, prechecked_local)
+        .await
 }
 
 pub(crate) async fn catalogue_at(
@@ -863,56 +915,60 @@ async fn catalogue_in_at(
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
-    let Root { project, local, main } = root_at(app, w, scoped, endpoint, timeout, prechecked_local).await?;
-    let config = scan::effective_config(&local.root).await?;
-    let verifier = scan::root_verifier(&config);
-    let native_dir = w.location["directory"].as_str().ok_or_else(native_error)?;
-    let project = project.as_str();
-    let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
-    if read == CatalogueRead::Refresh {
-        catalogue_native(
+    let deadline = tokio::time::Instant::now() + timeout;
+    tokio::time::timeout_at(deadline, async {
+        let remaining_budget = || {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() { Err(native_error()) } else { Ok(left) }
+        };
+        let Root { project, local, main } =
+            root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local).await?;
+        let config = scan::effective_config(&local.root).await?;
+        let verifier = scan::root_verifier(&config);
+        let native_dir = w.location["directory"].as_str().ok_or_else(native_error)?;
+        let project = project.as_str();
+        let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
+        if read == CatalogueRead::Refresh {
+            let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
+            catalogue_native(
+                app,
+                w,
+                endpoint,
+                Method::POST,
+                "/api/worktree/refresh",
+                &[],
+                Some(json!({"projectID":project})),
+                16384,
+                refresh_budget,
+            )
+            .await?;
+        }
+        // The reference lists every registration; only the response sizes are bounded.
+        let listing = if read != CatalogueRead::Listed {
+            Some(
+                tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
+                    .await
+                    .map_err(|_| native_error())?,
+            )
+        } else {
+            None
+        };
+        let remaining = remaining_budget()?;
+        let observation = cache::next_observation();
+        let entries = catalogue_native(
             app,
             w,
             endpoint,
-            Method::POST,
-            "/api/worktree/refresh",
-            &[],
-            Some(json!({"projectID":project})),
-            16384,
-            REFRESH_TIMEOUT,
+            Method::GET,
+            "/api/worktree",
+            &[("projectID", project)],
+            None,
+            4 << 20,
+            remaining,
         )
-        .await?;
-    }
-    // The reference lists every registration; only the response sizes are bounded.
-    let deadline = tokio::time::Instant::now() + timeout;
-    let listing = if read != CatalogueRead::Listed {
-        Some(
-            tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
-                .await
-                .map_err(|_| native_error())?,
-        )
-    } else {
-        None
-    };
-    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-    if remaining.is_zero() {
-        return Err(native_error());
-    }
-    let observation = cache::next_observation();
-    let entries = catalogue_native(
-        app,
-        w,
-        endpoint,
-        Method::GET,
-        "/api/worktree",
-        &[("projectID", project)],
-        None,
-        4 << 20,
-        remaining,
-    )
-    .await;
-    drop(listing);
-    let entries = entries?;
+        .await;
+        drop(listing);
+        let entries = entries?;
     #[cfg(test)]
     cache::after_native_list().await;
     let entries = entries.as_array().ok_or_else(native_error)?;
@@ -1103,6 +1159,9 @@ async fn catalogue_in_at(
         trees: checked,
         observation,
     })
+    })
+    .await
+    .map_err(|_| native_error())?
 }
 
 #[cfg(test)]

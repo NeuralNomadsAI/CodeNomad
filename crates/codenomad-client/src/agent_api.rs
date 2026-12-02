@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
 const CONTROL_READ_BUDGET: Duration = Duration::from_secs(15);
+const GLOBAL_FORMS_BUDGET: Duration = Duration::from_secs(35);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct ModelLimit {
     #[serde(default)]
@@ -215,6 +216,21 @@ pub struct FormsSnapshot {
     /// When `false`, previously known external forms from unscanned directories are retained.
     pub global_complete: bool,
     pub scanned_global_directories: Vec<String>,
+    /// Whether an unscoped global `/form` read (`FormOwner::Global(None)`) completed without
+    /// truncation, allowing partial snapshots to retire settled location-less global forms.
+    pub scanned_unscoped_global: bool,
+    /// Other session IDs authoritatively scanned (e.g. targeted failed-mutation reconciliation
+    /// via `GET session/{id}/form`), allowing partial snapshots to retire settled forms for those
+    /// sessions without a full workspace sweep.
+    pub scanned_other_sessions: Vec<String>,
+    /// Directories attempted during this pass (including failed batches) so follow-up schedulers
+    /// can distinguish forward traversal past broken worktrees from a true stall without treating
+    /// failed directories as authoritatively scanned.
+    pub attempted_global_directories: Vec<String>,
+    /// Source directory mapping `(request_id, directory)` for discovered `OtherSession` forms and
+    /// external permissions so partial multi-pass sweeps can retire settled items when their
+    /// owning directory is authoritatively scanned clean.
+    pub external_item_directories: Vec<(String, String)>,
     /// Workspace-wide pending permissions belonging to sessions other than the active session.
     pub external_permissions: Vec<Permission>,
     /// Whether `external_permissions` came from an authoritative workspace pending scan.
@@ -229,6 +245,10 @@ impl FormsSnapshot {
             forms,
             global_complete: true,
             scanned_global_directories: Vec::new(),
+            scanned_unscoped_global: false,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: Vec::new(),
+            external_item_directories: Vec::new(),
             external_permissions: Vec::new(),
             external_permissions_known: false,
             external_permissions_complete: false,
@@ -236,6 +256,16 @@ impl FormsSnapshot {
     }
 
     pub fn merge_prior(self, prior: &[Form], settled_id: Option<&str>) -> Vec<Form> {
+        let empty = std::collections::HashMap::new();
+        self.merge_prior_with_dirs(prior, settled_id, &empty)
+    }
+
+    pub fn merge_prior_with_dirs(
+        self,
+        prior: &[Form],
+        settled_id: Option<&str>,
+        prior_dirs: &std::collections::HashMap<String, String>,
+    ) -> Vec<Form> {
         if self.global_complete {
             return self.forms;
         }
@@ -251,18 +281,29 @@ impl FormsSnapshot {
             }
             match &existing.owner {
                 FormOwner::Session => continue,
-                FormOwner::OtherSession(_) => {
-                    if seen.insert(existing.id.clone()) {
+                FormOwner::OtherSession(other_sid) => {
+                    let session_scanned = self
+                        .scanned_other_sessions
+                        .iter()
+                        .any(|scanned| scanned == other_sid);
+                    let dir_scanned = prior_dirs.get(&existing.id).is_some_and(|dir| {
+                        self.scanned_global_directories
+                            .iter()
+                            .any(|scanned| crate::same_server_path(scanned, dir))
+                    });
+                    if !session_scanned && !dir_scanned && seen.insert(existing.id.clone()) {
                         merged.push(existing.clone());
                     }
                 }
                 FormOwner::Global(location) => {
-                    let dir_scanned = location.as_ref().is_some_and(|loc| {
-                        self.scanned_global_directories
+                    let covered = match location.as_ref() {
+                        Some(loc) => self
+                            .scanned_global_directories
                             .iter()
-                            .any(|scanned| crate::same_server_path(scanned, &loc.directory))
-                    });
-                    if !dir_scanned && seen.insert(existing.id.clone()) {
+                            .any(|scanned| crate::same_server_path(scanned, &loc.directory)),
+                        None => self.scanned_unscoped_global,
+                    };
+                    if !covered && seen.insert(existing.id.clone()) {
                         merged.push(existing.clone());
                     }
                 }
@@ -276,6 +317,9 @@ struct GlobalFormsScan {
     forms: Vec<Form>,
     complete: bool,
     scanned_directories: Vec<String>,
+    scanned_unscoped_global: bool,
+    attempted_directories: Vec<String>,
+    external_item_directories: Vec<(String, String)>,
     external_permissions: Vec<Permission>,
     external_permissions_known: bool,
     external_permissions_complete: bool,
@@ -287,6 +331,9 @@ impl GlobalFormsScan {
             forms: Vec::new(),
             complete: false,
             scanned_directories: Vec::new(),
+            scanned_unscoped_global: false,
+            attempted_directories: Vec::new(),
+            external_item_directories: Vec::new(),
             external_permissions: Vec::new(),
             external_permissions_known: false,
             external_permissions_complete: false,
@@ -298,6 +345,212 @@ enum PendingRequestsOutcome {
     Supported(GlobalFormsScan),
     Unsupported,
     Failed,
+}
+
+enum PendingRequestsBatchOutcome {
+    Entries(Vec<Value>),
+    Unsupported,
+    Failed { timed_out: bool },
+}
+
+struct PendingScanAccumulator<'a> {
+    session: &'a str,
+    out: Vec<Form>,
+    seen: std::collections::HashSet<String>,
+    ext_perms: Vec<Permission>,
+    seen_perms: std::collections::HashSet<String>,
+    perms_truncated: bool,
+    scanned_directories: Vec<String>,
+    attempted_directories: Vec<String>,
+    external_item_directories: Vec<(String, String)>,
+    any_batch_ok: bool,
+    all_ok: bool,
+    first_incomplete_pos: Option<usize>,
+}
+
+impl<'a> PendingScanAccumulator<'a> {
+    fn new(session: &'a str, all_dirs_fit: bool) -> Self {
+        Self {
+            session,
+            out: Vec::new(),
+            seen: std::collections::HashSet::new(),
+            ext_perms: Vec::new(),
+            seen_perms: std::collections::HashSet::new(),
+            perms_truncated: false,
+            scanned_directories: Vec::new(),
+            attempted_directories: Vec::new(),
+            external_item_directories: Vec::new(),
+            any_batch_ok: false,
+            all_ok: all_dirs_fit,
+            first_incomplete_pos: None,
+        }
+    }
+
+    fn record_attempted(&mut self, batch: &[String]) {
+        const MAX_ATTEMPTED: usize = 4096;
+        for dir in batch {
+            if self.attempted_directories.len() >= MAX_ATTEMPTED {
+                break;
+            }
+            self.attempted_directories.push(dir.clone());
+        }
+    }
+
+    fn ingest_batch(&mut self, batch_start: usize, outcome: PendingRequestsBatchOutcome) {
+        let entries = match outcome {
+            PendingRequestsBatchOutcome::Entries(entries) => {
+                self.any_batch_ok = true;
+                entries
+            }
+            PendingRequestsBatchOutcome::Failed { .. }
+            | PendingRequestsBatchOutcome::Unsupported => {
+                self.all_ok = false;
+                self.first_incomplete_pos.get_or_insert(batch_start);
+                return;
+            }
+        };
+        if self.out.len() >= 128 {
+            self.all_ok = false;
+            self.first_incomplete_pos.get_or_insert(batch_start);
+            return;
+        }
+        let mut batch_ok = entries.len() <= 64;
+        if !batch_ok {
+            self.all_ok = false;
+        }
+        for entry in entries.iter().take(64) {
+            if entry["status"] != "ok" {
+                self.all_ok = false;
+                batch_ok = false;
+                continue;
+            }
+            let Some(entry_dir) = entry["directory"].as_str().filter(|d| !d.trim().is_empty())
+            else {
+                self.all_ok = false;
+                batch_ok = false;
+                continue;
+            };
+            let Some(locations) = entry["locations"].as_array() else {
+                self.all_ok = false;
+                batch_ok = false;
+                continue;
+            };
+            let mut entry_complete = locations.len() <= 64;
+            let mut loc_dirs = Vec::new();
+            for loc_entry in locations.iter().take(64) {
+                let location = parse_form_location(&loc_entry["location"], Some(entry_dir));
+                let item_dir = location
+                    .as_ref()
+                    .map_or(entry_dir, |loc| loc.directory.as_str());
+                if let Some(ref loc) = location {
+                    loc_dirs.push(loc.directory.clone());
+                }
+                if let Some(perm_val) = loc_entry.get("permissions") {
+                    if perm_val.as_array().is_some_and(|rows| rows.len() > 128) {
+                        self.perms_truncated = true;
+                        entry_complete = false;
+                    }
+                    if let Ok(parsed) = crate::agent_permissions::parse_array_any(perm_val) {
+                        for perm in parsed {
+                            if perm.session_id == self.session {
+                                continue;
+                            }
+                            if self.ext_perms.len() >= 128 {
+                                self.perms_truncated = true;
+                                entry_complete = false;
+                                break;
+                            }
+                            if self.seen_perms.insert(perm.id.clone()) {
+                                self.external_item_directories
+                                    .push((perm.id.clone(), item_dir.to_owned()));
+                                self.ext_perms.push(perm);
+                            }
+                        }
+                    } else {
+                        self.perms_truncated = true;
+                        entry_complete = false;
+                    }
+                } else {
+                    self.perms_truncated = true;
+                    entry_complete = false;
+                }
+                if let Some(form_rows) = loc_entry["forms"].as_array() {
+                    if form_rows.len() > 128 {
+                        entry_complete = false;
+                    } else {
+                        let before = self.out.len();
+                        decode_workspace_form_rows(
+                            form_rows,
+                            self.session,
+                            true,
+                            &location,
+                            &mut self.seen,
+                            &mut self.out,
+                        );
+                        for form in &self.out[before..] {
+                            if matches!(form.owner, FormOwner::OtherSession(_)) {
+                                self.external_item_directories
+                                    .push((form.id.clone(), item_dir.to_owned()));
+                            }
+                        }
+                        if self.out.len() >= 128 && self.out.len() > before {
+                            entry_complete = false;
+                            self.all_ok = false;
+                            batch_ok = false;
+                            break;
+                        }
+                    }
+                } else {
+                    entry_complete = false;
+                }
+            }
+            if entry_complete {
+                push_scanned_directory(&mut self.scanned_directories, entry_dir);
+                for dir in loc_dirs {
+                    push_scanned_directory(&mut self.scanned_directories, &dir);
+                }
+            } else {
+                self.all_ok = false;
+                batch_ok = false;
+            }
+            if self.out.len() >= 128 {
+                self.all_ok = false;
+                batch_ok = false;
+                break;
+            }
+        }
+        if !batch_ok {
+            self.first_incomplete_pos.get_or_insert(batch_start);
+        }
+    }
+}
+
+fn split_pending_request_batches_capped(
+    directories: &[String],
+    max_dirs: Option<usize>,
+) -> Vec<Vec<String>> {
+    const MAX_BATCH_DIRS: usize = 16;
+    const MAX_QUERY_BYTES: usize = 6000;
+    let limit = max_dirs.unwrap_or(MAX_BATCH_DIRS).clamp(1, MAX_BATCH_DIRS);
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut query_bytes = 0usize;
+    for dir in directories {
+        // Worst-case percent-encoded contribution: `directories=` (12) + 3 * len + `&` (1).
+        let encoded = 13 + dir.len().saturating_mul(3);
+        if !current.is_empty()
+            && (current.len() >= limit || query_bytes.saturating_add(encoded) > MAX_QUERY_BYTES)
+        {
+            batches.push(std::mem::take(&mut current));
+            query_bytes = 0;
+        }
+        current.push(dir.clone());
+        query_bytes = query_bytes.saturating_add(encoded);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
 }
 
 fn push_scanned_directory(scanned: &mut Vec<String>, directory: &str) {
@@ -699,8 +952,8 @@ impl Backend {
             .error_for_status()?;
         crate::agent_permissions::read_detail(response, target_session, id).await
     }
-    pub async fn forms_snapshot(&self) -> Option<FormsSnapshot> {
-        let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
+    /// Reads only the active session's Forms (fast, never blocked by the global worktree sweep).
+    pub async fn session_forms_snapshot(&self) -> Option<Vec<Form>> {
         let session_raw = self
             .control_get_within(
                 &format!("session/{}/form", self.session),
@@ -708,10 +961,181 @@ impl Backend {
             )
             .await
             .ok()?;
-        let mut out = forms(&session_raw, &self.session).ok()?;
+        forms(&session_raw, &self.session).ok()
+    }
+
+    /// Runs the workspace-wide global forms/permissions scan and merges it onto `session_forms`.
+    pub async fn global_forms_snapshot(&self, session_forms: Vec<Form>) -> FormsSnapshot {
+        self.merge_global_forms(session_forms, GLOBAL_FORMS_BUDGET)
+            .await
+    }
+
+    /// Runs ONLY the workspace-wide global forms/permissions scan without re-reading the active
+    /// session's `/form` endpoint (used when session Forms are fetched on their own lane).
+    pub async fn global_forms_only_snapshot(&self) -> FormsSnapshot {
+        self.merge_global_forms(Vec::new(), GLOBAL_FORMS_BUDGET)
+            .await
+    }
+
+    /// Reconciles a failed form mutation against only its owning scope (the active session plus,
+    /// for another session or global form, that exact owner) without blocking on a full sweep.
+    pub async fn reconcile_form_owner_snapshot(&self, action: &Action) -> Option<FormsSnapshot> {
+        let owner = match action {
+            Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => owner,
+            _ => return self.forms_snapshot().await,
+        };
+        let mut out = self.session_forms_snapshot().await?;
         let mut seen: std::collections::HashSet<String> =
             out.iter().map(|form| form.id.clone()).collect();
-        let global = self.global_forms_within(deadline).await;
+        let mut scanned_global_directories = Vec::new();
+        let mut scanned_unscoped_global = false;
+        let mut scanned_other_sessions = Vec::new();
+        let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
+        match owner {
+            FormOwner::Session => {}
+            FormOwner::OtherSession(session_id) => {
+                if valid_id(session_id) {
+                    let timeout =
+                        deadline.saturating_duration_since(crate::runtime::Instant::now());
+                    if !timeout.is_zero()
+                        && let Ok(response) = self
+                            .client
+                            .get(self.control_url(&format!("session/{session_id}/form")))
+                            .timeout(timeout)
+                            .send()
+                            .await
+                    {
+                        let status = response.status();
+                        if status.as_u16() == 404 {
+                            // Confirmed absent session: retire any stale form for this owner.
+                            scanned_other_sessions.push(session_id.clone());
+                        } else if status.is_success()
+                            && let Ok(raw) = read_json(response).await
+                            && let Ok(other_forms) = forms(&raw, session_id)
+                        {
+                            let mut truncated = false;
+                            for mut form in other_forms {
+                                if out.len() >= 128 {
+                                    truncated = true;
+                                    break;
+                                }
+                                if session_id != &self.session {
+                                    form.owner = FormOwner::OtherSession(session_id.clone());
+                                }
+                                if seen.insert(form.id.clone()) {
+                                    out.push(form);
+                                }
+                            }
+                            if !truncated {
+                                scanned_other_sessions.push(session_id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            FormOwner::Global(location) => {
+                let mut reconciled = false;
+                if let Ok((global_forms, resolved_location, complete)) = self
+                    .list_global_forms_at(location.as_ref(), true, deadline)
+                    .await
+                    && (!global_forms.is_empty()
+                        || location.as_ref().is_none_or(|l| l.workspace_id.is_none()))
+                {
+                    let mut truncated = false;
+                    for form in global_forms {
+                        if out.len() >= 128 {
+                            truncated = true;
+                            break;
+                        }
+                        if seen.insert(form.id.clone()) {
+                            out.push(form);
+                        }
+                    }
+                    if complete && !truncated {
+                        if let Some(loc) = location {
+                            push_scanned_directory(&mut scanned_global_directories, &loc.directory);
+                        } else {
+                            scanned_unscoped_global = true;
+                        }
+                        if let Some(resolved) = resolved_location {
+                            push_scanned_directory(
+                                &mut scanned_global_directories,
+                                &resolved.directory,
+                            );
+                        }
+                        reconciled = true;
+                    }
+                }
+                if !reconciled
+                    && let Some(loc) = location
+                    && loc.workspace_id.is_some()
+                    && let PendingRequestsOutcome::Supported(scan) = self
+                        .pending_requests_global_forms(
+                            std::slice::from_ref(&loc.directory),
+                            true,
+                            deadline,
+                        )
+                        .await
+                {
+                    let mut truncated = false;
+                    for form in scan.forms {
+                        if out.len() >= 128 {
+                            truncated = true;
+                            break;
+                        }
+                        if seen.insert(form.id.clone()) {
+                            out.push(form);
+                        }
+                    }
+                    if !truncated {
+                        for dir in scan.scanned_directories {
+                            push_scanned_directory(&mut scanned_global_directories, &dir);
+                        }
+                    }
+                }
+            }
+        }
+        Some(FormsSnapshot {
+            forms: out,
+            global_complete: false,
+            scanned_global_directories,
+            scanned_unscoped_global,
+            scanned_other_sessions,
+            attempted_global_directories: Vec::new(),
+            external_item_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: false,
+            external_permissions_complete: false,
+        })
+    }
+
+    pub async fn forms_snapshot(&self) -> Option<FormsSnapshot> {
+        self.forms_snapshot_with_budgets(CONTROL_READ_BUDGET, GLOBAL_FORMS_BUDGET)
+            .await
+    }
+
+    async fn forms_snapshot_with_budgets(
+        &self,
+        session_budget: Duration,
+        global_budget: Duration,
+    ) -> Option<FormsSnapshot> {
+        let session_raw = self
+            .control_get_within(&format!("session/{}/form", self.session), session_budget)
+            .await
+            .ok()?;
+        let out = forms(&session_raw, &self.session).ok()?;
+        Some(self.merge_global_forms(out, global_budget).await)
+    }
+
+    async fn merge_global_forms(
+        &self,
+        mut out: Vec<Form>,
+        global_budget: Duration,
+    ) -> FormsSnapshot {
+        let mut seen: std::collections::HashSet<String> =
+            out.iter().map(|form| form.id.clone()).collect();
+        let global_deadline = crate::runtime::Instant::now() + global_budget;
+        let global = self.global_forms_within(global_deadline).await;
         let mut truncated = false;
         for form in global.forms {
             if out.len() >= 128 {
@@ -722,7 +1146,7 @@ impl Backend {
                 out.push(form);
             }
         }
-        Some(FormsSnapshot {
+        FormsSnapshot {
             forms: out,
             global_complete: global.complete && !truncated,
             scanned_global_directories: if truncated {
@@ -730,16 +1154,22 @@ impl Backend {
             } else {
                 global.scanned_directories
             },
+            scanned_unscoped_global: !truncated && global.scanned_unscoped_global,
+            scanned_other_sessions: Vec::new(),
+            attempted_global_directories: global.attempted_directories,
+            external_item_directories: global.external_item_directories,
             external_permissions: global.external_permissions,
             external_permissions_known: global.external_permissions_known,
             external_permissions_complete: global.external_permissions_complete,
-        })
+        }
     }
 
     async fn workspace_form_directories(
         &self,
         deadline: crate::runtime::Instant,
     ) -> Option<(Vec<String>, bool)> {
+        const MAX_WORKTREE_INVENTORY: usize = 4096;
+        const WORKTREE_INVENTORY_BYTES: usize = 8 * 1024 * 1024;
         let timeout = deadline.saturating_duration_since(crate::runtime::Instant::now());
         if timeout.is_zero() {
             return None;
@@ -755,9 +1185,11 @@ impl Backend {
             .await
             .and_then(|r| r.error_for_status())
             .ok()?;
-        let data = read_json(response).await.ok()?;
+        let data = crate::backend::read_json_limited(response, WORKTREE_INVENTORY_BYTES)
+            .await
+            .ok()?;
         let trees = data["worktrees"].as_array()?;
-        if trees.len() > 128 {
+        if trees.len() > MAX_WORKTREE_INVENTORY {
             return None;
         }
         let mut dirs = Vec::new();
@@ -775,7 +1207,7 @@ impl Backend {
                 continue;
             };
             if !dirs.iter().any(|existing: &String| existing == dir) {
-                if dirs.len() >= 64 {
+                if dirs.len() >= MAX_WORKTREE_INVENTORY {
                     all_fit = false;
                     break;
                 }
@@ -785,22 +1217,18 @@ impl Backend {
         Some((dirs, all_fit))
     }
 
-    async fn pending_requests_global_forms(
+    async fn pending_requests_batch(
         &self,
-        directories: &[String],
-        all_dirs_fit: bool,
+        batch: &[String],
         deadline: crate::runtime::Instant,
-    ) -> PendingRequestsOutcome {
-        if directories.is_empty() {
-            return PendingRequestsOutcome::Unsupported;
-        }
-        let timeout = deadline.saturating_duration_since(crate::runtime::Instant::now());
+    ) -> PendingRequestsBatchOutcome {
+        let now = crate::runtime::Instant::now();
+        let timeout = deadline.saturating_duration_since(now);
         if timeout.is_zero() {
-            return PendingRequestsOutcome::Failed;
+            return PendingRequestsBatchOutcome::Failed { timed_out: true };
         }
-        let query: Vec<(&str, &str)> = directories
+        let query: Vec<(&str, &str)> = batch
             .iter()
-            .take(64)
             .map(|dir| ("directories", dir.as_str()))
             .collect();
         let response = match self
@@ -815,131 +1243,535 @@ impl Backend {
             .await
         {
             Ok(resp) => resp,
-            Err(_) => return PendingRequestsOutcome::Failed,
+            Err(err) => {
+                let timed_out = err.is_timeout()
+                    || deadline
+                        .saturating_duration_since(crate::runtime::Instant::now())
+                        .is_zero();
+                return PendingRequestsBatchOutcome::Failed { timed_out };
+            }
         };
         let status = response.status();
         if matches!(status.as_u16(), 404 | 405 | 501) {
-            return PendingRequestsOutcome::Unsupported;
+            return PendingRequestsBatchOutcome::Unsupported;
         }
         if !status.is_success() {
-            return PendingRequestsOutcome::Failed;
+            return PendingRequestsBatchOutcome::Failed { timed_out: false };
         }
-        let Ok(body) = read_json(response).await else {
-            return PendingRequestsOutcome::Failed;
+        let Ok(mut body) = read_json(response).await else {
+            let timed_out = deadline
+                .saturating_duration_since(crate::runtime::Instant::now())
+                .is_zero();
+            return PendingRequestsBatchOutcome::Failed { timed_out };
         };
         if body["supported"] == false {
-            return PendingRequestsOutcome::Unsupported;
+            return PendingRequestsBatchOutcome::Unsupported;
         }
         if body["supported"] != true {
-            return PendingRequestsOutcome::Failed;
+            return PendingRequestsBatchOutcome::Failed { timed_out: false };
         }
-        let Some(entries) = body["directories"].as_array() else {
-            return PendingRequestsOutcome::Failed;
+        let Some(Value::Array(entries)) = body.get_mut("directories").map(Value::take) else {
+            return PendingRequestsBatchOutcome::Failed { timed_out: false };
         };
-        let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut ext_perms = Vec::new();
-        let mut seen_perms = std::collections::HashSet::new();
-        let mut perms_truncated = false;
-        let mut scanned_directories = Vec::new();
-        let mut all_ok = all_dirs_fit && entries.len() <= 64;
-        for entry in entries.iter().take(64) {
-            if entry["status"] != "ok" {
-                all_ok = false;
-                continue;
-            }
-            let Some(entry_dir) = entry["directory"].as_str().filter(|d| !d.trim().is_empty())
-            else {
-                all_ok = false;
-                continue;
-            };
-            let Some(locations) = entry["locations"].as_array() else {
-                all_ok = false;
-                continue;
-            };
-            let mut entry_complete = locations.len() <= 64;
-            let mut loc_dirs = Vec::new();
-            for loc_entry in locations.iter().take(64) {
-                let location = parse_form_location(&loc_entry["location"], Some(entry_dir));
-                if let Some(ref loc) = location {
-                    loc_dirs.push(loc.directory.clone());
-                }
-                if let Some(perm_val) = loc_entry.get("permissions") {
-                    if perm_val.as_array().is_some_and(|rows| rows.len() > 128) {
-                        perms_truncated = true;
-                        entry_complete = false;
-                    }
-                    if let Ok(parsed) = crate::agent_permissions::parse_array_any(perm_val) {
-                        for perm in parsed {
-                            if perm.session_id == self.session {
-                                continue;
-                            }
-                            if ext_perms.len() >= 128 {
-                                perms_truncated = true;
-                                entry_complete = false;
-                                break;
-                            }
-                            if seen_perms.insert(perm.id.clone()) {
-                                ext_perms.push(perm);
-                            }
-                        }
-                    } else {
-                        perms_truncated = true;
-                        entry_complete = false;
-                    }
-                } else {
-                    perms_truncated = true;
-                    entry_complete = false;
-                }
-                if let Some(form_rows) = loc_entry["forms"].as_array() {
-                    if form_rows.len() > 128 {
-                        entry_complete = false;
-                    } else {
-                        let before = out.len();
-                        decode_workspace_form_rows(
-                            form_rows,
-                            &self.session,
-                            true,
-                            &location,
-                            &mut seen,
-                            &mut out,
-                        );
-                        if out.len() >= 128 && out.len() > before {
-                            entry_complete = false;
-                            all_ok = false;
-                            break;
-                        }
-                    }
-                } else {
-                    entry_complete = false;
+        PendingRequestsBatchOutcome::Entries(entries)
+    }
+
+    async fn pending_requests_global_forms(
+        &self,
+        directories: &[String],
+        all_dirs_fit: bool,
+        deadline: crate::runtime::Instant,
+    ) -> PendingRequestsOutcome {
+        const PENDING_REQUESTS_CONCURRENCY: usize = 4;
+        const MAX_SPLIT_RPCS: usize = 32;
+        const MAX_CONSECUTIVE_SINGLETON_FAILURES: usize = 4;
+        const MAX_SINGLE_BATCH_TIMEOUT: Duration = Duration::from_secs(5);
+        const MIN_SINGLE_BATCH_TIMEOUT: Duration = Duration::from_millis(250);
+        if directories.is_empty() {
+            return PendingRequestsOutcome::Unsupported;
+        }
+        let saved = self.client.pending_scan_state(&self.workspace);
+        let start_offset = saved.cursor % directories.len();
+        let mut learned_batch_size = saved.max_batch_size;
+        let ordered: Vec<String> = if start_offset == 0 {
+            directories.to_vec()
+        } else {
+            directories[start_offset..]
+                .iter()
+                .chain(&directories[..start_offset])
+                .cloned()
+                .collect()
+        };
+
+        // Reconstruct any carried-forward unfinished splits from the previous sweep (filtering
+        // removed worktrees and re-chunking to `learned_batch_size` if known), then interleave
+        // them with fresh rotated batches so a persistently slow split can never starve later worktrees.
+        let mut carried_dirs: Vec<String> = Vec::new();
+        let mut carried_queue: std::collections::VecDeque<(usize, Vec<String>, bool)> =
+            std::collections::VecDeque::new();
+        for split in saved.pending_splits {
+            let mut filtered: Vec<String> = Vec::new();
+            for dir in split {
+                let Some(canonical) = ordered
+                    .iter()
+                    .find(|known| crate::same_server_path(known, &dir))
+                else {
+                    continue;
+                };
+                if !carried_dirs
+                    .iter()
+                    .any(|seen| crate::same_server_path(seen, canonical))
+                {
+                    carried_dirs.push(canonical.clone());
+                    filtered.push(canonical.clone());
                 }
             }
-            if entry_complete {
-                push_scanned_directory(&mut scanned_directories, entry_dir);
-                for dir in loc_dirs {
-                    push_scanned_directory(&mut scanned_directories, &dir);
+            if !filtered.is_empty() {
+                for chunk in split_pending_request_batches_capped(&filtered, learned_batch_size) {
+                    let pos = ordered
+                        .iter()
+                        .position(|d| crate::same_server_path(d, &chunk[0]))
+                        .unwrap_or(0);
+                    carried_queue.push_back((pos, chunk, true));
+                }
+            }
+        }
+        let remaining_ordered: Vec<(usize, String)> = ordered
+            .iter()
+            .enumerate()
+            .filter(|(_, dir)| {
+                !carried_dirs
+                    .iter()
+                    .any(|seen| crate::same_server_path(seen, dir))
+            })
+            .map(|(idx, dir)| (idx, dir.clone()))
+            .collect();
+        let mut fresh_queue: std::collections::VecDeque<(usize, Vec<String>, bool)> =
+            std::collections::VecDeque::new();
+        if !remaining_ordered.is_empty() {
+            let rem_dirs: Vec<String> = remaining_ordered.iter().map(|(_, d)| d.clone()).collect();
+            let mut cursor = 0usize;
+            for chunk in split_pending_request_batches_capped(&rem_dirs, learned_batch_size) {
+                let start_pos = remaining_ordered
+                    .get(cursor)
+                    .map(|(pos, _)| *pos)
+                    .unwrap_or(0);
+                cursor += chunk.len();
+                fresh_queue.push_back((start_pos, chunk, false));
+            }
+        }
+        let mut pending_batches: std::collections::VecDeque<(usize, Vec<String>, bool)> =
+            std::collections::VecDeque::with_capacity(carried_queue.len() + fresh_queue.len());
+        let fresh_first = learned_batch_size.is_none();
+        while !carried_queue.is_empty() || !fresh_queue.is_empty() {
+            if fresh_first {
+                if let Some(item) = fresh_queue.pop_front() {
+                    pending_batches.push_back(item);
+                }
+                if let Some(item) = carried_queue.pop_front() {
+                    pending_batches.push_back(item);
                 }
             } else {
-                all_ok = false;
-            }
-            if out.len() >= 128 {
-                all_ok = false;
-                break;
+                if let Some(item) = carried_queue.pop_front() {
+                    pending_batches.push_back(item);
+                }
+                if let Some(item) = fresh_queue.pop_front() {
+                    pending_batches.push_back(item);
+                }
             }
         }
+        let Some((first_start, first_batch, first_was_split)) = pending_batches.pop_front() else {
+            return PendingRequestsOutcome::Unsupported;
+        };
+
+        let batch_rpc_deadline = |has_other_work: bool| -> crate::runtime::Instant {
+            let now = crate::runtime::Instant::now();
+            let remaining = deadline.saturating_duration_since(now);
+            if !has_other_work || remaining.is_zero() {
+                return deadline;
+            }
+            let cap = (remaining / 3)
+                .max(MIN_SINGLE_BATCH_TIMEOUT)
+                .min(MAX_SINGLE_BATCH_TIMEOUT)
+                .min(remaining);
+            now + cap
+        };
+
+        let first_has_other = !pending_batches.is_empty() || first_batch.len() > 1;
+        let first_outcome = self
+            .pending_requests_batch(&first_batch, batch_rpc_deadline(first_has_other))
+            .await;
+        if matches!(first_outcome, PendingRequestsBatchOutcome::Unsupported) {
+            // Preserve the numeric scan cursor so the legacy `/form` fallback continues rotating
+            // past the first 16 worktrees across successive unsupported probes.
+            self.client.clear_pending_splits(&self.workspace);
+            return PendingRequestsOutcome::Unsupported;
+        }
+
+        let mut acc = PendingScanAccumulator::new(&self.session, all_dirs_fit);
+        // Depth-first stack of failed multi-directory batches so we drill ONE oversized batch
+        // all the way down to a readable size (down to singletons in log2(16)*2 = 8 RPCs)
+        // instead of burning the split budget on size-8 halves across different batches.
+        let mut split_stack: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut split_rpcs = 0usize;
+        let mut consecutive_singleton_failures = 0usize;
+        // Smallest sub-batch size where BOTH halves failed — distinguishes a systematic batch
+        // payload limit (e.g. 4 MiB cap) from a single broken worktree inside a healthy batch.
+        let mut min_both_failed_len: Option<usize> = None;
+
+        let rechunk_queues =
+            |limit: usize,
+             stack: &mut Vec<(usize, Vec<String>)>,
+             queue: &mut std::collections::VecDeque<(usize, Vec<String>, bool)>| {
+                // Move remaining stack entries into smaller chunks at the front of `queue` so the
+                // concurrent wave loop processes them immediately at the learned working size.
+                let mut drained_stack = Vec::new();
+                while let Some((st, batch)) = stack.pop() {
+                    let mut offset = 0usize;
+                    for chunk in split_pending_request_batches_capped(&batch, Some(limit)) {
+                        let c_len = chunk.len();
+                        drained_stack.push((st + offset, chunk, true));
+                        offset += c_len;
+                    }
+                }
+                for item in drained_stack.into_iter().rev() {
+                    queue.push_front(item);
+                }
+                let old_queue: Vec<_> = queue.drain(..).collect();
+                for (st, batch, from_split) in old_queue {
+                    if batch.len() > limit {
+                        let mut offset = 0usize;
+                        for chunk in split_pending_request_batches_capped(&batch, Some(limit)) {
+                            let c_len = chunk.len();
+                            queue.push_back((st + offset, chunk, from_split));
+                            offset += c_len;
+                        }
+                    } else {
+                        queue.push_back((st, batch, from_split));
+                    }
+                }
+            };
+
+        let first_budget_exhausted = deadline
+            .saturating_duration_since(crate::runtime::Instant::now())
+            .is_zero();
+        let mut stopped_early = false;
+        let mut defer_splits_until_main_done = false;
+        let mut carried_unsplit: Vec<(usize, Vec<String>)> = Vec::new();
+        match first_outcome {
+            PendingRequestsBatchOutcome::Entries(_) => {
+                acc.record_attempted(&first_batch);
+                acc.ingest_batch(first_start, first_outcome);
+            }
+            PendingRequestsBatchOutcome::Failed { timed_out: true } if first_budget_exhausted => {
+                stopped_early = true;
+                acc.all_ok = false;
+                acc.first_incomplete_pos = Some(
+                    acc.first_incomplete_pos
+                        .map_or(first_start, |p| p.min(first_start)),
+                );
+                if first_was_split {
+                    carried_unsplit.push((first_start, first_batch.clone()));
+                }
+            }
+            PendingRequestsBatchOutcome::Failed { timed_out } if first_batch.len() > 1 => {
+                split_stack.push((first_start, first_batch.clone()));
+                if timed_out && !pending_batches.is_empty() {
+                    defer_splits_until_main_done = true;
+                }
+            }
+            PendingRequestsBatchOutcome::Failed { .. } => {
+                consecutive_singleton_failures += 1;
+                acc.record_attempted(&first_batch);
+                acc.ingest_batch(first_start, first_outcome);
+            }
+            PendingRequestsBatchOutcome::Unsupported => unreachable!(),
+        }
+
+        let mut run_main = !stopped_early;
+        loop {
+            while !defer_splits_until_main_done
+                && !split_stack.is_empty()
+                && split_rpcs + 2 <= MAX_SPLIT_RPCS
+                && consecutive_singleton_failures < MAX_CONSECUTIVE_SINGLETON_FAILURES
+                && acc.out.len() < 128
+                && !deadline
+                    .saturating_duration_since(crate::runtime::Instant::now())
+                    .is_zero()
+            {
+                let Some((sub_start, batch)) = split_stack.pop() else {
+                    break;
+                };
+                let mid = batch.len() / 2;
+                let left = batch[..mid].to_vec();
+                let right = batch[mid..].to_vec();
+                let halves = vec![(sub_start, left), (sub_start + mid, right)];
+                split_rpcs += 2;
+                let has_more_after =
+                    !pending_batches.is_empty() || !split_stack.is_empty() || mid > 1;
+                let rpc_deadline = batch_rpc_deadline(has_more_after);
+                let wave: Vec<_> = halves
+                    .iter()
+                    .map(|(_, sub)| self.pending_requests_batch(sub, rpc_deadline))
+                    .collect();
+                let outcomes = crate::runtime::join_all(wave).await;
+                let split_budget_exhausted = deadline
+                    .saturating_duration_since(crate::runtime::Instant::now())
+                    .is_zero();
+                let mut tightened_to: Option<usize> = None;
+                let mut failed_halves: Vec<(usize, Vec<String>)> = Vec::new();
+                let mut failed_count = 0usize;
+                let mut any_timed_out = false;
+                let mut max_failed_half_len = 0usize;
+                let mut min_ok_len: Option<usize> = None;
+                for ((h_start, h_batch), outcome) in halves.into_iter().zip(outcomes) {
+                    if matches!(outcome, PendingRequestsBatchOutcome::Unsupported) {
+                        self.client.clear_pending_splits(&self.workspace);
+                        return PendingRequestsOutcome::Unsupported;
+                    }
+                    match outcome {
+                        PendingRequestsBatchOutcome::Entries(_) => {
+                            consecutive_singleton_failures = 0;
+                            let ok_len = h_batch.len();
+                            min_ok_len = Some(min_ok_len.map_or(ok_len, |prev| prev.min(ok_len)));
+                            acc.record_attempted(&h_batch);
+                            acc.ingest_batch(h_start, outcome);
+                        }
+                        PendingRequestsBatchOutcome::Failed { timed_out: true }
+                            if split_budget_exhausted =>
+                        {
+                            stopped_early = true;
+                            acc.all_ok = false;
+                            any_timed_out = true;
+                            carried_unsplit.push((h_start, h_batch));
+                        }
+                        PendingRequestsBatchOutcome::Failed { timed_out } => {
+                            failed_count += 1;
+                            any_timed_out |= timed_out;
+                            max_failed_half_len = max_failed_half_len.max(h_batch.len());
+                            if h_batch.len() > 1 {
+                                failed_halves.push((h_start, h_batch));
+                            } else {
+                                consecutive_singleton_failures += 1;
+                                acc.record_attempted(&h_batch);
+                                acc.ingest_batch(
+                                    h_start,
+                                    PendingRequestsBatchOutcome::Failed { timed_out },
+                                );
+                            }
+                        }
+                        PendingRequestsBatchOutcome::Unsupported => unreachable!(),
+                    }
+                }
+                if failed_count == 2 && !any_timed_out && max_failed_half_len > 1 {
+                    min_both_failed_len = Some(
+                        min_both_failed_len
+                            .map_or(max_failed_half_len, |prev| prev.min(max_failed_half_len)),
+                    );
+                }
+                if let (Some(ok_len), Some(both_failed)) = (min_ok_len, min_both_failed_len)
+                    && ok_len < both_failed
+                    && learned_batch_size.is_none_or(|prev| ok_len < prev)
+                {
+                    learned_batch_size = Some(ok_len);
+                    tightened_to = Some(ok_len);
+                }
+                // Push failed halves right-then-left so the leftmost half pops first (depth-first).
+                for failed in failed_halves.into_iter().rev() {
+                    split_stack.push(failed);
+                }
+                if let Some(limit) = tightened_to {
+                    rechunk_queues(limit, &mut split_stack, &mut pending_batches);
+                }
+                if any_timed_out && !pending_batches.is_empty() {
+                    defer_splits_until_main_done = true;
+                }
+            }
+
+            if !run_main {
+                break;
+            }
+            if pending_batches.is_empty() {
+                if defer_splits_until_main_done && !split_stack.is_empty() {
+                    defer_splits_until_main_done = false;
+                    run_main = false;
+                    continue;
+                }
+                break;
+            }
+            if acc.out.len() >= 128
+                || deadline
+                    .saturating_duration_since(crate::runtime::Instant::now())
+                    .is_zero()
+            {
+                stopped_early = true;
+                acc.all_ok = false;
+                if let Some((pos, _, _)) = pending_batches.front() {
+                    acc.first_incomplete_pos.get_or_insert(*pos);
+                }
+                break;
+            }
+
+            let mut wave_batches = Vec::with_capacity(PENDING_REQUESTS_CONCURRENCY);
+            while wave_batches.len() < PENDING_REQUESTS_CONCURRENCY {
+                let Some(next) = pending_batches.pop_front() else {
+                    break;
+                };
+                wave_batches.push(next);
+            }
+            let wave_has_other = !pending_batches.is_empty()
+                || !split_stack.is_empty()
+                || wave_batches.iter().any(|(_, b, _)| b.len() > 1);
+            let rpc_deadline = batch_rpc_deadline(wave_has_other);
+            let wave: Vec<_> = wave_batches
+                .iter()
+                .map(|(_, batch, _)| self.pending_requests_batch(batch, rpc_deadline))
+                .collect();
+            let outcomes = crate::runtime::join_all(wave).await;
+            let wave_budget_exhausted = deadline
+                .saturating_duration_since(crate::runtime::Instant::now())
+                .is_zero();
+            let mut failed_in_wave: Vec<(usize, Vec<String>)> = Vec::new();
+            let mut wave_timed_out = false;
+            for ((b_start, batch, from_split), outcome) in wave_batches.into_iter().zip(outcomes) {
+                if matches!(outcome, PendingRequestsBatchOutcome::Unsupported) {
+                    self.client.clear_pending_splits(&self.workspace);
+                    return PendingRequestsOutcome::Unsupported;
+                }
+                match outcome {
+                    PendingRequestsBatchOutcome::Entries(_) => {
+                        consecutive_singleton_failures = 0;
+                        acc.record_attempted(&batch);
+                        acc.ingest_batch(b_start, outcome);
+                    }
+                    PendingRequestsBatchOutcome::Failed { timed_out: true }
+                        if wave_budget_exhausted =>
+                    {
+                        stopped_early = true;
+                        acc.all_ok = false;
+                        acc.first_incomplete_pos =
+                            Some(acc.first_incomplete_pos.map_or(b_start, |p| p.min(b_start)));
+                        if from_split {
+                            carried_unsplit.push((b_start, batch));
+                        }
+                    }
+                    PendingRequestsBatchOutcome::Failed { timed_out } if batch.len() > 1 => {
+                        wave_timed_out |= timed_out;
+                        failed_in_wave.push((b_start, batch));
+                    }
+                    PendingRequestsBatchOutcome::Failed { timed_out } => {
+                        consecutive_singleton_failures += 1;
+                        acc.record_attempted(&batch);
+                        acc.ingest_batch(
+                            b_start,
+                            PendingRequestsBatchOutcome::Failed { timed_out },
+                        );
+                    }
+                    PendingRequestsBatchOutcome::Unsupported => unreachable!(),
+                }
+            }
+            for failed in failed_in_wave.into_iter().rev() {
+                split_stack.push(failed);
+            }
+            if wave_timed_out && !pending_batches.is_empty() {
+                defer_splits_until_main_done = true;
+            }
+            if pending_batches.is_empty() {
+                defer_splits_until_main_done = false;
+                run_main = false;
+            }
+        }
+
+        // Collect any unfinished splits (from `carried_unsplit`, `split_stack`, plus unconsumed
+        // carried splits in `pending_batches`) so the next sweep resumes smaller units instead of
+        // retrying a full 16-directory batch. If splitting bailed out because singletons
+        // themselves are failing, record those batches as attempted instead of looping forever on
+        // broken prefixes.
+        let bailed_on_singleton_failures =
+            consecutive_singleton_failures >= MAX_CONSECUTIVE_SINGLETON_FAILURES;
+        let mut next_pending_splits: Vec<Vec<String>> = Vec::new();
+        for (start, batch) in carried_unsplit {
+            acc.all_ok = false;
+            acc.first_incomplete_pos =
+                Some(acc.first_incomplete_pos.map_or(start, |p| p.min(start)));
+            next_pending_splits.push(batch);
+        }
+        while let Some((start, batch)) = split_stack.pop() {
+            acc.all_ok = false;
+            acc.first_incomplete_pos =
+                Some(acc.first_incomplete_pos.map_or(start, |p| p.min(start)));
+            if bailed_on_singleton_failures {
+                acc.record_attempted(&batch);
+            } else if batch.len() > 1 {
+                let mid = batch.len() / 2;
+                next_pending_splits.push(batch[..mid].to_vec());
+                next_pending_splits.push(batch[mid..].to_vec());
+            } else {
+                next_pending_splits.push(batch);
+            }
+        }
+        let first_unconsumed_non_split = pending_batches
+            .iter()
+            .find(|(_, _, from_split)| !*from_split)
+            .map(|(pos, _, _)| *pos);
+        for (start, batch, from_split) in pending_batches {
+            if from_split {
+                acc.all_ok = false;
+                acc.first_incomplete_pos =
+                    Some(acc.first_incomplete_pos.map_or(start, |p| p.min(start)));
+                next_pending_splits.push(batch);
+            }
+        }
+
         let all_requested_scanned = directories.iter().all(|requested| {
-            scanned_directories
+            acc.scanned_directories
                 .iter()
                 .any(|scanned| crate::same_server_path(scanned, requested))
         });
-        let complete = all_ok && all_requested_scanned;
+        let complete = acc.any_batch_ok
+            && acc.all_ok
+            && all_requested_scanned
+            && next_pending_splits.is_empty();
+        if complete {
+            self.client
+                .set_pending_scan_state(&self.workspace, crate::http::PendingScanState::default());
+        } else {
+            let advance = if !acc.any_batch_ok && stopped_early {
+                first_unconsumed_non_split.unwrap_or(0)
+            } else if let Some(pos) = acc.first_incomplete_pos {
+                if pos > 0 {
+                    pos
+                } else if !first_was_split && directories.len() > first_batch.len() {
+                    first_batch.len()
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let next_cursor = (start_offset + advance) % directories.len();
+            self.client.set_pending_scan_state(
+                &self.workspace,
+                crate::http::PendingScanState {
+                    cursor: next_cursor,
+                    pending_splits: next_pending_splits.clone(),
+                    max_batch_size: learned_batch_size,
+                },
+            );
+        }
+        if !acc.any_batch_ok && !stopped_early {
+            return PendingRequestsOutcome::Failed;
+        }
         PendingRequestsOutcome::Supported(GlobalFormsScan {
-            forms: out,
+            forms: acc.out,
             complete,
-            scanned_directories,
-            external_permissions: ext_perms,
-            external_permissions_known: true,
-            external_permissions_complete: complete && !perms_truncated,
+            scanned_directories: acc.scanned_directories,
+            scanned_unscoped_global: false,
+            attempted_directories: acc.attempted_directories,
+            external_item_directories: acc.external_item_directories,
+            external_permissions: acc.ext_perms,
+            external_permissions_known: acc.any_batch_ok,
+            external_permissions_complete: complete && !acc.perms_truncated,
         })
     }
 
@@ -993,13 +1825,25 @@ impl Backend {
                 self.list_global_forms_at(None, true, deadline).await
             {
                 let mut scanned_directories = Vec::new();
-                if complete && let Some(loc) = resolved_location {
-                    push_scanned_directory(&mut scanned_directories, &loc.directory);
+                let mut external_item_directories = Vec::new();
+                if let Some(loc) = resolved_location {
+                    if complete {
+                        push_scanned_directory(&mut scanned_directories, &loc.directory);
+                    }
+                    for form in &forms {
+                        if matches!(form.owner, FormOwner::OtherSession(_)) {
+                            external_item_directories
+                                .push((form.id.clone(), loc.directory.clone()));
+                        }
+                    }
                 }
                 return GlobalFormsScan {
                     forms,
                     complete: false,
                     scanned_directories,
+                    scanned_unscoped_global: complete,
+                    attempted_directories: Vec::new(),
+                    external_item_directories,
                     external_permissions: Vec::new(),
                     external_permissions_known: false,
                     external_permissions_complete: false,
@@ -1012,13 +1856,25 @@ impl Backend {
                 self.list_global_forms_at(None, true, deadline).await
             {
                 let mut scanned_directories = Vec::new();
-                if complete && let Some(loc) = resolved_location {
-                    push_scanned_directory(&mut scanned_directories, &loc.directory);
+                let mut external_item_directories = Vec::new();
+                if let Some(loc) = resolved_location {
+                    if complete {
+                        push_scanned_directory(&mut scanned_directories, &loc.directory);
+                    }
+                    for form in &forms {
+                        if matches!(form.owner, FormOwner::OtherSession(_)) {
+                            external_item_directories
+                                .push((form.id.clone(), loc.directory.clone()));
+                        }
+                    }
                 }
                 return GlobalFormsScan {
                     forms,
                     complete: all_dirs_fit && complete,
                     scanned_directories,
+                    scanned_unscoped_global: complete,
+                    attempted_directories: Vec::new(),
+                    external_item_directories,
                     external_permissions: Vec::new(),
                     external_permissions_known: false,
                     external_permissions_complete: false,
@@ -1037,8 +1893,27 @@ impl Backend {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut scanned_directories = Vec::new();
+        let mut attempted_directories = Vec::new();
+        let mut external_item_directories = Vec::new();
+        let start_offset = self.client.pending_scan_cursor(&self.workspace) % directories.len();
         let mut all_ok = all_dirs_fit && directories.len() <= 16;
-        for dir in directories.iter().take(16) {
+        let mut tried = 0usize;
+        for dir in directories[start_offset..]
+            .iter()
+            .chain(&directories[..start_offset])
+            .take(16)
+        {
+            // Never mark or advance past directories that could not be queried because the budget
+            // already expired.
+            if deadline
+                .saturating_duration_since(crate::runtime::Instant::now())
+                .is_zero()
+            {
+                all_ok = false;
+                break;
+            }
+            tried += 1;
+            attempted_directories.push(dir.clone());
             let loc = FormLocation {
                 directory: dir.clone(),
                 workspace_id: None,
@@ -1052,6 +1927,9 @@ impl Backend {
                             break;
                         }
                         if seen.insert(form.id.clone()) {
+                            if matches!(form.owner, FormOwner::OtherSession(_)) {
+                                external_item_directories.push((form.id.clone(), dir.clone()));
+                            }
                             out.push(form);
                         }
                     }
@@ -1072,10 +1950,21 @@ impl Backend {
                 }
             }
         }
+        if all_ok {
+            self.client.set_pending_scan_cursor(&self.workspace, 0);
+        } else if tried > 0 && directories.len() > 1 {
+            self.client.set_pending_scan_cursor(
+                &self.workspace,
+                (start_offset + tried) % directories.len(),
+            );
+        }
         GlobalFormsScan {
             forms: out,
             complete: all_ok,
             scanned_directories,
+            scanned_unscoped_global: false,
+            attempted_directories,
+            external_item_directories,
             external_permissions: Vec::new(),
             external_permissions_known: false,
             external_permissions_complete: false,
@@ -3223,6 +4112,1435 @@ mod tests {
             requests.iter().any(|line| line.starts_with("POST ")
                 && line.contains("/session/ses_other/form/form_other/reply")),
             "other-session form reply must target the owning session route: {requests:?}"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_batches_over_128_worktrees_without_dropping_deep_worktree_forms() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let batch_sizes = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let batch_sizes_srv = batch_sizes.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let mut buf = [0u8; 16384];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.starts_with("GET ")
+                    && first_line.contains("/session/ses_active/form")
+                {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/api/workspaces/ws1/worktrees")
+                {
+                    let mut trees = vec![json!({"directory": "/repo"})];
+                    for i in 1..150 {
+                        trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                    }
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/api/workspaces/ws1/pending-requests?")
+                {
+                    let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                    let parsed = reqwest::Url::parse(&format!("http://localhost{target}")).unwrap();
+                    let dirs: Vec<String> = parsed
+                        .query_pairs()
+                        .filter(|(k, _)| k == "directories")
+                        .map(|(_, v)| v.into_owned())
+                        .collect();
+                    batch_sizes_srv.lock().unwrap().push(dirs.len());
+                    let entries: Vec<Value> = dirs
+                        .into_iter()
+                        .map(|dir| {
+                            let forms = if dir == "/repo/.wt/140" {
+                                json!([{
+                                    "id": "form_deep",
+                                    "sessionID": "ses_deep",
+                                    "title": "Deep worktree form",
+                                    "fields": [{"key": "ok", "type": "boolean"}]
+                                }])
+                            } else {
+                                json!([])
+                            };
+                            json!({
+                                "directory": dir,
+                                "status": "ok",
+                                "locations": [{
+                                    "location": {"directory": dir},
+                                    "permissions": [],
+                                    "forms": forms
+                                }]
+                            })
+                        })
+                        .collect();
+                    (
+                        "200 OK",
+                        json!({"supported": true, "directories": entries}).to_string(),
+                    )
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(snap.global_complete);
+        assert!(snap.external_permissions_complete);
+        assert_eq!(snap.forms.len(), 1);
+        assert_eq!(snap.forms[0].id, "form_deep");
+        let sizes = batch_sizes.lock().unwrap().clone();
+        assert!(
+            sizes.len() > 1 && sizes.iter().all(|&n| n > 0 && n <= 64),
+            "expected multiple bounded pending-requests batches: {sizes:?}"
+        );
+        assert_eq!(sizes.iter().sum::<usize>(), 150);
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_preserves_progress_across_budget_exhaustion_to_reach_late_batch() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let slow_first_pass = Arc::new(AtomicBool::new(true));
+        let slow_srv = slow_first_pass.clone();
+        let record_pass2 = Arc::new(AtomicBool::new(false));
+        let record_pass2_srv = record_pass2.clone();
+        let pass2_first_dirs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let pass2_first_dirs_srv = pass2_first_dirs.clone();
+        let handle = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let stop_conn = stop_srv.clone();
+                let slow_conn = slow_srv.clone();
+                let record_conn = record_pass2_srv.clone();
+                let dirs_conn = pass2_first_dirs_srv.clone();
+                workers.push(std::thread::spawn(move || {
+                    let mut buf = [0u8; 16384];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = head.lines().next().unwrap_or("");
+                    let (status_line, body) = if first_line.starts_with("GET ")
+                        && first_line.contains("/session/ses_active/form")
+                    {
+                        ("200 OK", r#"{"data":[]}"#.to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/worktrees")
+                    {
+                        let mut trees = vec![json!({"directory": "/repo"})];
+                        for i in 1..80 {
+                            trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                        }
+                        ("200 OK", json!({"worktrees": trees}).to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/pending-requests?")
+                    {
+                        let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let parsed =
+                            reqwest::Url::parse(&format!("http://localhost{target}")).unwrap();
+                        let dirs: Vec<String> = parsed
+                            .query_pairs()
+                            .filter(|(k, _)| k == "directories")
+                            .map(|(_, v)| v.into_owned())
+                            .collect();
+                        if record_conn.load(Ordering::SeqCst) {
+                            if let Some(first_dir) = dirs.first() {
+                                dirs_conn.lock().unwrap().push(first_dir.clone());
+                            }
+                        }
+                        // On the first pass, sleep past the short budget for non-root batches so
+                        // batch 0 completes while batches 1..3 time out and cursor advances to 16.
+                        if slow_conn.load(Ordering::SeqCst) && !dirs.iter().any(|d| d == "/repo") {
+                            for _ in 0..25 {
+                                if stop_conn.load(Ordering::SeqCst) {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        let entries: Vec<Value> = dirs
+                            .into_iter()
+                            .map(|dir| {
+                                let forms = if dir == "/repo/.wt/75" {
+                                    json!([{
+                                        "id": "form_late",
+                                        "sessionID": "ses_late",
+                                        "title": "Late batch form",
+                                        "fields": [{"key": "ok", "type": "boolean"}]
+                                    }])
+                                } else {
+                                    json!([])
+                                };
+                                json!({
+                                    "directory": dir,
+                                    "status": "ok",
+                                    "locations": [{
+                                        "location": {"directory": dir},
+                                        "permissions": [],
+                                        "forms": forms
+                                    }]
+                                })
+                            })
+                            .collect();
+                        (
+                            "200 OK",
+                            json!({"supported": true, "directories": entries}).to_string(),
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Pass 1 exhausts the 100ms global budget after batch 0 (0..16), preserving progress at 16.
+        let first = rt
+            .block_on(
+                backend.forms_snapshot_with_budgets(
+                    Duration::from_secs(5),
+                    Duration::from_millis(100),
+                ),
+            )
+            .unwrap();
+        assert!(!first.global_complete);
+        assert!(first.forms.is_empty());
+        assert_eq!(backend.client.pending_scan_cursor("ws1"), 16);
+
+        // Pass 2 resumes at directory index 16 (`/repo/.wt/16`) so wave 0 covers indices 16..80
+        // (discovering `form_late` at `/repo/.wt/75`) before wave 1 wraps back to `/repo`.
+        slow_first_pass.store(false, Ordering::SeqCst);
+        record_pass2.store(true, Ordering::SeqCst);
+        let second = rt
+            .block_on(
+                backend.forms_snapshot_with_budgets(Duration::from_secs(5), Duration::from_secs(5)),
+            )
+            .unwrap();
+        assert!(second.global_complete);
+        assert_eq!(second.forms.len(), 1);
+        assert_eq!(second.forms[0].id, "form_late");
+        let recorded = pass2_first_dirs.lock().unwrap().clone();
+        assert_eq!(
+            recorded.len(),
+            5,
+            "second scan should issue all 5 batches (4 resumed + 1 wrapped)"
+        );
+        assert_eq!(
+            recorded[0], "/repo/.wt/16",
+            "second scan's initial batch must resume at saved cursor 16 rather than restarting at /repo"
+        );
+        let mut remaining = recorded[1..].to_vec();
+        remaining.sort();
+        assert_eq!(
+            remaining,
+            vec!["/repo", "/repo/.wt/32", "/repo/.wt/48", "/repo/.wt/64"],
+            "remaining concurrent wave must cover 32..80 and wrap back to /repo"
+        );
+        assert_eq!(backend.client.pending_scan_cursor("ws1"), 0);
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    fn read_http_head(stream: &mut TcpStream) -> Option<String> {
+        let mut buf = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= 65_536 {
+                break;
+            }
+        }
+        (!buf.is_empty()).then(|| String::from_utf8_lossy(&buf).into_owned())
+    }
+
+    #[test]
+    fn pending_requests_repeated_wave_exhaustion_over_160_dirs_advances_fairly_without_oscillating()
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        // Track which batch index starts each pass (fast batch 0) vs subsequent wave (explicitly
+        // parked on `wave_gate` until the pass's budget expires and releases the gate).
+        let pass_first_batch = Arc::new(Mutex::new(Option::<String>::None));
+        let pass_first_srv = pass_first_batch.clone();
+        let wave_gate = Arc::new((Mutex::new(0usize), std::sync::Condvar::new()));
+        let wave_gate_srv = wave_gate.clone();
+        let handle = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let stop_conn = stop_srv.clone();
+                let first_conn = pass_first_srv.clone();
+                let gate_conn = wave_gate_srv.clone();
+                workers.push(std::thread::spawn(move || {
+                    let Some(head) = read_http_head(&mut stream) else {
+                        return;
+                    };
+                    let first_line = head.lines().next().unwrap_or("");
+                    let (status_line, body) = if first_line.starts_with("GET ")
+                        && first_line.contains("/session/ses_active/form")
+                    {
+                        ("200 OK", r#"{"data":[]}"#.to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/worktrees")
+                    {
+                        let mut trees = vec![json!({"directory": "/repo"})];
+                        for i in 1..160 {
+                            trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                        }
+                        ("200 OK", json!({"worktrees": trees}).to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/pending-requests?")
+                    {
+                        let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let parsed =
+                            reqwest::Url::parse(&format!("http://localhost{target}")).unwrap();
+                        let dirs: Vec<String> = parsed
+                            .query_pairs()
+                            .filter(|(k, _)| k == "directories")
+                            .map(|(_, v)| v.into_owned())
+                            .collect();
+                        let is_batch0 = first_conn.lock().unwrap().as_deref()
+                            == dirs.first().map(String::as_str);
+                        if !is_batch0 {
+                            let (lock, cv) = &*gate_conn;
+                            let mut epoch = lock.lock().unwrap();
+                            let seen = *epoch;
+                            while *epoch == seen && !stop_conn.load(Ordering::SeqCst) {
+                                epoch = cv.wait(epoch).unwrap();
+                            }
+                            return;
+                        }
+                        let entries: Vec<Value> = dirs
+                            .into_iter()
+                            .map(|dir| {
+                                let forms = if dir == "/repo/.wt/155" {
+                                    json!([{
+                                        "id": "form_155",
+                                        "sessionID": "ses_155",
+                                        "title": "Deepest worktree form",
+                                        "fields": [{"key": "ok", "type": "boolean"}]
+                                    }])
+                                } else {
+                                    json!([])
+                                };
+                                json!({
+                                    "directory": dir,
+                                    "status": "ok",
+                                    "locations": [{
+                                        "location": {"directory": dir},
+                                        "permissions": [],
+                                        "forms": forms
+                                    }]
+                                })
+                            })
+                            .collect();
+                        (
+                            "200 OK",
+                            json!({"supported": true, "directories": entries}).to_string(),
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut observed_cursors = Vec::new();
+        let mut discovered_155 = false;
+        // 160 dirs = 10 batches of 16. Even when wave 1 (batches 1..4) times out on EVERY pass
+        // with batches 5..9 still unstarted, the cursor must advance monotonically by 16 per pass
+        // (`16, 32, 48, 64, 80, 96, 112, 128, 144, 0`) instead of oscillating `0 <-> 80`.
+        for pass in 0..10usize {
+            let expected_start = if pass == 0 {
+                "/repo".to_string()
+            } else {
+                format!("/repo/.wt/{}", pass * 16)
+            };
+            *pass_first_batch.lock().unwrap() = Some(expected_start);
+            let snap = rt
+                .block_on(backend.forms_snapshot_with_budgets(
+                    Duration::from_secs(5),
+                    Duration::from_millis(250),
+                ))
+                .unwrap();
+            {
+                let (lock, cv) = &*wave_gate;
+                *lock.lock().unwrap() += 1;
+                cv.notify_all();
+            }
+            assert!(!snap.global_complete);
+            if snap.forms.iter().any(|f| f.id == "form_155") {
+                discovered_155 = true;
+            }
+            observed_cursors.push(backend.client.pending_scan_cursor("ws1"));
+        }
+        assert_eq!(
+            observed_cursors,
+            vec![16, 32, 48, 64, 80, 96, 112, 128, 144, 0],
+            "repeated wave exhaustion must step cleanly through all 10 batches without oscillating"
+        );
+        assert!(
+            discovered_155,
+            "deepest worktree /repo/.wt/155 must be reached across repeated partial passes"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        {
+            let (lock, cv) = &*wave_gate;
+            *lock.lock().unwrap() += 1;
+            cv.notify_all();
+        }
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_failed_leading_batches_still_reach_healthy_trailing_worktrees() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                workers.push(std::thread::spawn(move || {
+                    let Some(head) = read_http_head(&mut stream) else {
+                        return;
+                    };
+                    let first_line = head.lines().next().unwrap_or("");
+                    let (status_line, body) = if first_line.starts_with("GET ")
+                        && first_line.contains("/session/ses_active/form")
+                    {
+                        ("200 OK", r#"{"data":[]}"#.to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/worktrees")
+                    {
+                        let mut trees = vec![json!({"directory": "/repo"})];
+                        for i in 1..160 {
+                            trees.push(json!({"directory": format!("/repo/.wt/{i}")}));
+                        }
+                        ("200 OK", json!({"worktrees": trees}).to_string())
+                    } else if first_line.starts_with("GET ")
+                        && first_line.contains("/api/workspaces/ws1/pending-requests?")
+                    {
+                        let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let parsed =
+                            reqwest::Url::parse(&format!("http://localhost{target}")).unwrap();
+                        let dirs: Vec<String> = parsed
+                            .query_pairs()
+                            .filter(|(k, _)| k == "directories")
+                            .map(|(_, v)| v.into_owned())
+                            .collect();
+                        // Fail the first 5 batches (dirs 0..80) with HTTP 500; batches 5..9 are healthy.
+                        let is_broken = dirs.first().is_some_and(|first| {
+                            first == "/repo"
+                                || first
+                                    .strip_prefix("/repo/.wt/")
+                                    .and_then(|s| s.parse::<usize>().ok())
+                                    .is_some_and(|idx| idx < 80)
+                        });
+                        if is_broken {
+                            ("500 Internal Server Error", r#"{"error":"broken batch"}"#.to_string())
+                        } else {
+                            let entries: Vec<Value> = dirs
+                                .into_iter()
+                                .map(|dir| {
+                                    let forms = if dir == "/repo/.wt/155" {
+                                        json!([{
+                                            "id": "form_healthy_155",
+                                            "sessionID": "ses_155",
+                                            "title": "Healthy trailing form",
+                                            "fields": [{"key": "ok", "type": "boolean"}]
+                                        }])
+                                    } else {
+                                        json!([])
+                                    };
+                                    json!({
+                                        "directory": dir,
+                                        "status": "ok",
+                                        "locations": [{
+                                            "location": {"directory": dir},
+                                            "permissions": [],
+                                            "forms": forms
+                                        }]
+                                    })
+                                })
+                                .collect();
+                            (
+                                "200 OK",
+                                json!({"supported": true, "directories": entries}).to_string(),
+                            )
+                        }
+                    } else {
+                        ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(
+            !snap.global_complete,
+            "failed leading batches must keep global_complete false"
+        );
+        assert!(
+            snap.forms.iter().any(|f| f.id == "form_healthy_155"),
+            "failing leading batches must not prevent reaching healthy trailing worktrees"
+        );
+        assert!(
+            snap.attempted_global_directories.len() == 160,
+            "all 160 directories must be recorded as attempted"
+        );
+        assert!(
+            snap.scanned_global_directories.len() == 80,
+            "only the 80 healthy directories may be recorded as authoritatively scanned"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_siblings() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded_srv = recorded.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("").to_owned();
+                recorded_srv.lock().unwrap().push(first_line.clone());
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/session/ses_child/form ") {
+                    // Settled elsewhere: owner returns an authoritative empty list.
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/session/ses_deleted/form ") {
+                    ("404 Not Found", r#"{"error":"not found"}"#.to_string())
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let prior = vec![
+            Form {
+                id: "form_child".into(),
+                title: "Child".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: FormOwner::OtherSession("ses_child".into()),
+            },
+            Form {
+                id: "form_sibling".into(),
+                title: "Sibling".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+                owner: FormOwner::OtherSession("ses_sibling".into()),
+            },
+        ];
+
+        // Reconciling a failed reply for `ses_child` reads `/session/ses_child/form` and retires
+        // `form_child` while preserving `form_sibling` from an unscanned session.
+        let snap = rt
+            .block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+                "form_child".into(),
+                FormOwner::OtherSession("ses_child".into()),
+            )))
+            .unwrap();
+        assert_eq!(snap.scanned_other_sessions, vec!["ses_child".to_string()]);
+        let merged = snap.merge_prior(&prior, None);
+        assert!(
+            !merged.iter().any(|f| f.id == "form_child"),
+            "settled OtherSession form must be retired once its owner session confirms empty"
+        );
+        assert!(
+            merged.iter().any(|f| f.id == "form_sibling"),
+            "unrelated OtherSession form must be preserved by targeted owner reconciliation"
+        );
+
+        // Reconciling a deleted session (HTTP 404) also retires its stale form.
+        let snap_404 = rt
+            .block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+                "form_gone".into(),
+                FormOwner::OtherSession("ses_deleted".into()),
+            )))
+            .unwrap();
+        assert_eq!(
+            snap_404.scanned_other_sessions,
+            vec!["ses_deleted".to_string()]
+        );
+
+        let seen_reqs = recorded.lock().unwrap().clone();
+        assert!(
+            seen_reqs
+                .iter()
+                .any(|line| line.contains("/session/ses_child/form ")),
+            "reconciliation must query /session/ses_child/form directly: {seen_reqs:?}"
+        );
+        assert!(
+            !seen_reqs.iter().any(|line| line.contains("/api/form")),
+            "OtherSession reconciliation must not query default global /form: {seen_reqs:?}"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn reconcile_unscoped_global_none_form_retires_on_authoritative_empty_and_fallback_cursor_stops_on_budget()
+     {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                    let trees: Vec<_> = (0..16)
+                        .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                        .collect();
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                    ("404 Not Found", r#"{"error":"unsupported"}"#.to_string())
+                } else if first_line.contains("/instance/api/form") {
+                    if first_line.contains("wt%2F0") || first_line.contains("wt/0") {
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // 1. Reconciling a settled `Global(None)` form against an authoritative empty response
+        //    with no location header must set `scanned_unscoped_global` and retire the form.
+        let prior = vec![Form {
+            id: "form_unscoped".into(),
+            title: "Unscoped".into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+            owner: FormOwner::Global(None),
+        }];
+        let snap = rt
+            .block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+                "form_unscoped".into(),
+                FormOwner::Global(None),
+            )))
+            .unwrap();
+        assert!(snap.scanned_unscoped_global);
+        assert!(
+            snap.merge_prior(&prior, None).is_empty(),
+            "settled Global(None) form must retire on authoritative empty unscoped read"
+        );
+
+        // 2. Legacy fallback over 16 worktrees where directory 0 consumes the entire 80ms budget:
+        //    only directory 0 is counted as attempted and cursor advances to 1 (never skipping
+        //    unqueried directories 1..15 back to 0).
+        let snap_budget = rt
+            .block_on(
+                backend
+                    .forms_snapshot_with_budgets(Duration::from_secs(5), Duration::from_millis(80)),
+            )
+            .unwrap();
+        assert!(!snap_budget.global_complete);
+        assert_eq!(
+            snap_budget.attempted_global_directories,
+            vec!["/repo/.wt/0".to_string()],
+            "fallback loop must not record directories it never queried after budget expiry"
+        );
+        assert_eq!(
+            backend.client.pending_scan_cursor("ws1"),
+            1,
+            "fallback cursor must advance only by the queried count (1), never skipping to 0"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn legacy_form_fallback_records_directory_provenance_and_retires_settled_external_form() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let settled = Arc::new(AtomicBool::new(false));
+        let settled_srv = settled.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                    // 20 worktrees (> 16 legacy fallback window) so every pass is partial.
+                    let trees: Vec<_> = (0..20)
+                        .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                        .collect();
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                    ("404 Not Found", r#"{"error":"unsupported"}"#.to_string())
+                } else if first_line.contains("/instance/api/form") {
+                    if !settled_srv.load(Ordering::SeqCst)
+                        && (first_line.contains("wt%2F2&")
+                            || first_line.contains("wt%2F2 ")
+                            || first_line.contains("wt/2 "))
+                    {
+                        (
+                            "200 OK",
+                            json!({
+                                "data": [{
+                                    "id": "frm_wt2",
+                                    "sessionID": "ses_other_wt2",
+                                    "title": "Confirm wt2",
+                                    "fields": [{"key": "ok", "type": "boolean"}]
+                                }]
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        ("200 OK", r#"{"data":[]}"#.to_string())
+                    }
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Pass 1 (dirs 0..16): discovers `frm_wt2` in `/repo/.wt/2` and records directory provenance.
+        let pass1 = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(
+            !pass1.global_complete,
+            "20 directories must be partial in legacy fallback"
+        );
+        assert!(
+            pass1.forms.iter().any(|f| f.id == "frm_wt2"),
+            "pass 1 must discover external session form in /repo/.wt/2"
+        );
+        assert!(
+            pass1
+                .external_item_directories
+                .iter()
+                .any(|(id, dir)| id == "frm_wt2" && dir == "/repo/.wt/2"),
+            "legacy fallback must record directory provenance for discovered OtherSession forms: {:?}",
+            pass1.external_item_directories
+        );
+        let mut prior_dirs: std::collections::HashMap<String, String> =
+            pass1.external_item_directories.iter().cloned().collect();
+        let forms_after_pass1 = pass1.merge_prior_with_dirs(&[], None, &prior_dirs);
+        assert!(forms_after_pass1.iter().any(|f| f.id == "frm_wt2"));
+
+        // Settle `frm_wt2` on the server. Pass 2 rotates over dirs 16..20 and 0..12, scanning
+        // `/repo/.wt/2` clean while still partial (`global_complete == false`).
+        settled.store(true, Ordering::SeqCst);
+        let pass2 = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(!pass2.global_complete);
+        assert!(
+            pass2
+                .scanned_global_directories
+                .iter()
+                .any(|d| d == "/repo/.wt/2"),
+            "rotating pass 2 must scan /repo/.wt/2 clean: {:?}",
+            pass2.scanned_global_directories
+        );
+        for (id, dir) in &pass2.external_item_directories {
+            prior_dirs.insert(id.clone(), dir.clone());
+        }
+        let forms_after_pass2 = pass2.merge_prior_with_dirs(&forms_after_pass1, None, &prior_dirs);
+        assert!(
+            !forms_after_pass2.iter().any(|f| f.id == "frm_wt2"),
+            "settled OtherSession form discovered via legacy fallback must retire once its directory scans clean"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_splits_failed_batch_to_cover_healthy_siblings_in_same_batch() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                    // 32 short worktrees -> two 16-directory batches ([0..16], [16..32]).
+                    let trees: Vec<_> = (0..32)
+                        .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                        .collect();
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                    let req_path = first_line.split_whitespace().nth(1).unwrap_or("");
+                    let parsed =
+                        reqwest::Url::parse(&format!("http://localhost{req_path}")).unwrap();
+                    let dirs: Vec<String> = parsed
+                        .query_pairs()
+                        .filter(|(k, _)| k == "directories")
+                        .map(|(_, v)| v.into_owned())
+                        .collect();
+                    // `/repo/.wt/3` poisons any RPC batch that includes it, simulating an
+                    // oversized or broken worktree in the same 16-directory batch as `/repo/.wt/5`.
+                    if dirs.iter().any(|d| d == "/repo/.wt/3") {
+                        (
+                            "500 Internal Server Error",
+                            r#"{"error":"batch failed"}"#.to_string(),
+                        )
+                    } else {
+                        let entries: Vec<_> = dirs
+                            .iter()
+                            .map(|dir| {
+                                if dir == "/repo/.wt/5" {
+                                    json!({
+                                        "directory": dir,
+                                        "status": "ok",
+                                        "locations": [{
+                                            "location": {"directory": dir},
+                                            "permissions": [{
+                                                "id": "perm_wt5_same_batch",
+                                                "sessionID": "ses_wt5",
+                                                "action": "bash",
+                                                "resources": ["ls"]
+                                            }],
+                                            "forms": [{
+                                                "id": "frm_wt5_same_batch",
+                                                "sessionID": "ses_wt5",
+                                                "title": "Healthy sibling in failed batch",
+                                                "fields": [{"key": "ok", "type": "boolean"}]
+                                            }]
+                                        }]
+                                    })
+                                } else {
+                                    json!({
+                                        "directory": dir,
+                                        "status": "ok",
+                                        "locations": [{
+                                            "location": {"directory": dir},
+                                            "permissions": [],
+                                            "forms": []
+                                        }]
+                                    })
+                                }
+                            })
+                            .collect();
+                        (
+                            "200 OK",
+                            json!({"supported": true, "directories": entries}).to_string(),
+                        )
+                    }
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(
+            !snap.global_complete,
+            "snapshot must remain incomplete while /repo/.wt/3 fails"
+        );
+        assert!(
+            snap.forms.iter().any(|f| f.id == "frm_wt5_same_batch"),
+            "splitting the failed batch must discover forms from healthy sibling /repo/.wt/5 in the same batch"
+        );
+        assert!(
+            snap.external_permissions
+                .iter()
+                .any(|p| p.id == "perm_wt5_same_batch"),
+            "splitting the failed batch must discover permissions from healthy sibling /repo/.wt/5 in the same batch"
+        );
+        assert!(
+            snap.scanned_global_directories
+                .iter()
+                .any(|d| d == "/repo/.wt/5"),
+            "healthy sibling /repo/.wt/5 must be recorded as authoritatively scanned"
+        );
+        assert!(
+            !snap
+                .scanned_global_directories
+                .iter()
+                .any(|d| d == "/repo/.wt/3"),
+            "poison worktree /repo/.wt/3 must NOT be marked scanned"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_depth_first_reaches_singletons_and_carries_splits_across_sweeps() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let seen_batch_sizes = Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+        let sizes_srv = seen_batch_sizes.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                    // 32 directories -> two 16-directory batches initially.
+                    let trees: Vec<_> = (0..32)
+                        .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                        .collect();
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                    let req_path = first_line.split_whitespace().nth(1).unwrap_or("");
+                    let parsed =
+                        reqwest::Url::parse(&format!("http://localhost{req_path}")).unwrap();
+                    let dirs: Vec<String> = parsed
+                        .query_pairs()
+                        .filter(|(k, _)| k == "directories")
+                        .map(|(_, v)| v.into_owned())
+                        .collect();
+                    sizes_srv.lock().unwrap().push(dirs.len());
+                    // Simulate a 4 MiB aggregate payload limit: every multi-directory batch
+                    // (16, 8, 4, 2) fails, while singleton directory reads succeed!
+                    if dirs.len() > 1 {
+                        (
+                            "500 Internal Server Error",
+                            r#"{"error":"payload exceeds 4 MiB"}"#.to_string(),
+                        )
+                    } else {
+                        let dir = &dirs[0];
+                        let forms = if dir == "/repo/.wt/1" || dir == "/repo/.wt/31" {
+                            json!([{
+                                "id": format!("frm_{}", dir.rsplit('/').next().unwrap()),
+                                "sessionID": format!("ses_{}", dir.rsplit('/').next().unwrap()),
+                                "title": "Singleton form",
+                                "fields": [{"key": "ok", "type": "boolean"}]
+                            }])
+                        } else {
+                            json!([])
+                        };
+                        let entry = json!({
+                            "directory": dir,
+                            "status": "ok",
+                            "locations": [{
+                                "location": {"directory": dir},
+                                "permissions": [],
+                                "forms": forms
+                            }]
+                        });
+                        (
+                            "200 OK",
+                            json!({"supported": true, "directories": [entry]}).to_string(),
+                        )
+                    }
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // 1. Depth-first splitting drills 16 -> 8 -> 4 -> 2 -> 1, learns singleton batching,
+        //    and covers all 32 readable worktrees without repeating doomed 16-dir batches.
+        let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(
+            snap.global_complete,
+            "depth-first splitting must reach singletons and complete all 32 readable worktrees"
+        );
+        assert!(snap.forms.iter().any(|f| f.id == "frm_1"));
+        assert!(snap.forms.iter().any(|f| f.id == "frm_31"));
+        let sizes = seen_batch_sizes.lock().unwrap().clone();
+        let multi_16 = sizes.iter().filter(|&&n| n == 16).count();
+        assert_eq!(
+            multi_16, 1,
+            "after learning singleton batch size from batch 0, must NOT retry 16-dir batches: {sizes:?}"
+        );
+
+        // 2. Carried-forward unfinished splits resume from smaller sub-batches on the next sweep
+        //    instead of restarting at 16-directory batches.
+        seen_batch_sizes.lock().unwrap().clear();
+        backend.client.set_pending_scan_state(
+            "ws1",
+            crate::http::PendingScanState {
+                cursor: 0,
+                pending_splits: vec![
+                    vec!["/repo/.wt/0".into(), "/repo/.wt/1".into()],
+                    vec!["/repo/.wt/2".into(), "/repo/.wt/3".into()],
+                ],
+                max_batch_size: Some(1),
+            },
+        );
+        let carried = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(carried.global_complete);
+        assert!(carried.forms.iter().any(|f| f.id == "frm_1"));
+        assert!(carried.forms.iter().any(|f| f.id == "frm_31"));
+        let carried_sizes = seen_batch_sizes.lock().unwrap().clone();
+        assert!(
+            carried_sizes.iter().all(|&n| n == 1),
+            "carried split state with max_batch_size=1 must immediately issue singleton reads: {carried_sizes:?}"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn legacy_form_fallback_preserves_cursor_across_repeated_unsupported_probes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let Some(head) = read_http_head(&mut stream) else {
+                    continue;
+                };
+                let first_line = head.lines().next().unwrap_or("");
+                let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                    // 20 directories: exceeds the 16-dir legacy fallback window per sweep.
+                    let trees: Vec<_> = (0..20)
+                        .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                        .collect();
+                    ("200 OK", json!({"worktrees": trees}).to_string())
+                } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                    // Legacy server returns 404 on every sweep's probe.
+                    ("404 Not Found", r#"{"error":"not found"}"#.to_string())
+                } else if first_line.contains("/api/form?") {
+                    let req_path = first_line.split_whitespace().nth(1).unwrap_or("");
+                    let parsed =
+                        reqwest::Url::parse(&format!("http://localhost{req_path}")).unwrap();
+                    let dir = parsed
+                        .query_pairs()
+                        .find(|(k, _)| k == "location[directory]")
+                        .map(|(_, v)| v.into_owned())
+                        .unwrap_or_default();
+                    let forms = if dir == "/repo/.wt/18" {
+                        json!([{
+                            "id": "frm_wt18",
+                            "sessionID": "ses_wt18",
+                            "title": "Late legacy form",
+                            "fields": [{"key": "ok", "type": "boolean"}]
+                        }])
+                    } else {
+                        json!([])
+                    };
+                    ("200 OK", json!({"data": forms}).to_string())
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Pass 1 covers the first 16 worktrees and saves cursor = 16.
+        let snap1 = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(!snap1.global_complete);
+        assert_eq!(backend.client.pending_scan_cursor("ws1"), 16);
+
+        // Pass 2 probes /pending-requests -> 404 again, MUST keep cursor = 16, and reach /repo/.wt/18!
+        let snap2 = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(
+            snap2.forms.iter().any(|f| f.id == "frm_wt18"),
+            "repeated 404 /pending-requests probe must NOT wipe legacy /form fallback cursor: {:?}",
+            snap2.scanned_global_directories
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pending_requests_caps_hanging_leading_batch_so_healthy_trailing_worktrees_are_not_starved() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                // Handle each connection on its own thread so a hanging batch does not block
+                // subsequent healthy batches on the test server.
+                std::thread::spawn(move || {
+                    let Some(head) = read_http_head(&mut stream) else {
+                        return;
+                    };
+                    let first_line = head.lines().next().unwrap_or("");
+                    let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                        ("200 OK", r#"{"data":[]}"#.to_string())
+                    } else if first_line.contains("/api/workspaces/ws1/worktrees ") {
+                        // 32 directories -> batch 0 (`0..16`, hangs) + batch 1 (`16..32`, healthy).
+                        let trees: Vec<_> = (0..32)
+                            .map(|i| json!({"directory": format!("/repo/.wt/{i}")}))
+                            .collect();
+                        ("200 OK", json!({"worktrees": trees}).to_string())
+                    } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                        let req_path = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let parsed =
+                            reqwest::Url::parse(&format!("http://localhost{req_path}")).unwrap();
+                        let dirs: Vec<String> = parsed
+                            .query_pairs()
+                            .filter(|(k, _)| k == "directories")
+                            .map(|(_, v)| v.into_owned())
+                            .collect();
+                        // Any batch touching `0..16` stalls longer than the entire sweep budget.
+                        let touches_slow = dirs.iter().any(|d| {
+                            d.rsplit('/')
+                                .next()
+                                .and_then(|n| n.parse::<usize>().ok())
+                                .is_some_and(|idx| idx < 16)
+                        });
+                        if touches_slow {
+                            std::thread::sleep(Duration::from_millis(1600));
+                        }
+                        let entries: Vec<_> = dirs
+                            .iter()
+                            .map(|dir| {
+                                let forms = if dir == "/repo/.wt/20" {
+                                    json!([{
+                                        "id": "frm_wt20",
+                                        "sessionID": "ses_wt20",
+                                        "title": "Healthy trailing form",
+                                        "fields": [{"key": "ok", "type": "boolean"}]
+                                    }])
+                                } else {
+                                    json!([])
+                                };
+                                json!({
+                                    "directory": dir,
+                                    "status": "ok",
+                                    "locations": [{
+                                        "location": {"directory": dir},
+                                        "permissions": [],
+                                        "forms": forms
+                                    }]
+                                })
+                            })
+                            .collect();
+                        (
+                            "200 OK",
+                            json!({"supported": true, "directories": entries}).to_string(),
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                });
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Sweep 1: leading batch `0..16` hits the per-batch cap (1/3 of 1200ms = 400ms),
+        // defers splitting while fresh batches remain, and immediately reaches `16..32`!
+        let snap1 = rt
+            .block_on(
+                backend.forms_snapshot_with_budgets(
+                    Duration::from_secs(5),
+                    Duration::from_millis(1200),
+                ),
+            )
+            .unwrap();
+        assert!(
+            snap1.forms.iter().any(|f| f.id == "frm_wt20"),
+            "hanging leading batch must be capped so healthy trailing worktrees are discovered on sweep 1"
+        );
+
+        // Sweep 2 (with carried splits from `0..16`): interleaving carried splits with fresh
+        // batches ensures healthy `16..32` is STILL discovered even while `0..16` keeps hanging.
+        let snap2 = rt
+            .block_on(
+                backend.forms_snapshot_with_budgets(
+                    Duration::from_secs(5),
+                    Duration::from_millis(1200),
+                ),
+            )
+            .unwrap();
+        assert!(
+            snap2.forms.iter().any(|f| f.id == "frm_wt20"),
+            "carried splits from a persistently hanging batch must not starve healthy trailing worktrees on sweep 2"
         );
 
         stop.store(true, Ordering::SeqCst);

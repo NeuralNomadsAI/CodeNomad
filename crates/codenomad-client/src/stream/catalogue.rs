@@ -37,6 +37,8 @@ pub enum SessionActivityKind {
     Moved,
     Archived,
     Unarchived,
+    Reconnect,
+    ActivityOverflow,
     ResetWorkspace,
 }
 
@@ -46,6 +48,7 @@ pub struct SessionActivityHint {
     pub session: String,
     pub kind: SessionActivityKind,
     pub observed: u64,
+    pub directory: Option<String>,
 }
 
 #[derive(Default)]
@@ -149,7 +152,7 @@ pub(super) struct Signals {
     stopped: Mutex<CatalogueChanges>,
     stats: Mutex<StatsChanges>,
     attention: Mutex<VecDeque<AttentionHint>>,
-    session_activity: Mutex<VecDeque<SessionActivityHint>>,
+    session_activity: Mutex<(VecDeque<SessionActivityHint>, bool)>,
     workspace_events: Mutex<WorkspaceEventQueue>,
     workspace_stopped: Mutex<std::collections::HashMap<String, (bool, bool)>>,
     temporary_folders: Mutex<Option<Vec<String>>>,
@@ -204,7 +207,10 @@ impl Signals {
 
     fn disconnected(&self) {
         self.attention.lock().unwrap().clear();
-        self.session_activity.lock().unwrap().clear();
+        let mut activity = self.session_activity.lock().unwrap();
+        activity.0.clear();
+        activity.1 = false;
+        drop(activity);
         self.workspace_events.lock().unwrap().clear();
         *self.temporary_folders.lock().unwrap() = None;
         *self.stats.lock().unwrap() = StatsChanges::default();
@@ -416,13 +422,14 @@ impl Signals {
                 }
                 let changed = stats.status.insert(id.to_owned(), state) != Some(state);
                 drop(stats);
-                if !state.0 || prev.is_some_and(|(_, g)| g != state.1) {
-                    self.push_session_activity(id, "", SessionActivityKind::ResetWorkspace);
+                if !state.0 || prev.is_some_and(|(was_connected, g)| !was_connected || g != state.1)
+                {
+                    self.push_session_activity(id, "", SessionActivityKind::Reconnect, None);
                 }
                 changed
             }
             Some("workspace.stopped") => {
-                self.push_session_activity(id, "", SessionActivityKind::ResetWorkspace);
+                self.push_session_activity(id, "", SessionActivityKind::ResetWorkspace, None);
                 self.stats.lock().unwrap().status.remove(id).is_some()
             }
             _ => false,
@@ -464,16 +471,25 @@ impl Signals {
         }
     }
 
-    fn push_session_activity(&self, workspace: &str, session: &str, kind: SessionActivityKind) {
-        let mut queue = self.session_activity.lock().unwrap();
-        if queue.len() >= 256 {
-            queue.pop_front();
+    fn push_session_activity(
+        &self,
+        workspace: &str,
+        session: &str,
+        kind: SessionActivityKind,
+        directory: Option<String>,
+    ) {
+        const MAX_SESSION_ACTIVITY_HINTS: usize = 4096;
+        let mut state = self.session_activity.lock().unwrap();
+        if state.0.len() >= MAX_SESSION_ACTIVITY_HINTS {
+            state.0.pop_front();
+            state.1 = true;
         }
-        queue.push_back(SessionActivityHint {
+        state.0.push_back(SessionActivityHint {
             workspace: workspace.into(),
             session: session.into(),
             kind,
             observed: pending_observation(),
+            directory,
         });
     }
 
@@ -574,7 +590,12 @@ impl Signals {
         let Some(session) = session.filter(|id| valid_id(id)) else {
             return false;
         };
-        self.push_session_activity(workspace, session, kind);
+        let directory = event["location"]["directory"]
+            .as_str()
+            .filter(|_| event["location"].get("workspaceID").is_none())
+            .filter(|dir| crate::server_path::absolute(dir))
+            .map(str::to_owned);
+        self.push_session_activity(workspace, session, kind, directory);
         true
     }
 
@@ -764,10 +785,19 @@ impl CatalogueWatch {
     }
 
     pub fn take_session_activity(&self) -> (u64, VecDeque<SessionActivityHint>) {
-        (
-            self.signals.generation.load(SeqCst),
-            std::mem::take(&mut *self.signals.session_activity.lock().unwrap()),
-        )
+        let generation = self.signals.generation.load(SeqCst);
+        let (mut hints, overflowed) =
+            std::mem::take(&mut *self.signals.session_activity.lock().unwrap());
+        if overflowed {
+            hints.push_front(SessionActivityHint {
+                workspace: String::new(),
+                session: String::new(),
+                kind: SessionActivityKind::ActivityOverflow,
+                observed: pending_observation(),
+                directory: None,
+            });
+        }
+        (generation, hints)
     }
 
     pub fn take_provider_changes(&self) -> (CatalogueChanges, CatalogueChanges, u64) {
@@ -1457,6 +1487,28 @@ mod tests {
                     },
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn session_activity_overflow_emits_activity_overflow_hint() {
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            Arc::new(|| {}),
+        );
+        for i in 0..4100 {
+            watch.signals.push_session_activity(
+                "ws1",
+                &format!("ses_{i}"),
+                SessionActivityKind::Idle,
+                None,
+            );
+        }
+        let (_, hints) = watch.take_session_activity();
+        assert_eq!(
+            hints.front().map(|h| &h.kind),
+            Some(&SessionActivityKind::ActivityOverflow),
+            "evicting an activity hint must prepend ActivityOverflow so in-flight hydration is invalidated"
         );
     }
 

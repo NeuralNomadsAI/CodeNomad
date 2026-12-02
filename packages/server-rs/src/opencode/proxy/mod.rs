@@ -2,6 +2,7 @@
 //! locations and sessions.
 #[cfg(test)]
 mod account_tests;
+pub(crate) mod active_sessions;
 #[cfg(test)]
 mod background_tests;
 mod defer_media;
@@ -223,8 +224,11 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         && head.headers.get("x-codenomad-permission-diff").is_some_and(|value| value == "summary-v1");
     let account_route = is_account_no_store_route(route, &head.method);
     let resolved_location_route = account_route || is_workspace_location_mutation(route, &head.method);
+    let active_deadline = (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id));
     let list_deadline = tokio::time::Instant::now() + super::PROXY_IDLE;
-    let deadline = if message_list {
+    let deadline = if let Some(active) = active_deadline {
+        active.filter
+    } else if message_list {
         list_deadline.min(tokio::time::Instant::now() + Duration::from_secs(30))
     } else {
         tokio::time::Instant::now() + Duration::from_secs(30)
@@ -493,11 +497,12 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 } else if requested_checkout.is_none() {
                     requested_checkout = Some(proof);
                 }
-            } else if !instruction_entry
-                && !resolved_location_route
-                && !crate::worktrees::owns(&app, &workspace, req).await
-            {
-                return Err(foreign());
+            } else if !instruction_entry && !resolved_location_route {
+                match crate::worktrees::owns_checked(&app, &workspace, req).await {
+                    Ok(true) => {}
+                    Ok(false) => return Err(foreign()),
+                    Err(()) => return Err(upstream_error()),
+                }
             }
         }
         if message_list && let Some(ctx_dir) = parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()) {
@@ -786,6 +791,25 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     } else {
         target.set_query(head.uri.query());
     }
+    let (active_after, active_paginated) = if route == "/api/session/active" {
+        let after = target
+            .query_pairs()
+            .find(|(k, _)| k == "after")
+            .map(|(_, v)| v.into_owned())
+            .filter(|v| !v.is_empty() && v.len() <= 256);
+        let paginated = after.is_some()
+            || target.query_pairs().any(|(k, v)| k == "paginated" && (v == "1" || v.eq_ignore_ascii_case("true")));
+        let forwarded: Vec<(String, String)> =
+            target.query_pairs().into_owned().filter(|(k, _)| k != "after" && k != "paginated").collect();
+        if forwarded.is_empty() {
+            target.set_query(None);
+        } else {
+            target.query_pairs_mut().clear().extend_pairs(forwarded);
+        }
+        (after, paginated)
+    } else {
+        (None, false)
+    };
     let location_context_dir =
         parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()).map(str::to_owned);
     if let Some(context) = parsed_location_context {
@@ -1173,6 +1197,9 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         account_verified_locs,
         rules_lock,
         session_cleanup_guard,
+        active_after,
+        active_paginated,
+        active_deadline,
     })))
 }
 

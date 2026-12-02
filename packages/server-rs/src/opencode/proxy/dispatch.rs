@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::guards::{foreign, is_transport_json_content_type, relayed};
 use super::mutation::InputRecheck;
-use crate::opencode::{Endpoint, NativeBody, pre_dispatch_unavailable, read_json, session_directory, upstream_error};
+use crate::opencode::{Endpoint, NativeBody, pre_dispatch_unavailable, read_json, upstream_error};
 use crate::{Error, Shared, Workspace, error, not_found};
 
 pub(super) struct DispatchContext {
@@ -45,6 +45,9 @@ pub(super) struct DispatchContext {
     pub account_verified_locs: Vec<super::mutation::VerifiedAccountLocation>,
     pub rules_lock: Option<tokio::sync::OwnedMutexGuard<()>>,
     pub session_cleanup_guard: Option<crate::sessions::cleanup::MutationGuard>,
+    pub active_after: Option<String>,
+    pub active_paginated: bool,
+    pub active_deadline: Option<super::active_sessions::ActiveDeadline>,
 }
 
 pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, Error> {
@@ -79,6 +82,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         account_verified_locs,
         rules_lock,
         session_cleanup_guard,
+        active_after,
+        active_paginated,
+        active_deadline,
     } = ctx;
     let dispatched_mutation = mutation.is_some();
     let observer = principal.0.clone();
@@ -176,14 +182,31 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     notified.await;
                 }
             };
-            // Undici's default headers deadline for the TypeScript runtime transport.
-            // Do not cap the total lifetime of a streaming native response.
+            let active_deadline = active_deadline.or_else(|| {
+                (route == "/api/session/active").then(|| super::active_sessions::start_deadline(workspace.id))
+            });
+            let headers_deadline = active_deadline
+                .map(|d| d.filter)
+                .unwrap_or_else(|| tokio::time::Instant::now() + crate::opencode::PROXY_IDLE);
+            // Fence brokered session moves (global because OpenCode cascades to descendants) and
+            // deletes across `/api/session/active` publication from before dispatch until settled.
+            let _placement_mutation_guard = if method == "POST"
+                && session.as_deref().is_some_and(|s| route == format!("/api/session/{s}/move"))
+            {
+                Some(app.begin_session_placement_mutation(None))
+            } else if method == "DELETE" && session.as_deref().is_some_and(|s| route == format!("/api/session/{s}")) {
+                Some(app.begin_session_placement_mutation(session.as_deref()))
+            } else {
+                None
+            };
+            // Undici's default headers deadline for the TypeScript runtime transport;
+            // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {
                 biased;
                 _ = principal.0.cancelled(), if !dispatched_mutation => return Err(crate::auth::unauthorized()),
                 _ = app.native.wait_retired(&endpoint), if !dispatched_mutation => return Err(upstream_error()),
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
-                response = tokio::time::timeout(crate::opencode::PROXY_IDLE, upstream.send()) => match response {
+                response = tokio::time::timeout_at(headers_deadline, upstream.send()) => match response {
                     Ok(Ok(response)) => response,
                     Ok(Err(_)) => {
                         app.native.invalidate(&endpoint);
@@ -388,62 +411,107 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     .body(Body::from(native.to_string()))
                     .map_err(|_| upstream_error());
             }
-            if response.status().is_success() && matches!(route.as_str(), "/api/project" | "/api/session/active") {
-                let mut native: Value = response.json().await.map_err(|_| upstream_error())?;
-                if route == "/api/project" {
-                    let mut projects = native.as_array().cloned().ok_or_else(upstream_error)?;
-                    let catalogue = match crate::worktrees::linked::http_read(
-                        &app,
-                        &workspace,
-                        crate::worktrees::linked::ReadMode::Validated,
-                    )
-                    .await
-                    {
-                        Ok(hit) => match hit.snapshot.catalogue() {
-                            Some(cat) if hit.from_cache => {
-                                let c = std::sync::Arc::clone(&cat);
-                                let opened = workspace.path.clone();
-                                if tokio::task::spawn_blocking(move || c.root_live_for(&opened)).await.unwrap_or(false)
-                                {
-                                    Some(cat)
-                                } else {
-                                    crate::worktrees::linked::http_read(
-                                        &app,
-                                        &workspace,
-                                        crate::worktrees::linked::ReadMode::Fresh,
-                                    )
-                                    .await
-                                    .ok()
-                                    .and_then(|fresh| fresh.snapshot.catalogue())
-                                }
+            if response.status().is_success() && route == "/api/session/active" {
+                let deadlines = active_deadline.unwrap_or_else(|| super::active_sessions::start_deadline(workspace.id));
+                return super::active_sessions::handle_active_sessions(
+                    app.clone(),
+                    id,
+                    workspace,
+                    endpoint,
+                    principal,
+                    response,
+                    active_after,
+                    active_paginated,
+                    deadlines,
+                )
+                .await;
+            }
+            if response.status().is_success() && route == "/api/project" {
+                const MAX_PROXY_JSON_BYTES: usize = 8 * 1024 * 1024;
+                let ws_closed_guard = || {
+                    let app = app.clone();
+                    let id = id.clone();
+                    let ws_id = workspace.id;
+                    let ws_path = workspace.path.clone();
+                    async move {
+                        loop {
+                            let notified = app.workspace_closed.notified();
+                            if !app.workspace(&id).is_ok_and(|current| current.id == ws_id && current.path == ws_path) {
+                                return;
                             }
-                            other => other,
-                        },
-                        Err(_) => None,
-                    };
-                    projects.retain(|project| {
-                        project["canonical"].as_str().and_then(|s| dunce::canonicalize(s).ok()).as_ref()
-                            == Some(catalogue.as_ref().map_or(&workspace.path, |c| &c.main))
-                            && catalogue.as_ref().is_none_or(|c| project["id"] == c.project)
-                    });
-                    for project in &mut projects {
-                        if let Some(paths) = project["sandboxes"].as_array_mut() {
-                            paths.retain(|path| {
-                                path.as_str().is_some_and(|p| {
-                                    p == opened || catalogue.as_ref().is_some_and(|c| c.by_registered(p).is_some())
-                                })
-                            });
+                            notified.await;
                         }
                     }
-                    return Ok(Json(projects).into_response());
-                }
-                let active = native["data"].as_object_mut().ok_or_else(upstream_error)?;
-                for id in active.keys().cloned().collect::<Vec<_>>() {
-                    if session_directory(&app, &id).await.as_deref().ok() != Some(directory.as_str()) {
-                        active.remove(&id);
+                };
+                let native: Value = tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+                    _ = ws_closed_guard() => return Err(not_found()),
+                    body = tokio::time::timeout(crate::opencode::PROXY_IDLE, read_json(response, MAX_PROXY_JSON_BYTES)) => {
+                        body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
+                    }
+                };
+                let mut projects = native.as_array().cloned().ok_or_else(upstream_error)?;
+                let catalogue = match crate::worktrees::linked::http_read(
+                    &app,
+                    &workspace,
+                    crate::worktrees::linked::ReadMode::Validated,
+                )
+                .await
+                {
+                    Ok(hit) => match hit.snapshot.catalogue() {
+                        Some(cat) if hit.from_cache => {
+                            let c = std::sync::Arc::clone(&cat);
+                            let opened = workspace.path.clone();
+                            if tokio::task::spawn_blocking(move || c.root_live_for(&opened)).await.unwrap_or(false) {
+                                Some(cat)
+                            } else {
+                                crate::worktrees::linked::http_read(
+                                    &app,
+                                    &workspace,
+                                    crate::worktrees::linked::ReadMode::Fresh,
+                                )
+                                .await
+                                .ok()
+                                .and_then(|fresh| fresh.snapshot.catalogue())
+                            }
+                        }
+                        other => other,
+                    },
+                    Err(_) => None,
+                };
+                projects.retain(|project| {
+                    project["canonical"].as_str().and_then(|s| dunce::canonicalize(s).ok()).as_ref()
+                        == Some(catalogue.as_ref().map_or(&workspace.path, |c| &c.main))
+                        && catalogue.as_ref().is_none_or(|c| project["id"] == c.project)
+                });
+                for project in &mut projects {
+                    if let Some(paths) = project["sandboxes"].as_array_mut() {
+                        paths.retain(|path| {
+                            path.as_str().is_some_and(|p| {
+                                p == opened || catalogue.as_ref().is_some_and(|c| c.by_registered(p).is_some())
+                            })
+                        });
                     }
                 }
-                return Ok(Json(native).into_response());
+                principal.live()?;
+                if !app.native.current(&endpoint) {
+                    return Err(upstream_error());
+                }
+                if !app.workspace(&id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path)
+                {
+                    return Err(not_found());
+                }
+                let mut out = Json(projects).into_response();
+                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                    app.clone(),
+                    id.clone(),
+                    workspace.clone(),
+                    endpoint.clone(),
+                    principal.0.clone(),
+                )));
+                return Ok(out);
             }
             let status = response.status();
             let unauthorized = status == Status::UNAUTHORIZED;
