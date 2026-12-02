@@ -1,7 +1,7 @@
 use super::{
     TranscriptRow,
     conversation::{preset_label, row_label},
-    transcript_preset::PRESETS,
+    transcript_preset::{PRESETS, PRESETS_WITH_CUSTOM},
 };
 use crate::{
     State, screen,
@@ -137,7 +137,13 @@ pub(crate) fn overlay_anchored(
     if disabled {
         filters.preset_open.set(false);
     }
-    let labels = PRESETS.map(preset_label);
+    let show_custom = prefs.transcript_custom_available();
+    let presets: &'static [&'static str] = if show_custom {
+        &PRESETS_WITH_CUSTOM
+    } else {
+        &PRESETS
+    };
+    let labels: Vec<&'static str> = presets.iter().copied().map(preset_label).collect();
     let preset_open = filters.preset_open.get();
     let current = preset_label(prefs.transcript_preset_display());
     let preset = theme::preset_picker(
@@ -158,9 +164,12 @@ pub(crate) fn overlay_anchored(
     .on_choose(move |s: &mut State, label, _| {
         s.settings.transcript_filters.preset_open.set(false);
         if let Some(i) = labels.iter().position(|option| *option == label) {
+            let chosen = presets[i];
             let mut prefs = s.settings.shared.borrow_mut();
-            if PRESETS[i] != prefs.transcript_preset_display() {
-                prefs.set_transcript(None, PRESETS[i]);
+            if chosen != prefs.transcript_preset_display()
+                && (chosen != "custom" || prefs.transcript_has_saved_custom())
+            {
+                prefs.set_transcript(None, chosen);
             }
         }
     });
@@ -786,5 +795,313 @@ fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
         a11y_node(&rt.accessibility_json(), TRIGGER).unwrap()["states"]
             .to_string()
             .contains("focused")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn custom_preset_kept_in_popup_and_settings_across_reload_and_replacement() {
+    use rune::{Env, Runtime};
+
+    fn option_labels(rt: &Runtime<State>) -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|el| el.role == "option")
+            .filter_map(|el| el.label)
+            .collect()
+    }
+
+    fn click_settings_preset(
+        shared: &Rc<std::cell::RefCell<super::Preferences>>,
+        locale_code: &'static str,
+        label: &str,
+    ) {
+        struct SettingsHarness {
+            shared: Rc<std::cell::RefCell<super::Preferences>>,
+            locale_code: &'static str,
+        }
+        let mut rt = Runtime::new(
+            SettingsHarness {
+                shared: Rc::clone(shared),
+                locale_code,
+            },
+            |h, _| {
+                let prefs = h.shared.borrow();
+                crate::strings::with_locale(h.locale_code, || {
+                    let mut layers = Vec::new();
+                    let body = super::conversation::content(
+                        &prefs,
+                        None,
+                        5,
+                        &mut layers,
+                        |_: &mut SettingsHarness, _| {},
+                        |h: &mut SettingsHarness, row, mode| {
+                            h.shared.borrow_mut().set_transcript(row, mode);
+                        },
+                    );
+                    layout::with_overlays(body, layers)
+                })
+            },
+            (960.0, 760.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let button = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.role == "button" && el.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("missing Settings -> Chat preset button {label}"));
+        let [bx, by, bw, bh] = button.rect;
+        rt.pointer_down(bx + bw / 2.0, by + bh / 2.0);
+        rt.pointer_up(bx + bw / 2.0, by + bh / 2.0);
+        rt.frame(0.02);
+    }
+
+    fn settings_preset_labels(
+        shared: &Rc<std::cell::RefCell<super::Preferences>>,
+        locale_code: &'static str,
+    ) -> Vec<String> {
+        struct SettingsHarness {
+            shared: Rc<std::cell::RefCell<super::Preferences>>,
+            locale_code: &'static str,
+        }
+        let mut rt = Runtime::new(
+            SettingsHarness {
+                shared: Rc::clone(shared),
+                locale_code,
+            },
+            |h, _| {
+                let prefs = h.shared.borrow();
+                crate::strings::with_locale(h.locale_code, || {
+                    let mut layers = Vec::new();
+                    let body = super::conversation::content(
+                        &prefs,
+                        None,
+                        5,
+                        &mut layers,
+                        |_: &mut SettingsHarness, _| {},
+                        |_: &mut SettingsHarness, _, _| {},
+                    );
+                    layout::with_overlays(body, layers)
+                })
+            },
+            (960.0, 760.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        (0..5)
+            .filter_map(|index| {
+                let key = format!("transcript-preset-{index}");
+                rt.elements()
+                    .into_iter()
+                    .find(|el| el.key.as_deref() == Some(key.as_str()))
+                    .and_then(|el| el.label)
+            })
+            .collect()
+    }
+
+    fn row_modes(prefs: &super::Preferences) -> Vec<&'static str> {
+        TranscriptRow::all()
+            .map(|row| prefs.transcript_mode(row, true))
+            .collect()
+    }
+
+    let make_runtime = |transcript_settings: Option<serde_json::Value>,
+                        locale_code: &'static str| {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        {
+            let mut prefs = s.settings.shared.borrow_mut();
+            prefs.fixture();
+            prefs.fixture_locale(locale_code);
+            if let Some(settings) = transcript_settings {
+                prefs.fixture_transcript(settings);
+            }
+            prefs.backend =
+                Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap());
+        }
+        let view_fn: fn(&State, &mut rune::Cx<State>) -> El = match locale_code {
+            "fr" => |s, cx| crate::strings::with_locale("fr", || crate::view(s, cx)),
+            _ => |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        };
+        let mut rt = Runtime::new(s, view_fn, (960.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.02);
+        rt
+    };
+
+    let open_popup_and_menu = |rt: &mut Runtime<State>| {
+        if !is_open(&rt.state) {
+            let (x, y) = rt.find(TRIGGER).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        }
+        if !rt.state.settings.transcript_filters.preset_open.get() {
+            let (px, py) = rt.find("filters-preset-trigger").unwrap();
+            rt.pointer_down(px, py);
+            rt.pointer_up(px, py);
+            rt.frame(0.02);
+        }
+    };
+
+    let choose_option = |rt: &mut Runtime<State>, label: &str| {
+        let option = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("missing preset option {label}"));
+        let [ox, oy, ow, oh] = option.rect;
+        rt.pointer_down(ox + ow / 2.0, oy + oh / 2.0);
+        rt.pointer_up(ox + ow / 2.0, oy + oh / 2.0);
+        rt.frame(0.02);
+    };
+
+    // 1. Fresh Balanced has no Custom choice in either the popup or Settings -> Chat.
+    let mut rt = make_runtime(None, "en");
+    open_popup_and_menu(&mut rt);
+    assert_eq!(
+        option_labels(&rt),
+        vec!["Nothing", "Minimal", "Balanced", "Everything"]
+    );
+    assert_eq!(
+        settings_preset_labels(&rt.state.settings.shared, "en"),
+        vec!["Nothing", "Minimal", "Balanced", "Everything"]
+    );
+
+    // 2. Customize Shell and Input -> Custom appears in both surfaces.
+    rt.update(|s, _| {
+        let mut prefs = s.settings.shared.borrow_mut();
+        prefs.set_transcript(Some(TranscriptRow::Tool("bash")), "collapsed");
+        prefs.set_transcript(Some(TranscriptRow::Inputs), "hidden");
+    });
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "custom"
+    );
+    let custom_modes = row_modes(&rt.state.settings.shared.borrow());
+    assert_eq!(
+        option_labels(&rt),
+        vec!["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+    );
+    assert_eq!(
+        settings_preset_labels(&rt.state.settings.shared, "en"),
+        vec!["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+    );
+
+    // 3. Choose Balanced from the open popup menu -> rows change, Custom stays offered without flicker.
+    choose_option(&mut rt, "Balanced");
+    assert_eq!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "balanced"
+    );
+    assert_ne!(row_modes(&rt.state.settings.shared.borrow()), custom_modes);
+    open_popup_and_menu(&mut rt);
+    assert_eq!(
+        option_labels(&rt),
+        vec!["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+    );
+
+    // 4. Simulate reload/restart from persisted Balanced + transcriptCustomPreset settings.
+    let mut persisted_custom = super::transcript_preset::patch("balanced");
+    persisted_custom["toolCallExpansionDefaults"]["preset"] = serde_json::json!("custom");
+    persisted_custom["toolCallExpansionDefaults"]["tools"]["bash"] = serde_json::json!("collapsed");
+    persisted_custom["toolInputsVisibility"] = serde_json::json!("hidden");
+    let mut persisted_balanced = super::transcript_preset::patch("balanced");
+    persisted_balanced["transcriptCustomPreset"] = persisted_custom;
+
+    let mut reloaded = make_runtime(Some(persisted_balanced.clone()), "en");
+    open_popup_and_menu(&mut reloaded);
+    assert_eq!(
+        reloaded
+            .state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "balanced"
+    );
+    assert_eq!(
+        option_labels(&reloaded),
+        vec!["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+    );
+    assert_eq!(
+        settings_preset_labels(&reloaded.state.settings.shared, "en"),
+        vec!["Nothing", "Minimal", "Balanced", "Everything", "Custom"]
+    );
+
+    // Selecting Custom from the open list keeps the popup open and restores the exact Custom rows.
+    choose_option(&mut reloaded, "Custom");
+    assert!(reloaded.find("transcript-filters").is_some());
+    assert_eq!(
+        reloaded
+            .state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "custom"
+    );
+    assert_eq!(
+        row_modes(&reloaded.state.settings.shared.borrow()),
+        custom_modes
+    );
+
+    // 5. Modify into a newer Custom state, switch to Minimal from Settings -> Chat, then restore
+    //    Custom from Settings -> Chat and verify the popup reflects the newer Custom rows.
+    reloaded.update(|s, _| {
+        s.settings
+            .shared
+            .borrow_mut()
+            .set_transcript(Some(TranscriptRow::Inputs), "expanded");
+    });
+    reloaded.frame(0.02);
+    let newer_modes = row_modes(&reloaded.state.settings.shared.borrow());
+    assert_ne!(newer_modes, custom_modes);
+    click_settings_preset(&reloaded.state.settings.shared, "en", "Minimal");
+    reloaded.frame(0.02);
+    assert_eq!(
+        reloaded
+            .state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "minimal"
+    );
+    click_settings_preset(&reloaded.state.settings.shared, "en", "Custom");
+    reloaded.frame(0.02);
+    assert_eq!(
+        reloaded
+            .state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "custom"
+    );
+    assert_eq!(
+        row_modes(&reloaded.state.settings.shared.borrow()),
+        newer_modes
+    );
+
+    // 6. French locale renders localized labels including Custom in both surfaces.
+    let mut fr = make_runtime(Some(persisted_balanced), "fr");
+    open_popup_and_menu(&mut fr);
+    assert_eq!(
+        option_labels(&fr),
+        vec!["Rien", "Minimal", "Équilibré", "Tout", "Personnalisé"]
+    );
+    assert_eq!(
+        settings_preset_labels(&fr.state.settings.shared, "fr"),
+        vec!["Rien", "Minimal", "Équilibré", "Tout", "Personnalisé"]
     );
 }

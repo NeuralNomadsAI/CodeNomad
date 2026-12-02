@@ -247,3 +247,128 @@ fn retired_detailed_thinking_order_usage_hide_and_strict_confirmation_match_soli
         &json!({"showThinkingBlocks": true, "thinkingBlocksExpansion": "expanded", "toolCallExpansionDefaults": {"preset": "custom", "thinking": "expanded"}})
     ));
 }
+
+#[test]
+fn custom_preset_saves_explicit_rows_restores_and_normalizes() {
+    fn apply(base: &Value, patch: Value) -> Value {
+        let mut next = base.clone();
+        if let Value::Object(fields) = patch {
+            for (key, value) in fields {
+                if let (Some(dst), Some(src)) = (next.get_mut(&key), value.as_object())
+                    && let Some(dst_obj) = dst.as_object_mut()
+                {
+                    for (sub_k, sub_v) in src {
+                        dst_obj.insert(sub_k.clone(), sub_v.clone());
+                    }
+                } else {
+                    next[key] = value;
+                }
+            }
+        }
+        next
+    }
+
+    let balanced = patch("balanced");
+    assert_eq!(patch_for("custom", &balanced), json!({}));
+
+    // Both tool + detail changes and detail-only changes save explicit Custom rows and round-trip.
+    for changes in [
+        vec![(Row::Tool("read"), "hidden"), (Row::Diagnostics, "hidden")],
+        vec![(Row::Diagnostics, "hidden")],
+    ] {
+        let mut custom = balanced.clone();
+        for (row, mode) in changes {
+            let mut row_patch = json!({});
+            row.put(&mut row_patch, &custom, mode, false);
+            custom = apply(&custom, row_patch);
+        }
+        assert_eq!(selected(&custom), "custom");
+
+        let to_everything = patch_for("everything", &custom);
+        assert_eq!(
+            to_everything["transcriptCustomPreset"]["toolCallExpansionDefaults"]["preset"],
+            "custom"
+        );
+        let replaced = apply(&custom, to_everything);
+        assert_eq!(selected(&replaced), "everything");
+        assert!(replaced["transcriptCustomPreset"].is_object());
+
+        // Switching to another named preset leaves the saved Custom rows untouched.
+        let to_minimal = patch_for("minimal", &replaced);
+        assert!(to_minimal.get("transcriptCustomPreset").is_none());
+
+        // Restoring Custom applies every saved tool and detail row verbatim.
+        let restore_patch = patch_for("custom", &replaced);
+        let restored = apply(&replaced, restore_patch);
+        assert_eq!(selected(&restored), "custom");
+        assert!(confirmed("custom", &restored));
+        for row in Row::all() {
+            assert_eq!(
+                row.mode(&restored),
+                row.mode(&custom),
+                "restored row mismatch for {row:?}"
+            );
+        }
+        assert_eq!(patch_for("custom", &restored), json!({}));
+
+        // A newer Custom state replaces the previously saved one on the next preset switch.
+        let mut newer_patch = json!({});
+        Row::Inputs.put(&mut newer_patch, &restored, "expanded", false);
+        let newer = apply(&restored, newer_patch);
+        let to_nothing = patch_for("nothing", &newer);
+        assert_eq!(
+            to_nothing["transcriptCustomPreset"]["toolInputsVisibility"],
+            "expanded"
+        );
+        let after_nothing = apply(&newer, to_nothing);
+        let restored_newer = apply(&after_nothing, patch_for("custom", &after_nothing));
+        assert_eq!(Row::Inputs.mode(&restored_newer), "expanded");
+        for row in Row::all() {
+            assert_eq!(row.mode(&restored_newer), row.mode(&newer));
+        }
+    }
+
+    // Partial, retired-detailed, or noisy transcriptCustomPreset normalizes cleanly on restore.
+    let noisy_saved = json!({
+        "showThinkingBlocks": true,
+        "thinkingBlocksExpansion": "expanded",
+        "toolCallExpansionDefaults": { "preset": "everything", "thinking": "expanded", "tools": tools(|_| "expanded") },
+        "toolOutputExpansion": "expanded",
+        "diagnosticsExpansion": "expanded",
+        "systemMessagesVisibility": "expanded",
+        "toolGroupVisibility": "expanded",
+        "toolInputsVisibility": "expanded",
+        "showUsageMetrics": true,
+        "usageMetricsExpansion": "expanded",
+        "transcriptCustomPreset": {
+            "locale": "fr",
+            "diagnosticsExpansion": "bogus",
+            "toolCallExpansionDefaults": {
+                "preset": "detailed",
+                "tools": { "bash": "hidden" }
+            }
+        }
+    });
+    let normalized = patch_for("custom", &noisy_saved);
+    assert!(normalized.get("locale").is_none());
+    assert_eq!(normalized["diagnosticsExpansion"], "expanded");
+    assert_eq!(normalized["systemMessagesVisibility"], "hidden");
+    assert_eq!(normalized["toolGroupVisibility"], "collapsed");
+    assert_eq!(normalized["toolInputsVisibility"], "collapsed");
+    assert_eq!(normalized["showThinkingBlocks"], false);
+    assert_eq!(normalized["showUsageMetrics"], false);
+    assert_eq!(normalized["usageMetricsExpansion"], "expanded");
+    assert_eq!(normalized["toolCallExpansionDefaults"]["preset"], "custom");
+    assert_eq!(
+        normalized["toolCallExpansionDefaults"]["tools"]["bash"],
+        "hidden"
+    );
+    assert_eq!(
+        normalized["toolCallExpansionDefaults"]["tools"]["read"],
+        "collapsed"
+    );
+    assert_eq!(
+        normalized["toolCallExpansionDefaults"]["tools"]["write"],
+        "expanded"
+    );
+}

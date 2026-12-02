@@ -291,6 +291,7 @@ const server = createServer(async (req,res) => {
           'usageMetricsExpansion',
           'thinkingBlocksExpansion',
           'toolOutputExpansion',
+          'transcriptCustomPreset',
         ]) {
           if (key in patch.settings) transcriptSettings[key] = patch.settings[key]
         }

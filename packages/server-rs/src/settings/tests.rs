@@ -1007,3 +1007,106 @@ fn legacy_transcript_defaults_derive_only_from_authoritative_absent_fields() {
     assert_eq!(after_sci["9007199254740992"], "keep5");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn transcript_custom_preset_persists_reloads_replaces_and_restores() {
+    let dir = std::env::temp_dir().join(format!("codenomad-custom-preset-{}", Uuid::new_v4()));
+    let config_path = dir.join("config.yaml");
+    let settings = Settings::new(Location::resolve(config_path.to_str().unwrap()));
+
+    let custom_v1 = json!({
+        "showThinkingBlocks": true,
+        "thinkingBlocksExpansion": "expanded",
+        "toolCallExpansionDefaults": {
+            "preset": "custom",
+            "thinking": "expanded",
+            "tools": {
+                "bash": "collapsed",
+                "read": "hidden",
+                "write": "expanded",
+                "edit": "expanded",
+                "patch": "expanded",
+                "webfetch": "collapsed",
+                "websearch": "collapsed",
+                "glob": "collapsed",
+                "grep": "collapsed",
+                "task": "expanded",
+                "execute": "expanded",
+                "skill": "collapsed",
+                "question": "expanded",
+                "invalid": "collapsed",
+                "other": "collapsed"
+            }
+        },
+        "toolOutputExpansion": "collapsed",
+        "diagnosticsExpansion": "hidden",
+        "systemMessagesVisibility": "hidden",
+        "toolGroupVisibility": "collapsed",
+        "toolInputsVisibility": "hidden",
+        "showUsageMetrics": false,
+        "usageMetricsExpansion": "collapsed"
+    });
+
+    // Save Balanced over Custom, persisting transcriptCustomPreset.
+    let saved_balanced = settings
+        .patch(
+            Kind::Config,
+            "ui",
+            &json!({
+                "settings": {
+                    "toolCallExpansionDefaults": { "preset": "balanced" },
+                    "diagnosticsExpansion": "expanded",
+                    "toolInputsVisibility": "collapsed",
+                    "showThinkingBlocks": false,
+                    "transcriptCustomPreset": custom_v1
+                }
+            }),
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(saved_balanced["settings"]["transcriptCustomPreset"], custom_v1);
+
+    // Reload from disk in a fresh Settings instance (simulated restart).
+    let restarted = Settings::new(Location::resolve(config_path.to_str().unwrap()));
+    let raw_ui = restarted.raw_config_owner("ui").unwrap();
+    assert_eq!(raw_ui["settings"]["transcriptCustomPreset"], custom_v1);
+    let display_ui = restarted.owner(Kind::Config, "ui");
+    assert_eq!(display_ui["settings"]["transcriptCustomPreset"], custom_v1);
+
+    // Switching to another named preset preserves transcriptCustomPreset verbatim.
+    let after_minimal = restarted
+        .patch(
+            Kind::Config,
+            "ui",
+            &json!({"settings": {"toolCallExpansionDefaults": {"preset": "minimal"}, "diagnosticsExpansion": "collapsed"}}),
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(after_minimal["settings"]["transcriptCustomPreset"], custom_v1);
+
+    // Restoring Custom applies every saved field without preserve_legacy_transcript_defaults clobbering any row.
+    let restored = restarted.patch(Kind::Config, "ui", &json!({"settings": custom_v1})).ok().unwrap();
+    assert_eq!(restored["settings"]["toolCallExpansionDefaults"]["preset"], "custom");
+    assert_eq!(restored["settings"]["toolCallExpansionDefaults"]["tools"]["bash"], "collapsed");
+    assert_eq!(restored["settings"]["toolCallExpansionDefaults"]["tools"]["read"], "hidden");
+    assert_eq!(restored["settings"]["diagnosticsExpansion"], "hidden");
+    assert_eq!(restored["settings"]["toolInputsVisibility"], "hidden");
+    assert_eq!(restored["settings"]["showThinkingBlocks"], true);
+    assert_eq!(restored["settings"]["transcriptCustomPreset"], custom_v1);
+
+    // A newer Custom state saved over by Everything replaces transcriptCustomPreset on disk.
+    let mut custom_v2 = custom_v1.clone();
+    custom_v2["toolInputsVisibility"] = json!("expanded");
+    custom_v2["toolCallExpansionDefaults"]["tools"]["read"] = json!("expanded");
+    restarted
+        .patch(
+            Kind::Config,
+            "ui",
+            &json!({"settings": {"toolCallExpansionDefaults": {"preset": "everything"}, "transcriptCustomPreset": custom_v2}}),
+        )
+        .ok()
+        .unwrap();
+    let restarted_again = Settings::new(Location::resolve(config_path.to_str().unwrap()));
+    assert_eq!(restarted_again.raw_config_owner("ui").unwrap()["settings"]["transcriptCustomPreset"], custom_v2);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -613,24 +613,16 @@ impl Document {
             return false;
         }
         if batch.contains_key(&Choice::TranscriptPreset) {
-            // Preserve earlier unsent row edits ahead of the new preset (matching Solid's FIFO
-            // order so a 503 on the preset never silently drops them), while coalescing any
-            // unsent preset and collapsing earlier row batches into one leading batch.
-            if !self
+            // Preserve earlier unsent row edits (and any preset they were built on) ahead of the
+            // new preset so neither a 503 nor a Custom->edit->preset sequence rebases row edits
+            // onto the wrong preset, while coalescing any trailing unsent preset.
+            while self
                 .write
                 .transcript_queue
-                .iter()
-                .any(quick_transcript_batch)
+                .back()
+                .is_some_and(|queued| queued.contains_key(&Choice::TranscriptPreset))
             {
-                let mut leading_rows = Choices::new();
-                for queued in self.write.transcript_queue.drain(..) {
-                    if !queued.contains_key(&Choice::TranscriptPreset) {
-                        leading_rows.extend(queued);
-                    }
-                }
-                if !leading_rows.is_empty() {
-                    self.write.transcript_queue.push_back(leading_rows);
-                }
+                self.write.transcript_queue.pop_back();
             }
             self.write.post_preset_rows.clear();
             self.write.failed.retain(|c| !is_transcript(*c));
@@ -783,7 +775,7 @@ impl Document {
         preset.map(|name| (name, base, usage_exp))
     }
 
-    pub(super) fn pending_transcript_mode(&self, row: Row) -> Option<&'static str> {
+    fn simulated_transcript_settings(&self) -> Option<Value> {
         let mut touched = false;
         let mut simulated = self
             .snapshot
@@ -824,7 +816,17 @@ impl Document {
         for batch in &self.write.transcript_queue {
             apply(batch);
         }
-        touched.then(|| row.mode(&simulated))
+        touched.then_some(simulated)
+    }
+
+    pub(super) fn pending_transcript_mode(&self, row: Row) -> Option<&'static str> {
+        self.simulated_transcript_settings()
+            .map(|simulated| row.mode(&simulated))
+    }
+
+    pub(super) fn pending_transcript_has_saved_custom(&self) -> Option<bool> {
+        self.simulated_transcript_settings()
+            .map(|simulated| simulated["transcriptCustomPreset"].is_object())
     }
 
     fn next_transcript_ready(&self) -> bool {
