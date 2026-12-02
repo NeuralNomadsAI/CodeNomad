@@ -1,0 +1,429 @@
+use super::{messages::SCROLL_BUTTON_RADIUS, *};
+use crate::{
+    layout::{self, dark},
+    tokens,
+};
+use rune::{Env, Runtime, TextStyle, col, text};
+
+#[test]
+fn tool_header_and_scroll_controls_pin_bottom_center() {
+    fn build(locale: &'static str) -> Runtime<&'static str> {
+        Runtime::new(
+            locale,
+            |locale, _| {
+                let controls = scroll_controls(
+                    locale,
+                    Some(scroll_button(
+                        "oldest",
+                        "First",
+                        true,
+                        false,
+                        |_: &mut &'static str, _| {},
+                    )),
+                    Some(scroll_button(
+                        "latest",
+                        "Latest",
+                        false,
+                        false,
+                        |_: &mut &'static str, _| {},
+                    )),
+                );
+                let card = tool_card(
+                    tool_header(
+                        "toggle-tool-1".into(),
+                        "Read",
+                        Some("src/lib.rs"),
+                        true,
+                        tool_status(ToolStatus::Completed, "Completed"),
+                        vec![
+                            arguments_button(
+                                "Show arguments",
+                                Some(false),
+                                |_: &mut &'static str| {},
+                            )
+                            .key("toggle-tool-1-tool_input"),
+                        ],
+                        false,
+                        |_: &mut &'static str| {},
+                    ),
+                    Some(code_block_frame(
+                        Some("RUST"),
+                        vec![
+                            wrap_button("Wrap", false, false, |_: &mut &'static str| {})
+                                .key("wrap-1"),
+                        ],
+                        text("fn main() {}"),
+                    )),
+                    None,
+                );
+                crate::timeline::transcript_lane_with_controls(
+                    col().w_full().grow(1.0).child(card),
+                    controls,
+                )
+                .w(600.0)
+                .h(400.0)
+            },
+            (600.0, 400.0),
+            Env::new(true, 1.0),
+        )
+    }
+
+    let mut ltr = build("en");
+    ltr.frame(0.016);
+    let (x_ltr, y_ltr) = ltr.find("transcript-scroll-controls").unwrap();
+    assert!(
+        (x_ltr - 300.0).abs() < 20.0,
+        "LTR controls horizontally centered (x={x_ltr})"
+    );
+    assert!(y_ltr > 300.0, "LTR controls near bottom (y={y_ltr})");
+    assert!(ltr.find("toggle-tool-1-tool_input").is_some());
+
+    let mut rtl = build("he");
+    rtl.frame(0.016);
+    let (x_rtl, y_rtl) = rtl.find("transcript-scroll-controls").unwrap();
+    assert!(
+        (x_rtl - 300.0).abs() < 20.0,
+        "RTL controls horizontally centered (x={x_rtl})"
+    );
+    assert!(y_rtl > 300.0, "RTL controls near bottom (y={y_rtl})");
+
+    // Floating scroll buttons keep a transparent rest fill so transcript prose shows
+    // through them, matching Solid `.message-scroll-button`.
+    for is_dark in [false, true] {
+        let mut rt = Runtime::new(
+            "en",
+            |locale, _| {
+                let controls = scroll_controls(
+                    locale,
+                    Some(scroll_button(
+                        "oldest",
+                        "First",
+                        true,
+                        false,
+                        |_: &mut &'static str, _| {},
+                    )),
+                    Some(scroll_button(
+                        "latest",
+                        "Latest",
+                        false,
+                        false,
+                        |_: &mut &'static str, _| {},
+                    )),
+                );
+                crate::timeline::transcript_lane_with_controls(col().w_full().grow(1.0), controls)
+                    .w(400.0)
+                    .h(300.0)
+            },
+            (400.0, 300.0),
+            Env::new(is_dark, 1.0),
+        );
+        rt.frame(0.016);
+        for key in ["oldest", "latest"] {
+            let btn = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key} scroll button mounted"));
+            assert_eq!(
+                btn.fill.a, 0.0,
+                "{key} scroll button must be translucent/transparent (dark={is_dark}): {:?}",
+                btn.fill
+            );
+            assert!(
+                btn.border_color.is_some(),
+                "{key} scroll button keeps its outline border (dark={is_dark})"
+            );
+            assert_eq!(
+                btn.radius, SCROLL_BUTTON_RADIUS,
+                "{key} scroll button stays circular"
+            );
+        }
+    }
+}
+
+#[test]
+fn reasoning_typography_is_mono_xs_and_header_actions_reveal_on_hover() {
+    let style = reasoning_text_style();
+    let t = tokens(dark());
+    let expected_size = t.number("font-size-xs").px();
+    let expected_lh = (expected_size * t.number("line-height-tight").px()).ceil();
+    let expected = TextStyle::new(expected_size, t.number("font-weight-regular").px())
+        .lh(expected_lh)
+        .mono();
+    assert_eq!(style.size, expected_size);
+    assert_eq!(style.line_height, expected_lh);
+    assert_eq!(style.family, expected.family);
+    assert_ne!(
+        style.family,
+        TextStyle::new(expected_size, t.number("font-weight-regular").px()).family
+    );
+
+    let mut rt = Runtime::new(
+        false,
+        |reveal, _| {
+            reasoning_card(
+                reasoning_header(
+                    "toggle-r1".into(),
+                    "Thinking",
+                    part_header_title(text("Thoughts")),
+                    Some("Build • Fable 5.2 • high"),
+                    vec![
+                        copy_action("Copy", |_: &mut bool, _| {}).key("copy-r1"),
+                        delete_button("Delete", false, false, |_: &mut bool| {}).key("delete-r1"),
+                    ],
+                    *reveal,
+                    false,
+                    false,
+                    |_: &mut bool| {},
+                ),
+                None,
+            )
+        },
+        (720.0, 120.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.pointer_move(710.0, 110.0);
+    rt.frame(0.016);
+    let actions_opacity = |rt: &Runtime<bool>| {
+        let elements = rt.elements();
+        let copy = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("copy-r1"))
+            .expect("copy action mounted");
+        let parent_path = copy.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        elements
+            .iter()
+            .find(|el| el.path == parent_path)
+            .expect("actions wrapper")
+            .opacity
+    };
+    assert_eq!(
+        actions_opacity(&rt),
+        0.0,
+        "reasoning actions hidden at rest"
+    );
+
+    let toggle = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("toggle-r1"))
+        .expect("reasoning toggle");
+    assert!(
+        toggle.rect[3] <= 40.0,
+        "single reasoning line must stay compact: {:?}",
+        toggle.rect
+    );
+    rt.pointer_move(toggle.rect[0] + 16.0, toggle.rect[1] + toggle.rect[3] / 2.0);
+    rt.frame(0.016);
+    assert_eq!(
+        actions_opacity(&rt),
+        1.0,
+        "hovering reasoning header must reveal actions"
+    );
+    rt.update(|reveal, _| *reveal = true);
+    rt.pointer_move(710.0, 110.0);
+    rt.frame(0.016);
+    assert_eq!(
+        actions_opacity(&rt),
+        1.0,
+        "reveal_actions=true keeps actions visible without hover"
+    );
+}
+
+#[test]
+fn consecutive_assistant_blocks_and_user_cards_draw_horizontal_separators() {
+    for dark in [false, true] {
+        let mut rt = Runtime::new(
+            dark,
+            |&dark, _| {
+                layout::with_appearance(dark, || {
+                    col()
+                        .w_full()
+                        .child(message_card(
+                            "msg-user".into(),
+                            true,
+                            message_header(true, "You", None, Vec::new(), false),
+                        ))
+                        .child(
+                            message_block("msg-a1".into()).child(
+                                assistant_content_card(Some(message_header(
+                                    false,
+                                    "Assistant",
+                                    None,
+                                    Vec::new(),
+                                    false,
+                                )))
+                                .child(text("First assistant reply")),
+                            ),
+                        )
+                        .child(
+                            message_block("msg-a2".into()).child(
+                                assistant_content_card(Some(message_header(
+                                    false,
+                                    "Assistant",
+                                    None,
+                                    Vec::new(),
+                                    false,
+                                )))
+                                .child(text("Second consecutive assistant reply")),
+                            ),
+                        )
+                })
+            },
+            (640.0, 320.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let t = tokens(dark);
+        for key in ["msg-a1", "msg-a2"] {
+            let block = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(
+                block.border_color,
+                Some(t.color("border-base")),
+                "assistant block {key} must draw horizontal separator border (dark={dark})"
+            );
+        }
+        let user = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("msg-user"))
+            .expect("user card");
+        assert_eq!(
+            user.border_color,
+            Some(t.color("message-user-border")),
+            "user message card must preserve left accent border (dark={dark})"
+        );
+        assert!(
+            rt.instances.iter().any(|inst| inst.params[1] == 3.0),
+            "user message card must emit inset bottom separator hairline shadow (dark={dark})"
+        );
+    }
+}
+
+#[test]
+fn reasoning_group_fills_assistant_surface_and_system_text_uses_secondary_mono() {
+    for dark in [false, true] {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    technical_group(
+                        Some(reasoning_header(
+                            "toggle-r-group".into(),
+                            "Thinking",
+                            part_header_title(text("Thoughts")),
+                            None,
+                            Vec::new(),
+                            false,
+                            true,
+                            false,
+                            |_: &mut ()| {},
+                        )),
+                        Some(reasoning_group_parts(false).child(reasoning_card(
+                            reasoning_header(
+                                "toggle-r-border".into(),
+                                "Thinking",
+                                part_header_title(text("Step 1")),
+                                None,
+                                Vec::new(),
+                                false,
+                                true,
+                                false,
+                                |_: &mut ()| {},
+                            ),
+                            Some(reasoning_text(text("Body 1"))),
+                        ))),
+                    )
+                    .key("tech-group")
+                })
+            },
+            (640.0, 240.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        let t = tokens(dark);
+        let elements = rt.elements();
+        let group = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("tech-group"))
+            .expect("technical group container");
+        assert_eq!(
+            group.fill,
+            t.color("message-assistant-bg"),
+            "technical group must fill assistant surface to avoid dark canvas gutters (dark={dark})"
+        );
+        let body_box = elements
+            .iter()
+            .find(|el| el.fill == t.color("surface-code"))
+            .expect("expanded reasoning body box");
+        assert_eq!(
+            body_box.border_color,
+            Some(t.color("border-strong")),
+            "expanded reasoning body must match Solid border-strong (dark={dark})"
+        );
+        let mut sys_rt = Runtime::new(
+            (),
+            |_, cx| layout::render(cx, |_| system_text(text("Policy line"))),
+            (400.0, 100.0),
+            Env::new(dark, 1.0),
+        );
+        sys_rt.frame(0.0);
+        let sys_node = sys_rt
+            .elements()
+            .into_iter()
+            .find(|el| el.text.as_deref() == Some("Policy line"))
+            .expect("system text element");
+        assert_eq!(sys_node.text_color, Some(t.color("text-secondary")));
+    }
+}
+
+#[test]
+fn error_dialog_renders_alertdialog_and_dismisses_on_ok_enter_and_escape() {
+    for mode in ["click", "enter", "escape"] {
+        let mut rt = Runtime::new(
+            true,
+            |open, cx| {
+                layout::render(cx, |_| {
+                    if *open {
+                        error_dialog(
+                            "Removal failed",
+                            "Failed to remove tools and reasoning",
+                            "OK",
+                            |open: &mut bool, _| *open = false,
+                        )
+                    } else {
+                        col()
+                    }
+                })
+            },
+            (640.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        assert!(elements.iter().any(|el| el.role == "alertdialog"));
+        assert!(elements.iter().any(|el| {
+            el.role == "alert" && el.text.as_deref() == Some("Failed to remove tools and reasoning")
+        }));
+        match mode {
+            "click" => {
+                let (x, y) = rt.find("message-action-error-ok").expect("OK button");
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+            }
+            "enter" => {
+                rt.key(rune::Key::Enter.into());
+            }
+            "escape" => {
+                rt.key(rune::Key::Escape.into());
+            }
+            _ => unreachable!(),
+        }
+        rt.frame(0.016);
+        assert!(!rt.state, "error_dialog must dismiss on {mode}");
+    }
+}
