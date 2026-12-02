@@ -366,8 +366,6 @@ enum PreparedInstallPlan {
         target_appimage: PathBuf,
         relaunch: bool,
     },
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    Unsupported,
 }
 
 impl PreparedInstall {
@@ -379,16 +377,15 @@ impl PreparedInstall {
 
 impl Drop for PreparedInstall {
     fn drop(&mut self) {
-        if self.executed {
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        if let PreparedInstallPlan::Macos { extract_dir, .. } = &self.plan {
-            let _ = fs::remove_dir_all(extract_dir);
-        }
-        #[cfg(target_os = "linux")]
-        if let PreparedInstallPlan::Linux { temp_sibling, .. } = &self.plan {
-            let _ = fs::remove_file(temp_sibling);
+        if !self.executed {
+            #[cfg(target_os = "macos")]
+            if let PreparedInstallPlan::Macos { extract_dir, .. } = &self.plan {
+                let _ = fs::remove_dir_all(extract_dir);
+            }
+            #[cfg(target_os = "linux")]
+            if let PreparedInstallPlan::Linux { temp_sibling, .. } = &self.plan {
+                let _ = fs::remove_file(temp_sibling);
+            }
         }
     }
 }
@@ -655,13 +652,7 @@ pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), Upd
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        let PreparedInstallPlan::Unsupported = &prepared.plan;
-        Err(UpdateError::UnsupportedPlatform {
-            detail: format!(
-                "installer handoff is not supported on {}",
-                std::env::consts::OS
-            ),
-        })
+        match prepared.plan {}
     }
 }
 

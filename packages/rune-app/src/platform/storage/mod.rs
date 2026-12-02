@@ -174,6 +174,8 @@ pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::Path
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Store;
+#[cfg(target_os = "android")]
+pub(crate) use native::android_startup_generation;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::draft_payloads;
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -182,9 +184,9 @@ pub(crate) use native::reset_android_unconfirmed_dir_for_test;
 pub(crate) use native::windows;
 #[cfg(all(not(target_arch = "wasm32"), any(target_os = "android", test)))]
 pub(crate) use native::{
-    acknowledge_startup_unconfirmed_warning, android_startup_generation,
-    begin_android_startup_check, clear_unconfirmed_preference_writes,
-    peek_unconfirmed_preference_writes_async, persist_unconfirmed_preference_writes,
+    acknowledge_startup_unconfirmed_warning, begin_android_startup_check,
+    clear_unconfirmed_preference_writes, peek_unconfirmed_preference_writes_async,
+    persist_unconfirmed_preference_writes,
 };
 
 #[cfg(target_arch = "wasm32")]

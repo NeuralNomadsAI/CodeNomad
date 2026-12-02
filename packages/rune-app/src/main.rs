@@ -3,8 +3,10 @@ mod agent;
 pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
 mod chat;
+use chat::connection::retry_connection;
+#[cfg(any(test, target_arch = "wasm32"))]
+use chat::events::poll_chat;
 pub(crate) use chat::{actions as transcript_state, transcript, transport};
-use chat::{connection::retry_connection, events::poll_chat};
 mod components;
 mod composer;
 mod files;

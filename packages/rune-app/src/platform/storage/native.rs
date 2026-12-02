@@ -455,6 +455,7 @@ mod android_unconfirmed {
     #[cfg(test)]
     static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
+    #[cfg(target_os = "android")]
     pub(super) fn current_generation() -> u64 {
         STARTUP_GEN.load(Ordering::SeqCst)
     }
@@ -636,7 +637,7 @@ mod android_unconfirmed {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 pub(crate) fn android_startup_generation() -> u64 {
     android_unconfirmed::current_generation()
 }

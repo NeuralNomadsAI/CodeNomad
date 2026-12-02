@@ -547,7 +547,7 @@ impl Review {
         self.writing() || !self.unconfirmed_writes.is_empty()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub fn acknowledge_unconfirmed_write(&mut self) {
         self.unconfirmed_writes.clear();
     }

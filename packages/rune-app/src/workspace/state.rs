@@ -15,7 +15,7 @@ mod drafts;
 mod idle_markers;
 #[cfg(test)]
 pub(crate) use idle_markers::Tracker;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{
     SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
@@ -2532,6 +2532,7 @@ fn active_stream_matches_backend(s: &State, backend: &crate::backend::Backend) -
     }
 }
 
+#[cfg(test)]
 pub fn has_conversation_stream(s: &State) -> bool {
     s.incoming
         .as_ref()
@@ -2565,6 +2566,7 @@ pub fn has_conversation_stream_for(s: &State, backend: &crate::backend::Backend)
         })
 }
 
+#[cfg(test)]
 pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
     let mut clients = Vec::new();
     if s.incoming

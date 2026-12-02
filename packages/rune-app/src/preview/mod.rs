@@ -1006,6 +1006,8 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         (viewport_picker::Preset::default(), false)
     };
+    #[cfg(target_os = "android")]
+    let _ = preset;
     let session_error = kind == ViewKind::WebPreview
         && s.preview
             .sessions

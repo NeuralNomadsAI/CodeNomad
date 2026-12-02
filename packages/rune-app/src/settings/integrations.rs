@@ -10,6 +10,7 @@ mod view;
 pub(crate) use catalog::{CatalogView, catalog_body};
 pub(crate) use installation::{Install, InstallReply, ScopeChoices};
 pub(super) use state::Panel;
+#[cfg(test)]
 pub(super) use view::view;
 
 use crate::strings::t;

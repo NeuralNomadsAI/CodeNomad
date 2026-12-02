@@ -127,10 +127,6 @@ impl TextDraft {
         self.pinned = None;
     }
 
-    fn has_local_edit(&self) -> bool {
-        self.edited || self.pinned.is_some() || self.edit.text != self.baseline
-    }
-
     fn explicit_draft_value(&self) -> Option<String> {
         (self.edited || self.edit.text != self.baseline).then(|| self.edit.text.clone())
     }
@@ -156,10 +152,6 @@ impl KeyDraft {
     fn reset(&mut self) {
         self.edit = TextEdit::default();
         self.clear_key = false;
-    }
-
-    fn has_local_edit(&self) -> bool {
-        self.clear_key || !self.edit.text.is_empty()
     }
 }
 
@@ -240,33 +232,6 @@ impl Drafts {
         }
     }
 
-    pub(super) fn has_any_local_draft(
-        &self,
-        saved: &SpeechSettings,
-        capabilities_voice: Option<&str>,
-    ) -> bool {
-        let baseline_voice = capabilities_voice
-            .map(js_trim)
-            .filter(|v| !v.is_empty())
-            .unwrap_or(saved.tts_voice.as_str());
-        self.separate_providers
-            .is_some_and(|v| v != saved.separate_providers)
-            || self.playback_mode.is_some_and(|v| v != saved.playback_mode)
-            || self.tts_format.is_some_and(|v| v != saved.tts_format)
-            || (self.tts_voice.has_local_edit()
-                && js_trim(&self.tts_voice.edit.text) != baseline_voice)
-            || self.shared_key.has_local_edit()
-            || self.shared_base_url.has_local_edit()
-            || self.stt_model.has_local_edit()
-            || self.tts_model.has_local_edit()
-            || self.stt_key.has_local_edit()
-            || self.stt_base_url.has_local_edit()
-            || self.stt_model_dir.has_local_edit()
-            || self.tts_key.has_local_edit()
-            || self.tts_base_url.has_local_edit()
-            || self.tts_model_dir.has_local_edit()
-    }
-
     fn sync_unedited(&mut self, saved: &SpeechSettings, capabilities_voice: Option<&str>) {
         let voice = capabilities_voice
             .map(js_trim)
@@ -285,6 +250,7 @@ impl Drafts {
         self.tts_model_dir.sync(&saved.tts.model);
     }
 
+    #[cfg(test)]
     fn reset(&mut self, saved: &SpeechSettings, capabilities_voice: Option<&str>) {
         self.separate_providers = None;
         self.playback_mode = None;
@@ -917,6 +883,7 @@ impl Speech {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn cancel_drafts(&mut self, prefs: &mut Preferences) {
         prefs.speech.clear_error();
         self.submitted = None;

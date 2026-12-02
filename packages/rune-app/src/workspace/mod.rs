@@ -22,9 +22,11 @@ pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
 pub(crate) use state::contains_project;
+#[cfg(test)]
+pub(crate) use state::conversation_stream_clients;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) use state::fixture_session_marker;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
@@ -80,8 +82,6 @@ pub(crate) use state::{
     restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
     stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
-#[cfg(test)]
-pub(crate) use state::{conversation_stream_clients, has_conversation_stream};
 pub(crate) use state::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
 
 use crate::composer::draft_storage::SavedParts;

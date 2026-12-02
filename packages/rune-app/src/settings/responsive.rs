@@ -68,6 +68,7 @@ impl Section {
         }
     }
 
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn pane_key(self) -> &'static str {
         match self {
             Self::General => "general",

@@ -71,12 +71,12 @@ impl Editor {
         self.write.is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.busy() || !self.unconfirmed_writes.is_empty()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub fn acknowledge_unconfirmed_write(&mut self) {
         self.unconfirmed_writes.clear();
     }
@@ -94,6 +94,7 @@ impl Editor {
             .insert(file_id.to_owned(), submitted.to_owned());
     }
 
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub fn discard_draft(&mut self) {
         if let Some(original) = &self.original {
             self.draft = TextEdit::new(original);

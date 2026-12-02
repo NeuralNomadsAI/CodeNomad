@@ -1904,7 +1904,7 @@ pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
     changed
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn fixture_session_marker(
     s: &mut State,
     session_id: &str,

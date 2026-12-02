@@ -7,7 +7,7 @@ use crate::{
     State, screen,
     strings::{locale, t},
 };
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
     catalogue,
     layout::{self, Layout},

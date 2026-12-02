@@ -86,7 +86,7 @@ pub(crate) fn emit_from(
     );
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 pub(crate) fn deliver_error_now(
     s: &mut State,
     source: &Backend,
