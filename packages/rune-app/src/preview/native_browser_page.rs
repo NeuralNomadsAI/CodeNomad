@@ -5,7 +5,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use codenomad_desktop_webview::{PageArg, PageOp, PointerEvent, WheelEvent};
+use codenomad_desktop_webview::{KeyboardEvent, PageArg, PageOp, PointerEvent, WheelEvent};
 use serde_json::{Value, json};
 
 use super::native_browser_keys::key_chord;
@@ -120,12 +120,28 @@ fn page_error(reference: &str, description: &str) -> String {
     )
 }
 
+fn is_modifier_key(key: &str) -> bool {
+    matches!(key, "Alt" | "Control" | "Meta" | "Shift")
+}
+
+#[derive(Clone)]
+enum HeldInput {
+    Pointer {
+        button: &'static str,
+        x: f64,
+        y: f64,
+    },
+    Key(KeyboardEvent),
+}
+
 struct Session<'a, R: PageRunner> {
     runner: &'a mut R,
     url: String,
     is_cdp: bool,
     input_delivered: bool,
     intercepting_files: bool,
+    held: Vec<HeldInput>,
+    last_pointer: Option<(f64, f64)>,
 }
 
 impl<R: PageRunner> Session<'_, R> {
@@ -296,7 +312,86 @@ impl<R: PageRunner> Session<'_, R> {
         Ok(())
     }
 
-    async fn cleanup(&mut self) {
+    async fn dispatch_pointer(&mut self, event: PointerEvent) -> Result<(), String> {
+        let kind = event.kind;
+        let x = event.x;
+        let y = event.y;
+        let button = event.button;
+        self.runner.op(PageOp::Pointer(event)).await?;
+        self.last_pointer = Some((x, y));
+        match (kind, button) {
+            ("mousePressed", Some(btn)) => {
+                self.held
+                    .retain(|h| !matches!(h, HeldInput::Pointer { button, .. } if *button == btn));
+                self.held.push(HeldInput::Pointer { button: btn, x, y });
+                self.input_delivered = true;
+            }
+            ("mouseReleased", Some(btn)) => {
+                self.held
+                    .retain(|h| !matches!(h, HeldInput::Pointer { button, .. } if *button == btn));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    async fn dispatch_key(&mut self, event: KeyboardEvent) -> Result<(), String> {
+        let down = matches!(event.kind, "keyDown" | "rawKeyDown");
+        let up = event.kind == "keyUp";
+        let is_main_down = down && !is_modifier_key(&event.key);
+        let release = down.then(|| KeyboardEvent {
+            kind: "keyUp",
+            key: event.key.clone(),
+            code: event.code.clone(),
+            windows_virtual_key_code: event.windows_virtual_key_code,
+            modifiers: 0,
+            text: None,
+            location: event.location,
+        });
+        let code = event.code.clone();
+        self.runner.op(PageOp::Keyboard(event)).await?;
+        if let Some(release_ev) = release {
+            self.held
+                .retain(|h| !matches!(h, HeldInput::Key(k) if k.code == code));
+            self.held.push(HeldInput::Key(release_ev));
+            if is_main_down {
+                self.input_delivered = true;
+            }
+        } else if up {
+            self.held
+                .retain(|h| !matches!(h, HeldInput::Key(k) if k.code == code));
+        }
+        Ok(())
+    }
+
+    async fn cleanup(&mut self, page_changed: bool) {
+        if !page_changed && !self.held.is_empty() {
+            let held = std::mem::take(&mut self.held);
+            for input in held.into_iter().rev() {
+                let op = match input {
+                    HeldInput::Pointer { button, x, y } => {
+                        let (rx, ry) = self.last_pointer.unwrap_or((x, y));
+                        PageOp::Pointer(PointerEvent {
+                            kind: "mouseReleased",
+                            x: rx,
+                            y: ry,
+                            button: Some(button),
+                            buttons: Some(0),
+                            click_count: Some(1),
+                            modifiers: 0,
+                        })
+                    }
+                    HeldInput::Key(ev) => PageOp::Keyboard(ev),
+                };
+                if let Err(err) = self.runner.op(op).await
+                    && page_moved(&err)
+                {
+                    break;
+                }
+            }
+        } else {
+            self.held.clear();
+        }
         let _ = self.runner.op(PageOp::ReleaseHandles).await;
         if self.intercepting_files {
             let _ = self
@@ -343,41 +438,37 @@ impl<R: PageRunner> Session<'_, R> {
                     .await?;
             }
             Aim::Point((x, y)) => {
-                self.runner
-                    .op(PageOp::Pointer(PointerEvent {
-                        kind: "mouseMoved",
-                        x,
-                        y,
-                        button: None,
-                        buttons: None,
-                        click_count: None,
-                        modifiers: 0,
-                    }))
-                    .await?;
+                self.dispatch_pointer(PointerEvent {
+                    kind: "mouseMoved",
+                    x,
+                    y,
+                    button: None,
+                    buttons: None,
+                    click_count: None,
+                    modifiers: 0,
+                })
+                .await?;
                 self.checkpoint().await?;
-                self.runner
-                    .op(PageOp::Pointer(PointerEvent {
-                        kind: "mousePressed",
-                        x,
-                        y,
-                        button: Some(button),
-                        buttons: Some(buttons),
-                        click_count: Some(1),
-                        modifiers: 0,
-                    }))
-                    .await?;
-                self.input_delivered = true;
-                self.runner
-                    .op(PageOp::Pointer(PointerEvent {
-                        kind: "mouseReleased",
-                        x,
-                        y,
-                        button: Some(button),
-                        buttons: Some(0),
-                        click_count: Some(1),
-                        modifiers: 0,
-                    }))
-                    .await?;
+                self.dispatch_pointer(PointerEvent {
+                    kind: "mousePressed",
+                    x,
+                    y,
+                    button: Some(button),
+                    buttons: Some(buttons),
+                    click_count: Some(1),
+                    modifiers: 0,
+                })
+                .await?;
+                self.dispatch_pointer(PointerEvent {
+                    kind: "mouseReleased",
+                    x,
+                    y,
+                    button: Some(button),
+                    buttons: Some(0),
+                    click_count: Some(1),
+                    modifiers: 0,
+                })
+                .await?;
                 self.checkpoint().await?;
             }
             Aim::Unusable => {
@@ -421,56 +512,52 @@ impl<R: PageRunner> Session<'_, R> {
         let Aim::Point(to) = self.aim(to_ref, to_node, false, false).await? else {
             return Err(format!("{to_ref} has no visible box to drag to"));
         };
-        self.runner
-            .op(PageOp::Pointer(PointerEvent {
-                kind: "mouseMoved",
-                x: from.0,
-                y: from.1,
-                button: None,
-                buttons: None,
-                click_count: None,
-                modifiers: 0,
-            }))
-            .await?;
-        self.runner
-            .op(PageOp::Pointer(PointerEvent {
-                kind: "mousePressed",
-                x: from.0,
-                y: from.1,
-                button: Some("left"),
-                buttons: Some(1),
-                click_count: Some(1),
-                modifiers: 0,
-            }))
-            .await?;
+        self.dispatch_pointer(PointerEvent {
+            kind: "mouseMoved",
+            x: from.0,
+            y: from.1,
+            button: None,
+            buttons: None,
+            click_count: None,
+            modifiers: 0,
+        })
+        .await?;
+        self.dispatch_pointer(PointerEvent {
+            kind: "mousePressed",
+            x: from.0,
+            y: from.1,
+            button: Some("left"),
+            buttons: Some(1),
+            click_count: Some(1),
+            modifiers: 0,
+        })
+        .await?;
         const STEPS: usize = 10;
         for step in 1..=STEPS {
             let t = step as f64 / STEPS as f64;
             let x = from.0 + (to.0 - from.0) * t;
             let y = from.1 + (to.1 - from.1) * t;
-            self.runner
-                .op(PageOp::Pointer(PointerEvent {
-                    kind: "mouseMoved",
-                    x,
-                    y,
-                    button: Some("left"),
-                    buttons: Some(1),
-                    click_count: None,
-                    modifiers: 0,
-                }))
-                .await?;
-        }
-        self.runner
-            .op(PageOp::Pointer(PointerEvent {
-                kind: "mouseReleased",
-                x: to.0,
-                y: to.1,
+            self.dispatch_pointer(PointerEvent {
+                kind: "mouseMoved",
+                x,
+                y,
                 button: Some("left"),
-                buttons: Some(0),
-                click_count: Some(1),
+                buttons: Some(1),
+                click_count: None,
                 modifiers: 0,
-            }))
+            })
             .await?;
+        }
+        self.dispatch_pointer(PointerEvent {
+            kind: "mouseReleased",
+            x: to.0,
+            y: to.1,
+            button: Some("left"),
+            buttons: Some(0),
+            click_count: Some(1),
+            modifiers: 0,
+        })
+        .await?;
         self.checkpoint().await?;
         Ok(json!({ "url": self.url }))
     }
@@ -658,11 +745,7 @@ impl<R: PageRunner> Session<'_, R> {
                 .await?;
         }
         for event in events {
-            let down = matches!(event.kind, "keyDown" | "rawKeyDown");
-            self.runner.op(PageOp::Keyboard(event)).await?;
-            if down {
-                self.input_delivered = true;
-            }
+            self.dispatch_key(event).await?;
         }
         self.checkpoint().await?;
         let active = self
@@ -676,10 +759,14 @@ impl<R: PageRunner> Session<'_, R> {
         let focused = match active {
             Ok(val) if val["handle"].is_string() => {
                 let handle = val["handle"].as_str().unwrap();
-                self.call_on("the focused element", handle, "describe", Vec::new(), true)
+                match self
+                    .call_on("the focused element", handle, "describe", Vec::new(), true)
                     .await
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
+                {
+                    Ok(v) => v.as_str().map(str::to_owned),
+                    Err(err) if page_moved(&err) => return Err(err),
+                    Err(_) => None,
+                }
             }
             Err(err) if page_moved(&err) => return Err(err),
             _ => None,
@@ -787,6 +874,8 @@ pub(super) async fn execute<R: PageRunner>(
         is_cdp: begin.is_cdp,
         input_delivered: false,
         intercepting_files: false,
+        held: Vec::new(),
+        last_pointer: None,
     };
 
     let result = match action {
@@ -830,9 +919,10 @@ pub(super) async fn execute<R: PageRunner>(
         _ => Err("This browser action is not implemented by the Rune preview host".into()),
     };
 
+    let page_changed = result.as_ref().is_err_and(|err| page_moved(err));
     let delivered = session.input_delivered;
     let url = session.url.clone();
-    session.cleanup().await;
+    session.cleanup(page_changed).await;
     session.runner.end().await;
 
     match result {
@@ -1044,6 +1134,99 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(pressed["pageChanged"], true);
+        });
+    }
+
+    #[test]
+    fn drag_failure_releases_held_pointer_and_modifier_only_press_does_not_claim_delivery() {
+        crate::platform::block_on(async {
+            // Mid-drag same-document failure releases the held left mouse button in cleanup.
+            let mut drag_mock = MockRunner::new(true);
+            drag_mock.push_ok(json!({})); // SetFileChooserIntercept(true)
+            drag_mock.push_ok(json!({ "quads": [[0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0]] })); // Geometry(e1)
+            drag_mock.push_ok(json!({ "width": 800.0, "height": 600.0 })); // Viewport
+            drag_mock.push_ok(json!({ "node": 10 })); // HitTest(e1)
+            drag_mock
+                .push_ok(json!({ "quads": [[100.0, 0.0, 120.0, 0.0, 120.0, 20.0, 100.0, 20.0]] })); // Geometry(e2)
+            drag_mock.push_ok(json!({ "width": 800.0, "height": 600.0 })); // Viewport
+            drag_mock.push_ok(json!({ "node": 20 })); // HitTest(e2)
+            drag_mock.push_ok(json!({})); // mouseMoved(from)
+            drag_mock.push_ok(json!({})); // mousePressed(left)
+            drag_mock.push_ok(json!({})); // step 1 mouseMoved
+            drag_mock.push_err("Browser preview operation failed"); // step 2 fails
+            let err = execute(
+                &mut drag_mock,
+                &json!({ "action": "drag", "ref": "e1", "to": "e2" }),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("operation failed"));
+            assert!(drag_mock.ops.iter().any(|op| matches!(
+                op,
+                PageOp::Pointer(PointerEvent {
+                    kind: "mouseReleased",
+                    button: Some("left"),
+                    buttons: Some(0),
+                    ..
+                })
+            )));
+
+            // Modifier-down followed by same-document failure on main key releases modifiers in reverse order.
+            let mut mod_fail = MockRunner::new(true);
+            mod_fail.push_ok(json!({})); // SetFileChooserIntercept(true)
+            mod_fail.push_ok(json!({})); // Shift rawKeyDown
+            mod_fail.push_ok(json!({})); // Control rawKeyDown
+            mod_fail.push_err("Browser preview operation failed"); // K rawKeyDown fails
+            let err = execute(
+                &mut mod_fail,
+                &json!({ "action": "press", "key": "Shift+Control+K" }),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("operation failed"));
+            let releases: Vec<&str> = mod_fail
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    PageOp::Keyboard(KeyboardEvent {
+                        kind: "keyUp", key, ..
+                    }) => Some(key.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(releases, vec!["Control", "Shift"]);
+
+            // Modifier-down followed by navigation before main key must NOT report pageChanged: true.
+            let mut mod_nav = MockRunner::new(true);
+            mod_nav.push_ok(json!({})); // SetFileChooserIntercept(true)
+            mod_nav.push_ok(json!({})); // Shift rawKeyDown
+            mod_nav.push_err("Browser preview target changed"); // Enter keyDown sees navigation
+            let err = execute(
+                &mut mod_nav,
+                &json!({ "action": "press", "key": "Shift+Enter" }),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("changed"));
+
+            // Navigation observed during post-press describe propagates pageChanged: true.
+            let mut desc_nav = MockRunner::new(true);
+            desc_nav.push_ok(json!({})); // SetFileChooserIntercept(true)
+            desc_nav.push_ok(json!({})); // Enter keyDown -> input_delivered = true
+            desc_nav.push_ok(json!({})); // Enter keyUp
+            desc_nav.push_ok(json!({ "handle": "h_focus" })); // active-element
+            desc_nav.push_err("Browser preview target changed"); // describe sees navigation
+            let moved = execute(
+                &mut desc_nav,
+                &json!({ "action": "press", "key": "Enter" }),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            assert_eq!(moved["pageChanged"], true);
         });
     }
 }

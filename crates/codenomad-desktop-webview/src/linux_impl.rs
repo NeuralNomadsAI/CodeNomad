@@ -31,6 +31,7 @@ use webkit2gtk::{
 use x11_dl::xlib::Xlib;
 
 struct Inner {
+    kind: ViewKind,
     restricted: bool,
     disposed: bool,
     load_failed: bool,
@@ -105,10 +106,6 @@ impl PlatformWebView {
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        if matches!(op, crate::PageOp::SetFileChooserIntercept { .. }) {
-            callback(Ok("{}".into()));
-            return Ok(());
-        }
         let script = crate::page::webkit_script(&op, expected_document)?;
         let state = self
             .inner
@@ -116,6 +113,7 @@ impl PlatformWebView {
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
         if state.disposed
             || state.restricted
+            || state.kind != ViewKind::WebPreview
             || (!op.is_cleanup() && state.last_visible != Some(true))
         {
             return Err(WebViewError::RuntimeInitFailed);
@@ -155,7 +153,11 @@ impl PlatformWebView {
             .inner
             .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
-        if state.disposed || state.restricted || state.last_visible != Some(true) {
+        if state.disposed
+            || state.restricted
+            || state.kind != ViewKind::WebPreview
+            || state.last_visible != Some(true)
+        {
             return Err(WebViewError::RuntimeInitFailed);
         }
         drop(state);
@@ -270,6 +272,7 @@ impl PlatformWebView {
             .and_then(|prefix| initial_origin.clone().map(|origin| (origin, prefix)));
 
         let inner = Rc::new(RefCell::new(Inner {
+            kind: config.kind,
             restricted: config.restricted,
             disposed: false,
             load_failed: false,

@@ -1,6 +1,9 @@
 //! Private parent-channel requests for Rune's visible native preview.
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -117,12 +120,17 @@ async fn submit(method: &str, params: Value, expires: Instant, cancelled: Cancel
             .is_some_and(native_browser_page::is_page_action)
     {
         let command = params["command"].clone();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let runner_dropped = dropped.clone();
+        let cancelled: Cancelled =
+            Arc::new(move || cancelled() || runner_dropped.load(Ordering::Acquire));
         let mut runner = BridgeRunner {
             sender,
             wake,
             params,
             expires,
             cancelled,
+            dropped,
             lease: None,
         };
         return native_browser_page::execute(&mut runner, &command, expires).await;
@@ -152,6 +160,7 @@ struct BridgeRunner {
     params: Value,
     expires: Instant,
     cancelled: Cancelled,
+    dropped: Arc<AtomicBool>,
     lease: Option<u64>,
 }
 
@@ -184,10 +193,11 @@ impl BridgeRunner {
 
 impl Drop for BridgeRunner {
     fn drop(&mut self) {
+        self.dropped.store(true, Ordering::Release);
         if let Some(lease) = self.lease.take() {
             let _ = self.sender.try_send(Message::Step(PageStep::End { lease }));
-            (self.wake)();
         }
+        (self.wake)();
     }
 }
 
@@ -518,15 +528,17 @@ fn release_lease(s: &State, lease: Lease) {
             .reply
             .try_send(Err("Browser preview target changed".into()));
     }
-    if lease.file_chooser_intercepted
+    if is_target(s, lease.view, &lease.session)
         && let Some(webview) = platform(s, lease.view).and_then(PlatformHost::webview)
     {
         let _ = webview.page_op(PageOp::ReleaseHandles, None, |_| {});
-        let _ = webview.page_op(
-            PageOp::SetFileChooserIntercept { enabled: false },
-            None,
-            |_| {},
-        );
+        if lease.file_chooser_intercepted {
+            let _ = webview.page_op(
+                PageOp::SetFileChooserIntercept { enabled: false },
+                None,
+                |_| {},
+            );
+        }
     }
 }
 
@@ -682,20 +694,23 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 url: doc.url.clone(),
                 is_cdp: cfg!(target_os = "windows"),
             };
+            let document = doc.witness();
+            if reply.try_send(Ok((id, info))).is_err() {
+                return;
+            }
             bridge.lease = Some(Lease {
                 id,
                 params,
                 view,
                 session: backend.session,
                 workspace: backend.workspace,
-                document: doc.witness(),
+                document,
                 expires,
                 cancelled,
                 file_chooser_intercepted: false,
                 inflight: None,
             });
             tx.wake_after(expires.saturating_duration_since(Instant::now()));
-            let _ = reply.try_send(Ok((id, info)));
         }
         PageStep::Check { lease: id, reply } => {
             let Some(lease) = bridge.lease.as_ref().filter(|l| l.id == id) else {
@@ -960,12 +975,16 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
     if request.method == "browser.probe" {
         let available = showing && doc.ready && doc.visible && !doc.registration.is_empty();
         let result = if available {
-            let title = platform(s, view)
+            let title: String = platform(s, view)
                 .and_then(PlatformHost::webview)
                 .and_then(|v| v.title())
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .chars()
+                .take(2_048)
+                .collect();
+            let url: String = doc.url.chars().take(16_384).collect();
             json!({"owns":true,"available":true, "target":doc.witness(), "registration":doc.registration,
-                "loading":doc.loading, "url":doc.url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward})
+                "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward})
         } else {
             json!({"owns":true,"available":false})
         };
@@ -1051,8 +1070,17 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
     }
     if showing && doc.url == url {
         if doc.success {
+            let Some(host) = platform_mut(s, view) else {
+                request.answer(Err("Browser preview target changed".into()));
+                return false;
+            };
+            let doc = host.document_mut();
+            doc.revision += 1;
+            doc.read_token = None;
+            doc.refs = Default::default();
+            let bounded_url: String = doc.url.chars().take(16_384).collect();
             request.answer(Ok(
-                json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()}),
+                json!({"url": bounded_url, "registration": doc.registration, "target": doc.witness()}),
             ));
         } else {
             request.answer(Err("Browser preview navigation did not complete".into()));

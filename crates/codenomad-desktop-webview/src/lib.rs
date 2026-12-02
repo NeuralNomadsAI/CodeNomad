@@ -303,7 +303,9 @@ impl EmbeddedWebView {
     /// Read the current document title synchronously when available.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     pub fn title(&self) -> Option<String> {
-        self.inner.title()
+        self.inner
+            .title()
+            .map(|title| title.chars().take(2_048).collect())
     }
 
     pub fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {

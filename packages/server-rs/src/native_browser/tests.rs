@@ -550,3 +550,106 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
     )
     .await;
 }
+
+#[test]
+fn key_refusal_blocks_mod_insert_and_clipboard_chords() {
+    for refused in [
+        "Mod+Insert",
+        "Control+Insert",
+        "Ctrl+Insert",
+        "Shift+Insert",
+        "Mod+C",
+        "Control+V",
+        "Meta+X",
+        "Shift+Delete",
+        "Shift+F10",
+        "ContextMenu",
+    ] {
+        assert!(tab::key_refusal(refused).is_some(), "expected {refused} to be refused");
+    }
+    for allowed in ["Enter", "Insert", "Mod+K", "Shift+Tab", "ArrowDown"] {
+        assert!(tab::key_refusal(allowed).is_none(), "expected {allowed} to be allowed");
+    }
+}
+
+#[tokio::test]
+async fn same_url_open_and_navigate_advance_generation_and_missing_params_fail_operation() {
+    let checked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let checked_flag = checked.clone();
+    crate::host::native_parent::tests::REQUEST
+        .scope(
+            Box::new(move |method, params| {
+                if method == "browser.probe" {
+                    return Ok(json!({
+                        "available": true,
+                        "target": "witness:1",
+                        "registration": "guest",
+                        "loading": false,
+                        "url": "https://example.test/same",
+                        "title": "Same"
+                    }));
+                }
+                let cmd = &params["command"];
+                match cmd["action"].as_str().unwrap_or("") {
+                    "open" | "navigate" => Ok(json!({
+                        "url": "https://example.test/same",
+                        "registration": "guest",
+                        "target": "witness:1"
+                    })),
+                    "snapshot" => {
+                        let attr = if checked_flag.load(Ordering::Relaxed) { "checked" } else { "unchecked" };
+                        Ok(json!({ "snapshot": format!("- checkbox \"Agree\" [e_box] {attr}"), "url": "https://example.test/same" }))
+                    }
+                    "checked" => {
+                        Ok(json!({ "checked": checked_flag.load(Ordering::Relaxed), "url": "https://example.test/same" }))
+                    }
+                    "click" => {
+                        checked_flag.fetch_xor(true, Ordering::Relaxed);
+                        Ok(json!({ "url": "https://example.test/same" }))
+                    }
+                    other => Err(format!("unexpected test action {other}")),
+                }
+            }),
+            async {
+                let holds = Holds::default();
+                holds.registry.lock().unwrap().put(Uuid::new_v4(), target("verified", "ses_test"), Instant::now(), false).unwrap();
+                let mut tab = tab::Tab::new("ses_test", &holds);
+                let owners = ["verified".into()];
+
+                let first = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(first["type"], "success");
+                let gen1 = first["result"]["value"]["generation"].as_u64().unwrap();
+
+                // Re-opening the same URL must still advance generation.
+                let second = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(second["type"], "success");
+                let gen2 = second["result"]["value"]["generation"].as_u64().unwrap();
+                assert!(gen2 > gen1, "expected same-URL tabs.open to advance generation: {gen1} -> {gen2}");
+
+                // Same-URL navigate must also advance generation.
+                let third = tab.run(&json!({"action":{"type":"navigate","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(third["type"], "success");
+                let gen3 = third["result"]["value"]["generation"].as_u64().unwrap();
+                assert!(gen3 > gen2, "expected same-URL navigate to advance generation: {gen2} -> {gen3}");
+
+                // Missing `checked` defaults to false (unchecking the currently checked box).
+                let unchecked = tab.run(&json!({"action":{"type":"check","ref":"e_box"}}), &owners).await;
+                assert_eq!(unchecked["type"], "success");
+                assert!(!checked.load(Ordering::Relaxed));
+
+                // Missing required parameters return operation_failed (not unsupported).
+                for invalid in [
+                    json!({"type":"click"}),
+                    json!({"type":"hover"}),
+                    json!({"type":"fill","ref":"e1"}),
+                    json!({"type":"select","ref":"e1"}),
+                    json!({"type":"drag","from":"e1"}),
+                    json!({"type":"find"}),
+                ] {
+                    let res = tab.run(&json!({"action": invalid}), &owners).await;
+                    assert_eq!(res["code"], "operation_failed", "expected operation_failed for {invalid}: {res}");
+                }
+            },
+        )
+        .await;
+}

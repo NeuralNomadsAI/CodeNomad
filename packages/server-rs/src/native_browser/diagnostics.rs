@@ -175,7 +175,7 @@ impl ConsoleEntry {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HopWire {
     Both,
     Request,
@@ -616,7 +616,7 @@ impl Diagnostics {
                 }
                 let kind = event["type"].as_str().unwrap_or("log");
                 let level = match kind {
-                    "debug" | "trace" => "debug",
+                    "debug" => "debug",
                     "warning" | "warn" => "warning",
                     "error" | "assert" => "error",
                     _ => "info",
@@ -703,10 +703,15 @@ impl Diagnostics {
                 let headers = parse_headers(&event["request"]["headers"]);
                 if let Some(chain) = self.chains.get_mut(&key)
                     && let Some(hop) = chain.hops.last_mut()
+                    && hop.resource_type == "websocket"
+                    && hop.phase.is_open()
                 {
-                    let (merged, cut) = merge_headers(&hop.request_headers, &headers);
+                    let (merged, cut) = merge_headers(&headers, &hop.request_headers);
                     hop.request_headers = merged;
                     hop.headers_truncated |= cut;
+                    if let Some(wall) = event["wallTime"].as_f64() {
+                        hop.timestamp_ms = wall * 1000.0;
+                    }
                     if let Some(ts) = event["timestamp"].as_f64() {
                         hop.phase = HopPhase::Pending { started: ts };
                     }
@@ -721,11 +726,17 @@ impl Diagnostics {
                 let ts = event["timestamp"].as_f64();
                 if let Some(chain) = self.chains.get_mut(&key)
                     && let Some(hop) = chain.hops.last_mut()
+                    && hop.resource_type == "websocket"
+                    && hop.phase.is_open()
                 {
-                    let (trimmed, cut) = trim_headers(&headers);
-                    hop.response = Some(HopResponse { headers: trimmed, mime_type: String::new() });
+                    let existing = hop.response.as_ref().map(|r| r.headers.clone()).unwrap_or_default();
+                    let mime_type = hop.response.as_ref().map(|r| r.mime_type.clone()).unwrap_or_default();
+                    let (merged, cut) = merge_headers(&headers, &existing);
+                    hop.response = Some(HopResponse { headers: merged, mime_type });
                     hop.headers_truncated |= cut;
-                    hop.status_code = status;
+                    if hop.status_code.is_none() {
+                        hop.status_code = status;
+                    }
                     hop.phase = HopPhase::Completed { duration_ms: hop.phase.elapsed(ts) };
                     let id = hop.id.clone();
                     let snapshot = hop.clone();
@@ -733,24 +744,32 @@ impl Diagnostics {
                 }
             }
             "Network.webSocketFrameError" => {
-                let msg = event["errorMessage"].as_str().unwrap_or("WebSocket error");
+                let msg = event["errorMessage"].as_str().unwrap_or("");
                 let ts = event["timestamp"].as_f64();
-                self.finish_failed(&key, ts, msg);
+                self.fail_websocket(&key, ts, msg);
             }
-            "Network.webSocketClosed" | "Network.loadingFinished" => {
+            "Network.webSocketClosed" => {
                 let ts = event["timestamp"].as_f64();
-                if let Some(chain) = self.chains.get_mut(&key)
-                    && let Some(hop) = chain.hops.last_mut()
-                    && hop.phase.is_open()
-                {
-                    hop.phase = HopPhase::Completed { duration_ms: hop.phase.elapsed(ts) };
-                    let id = hop.id.clone();
-                    let snapshot = hop.clone();
-                    self.requests.insert(id, snapshot);
+                self.fail_websocket(&key, ts, "Closed before the handshake completed");
+            }
+            "Network.loadingFinished" => {
+                let ts = event["timestamp"].as_f64();
+                if let Some(chain) = self.chains.get_mut(&key) {
+                    if chain.hops.is_empty() {
+                        self.chains.remove(&key);
+                        self.stashed.retain(|k| k != &key);
+                    } else if let Some(hop) = chain.hops.last_mut()
+                        && hop.phase.is_open()
+                    {
+                        hop.phase = HopPhase::Completed { duration_ms: hop.phase.elapsed(ts) };
+                        let id = hop.id.clone();
+                        let snapshot = hop.clone();
+                        self.requests.insert(id, snapshot);
+                    }
                 }
             }
             "Network.loadingFailed" => {
-                let msg = event["errorText"].as_str().unwrap_or("Request failed");
+                let msg = event["errorText"].as_str().unwrap_or("");
                 let ts = event["timestamp"].as_f64();
                 self.finish_failed(&key, ts, msg);
             }
@@ -802,8 +821,9 @@ impl Diagnostics {
                 };
                 latest.wire = HopWire::None;
                 self.requests.insert(latest.id.clone(), latest.clone());
-            } else {
+            } else if latest.wire != HopWire::None {
                 latest.wire = HopWire::None;
+                self.requests.insert(latest.id.clone(), latest.clone());
             }
         }
 
@@ -849,14 +869,17 @@ impl Diagnostics {
         let ext = extension_source(event["initiator"]["url"].as_str(), event["initiator"].get("stack"))
             || extension_origin(event["url"].as_str());
         let chain = self.chains.entry(key.to_owned()).or_default();
-        if let Some(latest) = chain.hops.last_mut()
-            && latest.phase.is_open()
-        {
-            latest.phase = HopPhase::Failed { duration_ms: 0.0, failure: "Superseded by a new request".into() };
-            latest.wire = HopWire::None;
-            self.requests.insert(latest.id.clone(), latest.clone());
+        if let Some(latest) = chain.hops.last_mut() {
+            if latest.phase.is_open() {
+                latest.phase = HopPhase::Failed { duration_ms: 0.0, failure: "Superseded by a new request".into() };
+                latest.wire = HopWire::None;
+                self.requests.insert(latest.id.clone(), latest.clone());
+            } else if latest.wire != HopWire::None {
+                latest.wire = HopWire::None;
+                self.requests.insert(latest.id.clone(), latest.clone());
+            }
         }
-        let hop = Hop {
+        let mut hop = Hop {
             extension: ext,
             id: id.clone(),
             native_id: request_id.to_owned(),
@@ -875,6 +898,12 @@ impl Diagnostics {
             wire: HopWire::Both,
             phase: HopPhase::Connecting,
         };
+        if let Some(extra_req) = chain.request_wire.pop_front() {
+            apply_request_wire(&mut hop, &extra_req);
+        }
+        if let Some((extra_res, status)) = chain.response_wire.pop_front() {
+            apply_response_wire(&mut hop, &extra_res, status);
+        }
         chain.hops.push(hop.clone());
         self.stashed.retain(|k| k != key);
         self.insert_hop(hop);
@@ -902,6 +931,9 @@ impl Diagnostics {
         let Some(hop) = chain.hops.last_mut() else {
             return;
         };
+        if !matches!(hop.phase, HopPhase::Pending { .. }) {
+            return;
+        }
         let resp = &event["response"];
         let resp_headers = parse_headers(&resp["headers"]);
         let existing = hop.response.as_ref().map(|r| r.headers.clone()).unwrap_or_default();
@@ -912,7 +944,7 @@ impl Diagnostics {
         if hop.status_code.is_none() {
             hop.status_code = resp["status"].as_i64();
         }
-        if event["hasExtraInfo"] == false {
+        if event["hasExtraInfo"] != true {
             hop.wire = HopWire::None;
         }
         self.requests.insert(hop.id.clone(), hop.clone());
@@ -951,9 +983,27 @@ impl Diagnostics {
         self.requests.insert(updated.id.clone(), updated);
     }
 
-    fn finish_failed(&mut self, key: &str, ts: Option<f64>, reason: &str) {
+    fn fail_websocket(&mut self, key: &str, ts: Option<f64>, reason: &str) {
         if let Some(chain) = self.chains.get_mut(key)
             && let Some(hop) = chain.hops.last_mut()
+            && hop.resource_type == "websocket"
+            && hop.phase.is_open()
+        {
+            hop.phase = HopPhase::Failed { duration_ms: hop.phase.elapsed(ts), failure: clip(reason, 2_048).0 };
+            self.requests.insert(hop.id.clone(), hop.clone());
+        }
+    }
+
+    fn finish_failed(&mut self, key: &str, ts: Option<f64>, reason: &str) {
+        let Some(chain) = self.chains.get_mut(key) else {
+            return;
+        };
+        if chain.hops.is_empty() {
+            self.chains.remove(key);
+            self.stashed.retain(|k| k != key);
+            return;
+        }
+        if let Some(hop) = chain.hops.last_mut()
             && hop.phase.is_open()
         {
             hop.phase = HopPhase::Failed { duration_ms: hop.phase.elapsed(ts), failure: clip(reason, 2_048).0 };
@@ -962,15 +1012,26 @@ impl Diagnostics {
     }
 
     fn fail_chain(&mut self, key: &str, reason: &str) {
-        if let Some(chain) = self.chains.get_mut(key) {
-            for hop in &mut chain.hops {
-                if hop.phase.is_open() {
-                    hop.phase = HopPhase::Failed { duration_ms: 0.0, failure: clip(reason, 2_048).0 };
-                    hop.wire = HopWire::None;
-                    self.requests.insert(hop.id.clone(), hop.clone());
-                }
+        let Some(chain) = self.chains.get_mut(key) else {
+            return;
+        };
+        if chain.hops.is_empty() {
+            self.chains.remove(key);
+            self.stashed.retain(|k| k != key);
+            return;
+        }
+        for hop in &mut chain.hops {
+            if hop.phase.is_open() {
+                hop.phase = HopPhase::Failed { duration_ms: 0.0, failure: clip(reason, 2_048).0 };
+                hop.wire = HopWire::None;
+                self.requests.insert(hop.id.clone(), hop.clone());
+            } else if hop.wire != HopWire::None {
+                hop.wire = HopWire::None;
+                self.requests.insert(hop.id.clone(), hop.clone());
             }
         }
+        chain.request_wire.clear();
+        chain.response_wire.clear();
     }
 
     fn note_stashed(&mut self, key: &str) {
@@ -999,8 +1060,9 @@ impl Diagnostics {
                 let chain_key = format!("{}:{}", evicted.session_id.as_deref().unwrap_or(""), evicted.native_id);
                 if let Some(chain) = self.chains.get_mut(&chain_key) {
                     chain.hops.retain(|h| h.id != evicted.id);
-                    if chain.hops.is_empty() && chain.request_wire.is_empty() && chain.response_wire.is_empty() {
+                    if chain.hops.is_empty() {
                         self.chains.remove(&chain_key);
+                        self.stashed.retain(|k| k != &chain_key);
                     }
                 }
             }
@@ -1172,5 +1234,181 @@ mod tests {
         let body =
             Diagnostics::format_fetched_body(Some(&json!({ "body": "aGVsbG8=", "base64Encoded": true })), max_chars);
         assert_eq!(body, json!({ "state": "text", "text": "hello", "truncated": false }));
+    }
+
+    #[test]
+    fn websocket_transitions_and_wire_header_precedence_match_machine() {
+        let mut diag = Diagnostics::default();
+        let read = page_ctx_read(
+            vec![
+                // Console trace maps to info.
+                json!({
+                    "method": "Runtime.consoleAPICalled",
+                    "params": { "executionContextId": 1, "type": "trace", "args": [{ "value": "stack" }] }
+                }),
+                // Pre-handshake WebSocket closed -> failed.
+                json!({
+                    "method": "Network.webSocketCreated",
+                    "params": { "requestId": "ws-fail", "url": "wss://example.test/fail" }
+                }),
+                json!({
+                    "method": "Network.webSocketWillSendHandshakeRequest",
+                    "params": { "requestId": "ws-fail", "timestamp": 1.0, "wallTime": 100.0, "request": { "headers": {} } }
+                }),
+                json!({
+                    "method": "Network.webSocketClosed",
+                    "params": { "requestId": "ws-fail", "timestamp": 1.2 }
+                }),
+                // Wire ExtraInfo arrives before ws.created; wire headers & status win over renderer.
+                json!({
+                    "method": "Network.requestWillBeSentExtraInfo",
+                    "params": { "requestId": "ws-ok", "headers": { "X-Client": "wire-req", "Cookie": "secret" } }
+                }),
+                json!({
+                    "method": "Network.responseReceivedExtraInfo",
+                    "params": { "requestId": "ws-ok", "statusCode": 101, "headers": { "X-Server": "wire-res", "Set-Cookie": "sid=1" } }
+                }),
+                json!({
+                    "method": "Network.webSocketCreated",
+                    "params": { "requestId": "ws-ok", "url": "wss://example.test/ok" }
+                }),
+                json!({
+                    "method": "Network.webSocketWillSendHandshakeRequest",
+                    "params": {
+                        "requestId": "ws-ok",
+                        "timestamp": 2.0,
+                        "wallTime": 250.0,
+                        "request": { "headers": { "X-Client": "renderer-req", "Upgrade": "websocket" } }
+                    }
+                }),
+                json!({
+                    "method": "Network.webSocketHandshakeResponseReceived",
+                    "params": {
+                        "requestId": "ws-ok",
+                        "timestamp": 2.1,
+                        "response": { "status": 200, "headers": { "X-Server": "renderer-res", "Connection": "Upgrade" } }
+                    }
+                }),
+                // Post-handshake close does not flip completed WebSocket to failed.
+                json!({
+                    "method": "Network.webSocketClosed",
+                    "params": { "requestId": "ws-ok", "timestamp": 2.5 }
+                }),
+            ],
+            10,
+        );
+        assert!(diag.ingest(&read));
+
+        let console = diag.console(Some("info"), Some(10));
+        let msgs = console["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["level"], "info");
+
+        let listed = diag.list(None, Some("websocket"), Some(10));
+        let reqs = listed["requests"].as_array().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0]["state"], "failed");
+        assert_eq!(reqs[0]["failure"], "Closed before the handshake completed");
+
+        assert_eq!(reqs[1]["state"], "completed");
+        assert_eq!(reqs[1]["statusCode"], 101);
+        assert_eq!(reqs[1]["timestampMs"], 250_000.0);
+        let ok_id = reqs[1]["id"].as_str().unwrap();
+        let (detail, _, _) = diag.prepare_get(ok_id, false, false, None).unwrap();
+        let req_headers = detail["requestHeaders"].as_array().unwrap();
+        assert!(req_headers.iter().any(|h| h["name"] == "x-client" && h["value"] == "wire-req"));
+        assert!(req_headers.iter().any(|h| h["name"] == "upgrade" && h["value"] == "websocket"));
+        assert!(req_headers.iter().any(|h| h["name"] == "cookie" && h["value"] == "<redacted>"));
+        let res_headers = detail["responseHeaders"].as_array().unwrap();
+        assert!(res_headers.iter().any(|h| h["name"] == "x-server" && h["value"] == "wire-res"));
+        assert!(res_headers.iter().any(|h| h["name"] == "connection" && h["value"] == "Upgrade"));
+        assert!(res_headers.iter().any(|h| h["name"] == "set-cookie" && h["value"] == "<redacted>"));
+    }
+
+    #[test]
+    fn omitted_has_extra_info_closes_wire_and_stashed_chains_are_cleaned() {
+        let mut diag = Diagnostics::default();
+        let read = page_ctx_read(
+            vec![
+                // Cached/synthetic response with omitted hasExtraInfo must close wire so later ExtraInfo cannot bind to it.
+                json!({
+                    "method": "Network.requestWillBeSent",
+                    "params": {
+                        "requestId": "cached-1",
+                        "timestamp": 1.0,
+                        "wallTime": 100.0,
+                        "type": "Fetch",
+                        "request": { "url": "https://example.test/cached", "method": "GET", "headers": {} }
+                    }
+                }),
+                json!({
+                    "method": "Network.responseReceived",
+                    "params": {
+                        "requestId": "cached-1",
+                        "response": { "status": 200, "mimeType": "text/plain", "headers": { "X-Cached": "1" } }
+                    }
+                }),
+                json!({
+                    "method": "Network.responseReceivedExtraInfo",
+                    "params": { "requestId": "cached-1", "statusCode": 304, "headers": { "X-Late": "wrong" } }
+                }),
+                // Stashed hop-less chains cleaned on loadingFinished, loadingFailed, and Target.detachedFromTarget.
+                json!({
+                    "method": "Network.requestWillBeSentExtraInfo",
+                    "params": { "requestId": "stash-fin", "headers": { "X-A": "1" } }
+                }),
+                json!({
+                    "method": "Network.loadingFinished",
+                    "params": { "requestId": "stash-fin", "timestamp": 1.1 }
+                }),
+                json!({
+                    "method": "Network.requestWillBeSentExtraInfo",
+                    "params": { "requestId": "stash-fail", "headers": { "X-B": "1" } }
+                }),
+                json!({
+                    "method": "Network.loadingFailed",
+                    "params": { "requestId": "stash-fail", "timestamp": 1.2, "errorText": "aborted" }
+                }),
+                json!({
+                    "method": "Network.requestWillBeSentExtraInfo",
+                    "session": "frame-1",
+                    "params": { "requestId": "stash-detach", "headers": { "X-C": "1" } }
+                }),
+                json!({
+                    "method": "Target.detachedFromTarget",
+                    "params": { "sessionId": "frame-1" }
+                }),
+            ],
+            9,
+        );
+        assert!(diag.ingest(&read));
+        assert!(!diag.chains.contains_key(":stash-fin"));
+        assert!(!diag.chains.contains_key(":stash-fail"));
+        assert!(!diag.chains.contains_key("frame-1:stash-detach"));
+        assert!(diag.stashed.is_empty());
+
+        let cached_chain = diag.chains.get(":cached-1").unwrap();
+        assert_eq!(cached_chain.hops[0].status_code, Some(200));
+        assert_eq!(cached_chain.hops[0].wire, HopWire::None);
+        // The extra info was queued on response_wire rather than mutating the closed hop.
+        assert_eq!(cached_chain.response_wire.len(), 1);
+
+        // Evicting cached-1 past MAX_RETAINED_REQUESTS must remove the chain even though response_wire is non-empty.
+        let mut flood = Vec::new();
+        for i in 0..MAX_RETAINED_REQUESTS {
+            flood.push(json!({
+                "method": "Network.requestWillBeSent",
+                "params": {
+                    "requestId": format!("fill-{i}"),
+                    "timestamp": 2.0 + i as f64 * 0.001,
+                    "wallTime": 200.0,
+                    "type": "Fetch",
+                    "request": { "url": format!("https://example.test/{i}"), "method": "GET", "headers": {} }
+                }
+            }));
+        }
+        assert!(diag.ingest(&page_ctx_read(flood, 9 + MAX_RETAINED_REQUESTS as u64)));
+        assert!(!diag.chains.contains_key(":cached-1"));
+        assert!(diag.chains.len() <= MAX_RETAINED_REQUESTS);
     }
 }

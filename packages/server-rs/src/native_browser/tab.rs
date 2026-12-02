@@ -425,7 +425,7 @@ impl<'a> Tab<'a> {
             let Some(target_ref) = action["ref"].as_str().map(clean_ref).filter(|r| !r.is_empty()) else {
                 return failure("operation_failed", "check requires ref.");
             };
-            let wanted = action["checked"].as_bool().unwrap_or(true);
+            let wanted = action["checked"].as_bool().unwrap_or(false);
             return self.run_check(target_ref, wanted, owners).await;
         }
         if kind == "fill_form" {
@@ -469,7 +469,7 @@ impl<'a> Tab<'a> {
                         }
                     }
                     Some("check") => {
-                        let wanted = field["checked"].as_bool().unwrap_or(true);
+                        let wanted = field["checked"].as_bool().unwrap_or(false);
                         let outcome = self.run_check(target_ref, wanted, owners).await;
                         if outcome["type"] == "failure" {
                             return outcome;
@@ -545,8 +545,9 @@ impl<'a> Tab<'a> {
             return success(value);
         }
 
-        let Some(command) = command(kind, action) else {
-            return unsupported(kind);
+        let command = match command(kind, action) {
+            Ok(command) => command,
+            Err(err) => return err,
         };
         let prev_tab_id = self.id.clone();
         let response = self.dispatch(command, owners).await;
@@ -555,6 +556,7 @@ impl<'a> Tab<'a> {
             Err(message) => return map_error(kind, &message),
         };
         if matches!(kind, "tabs.open" | "navigate" | "back" | "forward" | "reload") {
+            self.target = None;
             self.refresh(owners).await;
             if self.target.is_none()
                 || done["registration"].as_str() != self.registration.as_deref()
@@ -656,16 +658,23 @@ fn default_option(key: &str, value: &Value) -> bool {
     }
 }
 
-fn command(kind: &str, action: &Value) -> Option<Value> {
-    Some(match kind {
+fn command(kind: &str, action: &Value) -> Result<Value, Value> {
+    let req_ref = |field: &str, msg: &str| {
+        action[field].as_str().map(clean_ref).filter(|r| !r.is_empty()).ok_or_else(|| failure("operation_failed", msg))
+    };
+    Ok(match kind {
         "tabs.open" | "navigate" => {
-            let url = action["url"].as_str()?;
-            let parsed = reqwest::Url::parse(url).ok()?;
+            let Some(url) = action["url"].as_str() else {
+                return Err(unsupported(kind));
+            };
+            let Ok(parsed) = reqwest::Url::parse(url) else {
+                return Err(unsupported(kind));
+            };
             if !matches!(parsed.scheme(), "http" | "https")
                 || !parsed.username().is_empty()
                 || parsed.password().is_some()
             {
-                return None;
+                return Err(unsupported(kind));
             }
             json!({"action": if kind == "tabs.open" { "open" } else { kind }, "url": url})
         }
@@ -675,39 +684,51 @@ fn command(kind: &str, action: &Value) -> Option<Value> {
                 command["ref"] = json!(clean_ref(reference));
             }
             if kind == "find" {
-                command["query"] = json!(action["text"].as_str()?);
+                let text = action["text"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| failure("operation_failed", "find requires text."))?;
+                command["query"] = json!(text);
             }
             command["budget"] = json!(action["maxChars"].as_u64().filter(|&n| n > 0).unwrap_or(20_000).min(100_000));
             command
         }
         "back" | "forward" | "reload" | "screenshot" => json!({"action": kind}),
-        "click" => json!({ "action": "click", "ref": clean_ref(action["ref"].as_str()?), "noFilePicker": true }),
-        "hover" => json!({ "action": "hover", "ref": clean_ref(action["ref"].as_str()?) }),
+        "click" => json!({ "action": "click", "ref": req_ref("ref", "click requires ref.")?, "noFilePicker": true }),
+        "hover" => json!({ "action": "hover", "ref": req_ref("ref", "hover requires ref.")? }),
         "drag" => json!({
             "action": "drag",
-            "ref": clean_ref(action["from"].as_str()?),
-            "to": clean_ref(action["to"].as_str()?),
+            "ref": req_ref("from", "drag requires from and to.")?,
+            "to": req_ref("to", "drag requires from and to.")?,
         }),
         "fill" => json!({
             "action": "type",
-            "ref": clean_ref(action["ref"].as_str()?),
-            "text": action["text"].as_str()?,
+            "ref": req_ref("ref", "fill requires ref and text.")?,
+            "text": action["text"].as_str().ok_or_else(|| failure("operation_failed", "fill requires ref and text."))?,
             "clear": true,
         }),
         "select" => {
+            let reference = req_ref("ref", "select requires ref and values.")?;
             let values: Vec<String> = action["values"]
-                .as_array()?
+                .as_array()
+                .ok_or_else(|| failure("operation_failed", "select requires ref and values."))?
                 .iter()
                 .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
                 .collect();
             json!({
                 "action": "select",
-                "ref": clean_ref(action["ref"].as_str()?),
+                "ref": reference,
                 "values": values,
                 "byValue": true,
             })
         }
-        "press" => json!({ "action": "press", "key": action["key"].as_str()? }),
+        "press" => json!({
+            "action": "press",
+            "key": action["key"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| failure("operation_failed", "press requires key."))?,
+        }),
         "scroll" => json!({
             "action": "scroll",
             "delta": {
@@ -715,7 +736,7 @@ fn command(kind: &str, action: &Value) -> Option<Value> {
                 "y": action["deltaY"].as_f64().unwrap_or(0.0),
             }
         }),
-        _ => return None,
+        _ => return Err(unsupported(kind)),
     })
 }
 
@@ -792,11 +813,11 @@ pub(super) fn key_refusal(chord: &str) -> Option<&'static str> {
     let mut shift = false;
     for part in &parts[..parts.len() - 1] {
         match part.to_ascii_lowercase().as_str() {
-            "control" | "ctrl" => {
+            "control" | "ctrl" | "mod" => {
                 ctrl = true;
                 ctrl_or_meta = true;
             }
-            "meta" | "cmd" | "command" | "mod" => {
+            "meta" | "cmd" | "command" => {
                 ctrl_or_meta = true;
             }
             "shift" => {

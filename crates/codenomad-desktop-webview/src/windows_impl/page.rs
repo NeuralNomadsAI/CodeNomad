@@ -253,6 +253,28 @@ fn send_for_session(
     .is_ok()
 }
 
+struct CallbackGuard(Option<crate::SnapshotCallback>);
+
+impl CallbackGuard {
+    fn new(callback: crate::SnapshotCallback) -> Self {
+        Self(Some(callback))
+    }
+
+    fn finish(mut self, result: Result<String, WebViewError>) {
+        if let Some(callback) = self.0.take() {
+            callback(result);
+        }
+    }
+}
+
+impl Drop for CallbackGuard {
+    fn drop(&mut self) {
+        if let Some(callback) = self.0.take() {
+            callback(Err(WebViewError::RuntimeInitFailed));
+        }
+    }
+}
+
 pub(super) fn execute(
     view: ICoreWebView2,
     op: PageOp,
@@ -266,13 +288,14 @@ pub(super) fn execute(
         }
         PageOp::HitTest { x, y } => {
             let view_next = view.clone();
+            let guard = CallbackGuard::new(callback);
             if !cdp::send(&view, "Page.getLayoutMetrics", json!({}), move |metrics| {
                 let Some(metrics) = metrics else {
-                    callback(Err(WebViewError::RuntimeInitFailed));
+                    guard.finish(Err(WebViewError::RuntimeInitFailed));
                     return;
                 };
                 let (doc_x, doc_y) = document_point(x, y, &metrics);
-                let sent = cdp::send(
+                let _ = cdp::send(
                     &view_next,
                     "DOM.getNodeForLocation",
                     json!({
@@ -285,13 +308,9 @@ pub(super) fn execute(
                         let out = result
                             .map(|raw| normalize_result(&PageOp::HitTest { x, y }, raw).to_string())
                             .ok_or(WebViewError::RuntimeInitFailed);
-                        callback(out);
+                        guard.finish(out);
                     },
                 );
-                if !sent {
-                    // `callback` was moved into the closure above only when sent; if send failed
-                    // synchronously without invoking the handler, WebView2 drops the handler.
-                }
             }) {
                 return Err(WebViewError::RuntimeInitFailed);
             }
@@ -304,13 +323,14 @@ pub(super) fn execute(
             } else {
                 json!({ "enabled": false })
             };
+            let guard = CallbackGuard::new(callback);
             if !cdp::send(
                 &view,
                 "Page.setInterceptFileChooserDialog",
                 params,
                 move |result| {
                     if result.is_some() || !enabled {
-                        callback(Ok("{}".into()));
+                        guard.finish(Ok("{}".into()));
                         return;
                     }
                     // Older Chromium runtimes reject `cancel`; fall back to `{ enabled: true }`.
@@ -319,7 +339,7 @@ pub(super) fn execute(
                         "Page.setInterceptFileChooserDialog",
                         json!({ "enabled": true }),
                         move |fallback| {
-                            callback(
+                            guard.finish(
                                 fallback
                                     .map(|_| "{}".into())
                                     .ok_or(WebViewError::RuntimeInitFailed),
@@ -337,13 +357,14 @@ pub(super) fn execute(
             session: Some(ref session),
         } => {
             let params = json!({ "requestId": request });
+            let guard = CallbackGuard::new(callback);
             if !send_for_session(
                 &view,
                 session,
                 "Network.getResponseBody",
                 params,
                 move |result| {
-                    callback(
+                    guard.finish(
                         result
                             .map(|raw| raw.to_string())
                             .ok_or(WebViewError::RuntimeInitFailed),
@@ -358,11 +379,12 @@ pub(super) fn execute(
     }
 
     let (method, params) = cdp_call(&op)?;
+    let guard = CallbackGuard::new(callback);
     if !cdp::send(&view, method, params, move |result| {
         let out = result
             .map(|raw| normalize_result(&op, raw).to_string())
             .ok_or(WebViewError::RuntimeInitFailed);
-        callback(out);
+        guard.finish(out);
     }) {
         return Err(WebViewError::RuntimeInitFailed);
     }
@@ -397,5 +419,27 @@ mod tests {
                 .unwrap()
                 .contains("evil()")
         );
+    }
+
+    #[test]
+    fn callback_guard_settles_once_on_drop_or_finish() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let calls: Rc<RefCell<Vec<Result<String, WebViewError>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&calls);
+        let guard = CallbackGuard::new(Box::new(move |res| seen.borrow_mut().push(res)));
+        drop(guard);
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[Err(WebViewError::RuntimeInitFailed)]
+        );
+
+        let calls2: Rc<RefCell<Vec<Result<String, WebViewError>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen2 = Rc::clone(&calls2);
+        let guard2 = CallbackGuard::new(Box::new(move |res| seen2.borrow_mut().push(res)));
+        guard2.finish(Ok("{}".into()));
+        assert_eq!(calls2.borrow().as_slice(), &[Ok("{}".to_owned())]);
     }
 }
