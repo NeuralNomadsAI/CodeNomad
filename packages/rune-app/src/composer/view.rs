@@ -824,6 +824,7 @@ pub fn view(
         .children(
             (s.composer.unconfirmed_id().is_some()
                 || crate::workspace::has_unconfirmed(s)
+                || crate::workspace::prompt_receipts_full(s)
                 || super::actions::command_held(s))
             .then(|| {
                 theme_composer::notice_slot(

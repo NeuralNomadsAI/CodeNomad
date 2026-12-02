@@ -147,12 +147,13 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         changed = true;
     }
     if let Some(read) = &s.composer.device.read {
-        let Ok((offer, result)) = read.try_recv() else {
-            if read.is_closed() {
+        let (offer, result) = match read.try_recv() {
+            Ok(item) => item,
+            Err(codenomad_client::TryRecvError::Empty) => return changed,
+            Err(codenomad_client::TryRecvError::Closed) => {
                 s.composer.device.read = None;
                 return true;
             }
-            return changed;
         };
         s.composer.device.read = None;
         let error = match result {
@@ -225,4 +226,37 @@ pub fn notice(name: &str, error: Error) -> String {
         Error::Unreadable => "promptInput.attachFiles.rejected.unreadable",
     })
     .replace("{name}", name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poll_drains_buffered_device_read_after_sender_drop_and_clears_when_closed_empty() {
+        let mut s = crate::init();
+        let mut tx = rune::Tx::default();
+        let (out, input) = bounded(1);
+        let offer = Offer {
+            name: "notes.txt".into(),
+            mime: "text/plain".into(),
+            source: platform::device_picker::Source::Document(
+                rune::file_dialog::FileHandle::from_path(std::path::Path::new("notes.txt")),
+            ),
+        };
+        out.try_send((offer, Ok(Arc::from(b"hello".as_slice()))))
+            .unwrap();
+        drop(out);
+        s.composer.device.read = Some(input);
+        assert!(poll(&mut s, &mut tx));
+        assert!(s.composer.device.read.is_none());
+        assert_eq!(s.composer.draft.attachments.len(), 1);
+
+        let (out, input) = bounded(1);
+        drop(out);
+        s.composer.device.read = Some(input);
+        assert!(poll(&mut s, &mut tx));
+        assert!(s.composer.device.read.is_none());
+        assert_eq!(s.composer.draft.attachments.len(), 1);
+    }
 }
