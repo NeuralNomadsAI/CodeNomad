@@ -569,6 +569,32 @@ fn drain_chat(
     }
     if visible
         && s.messages.is_empty()
+        && let Some(backend) = s.transcript_display.messages.backend().cloned()
+        && let Some((rows, has_older)) = s
+            .reader
+            .as_mut()
+            .and_then(|reader| reader.take_fast_tail(&backend))
+    {
+        // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
+        // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
+        s.can_older = has_older;
+        s.messages = rows;
+        if s.conversation_stream_connected {
+            crate::timeline::first_window_visible(s);
+        }
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    let upgrading_fast_tail = s
+        .reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_fast_tail_preview);
+    if visible
+        && (s.messages.is_empty() || upgrading_fast_tail)
         && s.transcript_display.messages.backend().is_some()
         && let Some(page) = s
             .reader
@@ -577,7 +603,18 @@ fn drain_chat(
     {
         // The broker and point read agree on placement. The live reader still owns activity,
         // attachments and settlement until its fenced sync completes.
-        let (rows, can_older) = sync::initial_viewport(s, page.rows, page.older.is_some());
+        let (mut rows, can_older) = if upgrading_fast_tail {
+            (page.rows, page.older.is_some())
+        } else {
+            sync::initial_viewport(s, page.rows, page.older.is_some())
+        };
+        if upgrading_fast_tail {
+            let previous_rows = std::mem::take(&mut s.messages);
+            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+            if !unchanged {
+                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+            }
+        }
         s.can_older = can_older;
         s.messages = rows;
         if s.conversation_stream_connected {

@@ -416,6 +416,11 @@ pub fn rows(s: &State, touch: bool) -> El {
     let groups = Groups::project(s);
     let visible = s.transcript_display.messages.visible(&s.messages);
     let estimated_height = estimate_row_height(s, visible);
+    let instant = s.phase == crate::Phase::Loading
+        || s.reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::provisional)
+        || crate::launcher::pending_selection(s).is_some();
     let pending = if s.history_detached {
         &[][..]
     } else {
@@ -431,9 +436,10 @@ pub fn rows(s: &State, touch: bool) -> El {
     let queued = (!queued.is_empty()).then(|| std::rc::Rc::new(queued));
     let queued_index = move |i| queued.as_deref().map_or(&[][..], Vec::as_slice)[i - committed];
     let queued_row = queued_index.clone();
-    transcript::message_rows(
+    transcript::message_rows_with_mode(
         count,
         estimated_height,
+        instant,
         move |s: &State, i| {
             if i < committed {
                 s.messages[i].id.as_str().into()
@@ -447,7 +453,8 @@ pub fn rows(s: &State, touch: bool) -> El {
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 if i < committed {
-                    let (body, nonempty) = build_message_with_groups(s, i, &groups, touch);
+                    let (body, nonempty) =
+                        build_message_with_groups(s, i, &s.messages[i], None, &groups, touch);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
                     #[cfg(not(test))]
@@ -475,16 +482,67 @@ pub fn rows(s: &State, touch: bool) -> El {
     ))
 }
 
-#[cfg(test)]
-pub fn message(s: &State, i: usize) -> El {
-    build_message_with_groups(s, i, &Groups::project(s), false).0
+/// Renders a warm session snapshot synchronously on Frame 0 (while placement confirmation is in
+/// flight), sharing row keys (`"rows"`, message IDs), tool grouping, timestamps and agent headers
+/// with `rows()` so transitioning into `Screen::Chat` produces zero visual blink or reflow.
+pub fn rows_for_preview(
+    s: &State,
+    preview_rows: &[crate::history::Row],
+    backend: &crate::backend::Backend,
+    touch: bool,
+) -> El {
+    let locale = locale();
+    let groups = Groups::project_preview(s, preview_rows);
+    let estimated_height = estimate_row_height(s, preview_rows);
+    let count = preview_rows.len();
+    let first_ptr = preview_rows
+        .first()
+        .map(|r| std::sync::Arc::as_ptr(r) as usize);
+    let last_ptr = preview_rows
+        .last()
+        .map(|r| std::sync::Arc::as_ptr(r) as usize);
+    let session_id = backend.session.clone();
+    let owned_backend = backend.clone();
+    transcript::message_rows_with_mode(
+        count,
+        estimated_height,
+        true,
+        move |s: &State, i| {
+            crate::launcher::pending_warm_preview(s)
+                .and_then(|(snap, _)| snap.messages.get(i))
+                .map_or("", |row| row.id.as_str())
+                .into()
+        },
+        move |s: &State, i| {
+            crate::strings::with_locale(locale, || {
+                let Some((snap, _)) = crate::launcher::pending_warm_preview(s) else {
+                    return col();
+                };
+                let Some(row) = snap.messages.get(i) else {
+                    return col();
+                };
+                let (body, _) =
+                    build_message_with_groups(s, i, row, Some(&owned_backend), &groups, touch);
+                body
+            })
+        },
+    )
+    .key("rows")
+    .virtual_rows_version((session_id, count, first_ptr, last_ptr, touch))
 }
 
-fn message_timestamp(s: &State, m: &crate::Message) -> Option<String> {
-    let created_ms = s
-        .transcript_display
-        .messages
-        .backend()
+#[cfg(test)]
+pub fn message(s: &State, i: usize) -> El {
+    build_message_with_groups(s, i, &s.messages[i], None, &Groups::project(s), false).0
+}
+
+fn message_timestamp(
+    s: &State,
+    m: &crate::Message,
+    backend_override: Option<&crate::backend::Backend>,
+) -> Option<String> {
+    let created_ms = backend_override
+        .or_else(|| s.transcript_display.messages.backend())
         .and_then(|backend| backend.message_created(&m.id))
         .or_else(|| {
             m.parts.iter().find_map(|part| match part {
@@ -505,14 +563,16 @@ fn capitalize_agent(agent: &str) -> String {
     }
 }
 
-fn message_agent_meta(s: &State, m: &crate::Message) -> Option<String> {
+fn message_agent_meta(
+    s: &State,
+    m: &crate::Message,
+    backend_override: Option<&crate::backend::Backend>,
+) -> Option<String> {
     if m.role == "user" {
         return None;
     }
-    let meta = s
-        .transcript_display
-        .messages
-        .backend()
+    let meta = backend_override
+        .or_else(|| s.transcript_display.messages.backend())
         .and_then(|backend| backend.message_meta(&m.id))?;
     let models = s
         .agent
@@ -674,8 +734,14 @@ pub(super) fn is_hidden_control_row(m: &crate::Message) -> bool {
     ) || matches!(m.parts.as_slice(), [Part::SubagentReport(_)])
 }
 
-fn build_message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> (El, bool) {
-    let m = &s.messages[i];
+fn build_message_with_groups(
+    s: &State,
+    i: usize,
+    m: &crate::Message,
+    backend_override: Option<&crate::backend::Backend>,
+    groups: &Groups,
+    touch: bool,
+) -> (El, bool) {
     if let Some(context) = context::view(s, m) {
         return (context, super::anchors::context_visible(s, &m.role));
     }
@@ -696,8 +762,8 @@ fn build_message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) 
             .map(|block| block.marker)
     };
     let is_user = m.role == "user";
-    let timestamp = message_timestamp(s, m);
-    let agent_meta = message_agent_meta(s, m);
+    let timestamp = message_timestamp(s, m, backend_override);
+    let agent_meta = message_agent_meta(s, m, backend_override);
     let make_header = |show_agent_meta: bool, scope_id: &str| {
         let speaker = if is_user {
             t("messageItem.speaker.you")

@@ -166,6 +166,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     can_older,
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
+                    bookmark: crate::chat::reading::Bookmark::Latest,
                 }),
                 bytes,
             })
@@ -269,7 +270,15 @@ fn disk_keeps_only_bounded_scoped_prose() {
         usage: None,
     }
     .into();
-    cache.save(scope.clone(), "owned", None, &[row], false, None);
+    cache.save(
+        scope.clone(),
+        "owned",
+        None,
+        &[row],
+        false,
+        None,
+        crate::chat::reading::Bookmark::Latest,
+    );
     let bytes = encode(DiskPayload::from_entries(&cache.entries));
     assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
     let mut restored = Cache::default();

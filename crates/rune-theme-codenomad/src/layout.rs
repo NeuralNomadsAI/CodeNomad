@@ -590,11 +590,20 @@ pub fn transcript_rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
+    transcript_rows_with_mode(count, false, key, build)
+}
+
+pub fn transcript_rows_with_mode<S: 'static>(
+    count: usize,
+    instant: bool,
+    key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
     // Solid virtual-follow-measurements.ts uses a 40px first-row fallback;
     // the matching CSS touch-target token keeps this estimate in the shared scale.
     let appearance = dark();
     let palette = crate::palettes::current();
-    rune::col()
+    let rows = rune::col()
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
@@ -606,7 +615,12 @@ pub fn transcript_rows<S: 'static>(
                     with_appearance(appearance, || build(state, index))
                 })
             },
-        )
+        );
+    if instant {
+        rows.instant_changes()
+    } else {
+        rows
+    }
 }
 
 /// Wraps a vertical scroll viewport with a thin always-visible scrollbar matching Solid

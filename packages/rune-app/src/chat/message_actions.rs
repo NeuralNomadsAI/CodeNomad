@@ -114,6 +114,12 @@ impl Actions {
             job.scope = Weak::new();
         }
     }
+    pub(crate) fn seed_backend(&mut self, backend: Backend) {
+        if self.backend.is_none() {
+            self.backend = Some(backend);
+        }
+    }
+
     pub(super) fn bind(&mut self, backend: Backend) {
         if !self.backend.as_ref().is_some_and(|old| {
             old.workspace == backend.workspace

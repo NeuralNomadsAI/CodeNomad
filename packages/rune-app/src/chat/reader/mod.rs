@@ -66,10 +66,12 @@ pub(crate) struct Reader {
     revoked: Arc<AtomicBool>,
     generation: u64,
     prefetched: Option<Box<PrefetchedWindow>>,
+    fast_tail: Option<Box<FastTailWindow>>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
     provisional_window: Option<Box<codenomad_client::backend::WindowFence>>,
     provisional_empty: bool,
     cached_preview: bool,
+    fast_tail_preview: bool,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(super) pending_placement: bool,
     cold_initial: bool,
@@ -113,6 +115,12 @@ struct PrefetchedWindow {
     fence: codenomad_client::backend::WindowFence,
 }
 
+struct FastTailWindow {
+    response: Receiver<codenomad_client::backend::PrefetchedTailPage>,
+    fence: codenomad_client::backend::WindowFence,
+    revert_boundary: Option<String>,
+}
+
 impl Reader {
     #[cfg(test)]
     pub(crate) fn fixture_open() -> (Self, ReadingLane) {
@@ -148,10 +156,12 @@ impl Reader {
                 revoked: revoked.clone(),
                 generation: 0,
                 prefetched: None,
+                fast_tail: None,
                 provisional: None,
                 provisional_window: None,
                 provisional_empty: false,
                 cached_preview: false,
+                fast_tail_preview: false,
                 tail_fallback: None,
                 pending_placement: false,
                 cold_initial: false,

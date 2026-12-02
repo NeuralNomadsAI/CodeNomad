@@ -152,6 +152,10 @@ impl Groups {
         projected
     }
 
+    pub(super) fn project_preview(s: &State, rows: &[Row]) -> Rc<Self> {
+        Rc::new(Self::project_with_steps(s, rows, true, None))
+    }
+
     pub(super) fn project_with_steps(
         s: &State,
         rows: &[Row],

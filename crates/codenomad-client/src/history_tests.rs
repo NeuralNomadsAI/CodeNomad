@@ -359,3 +359,86 @@ fn oversized_multibyte_single_messages_and_continuations_stay_utf8_valid_and_wit
     assert_eq!(sys_page.rows.len(), 1);
     assert!(history::check(&sys_page.rows).is_ok());
 }
+
+#[test]
+fn decode_tail_messages_reverses_descending_page_and_tracks_older() {
+    let payload = json!({
+        "data": [
+            {"id": "msg_03", "type": "assistant", "time": {"created": 300, "completed": 310}, "content": [{"type": "text", "text": "Third"}]},
+            {"id": "msg_02", "type": "user", "time": {"created": 200}, "text": "Second"},
+            {"id": "msg_01", "type": "user", "time": {"created": 100}, "text": "First"}
+        ],
+        "cursor": {"next": "cur_older"}
+    });
+    let (rows, has_older) = history::decode_tail_messages(payload, 12).unwrap();
+    let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec!["msg_01", "msg_02", "msg_03"]);
+    assert!(has_older);
+
+    let dup = json!({
+        "data": [
+            {"id": "msg_01", "type": "user", "text": "a"},
+            {"id": "msg_01", "type": "user", "text": "b"}
+        ]
+    });
+    assert!(history::decode_tail_messages(dup, 12).is_err());
+    let over_limit = json!({
+        "data": [
+            {"id": "msg_02", "type": "user", "text": "a"},
+            {"id": "msg_01", "type": "user", "text": "b"}
+        ]
+    });
+    assert!(history::decode_tail_messages(over_limit, 1).is_err());
+}
+
+#[test]
+fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+    let payload = json!({
+        "data": [
+            {
+                "id": "msg_03",
+                "type": "assistant",
+                "agent": "build",
+                "model": {"providerID": "openai", "id": "gpt-5"},
+                "time": {"created": 3000, "completed": 3100},
+                "content": [{"type": "text", "text": "Reverted reply"}]
+            },
+            {
+                "id": "msg_02",
+                "type": "assistant",
+                "agent": "build",
+                "model": {"providerID": "openai", "id": "gpt-5"},
+                "time": {"created": 2000, "completed": 2100},
+                "content": [{"type": "text", "text": "Kept reply"}]
+            },
+            {
+                "id": "msg_01",
+                "type": "user",
+                "time": {"created": 1000},
+                "text": "Prompt"
+            }
+        ],
+        "cursor": {"next": "older_cursor"}
+    });
+    let page = crate::backend::PrefetchedTailPage::from_native_value(payload.clone(), 12).unwrap();
+    let (rows, has_older) = page
+        .apply_revert_and_publish(&backend, Some("msg_03"))
+        .expect("rows prior to revert boundary survive");
+    let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec!["msg_01", "msg_02"]);
+    assert!(has_older);
+    assert_eq!(backend.message_created("msg_01"), Some(1000));
+    assert_eq!(backend.message_created("msg_02"), Some(2000));
+    assert_eq!(backend.message_created("msg_03"), None);
+    assert!(backend.message_meta("msg_02").is_some());
+    assert!(backend.message_meta("msg_03").is_none());
+
+    // If every row in the tail is behind the revert boundary, fast tail declines to claim empty.
+    let all_reverted = crate::backend::PrefetchedTailPage::from_native_value(payload, 12).unwrap();
+    assert!(
+        all_reverted
+            .apply_revert_and_publish(&backend, Some("msg_01"))
+            .is_none()
+    );
+}

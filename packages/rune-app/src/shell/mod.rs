@@ -176,7 +176,9 @@ fn body(
     }
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
     let body = match &s.screen {
-        _ if crate::launcher::pending_selection(s).is_some() => history_loading(),
+        _ if crate::launcher::pending_selection(s).is_some() => {
+            crate::chat::view::pending_selection_view(s, cx)
+        }
         Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
@@ -187,9 +189,7 @@ fn body(
 
 pub(crate) fn history_loading() -> El {
     let loading = t("history.navigation.loading");
-    rune_theme_codenomad::shell::empty_conversation(loading)
-        .role("status")
-        .label_static(loading)
+    rune_theme_codenomad::shell::loading_conversation(loading)
 }
 
 pub(crate) fn panel_reads_deferred(s: &State) -> bool {
