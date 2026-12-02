@@ -42,8 +42,19 @@ struct PendingCap {
     replies: Receiver<SpeechCapabilitiesOutcome>,
 }
 
+struct DraftSnapshot {
+    text: String,
+    range: (usize, usize),
+}
+
+struct RecoveredTranscript {
+    scope: Weak<()>,
+    text: String,
+}
+
 struct PendingTranscription {
     scope: Weak<()>,
+    draft_snapshot: Option<DraftSnapshot>,
     cancel: Sender<()>,
     replies: Receiver<Result<String, &'static str>>,
 }
@@ -52,6 +63,7 @@ enum DictationState {
     Idle,
     Recording {
         scope: Weak<()>,
+        draft_snapshot: DraftSnapshot,
         started: bool,
         use_hex: bool,
         handle: CaptureHandle,
@@ -88,12 +100,14 @@ pub(crate) struct Voice {
     /// Settings changed the capabilities: re-read them while the current ones stay usable.
     refresh: bool,
     dictation: DictationState,
+    recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
 }
 
 impl Voice {
     pub(crate) fn reset(&mut self) {
         self.cancel_dictation();
+        self.recovered = None;
         self.backend_key = None;
         self.capabilities_epoch = 0;
         self.state = CapState::Idle;
@@ -138,6 +152,25 @@ impl Voice {
         let (cancel, cancelled) = bounded(1);
         self.dictation = DictationState::Transcribing(PendingTranscription {
             scope,
+            draft_snapshot: None,
+            cancel,
+            replies,
+        });
+        cancelled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_transcribing_with_snapshot(
+        &mut self,
+        scope: Weak<()>,
+        text: String,
+        range: (usize, usize),
+        replies: Receiver<Result<String, &'static str>>,
+    ) -> codenomad_client::Receiver<()> {
+        let (cancel, cancelled) = bounded(1);
+        self.dictation = DictationState::Transcribing(PendingTranscription {
+            scope,
+            draft_snapshot: Some(DraftSnapshot { text, range }),
             cancel,
             replies,
         });
@@ -212,6 +245,9 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
     if cfg!(target_os = "android") {
         return Some("settings.voice.android.unavailable");
     }
+    if recovered_transcript(s).is_some() {
+        return Some("voice.command.pendingTranscription");
+    }
     if s.composer.shell_mode || s.composer_editing_locked() {
         return Some("voice.command.composerUnavailable");
     }
@@ -262,10 +298,30 @@ pub(crate) fn unavailable_reason_key(s: &State) -> &'static str {
     unavailable_reason(s).unwrap_or("")
 }
 
-fn insert_transcript(s: &mut State, text: &str, tx: &mut Tx) {
+pub(crate) fn can_insert_transcript(s: &State) -> bool {
+    !s.screen.is_launcher()
+        && !s.composer.shell_mode
+        && !s.composer_editing_locked()
+        && !s.draft.is_composing()
+}
+
+pub(crate) fn recovered_transcript(s: &State) -> Option<&str> {
+    let current_scope = Rc::downgrade(&s.input_scope);
+    s.composer
+        .voice
+        .recovered
+        .as_ref()
+        .filter(|saved| saved.scope.ptr_eq(&current_scope) && !saved.text.is_empty())
+        .map(|saved| saved.text.as_str())
+}
+
+fn try_insert_transcript(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     let trimmed = text.trim();
-    if trimmed.is_empty() || s.composer.shell_mode || s.composer_editing_locked() {
-        return;
+    if trimmed.is_empty() {
+        return true;
+    }
+    if !can_insert_transcript(s) {
+        return false;
     }
     super::recall::clear_recalled(s);
     s.draft.undo_group(|edit| {
@@ -293,9 +349,60 @@ fn insert_transcript(s: &mut State, text: &str, tx: &mut Tx) {
     });
     super::view::changed(s, tx);
     tx.focus("composer", false);
+    true
 }
 
-fn begin_transcription(s: &mut State, scope: Weak<()>, audio: RecordedAudio, use_hex: bool) {
+pub(crate) fn insert_recovered_transcript(s: &mut State, tx: &mut Tx) {
+    if !can_insert_transcript(s) {
+        return;
+    }
+    let current_scope = Rc::downgrade(&s.input_scope);
+    let Some(saved) = s.composer.voice.recovered.take() else {
+        return;
+    };
+    if !saved.scope.ptr_eq(&current_scope) {
+        return;
+    }
+    if !try_insert_transcript(s, &saved.text, tx) {
+        s.composer.voice.recovered = Some(saved);
+        return;
+    }
+    tx.instant();
+}
+
+pub(crate) fn discard_recovered_transcript(s: &mut State, tx: &mut Tx) {
+    if s.composer.voice.recovered.take().is_some() {
+        if !s.composer_editing_locked() {
+            tx.focus("composer", false);
+        }
+        tx.instant();
+    }
+}
+
+pub(crate) fn recovery_banner(s: &State) -> Option<El> {
+    let text = recovered_transcript(s)?;
+    let preview: String = text.chars().take(200).collect();
+    let can_insert = can_insert_transcript(s);
+    let insert_help = (!can_insert).then(|| t("voice.command.composerUnavailable"));
+    Some(theme_composer::dictation_recovery_banner(
+        t("promptInput.voiceInput.recovery.saved"),
+        &preview,
+        t("promptInput.voiceInput.recovery.insert"),
+        insert_help,
+        can_insert,
+        t("promptInput.voiceInput.recovery.discard"),
+        screen::action_tx(&s.input_scope, insert_recovered_transcript),
+        screen::action_tx(&s.input_scope, discard_recovered_transcript),
+    ))
+}
+
+fn begin_transcription(
+    s: &mut State,
+    scope: Weak<()>,
+    draft_snapshot: Option<DraftSnapshot>,
+    audio: RecordedAudio,
+    use_hex: bool,
+) {
     let backend = s.composer.picker.backend().cloned();
     if use_hex && !audio.canonical_wav {
         s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
@@ -309,6 +416,7 @@ fn begin_transcription(s: &mut State, scope: Weak<()>, audio: RecordedAudio, use
     let (done, replies) = bounded(1);
     s.composer.voice.dictation = DictationState::Transcribing(PendingTranscription {
         scope,
+        draft_snapshot,
         cancel,
         replies,
     });
@@ -397,6 +505,10 @@ pub(crate) fn toggle(s: &mut State) {
         Ok(handle) => {
             s.composer.voice.dictation = DictationState::Recording {
                 scope: Rc::downgrade(&s.input_scope),
+                draft_snapshot: DraftSnapshot {
+                    text: s.draft.text.clone(),
+                    range: s.draft.range(),
+                },
                 started: false,
                 use_hex,
                 handle,
@@ -417,6 +529,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let epoch = crate::settings::voice_capabilities_change_epoch();
     if s.composer.voice.backend_key != current {
         let _ = s.composer.voice.cancel_dictation();
+        s.composer.voice.recovered = None;
         s.composer.voice.backend_key = current.clone();
         s.composer.voice.capabilities_epoch = epoch;
         s.composer.voice.read = None;
@@ -495,18 +608,35 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    // Cancel active dictation if composer becomes locked, shell mode activates, or session scope changes.
+    // Cancel active recording if composer becomes locked, shell mode activates, or session scope changes.
+    // Keep in-flight transcription alive within the same session scope so the completed transcript
+    // can be retained in the recovery buffer instead of silently lost.
     let current_scope = Rc::downgrade(&s.input_scope);
+    if s.composer
+        .voice
+        .recovered
+        .as_ref()
+        .is_some_and(|saved| !saved.scope.ptr_eq(&current_scope))
+    {
+        s.composer.voice.recovered = None;
+        changed = true;
+    }
     let composer_blocked =
         s.screen.is_launcher() || s.composer.shell_mode || s.composer_editing_locked();
-    if composer_blocked && (s.composer.voice.is_recording() || s.composer.voice.is_transcribing()) {
+    if composer_blocked && s.composer.voice.is_recording() {
         changed |= s.composer.voice.cancel_dictation();
     }
 
-    let mut finished_capture: Option<(Weak<()>, bool, Result<RecordedAudio, CaptureError>)> = None;
+    let mut finished_capture: Option<(
+        Weak<()>,
+        DraftSnapshot,
+        bool,
+        Result<RecordedAudio, CaptureError>,
+    )> = None;
     let mut recording_closed = false;
     if let DictationState::Recording {
         scope,
+        draft_snapshot,
         started,
         use_hex,
         handle,
@@ -522,7 +652,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         changed = true;
                     }
                     CaptureEvent::Finished(res) => {
-                        finished_capture = Some((scope.clone(), *use_hex, res));
+                        finished_capture = Some((
+                            scope.clone(),
+                            DraftSnapshot {
+                                text: draft_snapshot.text.clone(),
+                                range: draft_snapshot.range,
+                            },
+                            *use_hex,
+                            res,
+                        ));
                         changed = true;
                         break;
                     }
@@ -535,10 +673,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if recording_closed {
         changed |= s.composer.voice.cancel_dictation();
-    } else if let Some((scope, use_hex, result)) = finished_capture {
+    } else if let Some((scope, draft_snapshot, use_hex, result)) = finished_capture {
         s.composer.voice.dictation = DictationState::Idle;
         match result {
-            Ok(audio) => begin_transcription(s, scope, audio, use_hex),
+            Ok(audio) => begin_transcription(s, scope, Some(draft_snapshot), audio, use_hex),
             Err(CaptureError::PermissionDenied) => {
                 s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
             }
@@ -564,11 +702,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if transcription_stale {
         changed |= s.composer.voice.cancel_dictation();
     } else if let Some(result) = completed_transcription {
-        s.composer.voice.dictation = DictationState::Idle;
+        let finished = std::mem::replace(&mut s.composer.voice.dictation, DictationState::Idle);
+        let (pending_scope, draft_snapshot) = match finished {
+            DictationState::Transcribing(pending) => (pending.scope, pending.draft_snapshot),
+            _ => (current_scope, None),
+        };
         match result {
             Ok(text) => {
                 s.composer.voice.error_key = None;
-                insert_transcript(s, &text, tx);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    let draft_changed = draft_snapshot.as_ref().is_some_and(|snap| {
+                        s.draft.text != snap.text || s.draft.range() != snap.range
+                    });
+                    if draft_changed || !try_insert_transcript(s, trimmed, tx) {
+                        s.composer.voice.recovered = Some(RecoveredTranscript {
+                            scope: pending_scope,
+                            text: trimmed.to_owned(),
+                        });
+                    }
+                }
             }
             Err(err_key) => {
                 s.composer.voice.error_key = Some(err_key);

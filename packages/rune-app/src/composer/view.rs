@@ -633,7 +633,8 @@ pub fn view(
     );
 
     let mut body = theme_composer::container_base(t("rune.prompt"))
-        .children(crate::shell::status_permissions::confirmation(s));
+        .children(crate::shell::status_permissions::confirmation(s))
+        .children(super::speech::recovery_banner(s));
     let pasted = std::cell::OnceCell::new();
     let mut attachments = s
         .composer

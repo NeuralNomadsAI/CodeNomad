@@ -379,6 +379,83 @@ pub fn dismissible_notice_slot<S: 'static>(
     )
 }
 
+/// Terse dictation recovery banner matching Legacy `DictationNotice.tsx` (`.composer-notice`):
+/// inset surface, 1px base border, 3px warning left accent, status label, bounded preview,
+/// and Insert / Discard actions.
+#[allow(clippy::too_many_arguments)]
+pub fn dictation_recovery_banner<S: 'static>(
+    status_label: &str,
+    preview: &str,
+    insert_label: &str,
+    insert_help: Option<&str>,
+    can_insert: bool,
+    discard_label: &str,
+    on_insert: impl Fn(&mut S, &mut Tx) + 'static,
+    on_discard: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let title_style = TextStyle::new(
+        t.number("font-size-sm").px(),
+        t.number("font-weight-medium").px(),
+    );
+    let preview_style = TextStyle::new(
+        t.number("font-size-xs").px(),
+        t.number("font-weight-regular").px(),
+    );
+    let mut insert_btn = layout::button_tx(insert_label, !can_insert, on_insert)
+        .key("composer-dictation-recovery-insert");
+    if let Some(help) = insert_help {
+        insert_btn = insert_btn.description(help).help(help);
+    }
+    let discard_btn = layout::button_tx(discard_label, false, on_discard)
+        .key("composer-dictation-recovery-discard");
+    col()
+        .key("composer-dictation-recovery")
+        .w_full()
+        .min_w(0.0)
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .flex_wrap()
+                .gap(t.space(Space::Sm).px())
+                .px(t.space(Space::Md).px())
+                .py(t.space(Space::Xs).px())
+                .border_sides([0.0, 0.0, 0.0, 3.0], t.color("status-warning"))
+                .border_layout()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(t.space(Space::Xxs).px())
+                        .child(
+                            text(status_label)
+                                .font(title_style)
+                                .color(t.color("text-primary"))
+                                .role("status"),
+                        )
+                        .child(
+                            text(preview)
+                                .font(preview_style)
+                                .color(t.color("text-secondary"))
+                                .wrap_anywhere(),
+                        ),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(t.space(Space::Xs).px())
+                        .child(insert_btn)
+                        .child(discard_btn),
+                ),
+        )
+}
+
 /// Single-row bottom control bar (`--surface-chrome`) separated by a 1 px `--border-divider`.
 pub fn footer_bar(context: El, trailing: El) -> El {
     let t = tokens(layout::dark());

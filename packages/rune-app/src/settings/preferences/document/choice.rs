@@ -32,6 +32,7 @@ pub(in crate::settings::preferences) enum Choice {
     ModelFavorites,
     ModelFavoritesOnly,
     ModelRecents,
+    LastCloneParent,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -110,6 +111,12 @@ impl Choice {
         if self == Self::ModelFavoritesOnly {
             if let ChoiceValue::Bool(enabled) = value {
                 patch["models"]["favoritesOnly"] = Value::Bool(*enabled);
+            }
+            return;
+        }
+        if self == Self::LastCloneParent {
+            if let ChoiceValue::OwnedText(path) = value {
+                patch["lastCloneParent"] = Value::String(path.clone());
             }
             return;
         }
@@ -200,7 +207,8 @@ impl Choice {
             | Self::ThinkingSelections
             | Self::ModelFavorites
             | Self::ModelFavoritesOnly
-            | Self::ModelRecents => (),
+            | Self::ModelRecents
+            | Self::LastCloneParent => (),
             Self::Palette(dark) => {
                 let legacy = crate::settings::palettes::legacy_scheme(snapshot, &Value::Null);
                 crate::settings::palettes::migrate_active_builtin_override(
@@ -252,6 +260,17 @@ impl Choice {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             return matches!(value, ChoiceValue::Bool(expected) if actual == *expected);
+        }
+        if self == Self::LastCloneParent {
+            let actual = snapshot
+                .get("lastCloneParent")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            return matches!(
+                value,
+                ChoiceValue::OwnedText(expected) if actual == Some(expected.as_str())
+            );
         }
         if let Self::Shortcut(id) = self {
             return matches!(value, ChoiceValue::Shortcut(binding)
@@ -351,7 +370,8 @@ impl Choice {
             | Self::ThinkingSelections
             | Self::ModelFavorites
             | Self::ModelFavoritesOnly
-            | Self::ModelRecents => false,
+            | Self::ModelRecents
+            | Self::LastCloneParent => false,
             Self::Palette(dark) => {
                 let mode = if dark { "dark" } else { "light" };
                 let slot = &appearance[mode];
@@ -541,6 +561,7 @@ pub(super) enum ChoiceValue {
     ThinkingSelections(BTreeMap<String, Option<String>>),
     ModelList(Vec<(String, String)>),
     Bool(bool),
+    OwnedText(String),
 }
 
 impl ChoiceValue {
