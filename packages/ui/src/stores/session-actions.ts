@@ -360,6 +360,7 @@ async function sendMessage(
     store.markSendPending(messageId)
     projected = true
   }
+  // Reconciles the row with the final delivery at dispatch.
   function reconcileSend() {
     clearConversationPlaybackForSession(instanceId, sessionId)
     if (delivery === "queue") {
@@ -371,11 +372,8 @@ async function sendMessage(
     }
   }
   // Show every held send so its row can queue, steer or remove it. Old rows stay
-  // until dispatch commits to steering, which reconciles the row with the final delivery.
-  if (!options.prepareAdmission) {
-    if (!resolveDelivery && delivery !== "queue") reconcileSend()
-    else projectSend()
-  }
+  // until dispatch commits to steering.
+  if (!options.prepareAdmission) projectSend()
 
   withSession(instanceId, sessionId, () => {
     /* trigger reactivity for legacy session data */
@@ -415,24 +413,29 @@ async function sendMessage(
       if (!currentInstance?.client) throw new Error("Instance not ready")
       if (!currentSession) throw new Error("Session not found")
       const client = getRootClient(instanceId)
-      await syncSessionInstructions(client, instanceId, sessionId, signal, operation.current)
+      // A cancelled send starts no further instruction write.
+      await syncSessionInstructions(client, instanceId, sessionId, signal,
+        () => operation.current() && !hold.controller.signal.aborted)
       assertCurrent()
       if (resolveDelivery) delivery = resolveDelivery()
-      // A delivery chosen on the row wins, including one chosen during the profile
-      // writes: nothing awaits between the last pass and dispatch.
-      let profiled = Boolean(options.preserveNativeProfile)
+      // A delivery chosen on the row wins, rechecked before each profile write and
+      // after the last one: nothing awaits between the final pass and dispatch.
+      const model = currentSession.model.providerId && currentSession.model.modelId ? currentSession.model : undefined
+      let agentWritten = !currentSession.agent || Boolean(options.preserveNativeProfile)
+      let modelWritten = !model || Boolean(options.preserveNativeProfile)
       for (;;) {
         if (hold.chosen) delivery = hold.delivery
-        reconcileSend()
-        if (delivery === "queue" || profiled) break
-        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal })
+        if (delivery === "queue") break
+        if (!agentWritten) {
+          await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent! }, { signal })
+          agentWritten = true
+        } else if (!modelWritten) {
+          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, model!) }, { signal })
+          modelWritten = true
+        } else break
         assertCurrent()
-        if (currentSession.model.providerId && currentSession.model.modelId) {
-          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal })
-        }
-        assertCurrent()
-        profiled = true
       }
+      reconcileSend()
       const input = { sessionID: sessionId, ...requestBody, ...(delivery ? { delivery } : {}),
         ...(delivery === "queue" ? { resume: false } : {}) }
       log.info("session.prompt", { instanceId, sessionId, requestBody: input })

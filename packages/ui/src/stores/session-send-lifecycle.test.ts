@@ -207,23 +207,33 @@ describe("optimistic send lifecycle", () => {
     const sessionId = "session"
     let release!: () => void
     const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
-    const prompted: string[] = []
+    const calls: string[] = []
+    let blocked = true
+    const write = async (name: string): Promise<undefined> => {
+      calls.push(name)
+      if (blocked) await instructions
+      return undefined
+    }
     const cleanup = setup(instanceId, sessionId, async input => {
-      prompted.push(input.text)
+      calls.push(`prompt:${input.text}`)
       return { id: input.id }
-    }, { put: async () => instructions, remove: async () => instructions })
+    }, { put: async input => write(`put:${input.key}`), remove: async input => write(`remove:${input.key}`) })
     try {
       const store = messageStoreBus.getOrCreate(instanceId)
       const first = sendMessage(instanceId, sessionId, "first")
       const [firstId] = store.getSessionMessageIds(sessionId)
+      while (!calls.length) await new Promise<void>(resolve => setImmediate(resolve))
+      // Cancelled while its first context write is in flight.
       cancelHeldSend(instanceId, firstId)
       await assert.rejects(first, HeldSendCancelled)
       const second = sendMessage(instanceId, sessionId, "second")
       await new Promise<void>(resolve => setImmediate(resolve))
-      assert.deepEqual(prompted, [], "the next send waits for the cancelled send's write")
+      assert.equal(calls.length, 1, "the next send waits for the cancelled send's write")
+      blocked = false
       release()
       await second
-      assert.deepEqual(prompted, ["second"])
+      assert.equal(calls.filter(call => call === "put:codenomad.session-placement").length, 1, "the cancelled send starts no further write")
+      assert.deepEqual(calls.filter(call => call.startsWith("prompt:")), ["prompt:second"])
     } finally {
       release()
       cleanup()
