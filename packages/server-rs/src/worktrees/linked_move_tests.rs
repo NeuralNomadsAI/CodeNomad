@@ -279,6 +279,7 @@ async fn setup_cascade_fixture(
 
 #[tokio::test]
 async fn place_cascades_same_location_family_in_one_move() {
+    let _serial = crate::git::test_git_serial().await;
     let (dir, app, ws_id, harness, http) = setup_cascade_fixture(
         "cascade-single-move",
         |main, _feature, _other| {
@@ -326,6 +327,7 @@ async fn place_cascades_same_location_family_in_one_move() {
 
 #[tokio::test]
 async fn place_rolls_back_split_locations_including_descendants_already_at_target() {
+    let _serial = crate::git::test_git_serial().await;
     // 1. Standard split rollback matching TS `project-session-families.test.ts`:
     //    root at main, child at other -> fail on child (call #2) -> moves: [root, child, root].
     let (dir, app, ws_id, harness, http) = setup_cascade_fixture(

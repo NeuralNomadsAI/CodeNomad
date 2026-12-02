@@ -80,6 +80,7 @@ mod tests {
 
     #[tokio::test]
     async fn repository_hooks_never_run() {
+        let _serial = crate::git::test_git_serial().await;
         let repo = repository("hooks");
         git(&repo, &["config", "user.name", "a"]);
         git(&repo, &["config", "user.email", "a@a"]);
