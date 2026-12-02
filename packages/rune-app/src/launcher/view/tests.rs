@@ -1762,3 +1762,138 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
 }
+
+#[test]
+fn home_source_label_shows_this_computer_locally_and_remote_host_for_remote_connections() {
+    crate::strings::with_locale("en", || {
+        // Desktop loopback keeps "This computer" across Browse and Recent tabs.
+        let mut local_state = connected_home_state();
+        settings::fixture_state(
+            &mut local_state,
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
+            }),
+        );
+        let mut local_rt = Runtime::new(
+            local_state,
+            crate::view,
+            (1120.0, 800.0),
+            Env::new(false, 1.0),
+        );
+        local_rt.frame(0.0);
+        local_rt.frame(0.02);
+        let local_els = local_rt.elements();
+        let this_computer = t("folderSelection.browseMenu.thisComputer");
+        let local_browse = local_els
+            .iter()
+            .find(|el| el.key.as_deref() == Some("browse"))
+            .expect("local browse row");
+        assert_eq!(local_browse.label.as_deref(), Some(this_computer));
+        let local_prefix = format!("{this_computer} ·");
+        assert!(
+            local_els
+                .iter()
+                .any(|el| el.text.as_deref() == Some(local_prefix.as_str())),
+            "local recent row must show local source prefix"
+        );
+        assert!(
+            local_els
+                .iter()
+                .any(|el| el.role == "img" && el.label.as_deref() == Some(this_computer)),
+            "local recent header must show local source indicator"
+        );
+
+        // Remote HTTPS backend with saved_server == None shows the remote host instead of "This computer".
+        let mut remote_state = connected_home_state();
+        if let Some(l) = remote_state.screen.launcher_mut() {
+            l.connection = Some(
+                crate::backend::Backend::unauthenticated("https://workstation.example:9898/")
+                    .unwrap(),
+            );
+            l.address = rune::TextEdit::new("https://workstation.example:9898/");
+        }
+        settings::fixture_state(
+            &mut remote_state,
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
+            }),
+        );
+        let mut remote_rt = Runtime::new(
+            remote_state,
+            crate::view,
+            (1120.0, 800.0),
+            Env::new(false, 1.0),
+        );
+        remote_rt.frame(0.0);
+        remote_rt.frame(0.02);
+        let remote_els = remote_rt.elements();
+        let expected_host = "workstation.example:9898";
+        let remote_browse = remote_els
+            .iter()
+            .find(|el| el.key.as_deref() == Some("browse"))
+            .expect("remote browse row");
+        assert_eq!(remote_browse.label.as_deref(), Some(expected_host));
+        assert_ne!(remote_browse.label.as_deref(), Some(this_computer));
+        assert!(
+            remote_browse.help.is_none(),
+            "remote browse row must not show desktop local folder-picker shortcut tooltip"
+        );
+        let remote_prefix = format!("{expected_host} ·");
+        assert!(
+            remote_els
+                .iter()
+                .any(|el| el.text.as_deref() == Some(remote_prefix.as_str())),
+            "remote recent row must show remote host prefix {remote_prefix:?}"
+        );
+        assert!(
+            remote_els
+                .iter()
+                .all(|el| el.text.as_deref() != Some(local_prefix.as_str())),
+            "remote recent row must not show local source prefix"
+        );
+        assert!(
+            remote_els
+                .iter()
+                .any(|el| el.role == "img" && el.label.as_deref() == Some(expected_host)),
+            "remote recent header must show remote host indicator"
+        );
+
+        // Paired remote session preserves the paired server origin host label.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut paired_state = connected_home_state();
+            if let Some(l) = paired_state.screen.launcher_mut() {
+                l.connection = Some(
+                    crate::backend::Backend::connect_with_device_cookie(
+                        "https://studio.tailnet.ts.net",
+                        "0123456789abcdef0123456789abcdef",
+                    )
+                    .unwrap(),
+                );
+                l.saved_pairing_origin = Some("https://studio.tailnet.ts.net".into());
+            }
+            let mut paired_rt = Runtime::new(
+                paired_state,
+                crate::view,
+                (1120.0, 800.0),
+                Env::new(false, 1.0),
+            );
+            paired_rt.frame(0.0);
+            paired_rt.frame(0.02);
+            let paired_els = paired_rt.elements();
+            let paired_browse = paired_els
+                .iter()
+                .find(|el| el.key.as_deref() == Some("browse"))
+                .expect("paired browse row");
+            assert_eq!(
+                paired_browse.label.as_deref(),
+                Some("studio.tailnet.ts.net")
+            );
+            assert!(paired_els.iter().any(|el| {
+                el.role == "img" && el.label.as_deref() == Some("studio.tailnet.ts.net")
+            }));
+        }
+    });
+}

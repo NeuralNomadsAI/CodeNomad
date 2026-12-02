@@ -355,4 +355,32 @@ mod tests {
                 .any(|state| state == "disabled")
         );
     }
+
+    #[test]
+    fn touch_escape_dismissal_leaves_no_ghost_more_actions_tooltip() {
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        let mut rt = Runtime::new(s, crate::view, (400.0, 800.0), Env::new(true, 1.0));
+        rt.poll = Some(crate::poll);
+        rt.set_touch_controls(true);
+        rt.frame(0.0);
+
+        let (x, y) = rt
+            .find("composer-more:trigger")
+            .expect("missing composer-more:trigger");
+        rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, 0.02);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(rt.touch_controls(), "touch tap must keep touch mode active");
+        assert!(rt.find("composer-more:menu").is_some());
+
+        key(&mut rt, Key::Escape);
+        rt.frame(0.6);
+        assert!(rt.find("composer-more:menu").is_none());
+        assert!(
+            rt.help_tooltip().is_none(),
+            "dismissing composer More actions menu via Back/Escape on touch must not leave a ghost tooltip"
+        );
+    }
 }

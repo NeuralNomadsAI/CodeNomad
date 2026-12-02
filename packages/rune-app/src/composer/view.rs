@@ -16,7 +16,7 @@ use rune_theme_codenomad::{
     form_controls,
     git_panel::{self, ButtonLook},
     layout::{self, Layout},
-    timeline::{icons as timeline_icons, search as timeline_search},
+    timeline::icons as timeline_icons,
     workspace_tree::{self, icons as tree_icons},
 };
 use std::rc::Rc;
@@ -726,18 +726,17 @@ pub fn view(
             };
             let captured = item.clone();
             let remove_label = t("sessionView.attachments.removeAriaLabel");
-            let remove_action: Action = Rc::new(screen::action_tx(&scope, move |s, tx| {
-                if s.composer.draft.attachments.get(index) == Some(&captured) {
-                    s.composer.draft.remove(&mut s.draft, index);
-                    changed(s, tx);
-                    tx.focus("composer", false);
-                }
-            }));
-            let remove_click = remove_action.clone();
-            let remove = timeline_search::close(remove_label, move |s, tx| remove_click(s, tx))
-                .key(format!("remove-{index}"))
-                .help(remove_label)
-                .on_key(enter_activate(remove_action));
+            let remove = theme_composer::close_icon_button(
+                format!("remove-{index}"),
+                remove_label,
+                screen::action_tx(&scope, move |s, tx| {
+                    if s.composer.draft.attachments.get(index) == Some(&captured) {
+                        s.composer.draft.remove(&mut s.draft, index);
+                        changed(s, tx);
+                        tx.focus("composer", false);
+                    }
+                }),
+            );
             let mut chip =
                 attachment::chip(&label, glyph, Some(remove)).key(format!("attachment-{index}"));
             if let Some(description) = kind_description {
@@ -794,9 +793,15 @@ pub fn view(
             )
         }))
         .children(s.composer.device.notice.as_ref().map(|notice| {
-            theme_composer::notice_slot(
+            theme_composer::dismissible_notice_slot(
                 "composer-device-notice-slot",
                 form_controls::field_error("composer-device-notice", notice),
+                "composer-device-notice-dismiss",
+                t("toolCall.question.actions.dismiss"),
+                screen::action_tx(&scope, |s, tx| {
+                    s.composer.device.notice = None;
+                    tx.focus("composer", false);
+                }),
             )
         }))
         .children(s.composer.attachments_missing.then(|| {
@@ -1233,6 +1238,7 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
+    s.composer.device.notice = None;
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();

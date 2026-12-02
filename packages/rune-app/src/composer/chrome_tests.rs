@@ -1675,3 +1675,78 @@ fn ba46_agent_menu_has_search_input_and_two_line_rows() {
     }
     assert_eq!(chosen.as_deref(), Some("plan"));
 }
+
+#[test]
+fn touch_composer_enlarges_footer_and_attachment_remove_targets_with_bottom_clearance() {
+    let (mut rt, _rx) = chat_runtime((400.0, 800.0));
+    rt.set_touch_controls(true);
+    rt.update(|s, _| {
+        s.composer.picker.set_attachments_supported(true);
+        assert!(s.composer.draft.attach(Attachment::Device {
+            name: "photo.png".into(),
+            mime: "image/png".into(),
+            bytes: Arc::from([1u8, 2, 3]),
+            token: None,
+        }));
+    });
+    rt.frame(0.0);
+    rt.frame(0.02);
+
+    let footer_section = rect(&rt, "composer-footer-section");
+    let footer = rect(&rt, "composer-footer");
+    let more = rect(&rt, "composer-more:trigger");
+    let stop = rect(&rt, "composer-stop");
+    let send = rect(&rt, "send");
+    let remove = rect(&rt, "remove-0");
+
+    assert!(
+        footer[3] >= 40.0 - 0.5
+            && more[3] >= 40.0 - 0.5
+            && stop[3] >= 40.0 - 0.5
+            && send[3] >= 40.0 - 0.5,
+        "touch composer footer controls must meet touch target height: footer={footer:?} more={more:?} stop={stop:?} send={send:?}"
+    );
+    assert!(
+        remove[2] >= 40.0 - 0.5 && remove[3] >= 40.0 - 0.5,
+        "touch attachment remove button must meet touch target size: remove={remove:?}"
+    );
+    assert!(
+        (footer_section[1] + footer_section[3]) - (footer[1] + footer[3]) >= 7.5,
+        "touch composer footer must keep bottom breathing room above the gesture edge: section={footer_section:?} footer={footer:?}"
+    );
+}
+
+#[test]
+fn attachment_error_banner_can_be_dismissed_by_button_and_clears_on_edit() {
+    let (mut rt, _rx) = chat_runtime((400.0, 800.0));
+    rt.update(|s, _| {
+        s.composer.device.notice = Some("clip.mp4: exceeds 5 MiB per file.".into());
+    });
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let alert = node(&tree, "composer-device-notice").expect("device notice alert");
+    assert_eq!(alert["role"], "alert");
+    let dismiss = node(&tree, "composer-device-notice-dismiss").expect("dismiss button");
+    assert_eq!(dismiss["role"], "button");
+    assert_eq!(dismiss["name"], t("toolCall.question.actions.dismiss"));
+
+    click(&mut rt, "composer-device-notice-dismiss");
+    assert!(rt.state.composer.device.notice.is_none());
+    assert!(rt.find("composer-device-notice").is_none());
+
+    // Re-trigger notice and verify the next composer edit also clears it.
+    rt.update(|s, _| {
+        s.composer.device.notice = Some("clip.mp4: exceeds 5 MiB per file.".into());
+    });
+    rt.frame(0.0);
+    assert!(rt.find("composer-device-notice").is_some());
+
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("next message");
+        super::view::changed(s, tx);
+    });
+    rt.frame(0.0);
+    assert!(rt.state.composer.device.notice.is_none());
+    assert!(rt.find("composer-device-notice").is_none());
+}

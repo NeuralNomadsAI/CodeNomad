@@ -5,7 +5,23 @@ use rune::{El, GrowthSpec, edit::TextEdit};
 use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 thread_local! { static APPEARANCE: Cell<bool> = const { Cell::new(false) }; }
+thread_local! { static TOUCH_CONTROLS: Cell<bool> = const { Cell::new(false) }; }
 pub type DrawnRect = rune::Live<[f32; 4]>;
+
+pub fn touch_controls() -> bool {
+    TOUCH_CONTROLS.get()
+}
+
+pub fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TOUCH_CONTROLS.set(self.0);
+        }
+    }
+    let _restore = Restore(TOUCH_CONTROLS.replace(touch));
+    render()
+}
 
 thread_local! { static SOURCE_PALETTE: Cell<bool> = const { Cell::new(false) }; }
 pub(crate) fn source_palette() -> bool {
@@ -52,10 +68,11 @@ pub(crate) fn render_with_dark<S, T>(
     dark: bool,
     build: impl FnOnce(&mut rune::Cx<S>) -> T,
 ) -> T {
+    let touch = cx.touch_controls() || cx.hover_none();
     cx.web_focus();
     cx.foreground(tokens(dark).color("text-primary"));
-    cx.help_look(tooltip_look(dark));
-    with_appearance(dark, || build(cx))
+    cx.help_look(tooltip_look(dark).on_focus(!touch));
+    with_touch_controls(touch, || with_appearance(dark, || build(cx)))
 }
 /// Install Rune's inherited ink and shared keyboard focus mode for every render.
 pub fn render<S, T>(cx: &mut rune::Cx<S>, build: impl FnOnce(&mut rune::Cx<S>) -> T) -> T {
@@ -1540,6 +1557,79 @@ mod tests {
         assert!(
             has_node(&tree, "text-input", "Rechercher des modèles"),
             "{tree}"
+        );
+    }
+
+    #[test]
+    fn touch_mode_suppresses_focus_tooltips_after_escape_dismissal() {
+        fn view(open: &bool, cx: &mut rune::Cx<bool>) -> El {
+            render(cx, |_| {
+                let trigger = rune::el()
+                    .key("trigger")
+                    .role("button")
+                    .label("More actions")
+                    .help("More actions")
+                    .focusable(true)
+                    .size(40.0, 40.0)
+                    .on_press(|open: &mut bool| *open = !*open);
+                let mut layers = Vec::new();
+                if *open {
+                    layers.push(
+                        rune::col()
+                            .key("menu")
+                            .role("menu")
+                            .focusable(true)
+                            .autofocus()
+                            .focus_return("trigger")
+                            .size(120.0, 40.0)
+                            .modal(true, |open: &mut bool| *open = false),
+                    );
+                }
+                with_overlays(rune::col().w_full().h_full().child(trigger), layers)
+            })
+        }
+
+        let mut touch_rt =
+            rune::Runtime::new(false, view, (320.0, 240.0), rune::Env::new(true, 1.0));
+        touch_rt.set_touch_controls(true);
+        touch_rt.frame(0.0);
+        let (x, y) = touch_rt.find("trigger").expect("trigger");
+        touch_rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+        touch_rt.touch(1, rune::TouchPhase::Ended, x, y, 0.02);
+        touch_rt.frame(0.02);
+        assert!(
+            touch_rt.touch_controls(),
+            "touch tap must stay in touch mode"
+        );
+        assert!(touch_rt.state, "tapping trigger must open menu");
+        let esc = rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        };
+        touch_rt.key(esc.clone());
+        touch_rt.key_up(esc);
+        touch_rt.frame(0.02);
+        touch_rt.frame(0.6);
+        assert!(!touch_rt.state, "Escape must dismiss menu");
+        assert!(
+            touch_rt.help_tooltip().is_none(),
+            "touch Escape dismissal must not leave a focus tooltip behind"
+        );
+
+        let mut desktop_rt =
+            rune::Runtime::new(false, view, (320.0, 240.0), rune::Env::new(true, 1.0));
+        desktop_rt.frame(0.0);
+        let tab = rune::KeyEvent {
+            key: rune::Key::Tab,
+            mods: rune::Mods::default(),
+        };
+        desktop_rt.key(tab.clone());
+        desktop_rt.key_up(tab);
+        desktop_rt.frame(0.02);
+        assert_eq!(
+            desktop_rt.help_tooltip().map(|(text, _)| text),
+            Some("More actions".into()),
+            "desktop keyboard focus must retain focus tooltips"
         );
     }
 }
