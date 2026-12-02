@@ -147,50 +147,51 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         changed = true;
     }
     if let Some(read) = &s.composer.device.read {
-        let (offer, result) = match read.try_recv() {
-            Ok(item) => item,
+        match read.try_recv() {
+            Ok((offer, result)) => {
+                s.composer.device.read = None;
+                let error = match result {
+                    Ok(bytes) => {
+                        let draft = &mut s.composer.draft;
+                        if !draft.attach_for(
+                            &s.draft,
+                            Attachment::Device {
+                                name: offer.name.clone(),
+                                mime: offer.mime,
+                                bytes,
+                                token: None,
+                            },
+                        ) {
+                            Some(Error::Limit)
+                        } else if (!super::long_paste::active_tokens(&s.draft).any(|(_, id)| {
+                            s.composer.draft.attachments.iter().any(|part| {
+                                matches!(
+                                    part, Attachment::Pasted { id: candidate, .. } if *candidate == id
+                                )
+                            })
+                        }) || super::long_paste::prompt_body_admissible(s))
+                            && crate::workspace::attachment_draft_admissible(s)
+                        {
+                            crate::workspace::draft_changed(s, tx);
+                            None
+                        } else {
+                            s.composer.draft.attachments.pop();
+                            Some(Error::Limit)
+                        }
+                    }
+                    Err(error) => Some(error),
+                };
+                if let Some(error) = error {
+                    s.composer.device.set_notice(notice(&offer.name, error));
+                }
+                changed = true;
+            }
             Err(codenomad_client::TryRecvError::Empty) => return changed,
             Err(codenomad_client::TryRecvError::Closed) => {
                 s.composer.device.read = None;
-                return true;
+                changed = true;
             }
-        };
-        s.composer.device.read = None;
-        let error = match result {
-            Ok(bytes) => {
-                let draft = &mut s.composer.draft;
-                if !draft.attach_for(
-                    &s.draft,
-                    Attachment::Device {
-                        name: offer.name.clone(),
-                        mime: offer.mime,
-                        bytes,
-                        token: None,
-                    },
-                ) {
-                    Some(Error::Limit)
-                } else if (!super::long_paste::active_tokens(&s.draft).any(|(_, id)| {
-                    s.composer.draft.attachments.iter().any(|part| {
-                        matches!(
-                            part, Attachment::Pasted { id: candidate, .. } if *candidate == id
-                        )
-                    })
-                }) || super::long_paste::prompt_body_admissible(s))
-                    && crate::workspace::attachment_draft_admissible(s)
-                {
-                    crate::workspace::draft_changed(s, tx);
-                    None
-                } else {
-                    s.composer.draft.attachments.pop();
-                    Some(Error::Limit)
-                }
-            }
-            Err(error) => Some(error),
-        };
-        if let Some(error) = error {
-            s.composer.device.set_notice(notice(&offer.name, error));
         }
-        changed = true;
     }
     if let Some(offer) = s.composer.device.queued.pop_front() {
         let (count, total) = s.composer.draft.inline_usage();
@@ -235,8 +236,18 @@ mod tests {
     #[test]
     fn poll_drains_buffered_device_read_after_sender_drop_and_clears_when_closed_empty() {
         let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.composer.picker.set_attachments_supported(true);
+        assert!(available(&s));
         let mut tx = rune::Tx::default();
+
+        // Pending empty channel stays open and reports unchanged.
         let (out, input) = bounded(1);
+        s.composer.device.read = Some(input);
+        assert!(!poll(&mut s, &mut tx));
+        assert!(s.composer.device.read.is_some());
+
+        // Buffered item is still attached even after the sender has dropped.
         let offer = Offer {
             name: "notes.txt".into(),
             mime: "text/plain".into(),
@@ -247,16 +258,19 @@ mod tests {
         out.try_send((offer, Ok(Arc::from(b"hello".as_slice()))))
             .unwrap();
         drop(out);
-        s.composer.device.read = Some(input);
+        let gen_before = s.composer.device.generation;
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
+        assert_eq!(s.composer.device.generation, gen_before);
         assert_eq!(s.composer.draft.attachments.len(), 1);
 
+        // Closed empty channel clears read without calling cancel() (generation unchanged).
         let (out, input) = bounded(1);
         drop(out);
         s.composer.device.read = Some(input);
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
+        assert_eq!(s.composer.device.generation, gen_before);
         assert_eq!(s.composer.draft.attachments.len(), 1);
     }
 }
