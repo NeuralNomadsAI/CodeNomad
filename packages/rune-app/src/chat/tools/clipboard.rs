@@ -55,6 +55,7 @@ pub(super) fn copy(
                 let Some(tool) = lookup(s, &message, owner_parent, &call) else {
                     return;
                 };
+                let tool = tool.as_ref();
                 let make_tool_key = |sec: u8| {
                     child_truncated.as_ref().map(|(child, row_id)| {
                         CopyKey::ToolSection(ToolCopyKey {
@@ -186,7 +187,7 @@ fn lookup<'a>(
     message: &str,
     owner_parent: Option<&str>,
     call: &str,
-) -> Option<&'a Tool> {
+) -> Option<std::borrow::Cow<'a, Tool>> {
     if let Some((child, id)) = message
         .strip_prefix("child:")
         .and_then(|v| v.split_once(':'))
@@ -197,15 +198,22 @@ fn lookup<'a>(
             .steps(owner_parent, child)
             .iter()
             .find(|(row, tool)| row == id && tool.id == call)
-            .map(|(_, tool)| tool.as_ref());
+            .map(|(_, tool)| std::borrow::Cow::Borrowed(tool.as_ref()));
     }
-    s.messages
-        .iter()
-        .find(|m| m.id == message)?
-        .parts
-        .iter()
-        .find_map(|part| match part {
-            Part::Tool(tool) if tool.id == call => Some(tool.as_ref()),
-            _ => None,
+    let row = s.messages.iter().find(|m| m.id == message)?;
+    if let Some(tool) = row.parts.iter().find_map(|part| match part {
+        Part::Tool(tool) if tool.id == call => Some(std::borrow::Cow::Borrowed(tool.as_ref())),
+        Part::Shell(shell) if row.id == call => Some(std::borrow::Cow::Owned(
+            shell.as_tool(&row.id, super::shell::failure_notice(shell)),
+        )),
+        _ => None,
+    }) {
+        return Some(tool);
+    }
+    (row.role == "shell" && row.id == call)
+        .then(|| super::shell::fallback_from_message(row))
+        .flatten()
+        .map(|shell| {
+            std::borrow::Cow::Owned(shell.as_tool(&row.id, super::shell::failure_notice(&shell)))
         })
 }

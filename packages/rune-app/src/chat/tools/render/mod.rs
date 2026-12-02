@@ -99,6 +99,71 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
     markdown::hold_frame(key.clone(), stamp, || render(s, message, tool, &key, touch)).key(key)
 }
 
+pub(in crate::chat) fn view_shell(
+    s: &State,
+    message: &str,
+    shell: &Arc<crate::content::Shell>,
+    touch: bool,
+) -> El {
+    let key = tool_key(message, message);
+    let display = &s.transcript_display;
+    let reveal_actions = chrome::reveal_header_actions(s, &key, touch);
+    let live_tick =
+        (shell.status == "running" && shell.created.is_some() && shell.completed.is_none())
+            .then(|| (display.tool_clock.epoch(), display.tool_clock.generation()));
+    let stamp = (
+        Arc::as_ptr(shell) as usize,
+        std::rc::Rc::as_ptr(&s.input_scope) as usize,
+        locale(),
+        live_tick,
+        [reveal_actions, display.search_revealed(&key)],
+        display
+            .search_highlight
+            .as_ref()
+            .filter(|hit| hit.message == message),
+        [
+            settings::transcript_mode(s, TranscriptRow::tool("shell")),
+            settings::transcript_mode(s, TranscriptRow::Inputs),
+        ],
+        [
+            "",
+            "-tool_input",
+            "-tool_input_vis",
+            "-tool_output",
+            "-tool_output_section",
+            "-wrap",
+            "-error",
+        ]
+        .map(|suffix| {
+            let section = format!("{key}{suffix}");
+            (
+                display.expanded(&section, false),
+                display.expanded(&section, true),
+                display.toggled(&section),
+                display.steps(&section),
+            )
+        }),
+    );
+    markdown::hold_frame(key.clone(), stamp, || {
+        let tool = Arc::new(shell.as_tool(message, super::shell::failure_notice(shell)));
+        let mut budget = super::children::STEP_LIMIT * 3;
+        body::render_user_shell(s, message, &tool, &key, &mut budget, touch)
+    })
+    .key(key)
+}
+
+pub(in crate::chat) fn view_shell_fallback(
+    s: &State,
+    message: &str,
+    shell: &crate::content::Shell,
+    touch: bool,
+) -> El {
+    let key = tool_key(message, message);
+    let tool = Arc::new(shell.as_tool(message, super::shell::failure_notice(shell)));
+    let mut budget = super::children::STEP_LIMIT * 3;
+    body::render_user_shell(s, message, &tool, &key, &mut budget, touch).key(key)
+}
+
 fn is_patch(tool: &Tool) -> bool {
     matches!(tool.name.as_str(), "apply_patch" | "patch")
 }
@@ -203,6 +268,7 @@ pub(in crate::chat) fn match_hidden_by_inputs(
             ..query
         }),
         true,
+        false,
         false,
     );
     !claimed.get()

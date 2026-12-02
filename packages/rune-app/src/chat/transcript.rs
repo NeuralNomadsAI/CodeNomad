@@ -18,6 +18,8 @@ mod context;
 #[cfg(test)]
 mod first_frame_tests;
 #[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(feature = "test-support")]
@@ -277,6 +279,9 @@ fn estimate_message_height(
         } else {
             metrics.compact_item
         });
+    }
+    if m.role == "shell" {
+        return Some(metrics.compact_item);
     }
     let mut height = 0.0f32;
     let mut in_text_segment = false;
@@ -695,6 +700,27 @@ fn build_message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) 
             .next_if(|block| block.part == index)
             .map(|block| block.marker)
     };
+    if m.role == "shell" {
+        let card = if let Some(shell) = m.parts.iter().find_map(|part| match part {
+            Part::Shell(shell) => Some(shell),
+            _ => None,
+        }) {
+            tools::view_shell(s, &m.id, shell, touch)
+        } else if let Some(shell) = tools::shell_fallback(m) {
+            tools::view_shell_fallback(s, &m.id, &shell, touch)
+        } else {
+            return (col().key(m.id.clone()), false);
+        };
+        let passage = super::reading::passage(
+            s,
+            card,
+            &m.id,
+            tools::tool_key(&m.id, &m.id),
+            None,
+            marker(None),
+        );
+        return (transcript::message_block(m.id.clone()).child(passage), true);
+    }
     let is_user = m.role == "user";
     let timestamp = message_timestamp(s, m);
     let agent_meta = message_agent_meta(s, m);
@@ -1045,6 +1071,7 @@ fn build_message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) 
             | Part::Reasoning(_)
             | Part::SubagentReport(_)
             | Part::System(_)
+            | Part::Shell(_)
             | Part::Skill(_)
             | Part::File(_) => {}
         }

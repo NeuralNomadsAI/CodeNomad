@@ -70,6 +70,9 @@ impl SearchHit {
         if !super::anchors::context_visible(s, &row.role) {
             return Landing::Filtered;
         }
+        if row.role == "shell" {
+            return Landing::Visible(super::tools::tool_key(&row.id, &row.id), 0);
+        }
         if self.part.is_none_or(|(kind, _)| kind == Kind::Text) {
             if let Some((Kind::Text, target)) = self.part
                 && row.role == "assistant"
@@ -161,4 +164,17 @@ pub(super) fn query<'a>(
         .as_ref()
         .filter(|hit| hit.message == message)
         .map(|hit| hit.query(index.map(|part| (kind, part))))
+}
+
+pub(super) fn shell_query<'a>(s: &'a State, message: &str) -> Option<Query<'a>> {
+    s.transcript_display
+        .search_highlight
+        .as_ref()
+        .filter(|hit| hit.message == message)
+        .map(|hit| Query {
+            terms: &hit.terms,
+            ranked: hit.ranked,
+            active: true,
+            claimed: None,
+        })
 }

@@ -196,7 +196,7 @@ impl Groups {
                 Part::Tool(tool) => {
                     index.awaiting(&message.id, &tool.id) || tools::visible(s, &message.id, tool)
                 }
-                Part::SubagentReport(_) | Part::System(_) => false,
+                Part::SubagentReport(_) | Part::System(_) | Part::Shell(_) => false,
                 _ => true,
             }) {
                 if head < tail {

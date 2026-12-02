@@ -28,7 +28,8 @@ mod todo;
 mod write;
 
 use format::{bounded_json, error, input_json, output, string};
-pub(super) use render::{match_hidden_by_inputs, view};
+pub(super) use render::{match_hidden_by_inputs, view, view_shell, view_shell_fallback};
+pub(super) use shell::fallback_from_message as shell_fallback;
 
 pub(super) fn tool_delta_visible(
     s: &State,

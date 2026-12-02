@@ -124,6 +124,14 @@ fn markers<'a>(entry: &'a Entry, out: &mut impl FnMut(Marker<'a>) -> Result<()>)
         Kind::User => out(marker(User, 0, false, false)),
         Kind::Compaction => out(marker(Compaction, 0, false, false)),
         Kind::System => out(marker(System, 0, false, false)),
+        Kind::Shell => out(Marker {
+            message: &entry.id,
+            kind: Tool,
+            ordinal: 0,
+            continued: false,
+            omitted_before: false,
+            tool_name: Some("shell"),
+        }),
         Kind::Assistant => {
             let Some(layout) = &entry.layout else {
                 if entry.reasoning != 0 {

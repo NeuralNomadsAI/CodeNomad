@@ -38,7 +38,34 @@ pub(super) fn render_nested_with_touch(
         ..query
     });
     render_body(
-        s, message, tool, key, ancestors, budget, query, false, touch,
+        s, message, tool, key, ancestors, budget, query, false, false, touch,
+    )
+}
+
+pub(super) fn render_user_shell(
+    s: &State,
+    message: &str,
+    tool: &Arc<Tool>,
+    key: &str,
+    budget: &mut usize,
+    touch: bool,
+) -> El {
+    let claimed = std::cell::Cell::new(false);
+    let query = crate::chat::search_hit::shell_query(s, message).map(|query| Query {
+        claimed: Some(&claimed),
+        ..query
+    });
+    render_body(
+        s,
+        message,
+        tool,
+        key,
+        &[],
+        budget,
+        query,
+        false,
+        true,
+        touch,
     )
 }
 
@@ -52,6 +79,7 @@ pub(super) fn render_body(
     budget: &mut usize,
     query: Option<Query<'_>>,
     probe: bool,
+    user_shell: bool,
     touch: bool,
 ) -> El {
     let active = query.is_some_and(|q| q.active);
@@ -222,6 +250,7 @@ pub(super) fn render_body(
             timing,
             expanded,
             nested,
+            user_shell,
             is_task,
             pending,
             probe,

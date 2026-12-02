@@ -1471,6 +1471,10 @@ pub(crate) async fn run_with_reading_fenced(
                                     .or_insert(0);
                             }
                         }
+                        "session.shell.started" | "session.shell.ended" if waiting_for_tail => {
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
+                        }
                         _ => {}
                     }
                     if !waiting_for_tail {
