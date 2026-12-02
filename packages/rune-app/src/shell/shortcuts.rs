@@ -159,7 +159,10 @@ fn user_message_jump_allowed(s: &State, tx: &Tx) -> bool {
     };
     !matches!(
         focused,
-        "composer-more" | "composer-more:trigger" | "worktree-selector"
+        "composer-more"
+            | "composer-more:trigger"
+            | "worktree-selector"
+            | crate::shell::HEADER_MENU_TRIGGER
     ) && !focused.ends_with("-selector")
         && !focused.ends_with("-filter")
         && !focused.ends_with("-trigger")

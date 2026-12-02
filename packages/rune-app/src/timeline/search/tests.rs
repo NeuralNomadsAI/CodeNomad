@@ -1057,4 +1057,28 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
     });
     rt.frame(0.016);
     assert_eq!(state(&mut rt.state).selected, Some(0));
+
+    // Down on the closed, focused scope trigger stays with the combobox too. It may change
+    // scope (restarting the search), but must not step to the next hit.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({ "search-next-result": [{"key": "ArrowDown"}] }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    rt.update(|_, tx| tx.focus("history-search-scope-trigger", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_ne!(
+        state(&mut rt.state).selected,
+        Some(1),
+        "Down on the closed scope trigger must not trigger search-next-result"
+    );
 }
