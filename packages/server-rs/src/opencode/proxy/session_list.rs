@@ -2,7 +2,7 @@
 //! and response filtering / error sanitization (`packages/server/src/server/session-list-proxy.ts`).
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Stdio,
     sync::{Arc, LazyLock, Mutex, OnceLock},
     time::Duration,
@@ -20,7 +20,6 @@ use sha2::Sha256;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::guards::same_directory;
 use super::request::ParsedRequest;
 use super::wait_workspace_closed;
 use crate::opencode::{
@@ -137,10 +136,10 @@ pub(super) fn allow_global_directory_session_list(
 }
 
 /// Runs before location admission on `GET /api/session`: decodes `cn_sl_` or native
-/// cursors (stripping caller-supplied selectors), rejects bracket-only
-/// `location[directory]` selectors (without `project` or `cursor`) with 400, and
-/// enforces live Git availability for non-root directory selectors before admission
-/// so cold-cache `MissingGit` returns 403 rather than 502.
+/// cursors (stripping caller-supplied selectors), validates non-cursor query shape
+/// and statically forbidden `project` forms before probing Git or warming worktree
+/// admission, and enforces live Git availability for non-exact-root directory
+/// selectors so cold-cache `MissingGit` returns 403 rather than 502.
 pub(super) async fn prepare_intake(
     app: &Shared,
     req: &mut ParsedRequest,
@@ -175,34 +174,53 @@ pub(super) async fn prepare_intake(
         req.requested = None;
         return Ok(Some(parsed));
     }
-    let has_project = pairs.iter().any(|(k, _)| k == "project");
-    let has_location_dir = pairs.iter().any(|(k, _)| k == "location[directory]");
-    if !has_project && has_location_dir {
+    let mut project: Option<&str> = None;
+    let mut subpath: Option<&str> = None;
+    let mut has_literal_dir = false;
+    let mut has_location_dir = false;
+    for (key, value) in &pairs {
+        match key.as_str() {
+            "directory" => has_literal_dir = true,
+            "location[directory]" => has_location_dir = true,
+            "project" => {
+                if value.is_empty() || project.replace(value.as_str()).is_some() {
+                    return Err(invalid());
+                }
+            }
+            "subpath" => {
+                if !crate::opencode::scope::safe_subpath(value) || subpath.replace(value.as_str()).is_some() {
+                    return Err(invalid());
+                }
+            }
+            _ => {}
+        }
+    }
+    if (subpath.is_some() && project.is_none()) || (project.is_none() && has_location_dir) {
         return Err(invalid());
     }
-    let mut checked_git = false;
-    for req_dir in &req.requested_dirs {
-        if !is_exact_root_query_dir(&app.scope, &req.opened, req_dir).await && !checked_git {
-            if !host_git_available(app, &req.endpoint, &req.principal, &req.id, &req.workspace).await? {
+    if let Some(project_id) = project {
+        if project_id == "global" {
+            if !allow_global_directory_session_list("global", has_literal_dir, subpath, false) {
                 return Err(foreign());
             }
-            checked_git = true;
+        } else if subpath.is_some_and(|p| !matches!(p, "" | ".")) || !crate::opencode::valid_id(project_id) {
+            return Err(foreign());
         }
+    }
+    if has_literal_dir && has_location_dir {
+        return Err(foreign());
+    }
+    if req.requested_dirs.iter().any(|req_dir| !is_exact_root_query_dir(&req.opened, req_dir))
+        && !host_git_available(app, &req.endpoint, &req.principal, &req.id, &req.workspace).await?
+    {
+        return Err(foreign());
     }
     Ok(None)
 }
 
-async fn is_exact_root_query_dir(scope: &Path, opened: &str, dir: &str) -> bool {
-    if dir == opened {
-        return true;
-    }
-    if dir != dir.trim() {
-        return false;
-    }
-    let scope = scope.to_path_buf();
-    let opened = opened.to_owned();
-    let dir = dir.to_owned();
-    tokio::task::spawn_blocking(move || same_directory(&scope, &opened, &dir)).await.unwrap_or(false)
+/// Matches `worktrees::owns_proof`'s Git-free fast path (`dir == opened`).
+fn is_exact_root_query_dir(opened: &str, dir: &str) -> bool {
+    dir == opened
 }
 
 async fn matches_authorized_service_directory(
@@ -424,7 +442,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
             if !allow_global_directory_session_list(project_id, seen_literal_directory, subpath, false) {
                 return Err(foreign());
             }
-            let is_exact_root = is_exact_root_query_dir(&app.scope, opened, directory).await;
+            let is_exact_root = is_exact_root_query_dir(opened, directory);
             if !is_exact_root && !host_git_available(app, endpoint, principal, id, workspace).await? {
                 return Err(foreign());
             }
@@ -444,7 +462,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
             if !owns_project_without_git(app, endpoint, principal, id, workspace, project_id).await? {
                 return Err(foreign());
             }
-            if seen_directory && !is_exact_root_query_dir(&app.scope, opened, directory).await {
+            if seen_directory && !is_exact_root_query_dir(opened, directory) {
                 return Err(foreign());
             }
             // Narrow the initial project query to the exact root directory, preserving native
@@ -471,7 +489,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
     }
 
     if seen_literal_directory
-        && !is_exact_root_query_dir(&app.scope, opened, directory).await
+        && !is_exact_root_query_dir(opened, directory)
         && !host_git_available(app, endpoint, principal, id, workspace).await?
     {
         return Err(foreign());

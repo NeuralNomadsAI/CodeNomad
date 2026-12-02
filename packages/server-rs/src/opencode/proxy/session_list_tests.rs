@@ -723,3 +723,68 @@ async fn live_host_git_probe_succeeds_and_respects_cancellation() {
         host_git_available(&h.app, &endpoint, &cancelled_principal, &h.ws.id.to_string(), &h.ws).await.unwrap_err();
     assert_eq!(err.0, Status::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn malformed_queries_and_root_aliases_validate_before_admission() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-intake-order").await;
+    let root = h.root.to_string_lossy().into_owned();
+    let linked = h.linked.to_string_lossy().into_owned();
+    let foreign = h.foreign.to_string_lossy().into_owned();
+
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "inventory cache must start cold");
+
+    // Malformed `project`/`subpath` with non-root or foreign `directory` must fail with 400
+    // before Git probing or worktree admission, regardless of Git availability.
+    for dir in [&linked, &foreign] {
+        let encoded = enc(dir);
+        for git_available in [false, true] {
+            for suffix in [
+                format!("/api/session?subpath=foo&directory={encoded}"),
+                format!("/api/session?project=&directory={encoded}"),
+                format!("/api/session?project=a&project=b&directory={encoded}"),
+                format!("/api/session?project=proj_owned&subpath=..%2Fescape&directory={encoded}"),
+                format!("/api/session?project=proj_owned&subpath=a&subpath=b&directory={encoded}"),
+            ] {
+                let (status, _) = h.get(&suffix, git_available).await;
+                assert_eq!(status, Status::BAD_REQUEST, "git={git_available} {suffix}");
+            }
+        }
+    }
+
+    // Statically forbidden `project=global` with non-root directory must fail with 403
+    // before Git probing or worktree admission, regardless of Git availability.
+    for git_available in [false, true] {
+        for suffix in [
+            format!("/api/session?project=global&location%5Bdirectory%5D={}", enc(&linked)),
+            format!("/api/session?project=global&directory={}&subpath=.", enc(&linked)),
+            format!("/api/session?project=global&location%5Bdirectory%5D={}", enc(&foreign)),
+        ] {
+            let (status, _) = h.get(&suffix, git_available).await;
+            assert_eq!(status, Status::FORBIDDEN, "git={git_available} {suffix}");
+        }
+    }
+
+    // Canonical root aliases (`req_dir != req.opened`, e.g. trailing slash or Windows `/`
+    // separator) must not bypass the cold-cache Git-loss gate into `owns_proof` (`MissingGit -> 502`).
+    let mut root_aliases = vec![format!("{root}/"), format!("{root}/.")];
+    let slash_alias = root.replace('\\', "/");
+    if slash_alias != root {
+        root_aliases.push(slash_alias);
+    }
+    for alias in root_aliases {
+        let encoded = enc(&alias);
+        for suffix in [
+            format!("/api/session?directory={encoded}"),
+            format!("/api/session?project=global&directory={encoded}"),
+            format!("/api/session?project=proj_owned&directory={encoded}"),
+        ] {
+            let (status, _) = h.get(&suffix, false).await;
+            assert_eq!(status, Status::FORBIDDEN, "cold-cache root alias must return 403: {suffix}");
+        }
+    }
+
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "rejected queries must leave inventory cold");
+    assert_eq!(h.query_count(), 0);
+    assert_eq!(h.project_request_count(), 0);
+}
