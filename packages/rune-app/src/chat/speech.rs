@@ -135,6 +135,24 @@ impl Playback {
         }
         changed
     }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_synthesizing(
+        &mut self,
+        message_id: impl Into<String>,
+        scope: Weak<()>,
+        replies: Receiver<Result<SynthesizedAudio, SpeechApiError>>,
+    ) -> Receiver<()> {
+        let (cancel, cancelled) = bounded(1);
+        self.synthesizing = Some(PendingSynthesis {
+            message_id: message_id.into(),
+            return_focus: None,
+            scope,
+            cancel,
+            replies,
+        });
+        cancelled
+    }
 }
 
 fn active_session_key(s: &State) -> Option<(String, String)> {

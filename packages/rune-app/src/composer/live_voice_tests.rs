@@ -799,12 +799,20 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
         "late transcription must not insert into draft after switching modes"
     );
 
-    // 5. Switching away from Conversation while Classic playback is queued stops playback and disables it.
+    // 5. Switching away from Conversation while Classic playback is active/queued stops playback and disables it.
+    let (_tx_synth, rx_synth) = bounded(1);
+    let mut synth_cancelled = None;
     rt.update(|s, _| {
         s.composer
             .live_voice
             .fixture_engine(VoiceConversationEngine::Classic);
         assert!(crate::chat::speech::toggle_conversation_mode(s));
+        let scope = std::rc::Rc::downgrade(&s.input_scope);
+        synth_cancelled = Some(s.transcript_display.messages.speech.fixture_synthesizing(
+            "classic_active_1",
+            scope,
+            rx_synth,
+        ));
         s.messages.push(
             Message {
                 id: "classic_stop_1".into(),
@@ -817,6 +825,7 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
             .into(),
         );
     });
+    let synth_cancelled = synth_cancelled.expect("synth_cancelled receiver");
     rt.frame(0.02);
     assert!(
         rt.state
@@ -835,6 +844,10 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     rt.frame(0.02);
     rt.frame(0.02);
     assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
+    assert!(
+        synth_cancelled.is_closed(),
+        "switching away from Conversation must cancel active Classic synthesis"
+    );
     assert!(
         !rt.state
             .transcript_display
