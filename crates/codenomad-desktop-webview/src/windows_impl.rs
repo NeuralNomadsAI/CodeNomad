@@ -38,14 +38,25 @@ use windows_core::{Interface, PCWSTR, PWSTR};
 const LOCALE_ALLOW_NEUTRAL_NAMES: u32 = 0x0800_0000;
 
 pub(crate) fn set_window_owner(window: isize, owner: isize) -> Result<(), WebViewError> {
-    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
-    if window == 0 || owner == 0 || window == owner {
+    use windows::Win32::{
+        Foundation::{GetLastError, SetLastError, WIN32_ERROR},
+        UI::WindowsAndMessaging::{GWLP_HWNDPARENT, IsWindow, SetWindowLongPtrW},
+    };
+    let (child, parent) = (HWND(window as *mut c_void), HWND(owner as *mut c_void));
+    // SAFETY: IsWindow only reads whether each handle names an existing window.
+    let live = unsafe { IsWindow(Some(child)).as_bool() && IsWindow(Some(parent)).as_bool() };
+    if window == owner || !live {
         return Err(WebViewError::InvalidWindowHandle);
     }
-    // SAFETY: both values are live top-level HWNDs from Rune's window handles; GWLP_HWNDPARENT
-    // on a top-level window sets its owner, which Windows keeps above and minimizes with it.
+    // SAFETY: both handles name live top-level windows; GWLP_HWNDPARENT on a top-level window
+    // sets its owner, which Windows keeps above and minimizes with it. A zero return is an
+    // error only when the cleared last error was set.
     unsafe {
-        SetWindowLongPtrW(HWND(window as *mut c_void), GWLP_HWNDPARENT, owner);
+        SetLastError(WIN32_ERROR(0));
+        if SetWindowLongPtrW(child, GWLP_HWNDPARENT, owner) == 0 && GetLastError() != WIN32_ERROR(0)
+        {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
     }
     Ok(())
 }

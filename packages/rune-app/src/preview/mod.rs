@@ -337,12 +337,12 @@ pub(crate) fn toggle_active_session(s: &mut State, tx: &mut Tx) {
     let Some(session_id) = active_session_id(s) else {
         return;
     };
+    let tab_key = active_tab_key(s);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if detached::is_detached(s, &session_id) {
+    if detached::is_detached_from(s, &session_id, &tab_key) {
         detached::redock(s, tx);
         return;
     }
-    let tab_key = active_tab_key(s);
     if s.preview
         .shown
         .contains(&(tab_key.clone(), session_id.clone()))
@@ -361,9 +361,10 @@ pub(crate) fn open_session_preview(
     transfer_revision: Option<u64>,
     tx: &mut Tx,
 ) {
-    // A floating preview keeps its session: navigate it there instead of opening a second view.
+    // The owning tab's floating preview keeps its session: navigate it there instead of opening
+    // a second view. Another tab goes through the revision-checked transfer below.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if detached::is_detached(s, session_id) {
+    if detached::is_detached_from(s, session_id, tab_key) {
         match url.map(previews::normalize_url) {
             Some(Ok(url)) => detached::navigate(s, &url, tx),
             Some(Err(key)) => {
@@ -389,6 +390,15 @@ pub(crate) fn open_session_preview(
     s.preview
         .shown
         .insert((tab_key.to_owned(), session_id.to_owned()));
+
+    // A transfer to this tab retires the previous owner's floating window.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if owner.window == MAIN_WINDOW_ID
+        && owner.instance_id == tab_key
+        && detached::is_detached(s, session_id)
+    {
+        detached::take(s);
+    }
 
     if owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key {
         let desired_url = match url {
@@ -470,6 +480,11 @@ pub(crate) fn focus_active_owner(s: &mut State, tx: &mut Tx) {
     let (Some(session_id), Some(owner)) = (active_session_id(s), conflict_for_active(s)) else {
         return;
     };
+    // The owner shows the preview in its floating window.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if detached::focus(s, &session_id) {
+        return;
+    }
     if owner.window == MAIN_WINDOW_ID {
         workspace::select(s, &owner.instance_id, tx);
         if active_tab_key(s) == owner.instance_id {
@@ -948,7 +963,13 @@ pub(crate) fn close_all(s: &mut State) {
 }
 
 fn start_proxy_preview(s: &mut State, session_id: &str, url: &str) {
-    let Some(backend) = active_backend(s) else {
+    let backend = active_backend(s);
+    start_proxy_preview_on(s, session_id, url, backend);
+}
+
+/// Issues a proxy preview through `backend`, the connection owning the session's preview.
+fn start_proxy_preview_on(s: &mut State, session_id: &str, url: &str, backend: Option<Backend>) {
+    let Some(backend) = backend else {
         if let Some(entry) = s.preview.sessions.get_mut(session_id) {
             entry.loading = false;
             entry.resolved_url.clear();
@@ -1278,11 +1299,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     // Keep GLib/WebKitGTK responsive while a Linux child WebView is active inside winit's loop.
     #[cfg(target_os = "linux")]
-    if s.preview.is_native_active() {
+    if s.preview.is_native_active() || detached::is_native_active(s) {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
     #[cfg(target_os = "macos")]
-    if s.preview.is_native_active() && has_active_preview(s) {
+    if (s.preview.is_native_active() && has_active_preview(s)) || detached::is_native_active(s) {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed

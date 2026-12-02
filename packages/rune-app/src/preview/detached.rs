@@ -7,7 +7,7 @@
 use super::{
     MAIN_WINDOW_ID, PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key,
     cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
-    start_proxy_preview, take_entry_proxy_token,
+    start_proxy_preview_on, take_entry_proxy_token,
 };
 use crate::{
     State, backend::Backend, components::window_close_button::scoped_close_button, strings::t,
@@ -27,11 +27,25 @@ pub(crate) struct Detached {
     visible: bool,
     bounds: Option<[f32; 4]>,
     pub(super) platform: PlatformHost,
+    /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
+    /// the main window shows.
+    connection: Option<Backend>,
     /// The local binding captured when detaching: the agent keeps this session's browser while
     /// the main window shows another conversation.
     backend: Option<Backend>,
     hold: native_browser_hold::ViewHold,
+    /// Whether the page was last shown: hiding it retires the agent's refs.
+    shown: bool,
     close_button: crate::components::window_close_button::WindowCloseState,
+}
+
+/// The floating window hosts a live native view, which the event loop keeps pumping.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(super) fn is_native_active(s: &State) -> bool {
+    s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.platform.is_native_active())
 }
 
 pub(crate) fn is_detached(s: &State, session_id: &str) -> bool {
@@ -39,6 +53,29 @@ pub(crate) fn is_detached(s: &State, session_id: &str) -> bool {
         .detached
         .as_ref()
         .is_some_and(|d| d.session_id == session_id)
+}
+
+/// `tab_key` owns the floating preview of `session_id`.
+pub(super) fn is_detached_from(s: &State, session_id: &str, tab_key: &str) -> bool {
+    s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.session_id == session_id && d.tab_key == tab_key)
+}
+
+/// Raises the floating window showing `session_id`, if any.
+pub(super) fn focus(s: &State, session_id: &str) -> bool {
+    let Some(detached) = s
+        .preview
+        .detached
+        .as_ref()
+        .filter(|d| d.session_id == session_id)
+    else {
+        return false;
+    };
+    detached.window.open();
+    detached.window.focus();
+    true
 }
 
 /// The main toolbar's toggle: moves the active session's preview into its own window.
@@ -84,8 +121,10 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         visible: true,
         bounds: None,
         platform: PlatformHost::default(),
+        connection: active_backend(s),
         backend,
         hold: Default::default(),
+        shown: false,
         close_button: Default::default(),
     });
     super::sync(s);
@@ -217,6 +256,7 @@ pub(super) fn sync(s: &mut State) {
         .map(|entry| (entry.resolved_url.clone(), entry.restricted))
     else {
         detached.platform.hide();
+        retire_hidden_refs(detached);
         return;
     };
     let key = (ViewKind::WebPreview, detached.session_id.clone());
@@ -238,25 +278,34 @@ pub(super) fn sync(s: &mut State) {
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);
+    retire_hidden_refs(detached);
 }
 
-/// Keeps the captured session's browser hold while its local connection stays current.
+/// A hidden or minimized page ends the agent's document: refs from before cannot act on the
+/// page shown again.
+fn retire_hidden_refs(detached: &mut Detached) {
+    let shown = detached.platform.document().visible;
+    if detached.shown && !shown {
+        let document = detached.platform.document_mut();
+        document.revision += 1;
+        document.read_token = None;
+        document.refs = Default::default();
+    }
+    detached.shown = shown;
+}
+
+/// Keeps the captured session's browser hold for the life of the floating window, whatever
+/// tab or connection the main window shows.
 pub(super) fn sync_hold(s: &mut State) {
-    let desired = s
-        .preview
-        .detached
-        .as_ref()
-        .and_then(|d| d.backend.as_ref())
-        .and_then(|backend| native_browser_hold::held(s, backend));
     if let Some(detached) = &mut s.preview.detached {
+        let desired = detached.backend.clone();
         detached.hold.sync(desired);
     }
 }
 
-/// The agent's binding for the floating session, when its hold is current.
+/// The agent's binding for the floating session.
 pub(super) fn hold_target(s: &State) -> Option<Backend> {
-    let backend = s.preview.detached.as_ref()?.backend.as_ref()?;
-    native_browser_hold::held(s, backend)
+    s.preview.detached.as_ref()?.backend.clone()
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -270,12 +319,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+fn connection(s: &State) -> Option<Backend> {
+    s.preview.detached.as_ref()?.connection.clone()
+}
+
 /// Navigates the floating view, as `open_session_preview` does for the main window.
 pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
     let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
         return;
     };
-    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+    let is_remote = connection(s).as_ref().is_some_and(needs_backend_proxy);
     let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
         return;
     };
@@ -289,7 +342,7 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
             cleanup_proxy_token(backend, token);
         }
         entry.resolved_url.clear();
-        start_proxy_preview(s, &session_id, url);
+        start_proxy_preview_on(s, &session_id, url, connection(s));
     } else {
         entry.resolved_url = url.to_owned();
         let failed = s
@@ -380,7 +433,7 @@ fn navigate_history(s: &mut State, url: &str, tx: &mut Tx) {
     let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
         return;
     };
-    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+    let is_remote = connection(s).as_ref().is_some_and(needs_backend_proxy);
     let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
         return;
     };
@@ -393,7 +446,7 @@ fn navigate_history(s: &mut State, url: &str, tx: &mut Tx) {
             cleanup_proxy_token(backend, token);
         }
         entry.resolved_url.clear();
-        start_proxy_preview(s, &session_id, url);
+        start_proxy_preview_on(s, &session_id, url, connection(s));
     } else {
         entry.resolved_url = url.to_owned();
         if let Some(detached) = &mut s.preview.detached
@@ -419,7 +472,7 @@ fn reload(s: &mut State, tx: &mut Tx) {
     entry.error = None;
     if entry.restricted && !entry.can_navigate_resolved() {
         let target = entry.target_url.clone();
-        start_proxy_preview(s, &session_id, &target);
+        start_proxy_preview_on(s, &session_id, &target, connection(s));
         super::sync(s);
     } else if let Some(detached) = &mut s.preview.detached {
         detached.platform.reload();
@@ -441,7 +494,8 @@ fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
 
 pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
-    layout::render(cx, |_| body(s))
+    // The app's selected appearance and palette, as the main window renders them.
+    crate::settings::render(s, cx, |_| body(s))
 }
 
 fn body(s: &State) -> El {

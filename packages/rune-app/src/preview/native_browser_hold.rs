@@ -144,24 +144,9 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
     Some(bound.clone())
 }
 
-/// A binding captured earlier (the floating preview's session), while the window's local
-/// connection that produced it is still current.
-pub(crate) fn held(s: &State, captured: &Backend) -> Option<Backend> {
-    if s.stream_offline || s.phase.reconnecting() || s.phase == crate::Phase::Failed {
-        return None;
-    }
-    let launcher = s.screen.launcher()?;
-    let backend = launcher.connection.as_ref()?;
-    (launcher.local_connection()
-        && !launcher.authentication_required
-        && is_loopback_http_url(&backend.base)
-        && captured.client.same_connection(&backend.client)
-        && captured.base == backend.base)
-        .then(|| captured.clone())
-}
-
 pub(crate) fn sync(s: &mut State) {
-    let desired = target(s);
+    // A floating session holds through its window only: one hold per session, one target.
+    let desired = target(s).filter(|backend| !super::detached::is_detached(s, &backend.session));
     s.preview.native_browser_hold.sync(desired);
     super::detached::sync_hold(s);
 }

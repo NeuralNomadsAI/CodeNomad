@@ -400,11 +400,16 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         ));
         return false;
     }
-    let main_blocked = view == View::Main
-        && (super::is_occluded(s)
-            || super::is_active_sidecar(s)
-            || super::conflict_for_active(s).is_some());
-    if main_blocked
+    let blocked = match view {
+        View::Main => {
+            super::is_occluded(s)
+                || super::is_active_sidecar(s)
+                || super::conflict_for_active(s).is_some()
+        }
+        // Opening shows a main-window preview, but never reveals a hidden floating window.
+        View::Floating => !showing,
+    };
+    if blocked
         || bridge.flight.is_some()
         || bridge.snapshot.is_some()
         || (is_target(s, view, &backend.session) && doc.loading)
