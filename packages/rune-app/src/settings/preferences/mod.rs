@@ -1,0 +1,493 @@
+mod appearance;
+pub(super) mod behavior;
+mod document;
+mod drain;
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
+mod notifications;
+pub(super) mod server;
+mod sync;
+mod transport;
+mod values;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use super::transcript_preset::{self, Row};
+use crate::{backend::Backend, platform};
+#[cfg(not(test))]
+use appearance::env_theme_override;
+pub(super) use appearance::parse_theme_override;
+pub(super) use codenomad_client::settings::Owner;
+use codenomad_client::settings::PreferencesWatch;
+pub(super) use document::env_var_is_masked;
+use document::{Choice, Document};
+#[cfg(any(target_os = "android", test))]
+pub(super) use drain::CloseDrain;
+use rune_theme_codenomad::palettes::ColorSchemeColors;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use rune_theme_codenomad::palettes::{ResolvedPalette, built_in};
+use serde_json::Value;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use serde_json::json;
+
+use std::sync::{Arc, atomic::AtomicU64};
+
+#[derive(Default)]
+pub(super) struct Preferences {
+    pub(super) backend: Option<Backend>,
+    pub(super) provider_target: Option<super::providers::Target>,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(super) open_section: Option<super::responsive::Section>,
+    pub(super) memory: super::memory::Setting,
+    pub(super) missions: super::missions::Shared,
+    pub(super) speech: super::speech::Shared,
+    pub(crate) sidecars: super::sidecars::SharedSideCars,
+    sidecar_preview_events: Vec<(String, codenomad_client::transport::WorkspaceEvent)>,
+    pub(super) startup: super::startup_state::StartupState,
+    pub(super) opencode_install: super::opencode::install::Install,
+    pub(super) notification_update: Option<String>,
+    pub(super) announced_update: Option<String>,
+    palette_preview: Option<(bool, Option<&'static str>, ColorSchemeColors)>,
+    binding_epoch: u64,
+    authority: Arc<AtomicU64>,
+    config: Document,
+    state: Document,
+    server: Document,
+    show_server: bool,
+    show_environment: bool,
+    show_speech: bool,
+    show_sidecars: bool,
+    pub(super) window_wake: Option<rune::Waker>,
+    pub(super) main_wake: Option<rune::Waker>,
+    pub(super) server_open: Option<super::servers::OpenRequest>,
+    pub(super) revision: u64,
+    stream: Option<PreferencesWatch>,
+    stream_backend: Option<Backend>,
+    closing_stream: Option<codenomad_client::Receiver<()>>,
+    closing_stream_client_id: Option<String>,
+    authentication_required: bool,
+    home_auth_reopen_available: bool,
+    home_auth_reopen_requested: bool,
+    transport_lost: bool,
+    observed_clients: Vec<(String, bool)>,
+    seen_drops: Vec<(String, u64)>,
+    seen_drop_generation: u64,
+    observed_drop_watch: Option<codenomad_client::http::ClientDropWatch>,
+    native_stream_offline: std::collections::HashSet<String>,
+    pending_native_outage: bool,
+    direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
+    #[cfg(test)]
+    theme_override: Option<Option<bool>>,
+}
+
+impl Preferences {
+    fn server_active(&self) -> bool {
+        self.show_server
+            || self.show_environment
+            || self.show_speech
+            || self.show_sidecars
+            || self.server.unsettled()
+    }
+
+    pub(super) fn take_notification_failure(&mut self) -> bool {
+        self.config.take_notification_failure()
+            | self.state.take_notification_failure()
+            | self.server.take_notification_failure()
+            | self.memory.take_hidden_write_failure()
+    }
+
+    pub fn bind(&mut self, owner: Option<Backend>) -> bool {
+        if self.backend.as_ref().map(|b| &b.client_id) == owner.as_ref().map(|b| &b.client_id) {
+            return false;
+        }
+        let same_address = self
+            .backend
+            .as_ref()
+            .zip(owner.as_ref())
+            .is_some_and(|(old, new)| {
+                old.base == new.base
+                    && !new.client.attestation_revoked()
+                    && old.client.server_identity().is_some()
+                    && old.client.server_identity() == new.client.server_identity()
+            });
+        self.unwatch();
+        self.revoke_send_authority();
+        if !same_address {
+            self.seen_drops.clear();
+            self.closing_stream_client_id = None;
+            self.binding_epoch = self.binding_epoch.wrapping_add(1);
+            self.palette_preview = None;
+        }
+        self.config.rebind(same_address);
+        self.state.rebind(same_address);
+        self.server.rebind(same_address);
+        self.memory.bind(same_address);
+        self.missions.rebind(same_address);
+        self.speech.rebind(same_address);
+        self.opencode_install.cancel_check();
+        self.backend = owner;
+        self.seen_drop_generation = self
+            .backend
+            .as_ref()
+            .map_or(0, |b| b.client.drop_generation());
+        self.authentication_required = false;
+        self.home_auth_reopen_available = false;
+        self.home_auth_reopen_requested = false;
+        self.transport_lost = same_address;
+        self.observed_clients.clear();
+        self.native_stream_offline.clear();
+        self.pending_native_outage = false;
+        self.sync_drop_watch();
+        self.refresh();
+        self.revision += 1;
+        true
+    }
+
+    pub fn refresh(&mut self) {
+        self.config.invalidate();
+        self.state.invalidate();
+    }
+
+    pub(super) fn retry_general(&mut self) {
+        self.config.retry(general_config);
+        self.state.retry(general_state);
+        if self.transport_lost {
+            self.config.retry_revalidation(true);
+            self.state.retry_revalidation(true);
+        }
+    }
+
+    pub(super) fn transcript_error(&self) -> Option<&'static str> {
+        self.transcript_connection_error().or_else(|| {
+            self.config
+                .any_failure(is_transcript)
+                .then_some("settings.preferenceSaveFailed")
+        })
+    }
+
+    pub(super) fn transcript_connection_error(&self) -> Option<&'static str> {
+        (self.authentication_required || self.config.read_failed() || self.transport_lost).then(
+            || {
+                if self.backend.as_ref().is_some_and(|backend| {
+                    codenomad_client::http::is_loopback_http_url(&backend.base)
+                        && !backend.client.relayed()
+                }) {
+                    "remoteRestore.unreachable"
+                } else {
+                    "rune.connect_error"
+                }
+            },
+        )
+    }
+
+    pub(super) fn revalidate_transcript_on_open(&mut self) {
+        if self.transport_lost || self.config.read_failed() {
+            self.revalidate_transport();
+        }
+    }
+
+    pub(super) fn retry_transcript(&mut self) {
+        self.config.retry(is_transcript);
+        if self.transport_lost {
+            self.config.retry_revalidation(true);
+            self.state.retry_revalidation(true);
+            if self.server_active() {
+                self.server.retry_revalidation(true);
+            }
+        }
+    }
+
+    pub(super) fn retry_advanced(&mut self) {
+        self.config.retry(is_advanced);
+        if self.transport_lost {
+            self.config.retry_revalidation(true);
+        }
+    }
+
+    pub(super) fn advanced_failed(&self) -> bool {
+        self.config.any_failure(is_advanced)
+    }
+
+    pub(super) fn notifications_error(&self) -> Option<&'static str> {
+        if self.authentication_required || self.config.read_failed() || self.transport_lost {
+            Some("rune.connect_error")
+        } else if self.config.any_failure(is_notification) {
+            Some("settings.preferenceSaveFailed")
+        } else {
+            None
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn notifications_failed(&self) -> bool {
+        self.notifications_error().is_some()
+    }
+
+    pub(super) fn retry_notifications(&mut self) {
+        self.config.retry(is_notification);
+        if self.transport_lost {
+            self.config.retry_revalidation(true);
+        }
+    }
+
+    pub(super) fn retry_shortcuts(&mut self) {
+        self.config.retry(is_shortcut);
+        if self.transport_lost {
+            self.config.retry_revalidation(true);
+        }
+    }
+
+    pub(super) fn shortcuts_failed(&self) -> bool {
+        self.config.any_failure(is_shortcut)
+    }
+
+    pub(super) fn general_error(&self) -> Option<&'static str> {
+        if self.authentication_required
+            || self.config.read_failed()
+            || self.state.read_failed()
+            || self.transport_lost
+        {
+            Some("rune.connect_error")
+        } else if self.contrast_failed() {
+            Some("settings.appearance.contrast.saveError")
+        } else if self.config.any_failure(general_config) || self.state.any_failure(general_state) {
+            Some("settings.preferenceSaveFailed")
+        } else {
+            None
+        }
+    }
+
+    pub fn can_retry(&self) -> bool {
+        self.backend.is_some() && !self.authentication_required
+    }
+
+    pub fn transport_lost(&self) -> bool {
+        self.transport_lost
+    }
+
+    pub(super) fn authority_handle(&self) -> Arc<AtomicU64> {
+        self.authority.clone()
+    }
+
+    pub(super) fn awaiting_appearance(&self) -> bool {
+        self.can_retry()
+            && (self.config.awaiting_initial_read() || self.state.awaiting_initial_read())
+    }
+
+    pub(super) fn take_sidecar_preview_events(
+        &mut self,
+    ) -> Vec<(String, codenomad_client::transport::WorkspaceEvent)> {
+        std::mem::take(&mut self.sidecar_preview_events)
+    }
+
+    pub(super) fn authentication_required(&self) -> bool {
+        self.authentication_required
+    }
+
+    pub(super) fn set_home_auth_reopen_available(&mut self, available: bool) -> bool {
+        let next = available && self.authentication_required;
+        let changed = self.home_auth_reopen_available != next;
+        self.home_auth_reopen_available = next;
+        if !next {
+            self.home_auth_reopen_requested = false;
+        }
+        changed
+    }
+
+    pub(super) fn can_reopen_home_auth(&self) -> bool {
+        self.authentication_required && self.home_auth_reopen_available
+    }
+
+    pub(super) fn request_home_auth_reopen(&mut self) {
+        if self.can_reopen_home_auth() {
+            self.home_auth_reopen_requested = true;
+            if let Some(wake) = &self.main_wake {
+                wake();
+            }
+        }
+    }
+
+    pub(super) fn take_home_auth_reopen_requested(&mut self) -> bool {
+        std::mem::take(&mut self.home_auth_reopen_requested)
+    }
+
+    pub(super) fn sidecars_backend(&self) -> Option<&Backend> {
+        (!self.authentication_required)
+            .then_some(self.backend.as_ref())
+            .flatten()
+            .filter(|b| b.client.supports("sidecars"))
+    }
+
+    pub fn require_authentication(&mut self) {
+        self.authentication_required = true;
+        self.revoke_send_authority();
+        self.memory.on_authentication_required();
+        self.missions.on_transport_lost();
+        self.sidecars.reset_for_owner(None);
+        self.state.settle_palette_mutation_on_auth_expired();
+        self.opencode_install.cancel_check();
+        if let Some(target) = &mut self.provider_target {
+            target.transport(false);
+        }
+        self.unwatch();
+        self.revision += 1;
+        if let Some(wake) = &self.window_wake {
+            wake();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn observe_authentication(&mut self) -> bool {
+        self.observe_authentication_backend().is_some()
+    }
+
+    pub(super) fn observe_authentication_backend(&mut self) -> Option<Backend> {
+        if self
+            .stream
+            .as_ref()
+            .is_some_and(PreferencesWatch::take_authentication_required)
+        {
+            let expired = self.stream_backend.clone()?;
+            if self
+                .backend
+                .as_ref()
+                .is_some_and(|current| current.client.same_connection(&expired.client))
+            {
+                self.require_authentication();
+                Some(expired)
+            } else {
+                self.unwatch();
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn mission_changes(
+        &self,
+    ) -> (bool, Vec<codenomad_client::transport::WorkspaceEvent>) {
+        self.stream
+            .as_ref()
+            .map_or_else(Default::default, PreferencesWatch::take_missions)
+    }
+
+    #[cfg(test)]
+    pub fn invalidate(&mut self, owner: Owner) {
+        let server_active = self.server_active();
+        if owner != Owner::Server || server_active {
+            self.doc_mut(owner).invalidate();
+        }
+        if owner == Owner::Config && server_active {
+            self.server.invalidate();
+        }
+    }
+
+    pub fn invalidate_from_sse(&mut self, owner: Owner) {
+        let server_active = self.server_active();
+        if owner != Owner::Server || server_active {
+            self.doc_mut(owner).invalidate_from_sse();
+        }
+        if owner == Owner::Config && server_active {
+            self.server.invalidate_from_sse();
+        }
+    }
+
+    fn doc_mut(&mut self, owner: Owner) -> &mut Document {
+        match owner {
+            Owner::Config => &mut self.config,
+            Owner::State => &mut self.state,
+            Owner::Server => &mut self.server,
+        }
+    }
+
+    fn doc(&self, owner: Owner) -> &Document {
+        match owner {
+            Owner::Config => &self.config,
+            Owner::State => &self.state,
+            Owner::Server => &self.server,
+        }
+    }
+
+    pub(super) fn notification_config(&self) -> Option<&Value> {
+        self.config.confirmed()
+    }
+
+    pub(super) fn notification_config_refreshing(&self) -> bool {
+        self.config.refreshing()
+    }
+
+    pub fn saved(&self, owner: Owner) -> Option<&Value> {
+        self.doc(owner).snapshot.as_ref()
+    }
+
+    pub(super) fn config_loaded(&self) -> bool {
+        self.saved(Owner::Config).is_some()
+            && !self.config.read_failed()
+            && !self.transport_lost
+            && self.can_retry()
+    }
+
+    pub(super) fn config_read_failed(&self) -> bool {
+        self.config.read_failed() || self.transport_lost || self.authentication_required
+    }
+
+    pub(super) fn state_loaded(&self) -> bool {
+        self.saved(Owner::State).is_some()
+    }
+
+    pub(super) fn binding_epoch(&self) -> u64 {
+        self.binding_epoch
+    }
+
+    #[cfg(test)]
+    pub fn error(&self) -> Option<&'static str> {
+        if self.authentication_required {
+            Some("rune.connect_error")
+        } else if self.contrast_failed() {
+            Some("settings.appearance.contrast.saveError")
+        } else if self
+            .config
+            .write_failed_other_than(Choice::NewConversationPermissions)
+            || self.state.write_failed()
+        {
+            Some("settings.preferenceSaveFailed")
+        } else if self.config.read_failed() || self.state.read_failed() {
+            Some("rune.connect_error")
+        } else {
+            None
+        }
+    }
+}
+
+fn general_config(choice: Choice) -> bool {
+    matches!(
+        choice,
+        Choice::Locale | Choice::Contrast | Choice::GeneralBehavior(_)
+    )
+}
+
+fn is_transcript(choice: Choice) -> bool {
+    matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+}
+
+fn general_state(choice: Choice) -> bool {
+    matches!(choice, Choice::Mode | Choice::Palette(_))
+}
+
+fn is_advanced(choice: Choice) -> bool {
+    matches!(choice, Choice::Advanced(toggle) if toggle.supported())
+}
+
+fn is_notification(choice: Choice) -> bool {
+    matches!(
+        choice,
+        Choice::NotificationRoute(..) | Choice::NotificationsFocused
+    )
+}
+
+fn is_shortcut(choice: Choice) -> bool {
+    matches!(choice, Choice::Shortcut(_) | Choice::ShortcutReset)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

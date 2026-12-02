@@ -1,0 +1,290 @@
+use super::{LoadOutcome, LoadStamp, PendingSideCarOpen, SharedSideCars};
+use crate::{platform, strings::t};
+use codenomad_client::{
+    bounded,
+    sidecars::{self, SideCar},
+    transport::WorkspaceEvent,
+};
+
+impl SharedSideCars {
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    pub(in crate::settings) fn has_unconfirmed(&self) -> bool {
+        self.uncertain.is_some()
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::settings) fn has_unacknowledged_unconfirmed(&self) -> bool {
+        self.uncertain
+            .as_ref()
+            .is_some_and(|u| !u.close_warning_acknowledged)
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::settings) fn acknowledge_close_warning(&mut self) {
+        if let Some(uncertain) = &mut self.uncertain {
+            uncertain.close_warning_acknowledged = true;
+        }
+    }
+
+    pub(in crate::settings) fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    pub(crate) fn items(&self) -> &[SideCar] {
+        &self.items
+    }
+
+    pub(crate) fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub(crate) fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub(crate) fn parked(&self) -> bool {
+        self.parked
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn request_open(
+        &mut self,
+        pending: PendingSideCarOpen,
+        main_wake: Option<&rune::Waker>,
+    ) {
+        self.pending_open = Some(pending);
+        if let Some(wake) = main_wake {
+            wake();
+        }
+    }
+
+    pub(crate) fn take_pending_open(&mut self) -> Option<PendingSideCarOpen> {
+        self.pending_open.take()
+    }
+
+    pub(crate) fn reset_for_owner(&mut self, owner: Option<&str>) {
+        if self.owner.as_deref() != owner
+            || (owner.is_none()
+                && (!self.items.is_empty()
+                    || self.loaded
+                    || self.parked
+                    || self.error.is_some()
+                    || self.flight.is_some()
+                    || self.pending_open.is_some()))
+        {
+            self.owner = owner.map(str::to_owned);
+            self.items.clear();
+            self.loading = false;
+            self.loaded = false;
+            self.parked = false;
+            self.error = None;
+            self.last_ok_load = None;
+            self.last_failed_load = None;
+            self.flight = None;
+            self.pending_open = None;
+        }
+    }
+
+    pub(crate) fn upsert(&mut self, sidecar: SideCar) {
+        if let Some(slot) = self.items.iter_mut().find(|item| item.id == sidecar.id) {
+            *slot = sidecar;
+        } else {
+            self.items.push(sidecar);
+        }
+        self.items
+            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) {
+        self.items.retain(|item| item.id != id);
+    }
+
+    pub(crate) fn apply_event(&mut self, event: WorkspaceEvent) -> bool {
+        if !self.loaded {
+            return false;
+        }
+        match event {
+            WorkspaceEvent::SidecarUpdated(sidecar) => {
+                self.upsert(sidecar);
+                true
+            }
+            WorkspaceEvent::SidecarRemoved { id } => {
+                let before = self.items.len();
+                self.remove(&id);
+                self.items.len() != before
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn ok_load_seq_for(&self, backend: &crate::backend::Backend) -> Option<u64> {
+        self.last_ok_load
+            .as_ref()
+            .filter(|stamp| stamp.matches(backend))
+            .map(|stamp| stamp.seq)
+    }
+
+    pub(crate) fn failed_load_seq_for(&self, backend: &crate::backend::Backend) -> Option<u64> {
+        self.last_failed_load
+            .as_ref()
+            .filter(|stamp| stamp.matches(backend))
+            .map(|stamp| stamp.seq)
+    }
+
+    fn drop_stale_flight(&mut self, backend: &crate::backend::Backend) {
+        if self
+            .flight
+            .as_ref()
+            .is_some_and(|(stamp, _)| !stamp.matches(backend))
+        {
+            self.flight = None;
+            self.loading = false;
+        }
+    }
+
+    pub(crate) fn ensure_loaded(
+        &mut self,
+        backend: Option<&crate::backend::Backend>,
+        wake: Option<&rune::Waker>,
+        force: bool,
+    ) -> bool {
+        let Some(backend) = backend else {
+            self.reset_for_owner(None);
+            return false;
+        };
+        self.reset_for_owner(Some(&backend.client_id));
+        self.drop_stale_flight(backend);
+        if self.flight.is_some() || ((self.loaded || self.parked) && !force) {
+            return false;
+        }
+        self.start_load(backend, wake);
+        true
+    }
+
+    /// Starts a fresh post-mutation `GET /api/sidecars` only when no older load is in flight,
+    /// returning its monotonic sequence number so callers never settle against an older read.
+    pub(crate) fn request_fresh_load(
+        &mut self,
+        backend: Option<&crate::backend::Backend>,
+        wake: Option<&rune::Waker>,
+    ) -> Option<u64> {
+        let backend = backend?;
+        self.reset_for_owner(Some(&backend.client_id));
+        self.drop_stale_flight(backend);
+        if self.flight.is_some() {
+            return None;
+        }
+        Some(self.start_load(backend, wake))
+    }
+
+    fn start_load(&mut self, backend: &crate::backend::Backend, wake: Option<&rune::Waker>) -> u64 {
+        self.loading = true;
+        self.parked = false;
+        self.error = None;
+        self.next_load_seq = self.next_load_seq.wrapping_add(1).max(1);
+        let seq = self.next_load_seq;
+        let (out, rx) = bounded(1);
+        let stamp = LoadStamp::for_backend(backend, seq);
+        let stamp_check = stamp.clone();
+        self.flight = Some((stamp, rx));
+        let backend = backend.clone();
+        let wake = wake.cloned();
+        let connect_error = t("rune.connect_error").to_owned();
+        platform::spawn(async move {
+            let attested_ok = || {
+                stamp_check.matches(&backend)
+                    && crate::settings::ServerOwner::backend_verified(&backend)
+            };
+            // Re-attest live HTTP routing before and after listing when server attestation is
+            // tracked so a replacement server on the same URL cannot falsely confirm a mutation.
+            let result = if !attested_ok() {
+                Err(connect_error)
+            } else if backend.client.tracks_server_attestation()
+                && (backend.attest_server().await.is_err() || !attested_ok())
+            {
+                Err(connect_error)
+            } else {
+                match sidecars::list(&backend).await {
+                    Ok(items) => {
+                        let post_ok = attested_ok()
+                            && (!backend.client.tracks_server_attestation()
+                                || backend.attest_server().await.is_ok())
+                            && attested_ok();
+                        if post_ok {
+                            Ok(items)
+                        } else {
+                            Err(connect_error)
+                        }
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            };
+            let _ = out.send(LoadOutcome::Loaded(result)).await;
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+        seq
+    }
+
+    pub(crate) fn poll(&mut self, current_backend: Option<&crate::backend::Backend>) -> bool {
+        let Some((stamp, rx)) = &self.flight else {
+            return false;
+        };
+        let stale = current_backend.is_none_or(|backend| {
+            !stamp.matches(backend) || !crate::settings::ServerOwner::backend_verified(backend)
+        });
+        if stale {
+            self.flight = None;
+            self.loading = false;
+            return true;
+        }
+        let stamp = stamp.clone();
+        match rx.try_recv() {
+            Ok(LoadOutcome::Loaded(result)) => {
+                self.flight = None;
+                self.loading = false;
+                match result {
+                    Ok(items) => {
+                        self.items = items;
+                        self.loaded = true;
+                        self.parked = false;
+                        self.error = None;
+                        self.last_ok_load = Some(stamp);
+                    }
+                    Err(err) => {
+                        self.parked = true;
+                        self.error = Some(err);
+                        self.last_failed_load = Some(stamp);
+                    }
+                }
+                true
+            }
+            Err(codenomad_client::TryRecvError::Closed) => {
+                self.flight = None;
+                self.loading = false;
+                self.parked = true;
+                self.last_failed_load = Some(stamp);
+                true
+            }
+            Err(codenomad_client::TryRecvError::Empty) => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_for_test(&mut self, items: Vec<SideCar>) {
+        self.items = items;
+        self.loaded = true;
+        self.loading = false;
+        self.error = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_for_test_with_owner(&mut self, owner: &str, items: Vec<SideCar>) {
+        self.owner = Some(owner.to_owned());
+        self.seed_for_test(items);
+    }
+}
