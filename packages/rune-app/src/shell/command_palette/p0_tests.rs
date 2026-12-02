@@ -309,6 +309,15 @@ fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dia
 
 #[test]
 fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
+    execute_session_commands(false);
+}
+
+#[test]
+fn shortcuts_execute_compact_undo_redo_and_confirmed_prune_against_backend() {
+    execute_session_commands(true);
+}
+
+fn execute_session_commands(shortcuts: bool) {
     let rev = "a".repeat(64);
     let query_body = format!(
         r#"{{"status":"page","scanned":2,"tools":1,"reasoning":1,"skipped":0,"hits":[],"candidates":[{{"messageID":"msg-2","revision":"{rev}","toolCount":1,"reasoningCount":1}}],"cursor":null}}"#
@@ -347,6 +356,18 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
         16,
     );
     let mut s = active_session_state(&base);
+    if shortcuts {
+        crate::settings::fixture_shortcuts(
+            &s,
+            serde_json::json!({
+                "compact": [{"key":"F7"}],
+                "undo": [{"key":"F8"}],
+                "redo": [{"key":"F9"}],
+                "open-help": [{"key":"F9"}],
+                "remove-session-tools-and-reasoning": [{"key":"F10"}]
+            }),
+        );
+    }
     // Keep launcher disconnected so reload_session doesn't fire extra test HTTP requests.
     s.workspace = None;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
@@ -361,12 +382,26 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
         changed
     });
     settle(&mut rt);
+    if shortcuts {
+        send_key(&mut rt, Key::Function(9), Mods::default());
+        assert_eq!(
+            rt.take_url_requests(),
+            ["https://neuralnomadsai.github.io/CodeNomad/en/"]
+        );
+    }
+    let invoke = |rt: &mut Runtime<State>, command, key| {
+        if shortcuts {
+            send_key(rt, Key::Function(key), Mods::default());
+        } else {
+            send_key(rt, Key::Command('p'), primary_mods(true));
+            rt.paste(command);
+            settle(rt);
+            send_key(rt, Key::Enter, Mods::default());
+        }
+    };
 
     // 1. Compact
-    send_key(&mut rt, Key::Command('p'), primary_mods(true));
-    rt.paste("/compact");
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
+    invoke(&mut rt, "/compact", 7);
     let deadline = Instant::now() + Duration::from_secs(3);
     while rt.state.command_palette.actions.busy() {
         assert!(Instant::now() < deadline, "compact timed out");
@@ -375,10 +410,7 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     }
 
     // 2. Undo restores user prompt into composer draft
-    send_key(&mut rt, Key::Command('p'), primary_mods(true));
-    rt.paste("/undo");
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
+    invoke(&mut rt, "/undo", 8);
     let deadline = Instant::now() + Duration::from_secs(3);
     while rt.state.command_palette.actions.busy() {
         assert!(Instant::now() < deadline, "undo timed out");
@@ -388,10 +420,7 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
 
     // 3. Redo clears staged revert
-    send_key(&mut rt, Key::Command('p'), primary_mods(true));
-    rt.paste("/redo");
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
+    invoke(&mut rt, "/redo", 9);
     let deadline = Instant::now() + Duration::from_secs(3);
     while rt.state.command_palette.actions.busy() {
         assert!(Instant::now() < deadline, "redo timed out");
@@ -400,10 +429,7 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     }
 
     // 4. Remove Session Tools and Reasoning opens confirm modal, then prunes on Confirm
-    send_key(&mut rt, Key::Command('p'), primary_mods(true));
-    rt.paste("Remove Session Tools");
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
+    invoke(&mut rt, "Remove Session Tools", 10);
     let deadline = Instant::now() + Duration::from_secs(3);
     while !prune_confirm_open(&rt.state) {
         assert!(

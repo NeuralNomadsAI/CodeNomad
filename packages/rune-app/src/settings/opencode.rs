@@ -48,6 +48,10 @@ pub(super) struct Status {
 }
 
 impl Status {
+    pub(super) fn dismiss_logs(&mut self) -> bool {
+        self.logs.dismiss()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(&mut self) {
         self.value = Some(OpenCodeStatus {

@@ -179,6 +179,7 @@ pub(crate) struct Host {
     filters: FilterBarState,
     collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
     selected_sessions: HashSet<String>,
+    pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
     last_active_session: Option<String>,
     auto_page: Option<AutoPageFlight>,
     auto_page_epoch: u64,
@@ -209,6 +210,7 @@ impl Host {
         self.expanded.clear();
         self.filters = FilterBarState::default();
         self.selected_sessions.clear();
+        self.selection_sweep = Default::default();
         self.last_active_session = None;
         self.auto_page = None;
         self.auto_page_epoch = 0;
@@ -471,6 +473,7 @@ pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {
 pub(crate) fn close_filter_bar(s: &mut State) -> bool {
     let changed = !s.session_actions.selected_sessions.is_empty();
     s.session_actions.selected_sessions.clear();
+    s.session_actions.selection_sweep = Default::default();
     s.session_actions.filters.close_menus() || changed
 }
 

@@ -1,4 +1,4 @@
-mod actions;
+pub(super) mod actions;
 pub(crate) mod behavior;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod behavior_tests;

@@ -1,13 +1,13 @@
-//! Right-panel Status: Background Shells row primitives and Shell Output Dialog (`ST2`),
+//! Right-panel Status: Background Shells row primitives and output window,
 //! aligned with Solid `background-shell-row.tsx`, `status-shells.css`, `shell-output-dialog.tsx`,
 //! and `output-window.tsx`.
 
 use crate::{
     Space, TextRole, ansi, kit,
     layout::{self, Layout, enter_action},
-    status_panel, tokens,
+    output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
@@ -217,9 +217,7 @@ pub fn background_shell_row<S: 'static>(
         .child(remove_btn)
 }
 
-/// Modal/floating output window matching Solid `ShellOutputDialog` + `OutputWindow` (`ST2`):
-/// `--surface-overlay` window chrome, close button at upper right of `.window-header`,
-/// command subtitle, Copy/Refresh/Stop actions, and scrollable `--surface-inset` ANSI output.
+/// Background shell actions and ANSI output inside the diagnostic window.
 #[allow(clippy::too_many_arguments)]
 pub fn shell_output_dialog<S: 'static>(
     title: &str,
@@ -234,7 +232,8 @@ pub fn shell_output_dialog<S: 'static>(
     output_text: &str,
     loading: bool,
     stopping: bool,
-    viewport: [f32; 2],
+    position: &output_window::Position,
+    return_focus: Option<&str>,
     on_copy: impl Fn(&mut S, &mut Tx) + 'static,
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
     on_stop: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
@@ -242,21 +241,7 @@ pub fn shell_output_dialog<S: 'static>(
     layer: &mut Vec<El>,
 ) {
     let t = tokens(layout::dark());
-    let k = kit(layout::dark());
-    let dialog_width = if viewport[0] > 0.0 {
-        (viewport[0] - 32.0).clamp(280.0, 960.0)
-    } else {
-        760.0
-    };
-    let output_max_h = if viewport[1] > 0.0 {
-        (viewport[1] * 0.80 - 170.0).clamp(160.0, 560.0)
-    } else {
-        420.0
-    };
-
-    let mut toolbar_actions = row()
-        .items_center()
-        .gap(t.space(Space::Sm).px())
+    let mut toolbar_actions = output_window::actions()
         .child(
             layout::button_tx(copy_label, output_text.is_empty(), on_copy).key("shell-output-copy"),
         )
@@ -268,43 +253,7 @@ pub fn shell_output_dialog<S: 'static>(
         );
     }
 
-    let toolbar = if dialog_width >= 560.0 {
-        row()
-            .full_width()
-            .items_center()
-            .gap(t.space(Space::Sm).px())
-            .child(
-                text(command)
-                    .text_role(TextRole::Small)
-                    .color(t.color("text-secondary"))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate()
-                    .help(command)
-                    .key("shell-output-subtitle"),
-            )
-            .child(toolbar_actions)
-    } else {
-        col()
-            .full_width()
-            .separate(Space::Xs)
-            .child(
-                text(command)
-                    .text_role(TextRole::Small)
-                    .color(t.color("text-secondary"))
-                    .full_width()
-                    .truncate()
-                    .help(command)
-                    .key("shell-output-subtitle"),
-            )
-            .child(toolbar_actions.full_width().wrap())
-    };
-
-    let mut body = col()
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Sm)
-        .child(toolbar);
+    let mut body = col().full_width().separate(Space::Sm);
 
     if let Some(msg) = loading_notice {
         body = body.child(
@@ -339,27 +288,25 @@ pub fn shell_output_dialog<S: 'static>(
                 .key("shell-output-content")
                 .full_width()
                 .min_h(120.0)
-                .max_h(output_max_h)
                 .inset_surface()
                 .border(1.0, t.color("border-base"))
                 .border_layout()
                 .pad(Space::Md)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
                 .child(code_body),
         );
     }
 
-    let close_rc = Rc::new(on_close);
-    layout::dialog("shell-output-dialog", title, close_label)
-        .open(true)
-        .fit()
-        .width(dialog_width)
-        .click_outside(true)
-        .child(body)
-        .on_close(move |s: &mut S| close_rc(s))
-        .build(&k, layer);
+    layer.push(output_window::view(
+        "shell-output-dialog",
+        title,
+        Some(command),
+        close_label,
+        return_focus,
+        position,
+        toolbar_actions,
+        body,
+        on_close,
+    ));
 }
 
 #[cfg(test)]
@@ -369,9 +316,10 @@ mod tests {
 
     #[test]
     fn background_shell_row_and_output_dialog_expose_accessible_controls() {
+        let position = output_window::Position::default();
         let mut rt = Runtime::new(
             false,
-            |dialog_open, _| {
+            move |dialog_open, _| {
                 layout::with_appearance(true, || {
                     let row_el = background_shell_row(
                         "sh_1",
@@ -401,7 +349,8 @@ mod tests {
                             "\x1b[32mready\x1b[0m\n",
                             false,
                             false,
-                            [1280.0, 800.0],
+                            &position,
+                            None,
                             |_: &mut bool, _| {},
                             |_: &mut bool, _| {},
                             Some(Box::new(|_: &mut bool, _| {})),

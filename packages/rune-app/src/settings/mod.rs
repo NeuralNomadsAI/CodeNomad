@@ -248,27 +248,21 @@ pub(crate) use shortcuts::{
 };
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use window::gallery;
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub(crate) use window::open_info;
 #[cfg(windows)]
 pub(crate) use window::request_quit;
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
     s.settings.window.as_ref()?;
-    Some(
-        if s.settings.shared.borrow().open_section == Some(responsive::Section::Info) {
-            "info"
-        } else {
-            "other"
-        },
-    )
+    Some(match s.settings.shared.borrow().open_section {
+        Some(responsive::Section::Info) => "info",
+        Some(responsive::Section::Remote) => "remote",
+        Some(responsive::Section::Notifications) => "notifications",
+        _ => "other",
+    })
 }
-#[allow(unused_imports)]
-// Consumed by shell/workspace status strip in the companion shell branch.
-pub(crate) use window::open_remote;
 pub(crate) use window::{
-    close, close_request, direct_entry, entries, open_opencode, open_preferences, open_providers,
-    open_sidecars,
+    close, close_request, direct_entry, entries, open_info, open_notifications, open_opencode,
+    open_preferences, open_providers, open_remote, open_sidecars,
 };
 
 pub(crate) fn take_pending_sidecar_open(

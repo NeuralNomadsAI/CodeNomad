@@ -1,7 +1,7 @@
 //! Conversation header "Message content" icon trigger, anchored popover, and filter rows.
 use crate::{
     Length, Space, TextRole,
-    layout::{self, DrawnRect, Layout, enter_action},
+    layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{Color, El, Icon, Key, ScrollSpec, TextStyle, Tx, col, icon, row, text};
@@ -282,7 +282,6 @@ pub fn popup<S: 'static>(
     description: &str,
     top: El,
     rows: El,
-    viewport: &DrawnRect,
     popup_width: f32,
     viewport_height: f32,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
@@ -347,7 +346,6 @@ pub fn popup<S: 'static>(
                 .shrink()
                 .max_h(list_max_height)
                 .pad(Space::Xs)
-                .drawn_rect_into(viewport)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

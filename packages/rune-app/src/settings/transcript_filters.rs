@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
     catalogue,
     layout::{self, Layout},
     shell::transcript_filters::{self as theme, RowIcon},
+    toggle_sweep::Timing,
 };
 use std::{
     cell::Cell,
@@ -186,10 +187,12 @@ pub(crate) fn overlay_anchored(
         .full_width()
         .children(all_rows.into_iter().enumerate().map(|(index, row)| {
             let title = row_label(row);
-            let mode = filters
-                .sweep
-                .mode(row)
-                .unwrap_or_else(|| prefs.transcript_mode(row, true));
+            let mode = sweep::mode(
+                &filters.sweep,
+                row,
+                prefs.transcript_mode(row, true),
+                filters.last_visible.get(&row).copied(),
+            );
             let visible = mode != "hidden";
             let expanded = mode == "expanded";
             let visibility_name = if row == TranscriptRow::Groups {
@@ -241,7 +244,24 @@ pub(crate) fn overlay_anchored(
                     if touch || disabled || expansion && !visible {
                         button
                     } else {
-                        filters.sweep.control(s, row, expansion, button)
+                        let scope = s.input_scope.clone();
+                        filters.sweep.control(
+                            button,
+                            if expansion { "expansion" } else { "visibility" },
+                            (row, expansion),
+                            if expansion { expanded } else { visible },
+                            Timing::OnRelease,
+                            screen::action_tx(&s.input_scope, move |s, _| {
+                                sweep::click(s, row, expansion);
+                            }),
+                            move |s: &mut State, controls, on, _| {
+                                if s.current_scope(&scope)
+                                    && s.settings.transcript_filters.is_open(&scope)
+                                {
+                                    sweep::apply(s, controls, on);
+                                }
+                            },
+                        )
                     }
                 },
             )
@@ -254,7 +274,6 @@ pub(crate) fn overlay_anchored(
         t("transcriptFilters.description"),
         top,
         rows,
-        &filters.sweep.viewport,
         popup_width,
         s.window_size[1],
         screen::action_tx(&s.input_scope, |s, _| close(s)),
@@ -477,6 +496,38 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
     });
     rt.frame(0.02);
     assert!(!rt.state.settings.transcript_filters.preset_open.get());
+    let rows = [TranscriptRow::Thinking, TranscriptRow::Diagnostics];
+    let visibility = rows.map(|row| format!("filters-{}/visibility", row.control_key()));
+    let before = rt
+        .state
+        .settings
+        .shared
+        .borrow()
+        .transcript_mode(rows[0], true);
+    let on = before == "hidden";
+    let (x, y) = rt.find(&visibility[0]).unwrap();
+    let (end_x, end_y) = rt.find(&visibility[1]).unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_move(end_x, end_y);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .transcript_mode(rows[0], true),
+        before
+    );
+    rt.pointer_up(end_x, end_y);
+    rt.frame(0.02);
+    for row in rows {
+        assert_eq!(
+            rt.state.settings.shared.borrow().transcript_mode(row, true) != "hidden",
+            on
+        );
+    }
+
     // Pressing Enter while the preset trigger has keyboard focus opens the preset menu.
     rt.update(|_, tx| tx.focus("filters-preset-trigger", true));
     let enter = KeyEvent {

@@ -267,78 +267,6 @@ pub fn embedded_section<S: 'static>(
         .modal_click_outside(false)
 }
 
-pub fn output_window<S: 'static>(
-    key: &'static str,
-    title: &str,
-    subtitle: Option<&str>,
-    return_focus: &'static str,
-    actions: El,
-    body: El,
-    close: impl Fn(&mut S) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut header = col().grow(1.0).shrink().child(
-        text(title)
-            .text_role(TextRole::Title)
-            .role("heading")
-            .truncate(),
-    );
-    if let Some(subtitle) = subtitle {
-        header = header.child(
-            text(subtitle)
-                .text_role(TextRole::Small)
-                .literal_direction()
-                .truncate(),
-        );
-    }
-    let kit = crate::kit(dark);
-    let window = kit.elevate(
-        col()
-            .role("dialog")
-            .label(title)
-            .focus_return(return_focus)
-            .full_width()
-            .full_height()
-            .max_w(860.0)
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
-            .child(
-                row()
-                    .full_width()
-                    .center_y()
-                    .separate(Space::Sm)
-                    .px(t.space(Space::Md).px())
-                    .py(t.space(Space::Sm).px())
-                    .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-                    .child(header)
-                    .child(actions),
-            )
-            .child(
-                col()
-                    .full_width()
-                    .remaining()
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .pad(Space::Md)
-                    .separate(Space::Sm)
-                    .child(body),
-            )
-            .modal(true, close)
-            .modal_click_outside(false),
-        &kit.elevation.overlay,
-    );
-    el().key(key)
-        .absolute(0.0, 0.0)
-        .full_width()
-        .full_height()
-        .pad(Space::Lg)
-        .center()
-        .fill(kit.c.scrim)
-        .child(window)
-}
-
 pub fn log_block(content: &str) -> El {
     let t = tokens(layout::dark());
     col()
@@ -1111,32 +1039,6 @@ pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> Sel
         .label(label)
         .width(272.0)
         .appearance(SelectAppearance::Field)
-}
-
-pub enum FilterDrag {
-    Start([f32; 2]),
-    Move([f32; 2]),
-    Release([f32; 2]),
-    Cancel,
-}
-
-pub fn filter_drag<S: 'static>(
-    button: El,
-    change: impl Fn(&mut S, FilterDrag, &mut rune::Tx) + 'static,
-) -> El {
-    button.on_drag(move |s, drag, tx| {
-        let point = drag.window_point();
-        change(
-            s,
-            match drag.phase {
-                rune::Phase::Down => FilterDrag::Start(point),
-                rune::Phase::Move => FilterDrag::Move(point),
-                rune::Phase::Up if drag.cancelled() => FilterDrag::Cancel,
-                rune::Phase::Up => FilterDrag::Release(point),
-            },
-            tx,
-        );
-    })
 }
 
 pub fn transcript_filter_row<S: 'static>(

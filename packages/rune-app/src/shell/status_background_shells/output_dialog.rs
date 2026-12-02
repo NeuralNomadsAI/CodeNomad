@@ -1,4 +1,4 @@
-//! Shell Output Dialog (`ST2`), mirroring Solid `shell-output-dialog.tsx` + `output-window.tsx`.
+//! Background Shells output and actions.
 //! Streams incremental output via `Backend::background_shell_output` at 1s cadence under
 //! `platform::reads::cancellable`, with Copy, Refresh, and Stop & Remove controls.
 
@@ -10,7 +10,7 @@ use codenomad_client::{
     bounded,
 };
 use rune::{El, Tx};
-use rune_theme_codenomad::shell_output;
+use rune_theme_codenomad::{output_window, shell_output};
 use std::time::Duration;
 
 const POLL_INTERVAL_SECS: f64 = 1.0;
@@ -27,6 +27,7 @@ pub(crate) struct OutputDialogState {
     pub(crate) truncated: bool,
     pub(crate) loading: bool,
     pub(crate) error: bool,
+    position: output_window::Position,
     dirty: bool,
     next_poll_at: Option<f64>,
     read: Option<OutputReadFlight>,
@@ -43,6 +44,7 @@ impl OutputDialogState {
             truncated: false,
             loading: true,
             error: false,
+            position: output_window::Position::default(),
             dirty: true,
             next_poll_at: None,
             read: None,
@@ -209,7 +211,8 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
         &dialog.output,
         dialog.loading,
         stopping,
-        panel.viewport,
+        &dialog.position,
+        dialog.return_focus.as_deref(),
         move |s: &mut State, tx| {
             if s.current_scope(&scope_copy)
                 && let Some(dialog) = s.status_services.background_shells.output_dialog.as_ref()
