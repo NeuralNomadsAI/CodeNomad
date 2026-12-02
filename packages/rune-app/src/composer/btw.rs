@@ -2,7 +2,9 @@
 use crate::{Phase, State, chat::links, platform, screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{El, Key, KeyEvent, Tx, edit::TextEdit};
-use rune_theme_codenomad::{composer::aside as theme_aside, layout, markdown, transcript};
+use rune_theme_codenomad::{
+    composer::aside as theme_aside, floating_window::FloatingWindow, layout, markdown, transcript,
+};
 use std::{
     collections::HashSet,
     rc::{Rc, Weak},
@@ -54,6 +56,7 @@ pub(crate) struct Aside {
     copy_failed: bool,
     unwrapped_code: HashSet<usize>,
     viewport: [f32; 2],
+    floating: FloatingWindow,
     pending: Option<PendingAsk>,
     #[cfg(target_arch = "wasm32")]
     copying: Option<PendingCopy>,
@@ -80,6 +83,7 @@ impl Aside {
         self.copied = false;
         self.copy_failed = false;
         self.unwrapped_code.clear();
+        self.floating.reset();
         #[cfg(target_arch = "wasm32")]
         {
             self.copying = None;
@@ -214,6 +218,7 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     s.composer.aside.open = false;
     s.composer.aside.copied = false;
     s.composer.aside.copy_failed = false;
+    s.composer.aside.floating.reset();
     if restore_composer {
         tx.focus("composer", false);
     }
@@ -473,6 +478,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     });
     let error_text = s.composer.aside.error.as_ref().map(AsideError::text);
     let answer_content = render_answer(s);
+    let drag_scope = scope.clone();
     theme_aside::overlay(
         theme_aside::Props {
             title: t("promptInput.btw.title"),
@@ -498,6 +504,12 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
             viewport,
         },
         answer_content,
+        &s.composer.aside.floating,
+        move |s: &mut State, gesture, tx| {
+            if s.current_scope(&drag_scope) {
+                s.composer.aside.floating.drag(gesture, tx);
+            }
+        },
         move |s: &mut State| {
             if s.current_scope(&edit_scope) {
                 &mut s.composer.aside.question

@@ -956,6 +956,7 @@ fn editor(
 pub fn overlays(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
     super::btw::overlay(s, layer);
+    super::live_voice::overlay(s, layer);
     super::selectors::agent_overlay(s, layer);
     super::model_picker::overlay(s, layer);
     if let Some(highlighted) = s.composer.thinking_picker

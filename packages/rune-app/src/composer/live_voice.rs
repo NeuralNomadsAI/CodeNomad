@@ -23,6 +23,7 @@ use codenomad_client::{
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     catalogue,
+    floating_window::{FloatingWindow, WindowDrag},
     live_voice::{self as theme_live, ClassicBarProps, ConsentProps, DockProps, TranscriptItem},
 };
 use serde_json::json;
@@ -185,6 +186,8 @@ pub(crate) struct LiveVoice {
     transcript: Vec<TranscriptRow>,
     next_row_id: u64,
     consent_acknowledged_origins: HashSet<(String, VoiceConversationEngine)>,
+    viewport: [f32; 2],
+    floating: FloatingWindow,
 }
 
 impl Default for LiveVoice {
@@ -201,6 +204,8 @@ impl Default for LiveVoice {
             transcript: Vec::new(),
             next_row_id: 1,
             consent_acknowledged_origins: HashSet::new(),
+            viewport: [0.0, 0.0],
+            floating: FloatingWindow::default(),
         }
     }
 }
@@ -244,6 +249,7 @@ impl LiveVoice {
         }
         self.phase = LivePhase::Closed;
         self.transcript.clear();
+        self.floating.reset();
         had
     }
 
@@ -1183,11 +1189,31 @@ pub(crate) fn footer_button(s: &State) -> El {
     )
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
-    let compact = s.shell.width() < 560.0;
-    let locale = crate::strings::locale();
+pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4]) -> bool {
+    let next = [width, height];
+    if s.composer.live_voice.viewport != next {
+        s.composer.live_voice.viewport = next;
+        s.composer.live_voice.is_open()
+    } else {
+        false
+    }
+}
 
-    // 1. Live Voice Conversation Consent or Dock.
+fn drag(s: &mut State, gesture: WindowDrag, tx: &mut Tx) {
+    s.composer.live_voice.floating.drag(gesture, tx);
+}
+
+pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
+    let compact = s.shell.width() < 560.0;
+    let viewport = s.composer.live_voice.viewport;
+    let locale = crate::strings::locale();
+    let drag_scope = s.input_scope.clone();
+    let on_drag = move |s: &mut State, gesture, tx: &mut Tx| {
+        if s.current_scope(&drag_scope) {
+            drag(s, gesture, tx);
+        }
+    };
+
     match s.composer.live_voice.phase {
         LivePhase::Consent(engine) => {
             let provider = t(match engine {
@@ -1221,7 +1247,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 "voice.live.consent.start"
             });
             let is_unavail = unavailable.is_some();
-            return Some(theme_live::consent_dialog(
+            layer.push(theme_live::consent_dialog(
                 ConsentProps {
                     title: &title,
                     target_prefix: t("voice.live.target"),
@@ -1234,7 +1260,10 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     cancel_label: t("alertDialog.actions.cancel"),
                     confirm_label,
                     compact,
+                    viewport,
                 },
+                &s.composer.live_voice.floating,
+                on_drag,
                 screen::action_tx(&s.input_scope, |s, _| {
                     dismiss(s);
                 }),
@@ -1299,7 +1328,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     muted: matches!(row.role, TranscriptRole::Sent | TranscriptRole::Interrupted),
                 })
                 .collect();
-            return Some(theme_live::dock(
+            layer.push(theme_live::dock(
                 DockProps {
                     title: &title,
                     stop_label: t("voice.live.stop"),
@@ -1318,8 +1347,11 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     can_interrupt,
                     activity_level,
                     compact,
+                    viewport,
                     rows: &rows,
                 },
+                &s.composer.live_voice.floating,
+                on_drag,
                 screen::action_tx(&s.input_scope, |s, _| stop_live(s)),
                 screen::action_tx(&s.input_scope, |s, _| {
                     dismiss(s);
@@ -1333,8 +1365,11 @@ pub(crate) fn view(s: &State) -> Option<El> {
         }
         LivePhase::Closed => {}
     }
+}
 
-    // 2. Classic Conversation Mode compact bar when active.
+pub(crate) fn view(s: &State) -> Option<El> {
+    let compact = s.shell.width() < 560.0;
+    // Classic Conversation Mode compact bar when active.
     if crate::chat::speech::is_conversation_mode(s) {
         let pb = &s.transcript_display.messages.speech;
         let paused = pb.conversation_paused;

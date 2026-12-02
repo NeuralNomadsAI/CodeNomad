@@ -580,9 +580,6 @@ pub(crate) fn button(s: &State) -> El {
 
 fn select_mode(s: &mut State, requested: Mode) {
     let current = s.composer.voice.mode;
-    if current == Mode::Dictation && requested == Mode::Conversation {
-        return;
-    }
     match current {
         Mode::Conversation => {
             s.composer.live_voice.dismiss();
@@ -607,6 +604,7 @@ fn select_mode(s: &mut State, requested: Mode) {
 }
 
 pub(crate) fn mode_items(s: &State) -> [Rc<Item<State>>; 2] {
+    let active_mode = s.composer.voice.mode;
     [
         (Mode::Dictation, "voice", "voice.command.dictation"),
         (
@@ -616,7 +614,7 @@ pub(crate) fn mode_items(s: &State) -> [Rc<Item<State>>; 2] {
         ),
     ]
     .map(|(mode, id, label)| {
-        let checked = s.composer.voice.mode == mode;
+        let checked = active_mode == mode;
         let icon = if checked {
             &theme_composer::icons::CHECK_SQUARE
         } else {
@@ -628,7 +626,7 @@ pub(crate) fn mode_items(s: &State) -> [Rc<Item<State>>; 2] {
             screen::action_tx(&s.input_scope, move |s, _| select_mode(s, mode)),
         );
         item.checked = Some(checked);
-        item.disabled = mode == Mode::Conversation && s.composer.voice.mode == Mode::Dictation;
+        item.muted_label = active_mode != Mode::Off && !checked;
         item.icon = Some(Rc::new(move || workspace_tree::action_glyph(icon)));
         Rc::new(item)
     })

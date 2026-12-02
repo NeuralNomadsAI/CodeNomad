@@ -88,7 +88,8 @@ fn measure(s: &mut State, bounds @ [_, _, w, h]: [f32; 4], tx: &mut Tx) {
         | shell::blank_cleanup::measure(s, bounds, tx)
         | shell::directory_browser::measure(s, bounds, tx)
         | shell::new_instance_launcher::measure(s, bounds, tx)
-        | composer::btw::measure(s, bounds);
+        | composer::btw::measure(s, bounds)
+        | composer::live_voice::measure(s, bounds);
     if !changed {
         tx.live_only();
     }

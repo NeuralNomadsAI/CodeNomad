@@ -1,5 +1,7 @@
 use crate::{
-    Space, TextRole, field_kit, kit,
+    Space, TextRole, field_kit,
+    floating_window::{self, FloatingWindow, WindowDrag},
+    kit,
     layout::{self, Layout},
     tokens,
 };
@@ -73,6 +75,8 @@ pub fn modal<S: 'static>(
     close_control: El,
     list: El,
     viewport: (f32, f32),
+    floating: &FloatingWindow,
+    on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
     return_focus: &str,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     close: impl Fn(&mut S, &mut Tx) + 'static,
@@ -82,32 +86,41 @@ pub fn modal<S: 'static>(
     let k = kit(dark);
     let inset = t.space(Space::Lg).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
-    let left = ((vw - width) / 2.0).max(inset);
-    let (top, _) = modal_vertical_bounds(viewport.1, inset);
-    let toolbar = row()
-        .full_width()
-        .center_y()
-        .pad(Space::Md)
-        .gap(t.space(Space::Md).px())
-        .fill(t.color("surface-field"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .border_layout()
-        .child(
-            icon(&super::icons::SEARCH, SEARCH_ICON_SIZE)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
+    let default_left = ((vw - width) / 2.0).max(inset);
+    let (default_top, _) = modal_vertical_bounds(vh, inset);
+    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
+    let toolbar = floating_window::drag_surface(
+        row()
+            .key("command-palette-drag")
+            .full_width()
+            .center_y()
+            .pad(Space::Md)
+            .gap(t.space(Space::Md).px())
+            .fill(t.color("surface-field"))
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+            .border_layout()
+            .child(
+                icon(&super::icons::SEARCH, SEARCH_ICON_SIZE)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            )
+            .child(search_field.remaining())
+            .child(close_control),
+        on_drag,
+    );
+    let surface = floating
+        .track_frame::<S>(
+            col()
+                .key("command-palette")
+                .role("dialog")
+                .label(title)
+                .w(width)
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .border_layout(),
         )
-        .child(search_field.remaining())
-        .child(close_control);
-    let surface = col()
-        .key("command-palette")
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
         .child(toolbar)
         .child(list);
     k.elevate(surface, &k.elevation.overlay)

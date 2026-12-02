@@ -3,7 +3,9 @@
 use crate::{
     Space,
     composer::icons,
-    field_kit, form_controls, kit,
+    field_kit,
+    floating_window::{self, FloatingWindow, WindowDrag},
+    form_controls, kit,
     layout::{self, Layout},
     tokens, window_control,
 };
@@ -117,6 +119,8 @@ fn window_action<S: 'static>(
 pub fn overlay<S: 'static>(
     props: Props<'_>,
     answer_content: Option<El>,
+    floating: &FloatingWindow,
+    on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
     on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
     on_question_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_escape: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -142,6 +146,25 @@ pub fn overlay<S: 'static>(
         .on_press_tx(move |s, tx| close_click(s, tx))
         .on_key(button_key(close_rc));
 
+    let drag_title = floating_window::drag_surface(
+        row()
+            .key("composer-btw-drag")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(28.0)
+            .center_y()
+            .child(
+                text(props.title)
+                    .key("composer-btw-title")
+                    .font(title_style())
+                    .color(t.color("text-primary"))
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            ),
+        on_drag,
+    );
+
     let header = row()
         .key("composer-btw-header")
         .w_full()
@@ -150,15 +173,7 @@ pub fn overlay<S: 'static>(
         .py(t.space(Space::Sm).px())
         .center_y()
         .separate(Space::Sm)
-        .child(
-            text(props.title)
-                .key("composer-btw-title")
-                .font(title_style())
-                .color(t.color("text-primary"))
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        )
+        .child(drag_title)
         .child(close_btn);
 
     let question_field = layout::textarea(props.question)
@@ -263,34 +278,38 @@ pub fn overlay<S: 'static>(
     };
     let max_width = 36.0 * t.number("font-size-base").px();
     let width = max_width.min((viewport_w - 2.0 * margin).max(0.0));
-    let top = (viewport_h * 0.15).round().max(margin);
+    let default_top = (viewport_h * 0.15).round().max(margin);
+    let default_left = (viewport_w - width - margin).max(margin);
+    let [left, top] = floating.pin_in([default_left, default_top], [viewport_w, viewport_h], width, margin);
     let max_height = (viewport_h * 0.75)
         .round()
-        .min((viewport_h - top - margin).max(0.0));
+        .min((viewport_h - 2.0 * margin).max(0.0));
 
     let dialog_description = if props.description.trim().is_empty() {
         props.title.to_owned()
     } else {
         props.description.to_owned()
     };
-    let mut panel = col()
-        .key("composer-btw-window")
-        .role("dialog")
-        .label(props.title)
-        .description(dialog_description)
-        .w(width)
-        .max_w(width)
-        .max_h(max_height)
-        .min_w(0.0)
-        .min_h(0.0)
-        .shrink()
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .on_press(|_: &mut S| {})
-        .on_key_preview(on_escape)
-        .child(header)
-        .child(divider())
-        .child(body);
+    let mut panel = floating.track_frame::<S>(
+        col()
+            .key("composer-btw-window")
+            .role("dialog")
+            .label(props.title)
+            .description(dialog_description)
+            .w(width)
+            .max_w(width)
+            .max_h(max_height)
+            .min_w(0.0)
+            .min_h(0.0)
+            .shrink()
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .on_press(|_: &mut S| {})
+            .on_key_preview(on_escape),
+    )
+    .child(header)
+    .child(divider())
+    .child(body);
 
     if props.has_answer {
         let mut footer = row()
@@ -320,5 +339,5 @@ pub fn overlay<S: 'static>(
     }
 
     let elevated = k.elevate(panel, &k.elevation.floating);
-    layer.push(elevated.pin(None, Some(top), Some(margin), None));
+    layer.push(elevated.pin(Some(left), Some(top), None, None));
 }

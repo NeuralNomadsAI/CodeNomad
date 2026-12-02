@@ -756,7 +756,7 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     assert!(!rt.state.composer.voice.is_recording());
     click(&mut rt, "composer-more:trigger");
     let menu = rt.accessibility_json();
-    assert!(has_state(
+    assert!(!has_state(
         node(&menu, "composer-more:item:conversation").unwrap(),
         "disabled"
     ));
@@ -873,18 +873,26 @@ fn voice_modes_are_mutually_exclusive_and_control_footer_button_visibility() {
     assert!(rt.find("composer-voice").is_some());
     assert!(rt.find("composer-conversation").is_none());
 
-    // In Dictation mode, Conversation is disabled (greyed out), and unchecking Dictation returns to Off.
+    // In Dictation mode (even while recording), Conversation stays clickable and toggles directly to Conversation,
+    // stopping dictation cleanly; unchecking Conversation returns to Off.
+    click(&mut rt, "composer-voice");
+    assert!(rt.state.composer.voice.is_recording());
     click(&mut rt, "composer-more:trigger");
     let menu = rt.accessibility_json();
-    assert!(has_state(
+    assert!(!has_state(
         node(&menu, "composer-more:item:conversation").expect("conversation item"),
         "disabled"
     ));
-    click(&mut rt, "composer-more:item:voice");
+    click(&mut rt, "composer-more:item:conversation");
+    assert!(!rt.state.composer.voice.is_recording());
+    assert!(rt.find("composer-conversation").is_some());
+    assert!(rt.find("composer-voice").is_none());
+    click(&mut rt, "composer-more:trigger");
+    click(&mut rt, "composer-more:item:conversation");
     assert!(rt.find("composer-voice").is_none());
     assert!(rt.find("composer-conversation").is_none());
 
-    // Live Voice conversation open -> switching to Dictation dismisses Live Voice and switches to mic.
+    // Live Voice conversation open -> draggable inside window, and switching to Dictation dismisses it.
     rt.update(|s, _| {
         s.composer.voice.mode = speech::Mode::Conversation;
         s.composer
@@ -904,10 +912,94 @@ fn voice_modes_are_mutually_exclusive_and_control_footer_button_visibility() {
     });
     rt.frame(0.02);
     assert!(rt.state.composer.live_voice.is_running());
+
+    let before = rect(&rt, "live-voice-conversation");
+    let handle = rect(&rt, "live-voice-drag");
+    let sx = handle[0] + handle[2] * 0.5;
+    let sy = handle[1] + handle[3] * 0.5;
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx - 180.0, sy + 120.0);
+    rt.pointer_up(sx - 180.0, sy + 120.0);
+    rt.frame(0.02);
+    let moved = rect(&rt, "live-voice-conversation");
+    assert!(
+        (moved[0] - (before[0] - 180.0)).abs() < 4.0
+            && (moved[1] - (before[1] + 120.0)).abs() < 4.0,
+        "live voice window must follow drag: before={before:?}, moved={moved:?}"
+    );
+    // Dragging past window edges clamps strictly inside the window.
+    let handle = rect(&rt, "live-voice-drag");
+    let sx = handle[0] + handle[2] * 0.5;
+    let sy = handle[1] + handle[3] * 0.5;
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx - 2000.0, sy - 2000.0);
+    rt.pointer_up(sx - 2000.0, sy - 2000.0);
+    rt.frame(0.02);
+    let clamped = rect(&rt, "live-voice-conversation");
+    assert!(
+        clamped[0] >= 12.0 && clamped[1] >= 12.0,
+        "live voice window must clamp inside window bounds: {clamped:?}"
+    );
+
     click(&mut rt, "composer-more:trigger");
     click(&mut rt, "composer-more:item:voice");
     assert!(!rt.state.composer.live_voice.is_running());
     assert!(!rt.state.composer.live_voice.is_open());
     assert!(rt.find("composer-voice").is_some());
     assert!(rt.find("composer-conversation").is_none());
+}
+
+#[test]
+fn command_palette_and_btw_floating_windows_are_draggable_within_window() {
+    let (mut rt, _rx) = bound_runtime("http://127.0.0.1:9", (1280.0, 800.0));
+    rt.frame(0.02);
+
+    // 1. Command Palette drags from its toolbar without closing, clamps inside the window, and still closes cleanly.
+    rt.update(|s, tx| crate::shell::command_palette::open(s, tx));
+    rt.frame(0.02);
+    assert!(crate::shell::command_palette::is_open(&rt.state));
+    let before = rect(&rt, "command-palette");
+    let bar = rect(&rt, "command-palette-drag");
+    // Grab the left search icon area of the toolbar (outside the text input).
+    let sx = bar[0] + 20.0;
+    let sy = bar[1] + bar[3] * 0.5;
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx + 140.0, sy + 90.0);
+    rt.pointer_up(sx + 140.0, sy + 90.0);
+    rt.frame(0.02);
+    assert!(
+        crate::shell::command_palette::is_open(&rt.state),
+        "dragging command palette must not dismiss it"
+    );
+    let moved = rect(&rt, "command-palette");
+    assert!(
+        (moved[0] - (before[0] + 140.0)).abs() < 4.0
+            && (moved[1] - (before[1] + 90.0)).abs() < 4.0,
+        "command palette must follow drag: before={before:?}, moved={moved:?}"
+    );
+    click(&mut rt, "command-palette-close");
+    assert!(!crate::shell::command_palette::is_open(&rt.state));
+
+    // 2. /btw floating window drags from its header and clamps inside the window.
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/btw");
+        send(s, tx, false);
+    });
+    rt.frame(0.02);
+    let before = rect(&rt, "composer-btw-window");
+    let handle = rect(&rt, "composer-btw-drag");
+    let sx = handle[0] + handle[2] * 0.5;
+    let sy = handle[1] + handle[3] * 0.5;
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx - 200.0, sy + 110.0);
+    rt.pointer_up(sx - 200.0, sy + 110.0);
+    rt.frame(0.02);
+    let moved = rect(&rt, "composer-btw-window");
+    assert!(
+        (moved[0] - (before[0] - 200.0)).abs() < 4.0
+            && (moved[1] - (before[1] + 110.0)).abs() < 4.0,
+        "/btw window must follow drag: before={before:?}, moved={moved:?}"
+    );
+    click(&mut rt, "composer-btw-close");
+    assert!(rt.find("composer-btw-window").is_none());
 }

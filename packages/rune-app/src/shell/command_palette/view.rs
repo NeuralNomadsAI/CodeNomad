@@ -142,12 +142,19 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     }
     let list = theme::list(title, palette.viewport.1, rows);
     let key_scope = scope.clone();
+    let drag_scope = scope.clone();
     Some(theme::modal(
         title,
         search_field,
         close_control,
         list,
         palette.viewport,
+        &palette.floating,
+        move |s: &mut State, gesture, tx| {
+            if s.current_scope(&drag_scope) {
+                s.command_palette.floating.drag(gesture, tx);
+            }
+        },
         super::return_focus_target(s),
         move |s: &mut State, event, tx| {
             s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))

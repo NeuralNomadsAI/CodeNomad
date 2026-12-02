@@ -11,7 +11,10 @@ mod view;
 
 use crate::{State, components::window_close_button::WindowCloseState, settings};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::shell::command_palette as theme;
+use rune_theme_codenomad::{
+    floating_window::FloatingWindow,
+    shell::command_palette as theme,
+};
 
 pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};
@@ -34,6 +37,7 @@ pub(crate) struct Palette {
     last_pointer_pos: Option<(f32, f32)>,
     return_focus: Option<String>,
     viewport: (f32, f32),
+    floating: FloatingWindow,
     close_control: WindowCloseState,
     actions: actions::Host,
 }
@@ -47,6 +51,7 @@ impl Palette {
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
         self.return_focus = None;
+        self.floating.reset();
         self.close_control = WindowCloseState::default();
         self.actions.dismiss_confirm();
     }
