@@ -435,7 +435,17 @@ impl Reader {
     }
 
     pub(crate) fn take_auth_expired(&mut self) -> Option<Backend> {
-        self.cache.take_auth_expired()
+        self.cache
+            .take_auth_expired()
+            .or_else(|| self.coordinator_goal.take_auth_expired())
+    }
+
+    pub(super) fn take_goal_errors(&mut self) -> Vec<(Backend, String)> {
+        self.coordinator_goal.take_errors()
+    }
+
+    pub(super) fn mark_cancel_goal(&self) {
+        self.coordinator_goal.mark_cancel();
     }
 
     pub(super) fn body_view(

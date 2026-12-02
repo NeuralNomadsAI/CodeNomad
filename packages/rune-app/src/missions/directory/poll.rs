@@ -83,12 +83,15 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
-        let prev_cal_missions: Vec<(String, Option<String>)> = self
-            .calendars
-            .entries
-            .iter()
-            .map(|cal| (cal.id.clone(), cal.current_mission_id().map(str::to_owned)))
-            .collect();
+        let prev_cal_missions: Vec<(String, Option<String>)> = if self.calendars.has_incoming() {
+            self.calendars
+                .entries
+                .iter()
+                .map(|cal| (cal.id.clone(), cal.current_mission_id().map(str::to_owned)))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (cal_changed, cal_mutated, cal_created) =
             self.calendars
                 .poll(self.visible, &self.backend, &self.reads, &self.wake);

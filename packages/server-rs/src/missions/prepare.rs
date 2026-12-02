@@ -143,7 +143,6 @@ struct Prepare {
     watched: Option<Vec<String>>,
     #[serde(rename = "coordinatorSessionID")]
     coordinator: Option<String>,
-    #[serde(rename = "coordinatorGoal")]
     coordinator_goal: Option<bool>,
     start_on_creation: Option<bool>,
     launch: Option<Value>,

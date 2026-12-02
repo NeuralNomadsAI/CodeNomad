@@ -137,6 +137,25 @@ fn workspace_event_bytes(event: &WorkspaceEvent) -> usize {
         WorkspaceEvent::TemporaryChanged { folders } => folders
             .iter()
             .fold(64usize, |acc, folder| acc.saturating_add(folder.len() + 32)),
+        WorkspaceEvent::SessionGoalChanged {
+            workspace_id,
+            session_id,
+            snapshot,
+        } => {
+            let goal_bytes = match snapshot {
+                crate::session_goal::Snapshot::Goal(Some(goal)) => {
+                    goal.id.len()
+                        + goal.objective.len()
+                        + goal.reason.as_ref().map_or(0, String::len)
+                }
+                _ => 0,
+            };
+            workspace_id
+                .len()
+                .saturating_add(session_id.len())
+                .saturating_add(goal_bytes)
+                .saturating_add(64)
+        }
         _ => 64,
     }
 }

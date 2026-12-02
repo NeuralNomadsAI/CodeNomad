@@ -757,6 +757,29 @@ pub(super) fn poll_missions(
     (changed, auth_expired)
 }
 
+pub(super) fn drain_mission_goal_errors(s: &mut State) -> bool {
+    let errors: Vec<_> = s
+        .workspace
+        .as_mut()
+        .into_iter()
+        .flat_map(|ui| ui.entries.iter_mut())
+        .filter_map(|entry| entry.missions.as_mut())
+        .flat_map(missions::Panel::take_goal_errors)
+        .collect();
+    let mut changed = false;
+    for (backend, message) in errors {
+        crate::shell::notifications::emit_from(
+            s,
+            backend,
+            crate::shell::notifications::Category::Sessions,
+            message,
+            true,
+        );
+        changed = true;
+    }
+    changed
+}
+
 pub(crate) fn suspend_mission_briefing(s: &mut State) {
     if let Some(ui) = &mut s.workspace {
         ui.mission_briefing.suspend();
@@ -870,6 +893,7 @@ pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
         | WorkspaceEvent::FilesChanged { workspace_id, .. }
         | WorkspaceEvent::WorktreesChanged { workspace_id }
         | WorkspaceEvent::SessionMoved { workspace_id, .. }
+        | WorkspaceEvent::SessionGoalChanged { workspace_id, .. }
         | WorkspaceEvent::ServicesConfigChanged { workspace_id }
         | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
         | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
@@ -956,6 +980,21 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             }
             if s.status_services.workspace_id() == Some(target) {
                 s.status_services.event(event);
+                delivered = true;
+            }
+            if let WorkspaceEvent::SessionGoalChanged {
+                workspace_id,
+                session_id,
+                snapshot,
+            } = event
+                && let Some(ui) = &mut s.workspace
+                && ui.entries[ui.active]
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.id == *workspace_id)
+                && let Some(panel) = &mut ui.entries[ui.active].missions
+            {
+                panel.on_goal_changed(workspace_id, session_id, snapshot);
                 delivered = true;
             }
             if matches!(event, WorkspaceEvent::Stopped { .. })

@@ -106,7 +106,6 @@ pub enum CalendarLastOutcome {
     Launched,
     Waiting,
     Idle,
-    #[serde(rename = "unread")]
     Unread,
 }
 

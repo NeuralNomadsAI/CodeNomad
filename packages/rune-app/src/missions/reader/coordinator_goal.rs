@@ -9,6 +9,7 @@ use codenomad_client::{
     Receiver, TryRecvError, Wake,
     backend::Backend,
     bounded,
+    prompt::PromptError,
     session_goal::{
         Action, CAPABILITY, CommandError, Goal, GoalStatus, Snapshot as GoalSnapshot, valid_session,
     },
@@ -20,8 +21,11 @@ pub(super) struct CoordinatorGoal {
     goal: Option<Goal>,
     dirty: bool,
     stale: bool,
+    stream_gap: bool,
     read: Option<(CancelToken, Receiver<GoalSnapshot>)>,
-    command: Option<Receiver<Result<(), CommandError>>>,
+    command: Option<(Backend, Receiver<Result<(), CommandError>>)>,
+    auth_expired: Option<Backend>,
+    errors: Vec<(Backend, String)>,
 }
 
 impl CoordinatorGoal {
@@ -37,6 +41,20 @@ impl CoordinatorGoal {
         self.stale || self.command.is_some() || self.scope.is_none()
     }
 
+    pub(super) fn take_auth_expired(&mut self) -> Option<Backend> {
+        self.auth_expired.take()
+    }
+
+    pub(super) fn take_errors(&mut self) -> Vec<(Backend, String)> {
+        std::mem::take(&mut self.errors)
+    }
+
+    pub(super) fn mark_cancel(&self) {
+        if let Some((cancel, _)) = &self.read {
+            cancel.mark_aborted();
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         if let Some((cancel, _)) = self.read.take() {
             cancel.cancel();
@@ -45,6 +63,7 @@ impl CoordinatorGoal {
         self.goal = None;
         self.dirty = false;
         self.stale = false;
+        self.stream_gap = false;
         self.command = None;
     }
 
@@ -59,6 +78,9 @@ impl CoordinatorGoal {
     }
 
     pub(super) fn invalidate(&mut self) {
+        if let Some((cancel, _)) = self.read.take() {
+            cancel.cancel();
+        }
         if self.scope.is_some() {
             self.dirty = true;
         }
@@ -77,6 +99,7 @@ impl CoordinatorGoal {
                     }
                     self.dirty = false;
                     self.stale = false;
+                    self.stream_gap = false;
                     self.goal.clone_from(goal);
                 }
                 GoalSnapshot::Unsupported => {
@@ -85,10 +108,15 @@ impl CoordinatorGoal {
                     }
                     self.dirty = false;
                     self.stale = false;
+                    self.stream_gap = false;
                     self.goal = None;
                 }
                 GoalSnapshot::Unavailable => {
+                    if let Some((cancel, _)) = self.read.take() {
+                        cancel.cancel();
+                    }
                     self.stale = true;
+                    self.stream_gap = true;
                     self.dirty = true;
                 }
             }
@@ -124,16 +152,43 @@ impl CoordinatorGoal {
             self.scope = wanted;
             self.goal = None;
             self.stale = false;
+            self.stream_gap = false;
             self.command = None;
             self.dirty = self.scope.is_some();
             changed = true;
         }
 
-        if let Some(rx) = &self.command {
+        if let Some((cmd_backend, rx)) = &self.command {
             match rx.try_recv() {
-                Ok(_) | Err(TryRecvError::Closed) => {
+                Ok(Ok(())) => {
                     self.command = None;
                     self.dirty = self.scope.is_some();
+                    changed = true;
+                }
+                Ok(Err(error)) => {
+                    let cmd_backend = cmd_backend.clone();
+                    self.command = None;
+                    if matches!(error.kind, PromptError::AuthenticationRequired { .. }) {
+                        self.auth_expired = Some(cmd_backend);
+                        self.stale = true;
+                        self.dirty = false;
+                    } else {
+                        self.dirty = self.scope.is_some();
+                        let message = error.message.unwrap_or_else(|| {
+                            crate::strings::t("instanceShell.goal.error").to_owned()
+                        });
+                        self.errors.push((cmd_backend, message));
+                    }
+                    changed = true;
+                }
+                Err(TryRecvError::Closed) => {
+                    let cmd_backend = cmd_backend.clone();
+                    self.command = None;
+                    self.dirty = self.scope.is_some();
+                    self.errors.push((
+                        cmd_backend,
+                        crate::strings::t("instanceShell.goal.error").to_owned(),
+                    ));
                     changed = true;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -149,9 +204,14 @@ impl CoordinatorGoal {
                             GoalSnapshot::Goal(goal) => {
                                 self.goal = goal;
                                 self.stale = false;
+                                self.stream_gap = false;
                             }
                             GoalSnapshot::Unsupported => {
                                 self.goal = None;
+                                self.stale = false;
+                                self.stream_gap = false;
+                            }
+                            GoalSnapshot::Unavailable if !self.stream_gap => {
                                 self.stale = false;
                             }
                             GoalSnapshot::Unavailable => {}
@@ -161,6 +221,10 @@ impl CoordinatorGoal {
                 }
                 Err(TryRecvError::Closed) => {
                     self.read = None;
+                    if !self.stream_gap && !self.dirty {
+                        self.stale = false;
+                    }
+                    changed = true;
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -176,6 +240,7 @@ impl CoordinatorGoal {
             let (out, rx) = bounded(1);
             let mut session_backend = backend.clone();
             session_backend.session = session_id.clone();
+            session_backend.session_directory = None;
             let reads = reads.clone();
             let wake = wake.clone();
             platform::spawn(async move {
@@ -220,13 +285,15 @@ impl CoordinatorGoal {
         let (tx, rx) = bounded(1);
         let mut session_backend = backend.clone();
         session_backend.session = session_id.clone();
+        session_backend.session_directory = None;
+        let cmd_backend = session_backend.clone();
         let wake = wake.clone();
         platform::spawn(async move {
             let result = session_backend.session_goal_command(action).await;
             let _ = tx.try_send(result);
             wake();
         });
-        self.command = Some(rx);
+        self.command = Some((cmd_backend, rx));
         self.dirty = true;
     }
 }

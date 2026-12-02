@@ -241,6 +241,7 @@ impl Panel {
         if include_detail {
             self.detail.mark_cancel();
             self.observation.mark_cancel();
+            self.reader.mark_cancel_goal();
         }
         if include_control {
             self.control_fields.mark_cancel();
@@ -387,6 +388,10 @@ impl Panel {
             .or_else(|| self.detail.take_auth_expired())
             .or_else(|| self.calendars.take_auth_expired())
             .or_else(|| self.one_time.take_auth_expired())
+    }
+
+    pub(crate) fn take_goal_errors(&mut self) -> Vec<(Backend, String)> {
+        self.reader.take_goal_errors()
     }
 
     #[cfg(test)]
