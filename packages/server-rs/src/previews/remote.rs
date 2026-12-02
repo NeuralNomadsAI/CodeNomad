@@ -133,8 +133,12 @@ pub fn routes() -> Router<Shared> {
 fn device(req: &Request) -> Option<Device> {
     let channel = tls::https_only(req)?;
     let id = (*channel.principal.lock().unwrap())?;
-    let host = req.headers().get(header::HOST)?.to_str().ok()?.to_owned();
+    let host = channel.origin.strip_prefix("https://")?.to_owned();
     Some(Device { id, host, ingress: channel.ingress })
+}
+
+fn device_matches_channel(device: &Device, channel: &tls::Channel) -> bool {
+    device.ingress == channel.ingress && channel.origin.strip_prefix("https://") == Some(device.host.as_str())
 }
 async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
     if !backend::guard(&app, &request) {
@@ -344,9 +348,7 @@ pub async fn path(app: &Shared, request: Request, token: Uuid) -> Result<Respons
     let Some(channel) = tls::https_only(&request) else {
         return Ok(absent());
     };
-    if !r.device.as_ref().is_some_and(|d| {
-        d.ingress == channel.ingress && request.headers().get(header::HOST).is_some_and(|h| h == d.host.as_str())
-    }) {
+    if !r.device.as_ref().is_some_and(|d| device_matches_channel(d, channel)) {
         return Ok(absent());
     }
     Ok(content(app, request, token, r, "null", true).await)
@@ -625,4 +627,40 @@ fn stream(status: Status, headers: HeaderMap, response: reqwest::Response, signa
         }
     };
     proxy::make(status, headers, Body::from_stream(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_and_channel_matching_use_canonical_origin_host_for_uppercase_and_default_port() {
+        let device_id = Uuid::new_v4();
+        let channel = tls::Channel {
+            origin: "https://example.com".to_owned(),
+            origins: Arc::from(vec!["https://example.com".to_owned()]),
+            ingress: false,
+            socket: CancellationToken::new(),
+            principal: Arc::new(Mutex::new(Some(device_id))),
+        };
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/backends/b1/preview-capabilities")
+            .header(header::HOST, "EXAMPLE.COM:443")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(channel.clone());
+
+        let extracted = device(&req).expect("channel with canonical https origin should extract device");
+        assert_eq!(extracted.id, device_id);
+        assert_eq!(extracted.host, "example.com");
+        assert!(!extracted.ingress);
+        assert!(device_matches_channel(&extracted, &channel));
+
+        // Different origin or ingress flag must still be rejected.
+        let other_origin = tls::Channel { origin: "https://other.example".to_owned(), ..channel.clone() };
+        assert!(!device_matches_channel(&extracted, &other_origin));
+        let wrong_ingress = tls::Channel { ingress: true, ..channel };
+        assert!(!device_matches_channel(&extracted, &wrong_ingress));
+    }
 }

@@ -22,6 +22,17 @@ impl Drop for KillOnDrop {
     }
 }
 
+async fn kill_group_and_reap(group_guard: &mut KillOnDrop, child: &mut tokio::process::Child) {
+    // Only signal the process group on Unix while the leader has not been reaped,
+    // so its PGID cannot have been recycled.
+    if let Some(group) = group_guard.0.take()
+        && (cfg!(windows) || child.id().is_some())
+    {
+        group.kill();
+    }
+    let _ = child.kill().await;
+}
+
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
@@ -108,27 +119,22 @@ async fn execute_inner(mut command: Command, input: Option<Vec<u8>>, timeout: Du
         }
     };
     let finished = tokio::time::timeout(timeout, async {
-        tokio::try_join!(write_stdin, drain(out, 64 * 1024), drain(err, 32 * 1024), child.wait())
+        // Drain pipes before `child.wait()` so the leader PID is never reaped while `group_guard`
+        // is still armed on Unix (preventing PGID reuse races on error, timeout, or drop).
+        let ((), bytes, err) = tokio::try_join!(write_stdin, drain(out, 64 * 1024), drain(err, 32 * 1024))?;
+        let status = child.wait().await;
+        group_guard.0 = None;
+        Ok::<_, io::Error>((bytes, err, status?))
     })
     .await;
     match finished {
-        Ok(Ok(((), bytes, err, status))) => {
-            group_guard.0 = None;
-            Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
-        }
+        Ok(Ok((bytes, err, status))) => Ok(Output { code: status.code().unwrap_or(-1), bytes, err }),
         Ok(Err(_)) => {
-            // Kill the whole family before reaping the leader so POSIX PGID stays unique.
-            if let Some(group) = group_guard.0.take() {
-                group.kill();
-            }
-            let _ = child.kill().await;
+            kill_group_and_reap(&mut group_guard, &mut child).await;
             Err(conflict("Git outcome unavailable"))
         }
         Err(_) => {
-            if let Some(group) = group_guard.0.take() {
-                group.kill();
-            }
-            let _ = child.kill().await;
+            kill_group_and_reap(&mut group_guard, &mut child).await;
             Err(conflict("Git operation timed out"))
         }
     }

@@ -44,6 +44,17 @@ impl Drop for KillOnDrop {
     }
 }
 
+async fn kill_group_and_reap(group_guard: &mut KillOnDrop, child: &mut tokio::process::Child) {
+    // Only signal the process group on Unix while the leader has not been reaped,
+    // so its PGID cannot have been recycled.
+    if let Some(group) = group_guard.0.take()
+        && (cfg!(windows) || child.id().is_some())
+    {
+        group.kill();
+    }
+    let _ = child.kill().await;
+}
+
 struct CloneRequest {
     repository_url: String,
     destination_path: String,
@@ -624,28 +635,26 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
         biased;
         _ = shutdown.cancelled() => None,
         res = async {
-            tokio::try_join!(drain_capped(out, MAX_OUTPUT_BYTES), drain_capped(err, MAX_OUTPUT_BYTES), child.wait())
+            // Drain pipes before `child.wait()` so the leader PID is never reaped while
+            // `group_guard` is armed on Unix (preventing PGID reuse races).
+            let (_, stderr_bytes) =
+                tokio::try_join!(drain_capped(out, MAX_OUTPUT_BYTES), drain_capped(err, MAX_OUTPUT_BYTES))?;
+            let status = child.wait().await;
+            group_guard.0 = None;
+            Ok::<_, io::Error>((stderr_bytes, status?))
         } => Some(res),
     };
     let Some(res) = outcome else {
-        // Kill the entire process group (git + ssh / git-remote-https) before reaping the leader.
-        if let Some(group) = group_guard.0.take() {
-            group.kill();
-        }
-        let _ = child.kill().await;
+        kill_group_and_reap(&mut group_guard, &mut child).await;
         return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
     };
-    let (_, stderr_bytes, status) = match res {
+    let (stderr_bytes, status) = match res {
         Ok(done) => done,
         Err(e) => {
-            if let Some(group) = group_guard.0.take() {
-                group.kill();
-            }
-            let _ = child.kill().await;
+            kill_group_and_reap(&mut group_guard, &mut child).await;
             return Err(internal(format!("Failed to wait for git clone: {e}")));
         }
     };
-    group_guard.0 = None;
 
     if status.success() {
         return Ok(());
