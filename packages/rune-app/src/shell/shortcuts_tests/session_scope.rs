@@ -240,7 +240,7 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
 
     // Directly launched conversations (Screen::Chat { launcher: None }) retain Alt+Up, Mod+K,
     // and model selector shortcuts even without project launcher state.
-    let mut direct = crate::State::new();
+    let mut direct = crate::init();
     direct.screen = crate::screen::Screen::Chat { launcher: None };
     let (handle, _stop_rx) = crate::agent::Handle::test_with_stop();
     let mut agent = crate::agent::Ui::new(handle);
