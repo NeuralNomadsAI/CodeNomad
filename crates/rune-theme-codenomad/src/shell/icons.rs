@@ -21,6 +21,12 @@ pub static RIGHT: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></g>"#,
 };
+// Lucide PictureInPicture2, the Web preview's floating-window toggle.
+pub static PICTURE_IN_PICTURE: Icon = Icon {
+    name: "lucide-picture-in-picture-2",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></g>"#,
+};
 pub static SEARCH: Icon = Icon {
     name: "lucide-search",
     view: 24.0,

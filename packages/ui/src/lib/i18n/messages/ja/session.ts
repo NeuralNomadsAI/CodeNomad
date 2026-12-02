@@ -145,6 +145,7 @@ export const sessionMessages = {
   "sessionPreview.title": "Web プレビュー",
   "sessionPreview.backToChat": "チャットに戻る",
   "sessionPreview.close": "プレビューを閉じる",
+  "sessionPreview.detach": "フローティングウィンドウ",
   "sessionPreview.chat.button": "チャットに戻る",
   "sessionPreview.forward": "進む",
   "sessionPreview.open.button": "Web プレビューを開く",

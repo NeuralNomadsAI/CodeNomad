@@ -145,6 +145,7 @@ export const sessionMessages = {
   "sessionPreview.title": "Web-Vorschau",
   "sessionPreview.backToChat": "Zurück zum Chat",
   "sessionPreview.close": "Vorschau schließen",
+  "sessionPreview.detach": "Schwebendes Fenster",
   "sessionPreview.chat.button": "Zurück zum Chat",
   "sessionPreview.forward": "Vorwärts",
   "sessionPreview.open.button": "Web-Vorschau öffnen",

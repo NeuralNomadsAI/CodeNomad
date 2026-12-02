@@ -102,6 +102,19 @@ pub enum ParentWindow {
     Android,
 }
 
+/// Makes a top-level window owned by another, like the preview's pop-ups: it stays above its
+/// owner and minimizes with it. Linux uses the window spec's `transient_for`; macOS keeps an
+/// independent window.
+pub fn set_window_owner(window: ParentWindow, owner: ParentWindow) -> Result<(), WebViewError> {
+    match (window, owner) {
+        #[cfg(target_os = "windows")]
+        (ParentWindow::Win32(window), ParentWindow::Win32(owner)) => {
+            windows_impl::set_window_owner(window, owner)
+        }
+        _ => Err(WebViewError::UnsupportedPlatform),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewKind {
     WebPreview,

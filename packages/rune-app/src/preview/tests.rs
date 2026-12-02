@@ -489,3 +489,101 @@ fn restricted_preview_never_navigates_without_proxy_token_and_close_releases_own
     rt.update(|s, tx| close_active(s, tx));
     assert!(rt.state.preview.owners.get("direct-session").is_none());
 }
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn floating_preview_leaves_the_conversation_returns_on_toggle_and_closing_it_closes_the_preview() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(
+        !is_showing_for_active_session(&rt.state),
+        "the main window shows the conversation"
+    );
+    assert!(rt.state.preview.owners.get("direct-session").is_some());
+
+    // The session header's preview toggle brings it back into the main window.
+    rt.update(toggle_active_session);
+    assert!(!detached::is_detached(&rt.state, "direct-session"));
+    assert!(is_showing_for_active_session(&rt.state));
+
+    // Closing the floating window closes the preview.
+    rt.update(detached::detach_active);
+    let state = std::mem::replace(&mut rt.state, test_state());
+    let mut floating = Runtime::new(
+        state,
+        |s, cx| with_locale("en", || detached::view(s, cx)),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    floating.frame(0.0);
+    let tree = floating.accessibility_json().to_string();
+    assert!(tree.contains("Floating window"), "{tree}");
+    floating.update(detached::closed);
+    assert!(!detached::is_detached(&floating.state, "direct-session"));
+    assert!(
+        floating
+            .state
+            .preview
+            .owners
+            .get("direct-session")
+            .is_none()
+    );
+    assert!(!is_showing_for_active_session(&floating.state));
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn another_tab_takes_a_floating_preview_only_through_the_revision_checked_transfer() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    let revision = rt
+        .state
+        .preview
+        .owners
+        .get("direct-session")
+        .unwrap()
+        .revision;
+
+    // Without the owner's revision another tab neither navigates nor takes the floating view.
+    rt.update(|s, tx| open_session_preview(s, "direct-session", "other", None, None, tx));
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+    let owner = |s: &State| {
+        s.preview
+            .owners
+            .get("direct-session")
+            .unwrap()
+            .instance_id
+            .clone()
+    };
+    assert_eq!(owner(&rt.state), "direct");
+
+    // "Open here" transfers ownership and retires the floating window.
+    rt.update(move |s, tx| {
+        open_session_preview(s, "direct-session", "other", None, Some(revision), tx)
+    });
+    assert!(!detached::is_detached(&rt.state, "direct-session"));
+    assert_eq!(owner(&rt.state), "other");
+}

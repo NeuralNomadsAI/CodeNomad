@@ -3,7 +3,7 @@ use crate::{
     Space, TextRole, field_kit,
     layout::{self, Layout},
     primitives::{BorderedIconButtonSpec, bordered_icon_button},
-    shell::icons::{BACK, FORWARD, GLOBE, PENCIL, ROTATE_CW},
+    shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
 };
@@ -248,6 +248,22 @@ pub fn comment_button<S: 'static>(
         label,
         disabled,
         Some(enabled),
+        press,
+    )
+}
+
+/// Floating-window toggle: pressed while the preview lives in its own window.
+pub fn detach_button<S: 'static>(
+    label: &str,
+    detached: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    toolbar_icon_button_state(
+        "web-preview-detach",
+        &PICTURE_IN_PICTURE,
+        label,
+        false,
+        Some(detached),
         press,
     )
 }

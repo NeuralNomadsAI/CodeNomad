@@ -215,6 +215,14 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     ]
     .into_iter()
     .flatten();
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let controls = controls.chain(native.then(|| {
+        theme::detach_button(
+            t("sessionPreview.detach"),
+            false,
+            screen::action_tx(&scope, super::detached::detach_active),
+        )
+    }));
     #[cfg(not(any(
         target_arch = "wasm32",
         target_os = "windows",

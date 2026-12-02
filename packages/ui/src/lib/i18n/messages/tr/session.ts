@@ -140,6 +140,7 @@ export const sessionMessages = {
   "sessionPreview.title": "Web önizlemesi",
   "sessionPreview.backToChat": "Sohbete dön",
   "sessionPreview.close": "Önizlemeyi kapat",
+  "sessionPreview.detach": "Kayan pencere",
   "sessionPreview.chat.button": "Sohbete dön",
   "sessionPreview.forward": "İleri",
   "sessionPreview.open.button": "Web önizlemesini aç",

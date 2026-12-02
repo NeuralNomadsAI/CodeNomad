@@ -8,8 +8,8 @@ use codenomad_client::{Receiver, Sender, Wake, bounded, http::random_uuid_v4, pr
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::{ViewKind, WebViewEvent, native_browser_hold, native_browser_snapshot};
-use crate::State;
+use super::{PlatformHost, ViewKind, WebViewEvent, native_browser_hold, native_browser_snapshot};
+use crate::{State, backend::Backend};
 
 const CAPACITY: usize = 16;
 type Reply = Result<Value, String>;
@@ -91,16 +91,69 @@ pub(super) struct Bridge {
 
 struct Snapshot {
     request: Request,
+    view: View,
     document: String,
     content: Receiver<Result<String, codenomad_desktop_webview::WebViewError>>,
 }
 
 struct Navigation {
     request: Request,
+    view: View,
     session: String,
     workspace: String,
     registration: String,
     first_navigation: u64,
+}
+
+/// The window whose native view serves a request's session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Main,
+    Floating,
+}
+
+/// The request's binding and view: the floating window serves its session first.
+fn route(s: &State, params: &Value) -> Option<(Backend, View)> {
+    let matches =
+        |b: &Backend| params["sessionID"] == b.session && allows_workspace(params, &b.workspace);
+    if let Some(backend) = super::detached::hold_target(s).filter(matches) {
+        return Some((backend, View::Floating));
+    }
+    native_browser_hold::target(s)
+        .filter(matches)
+        .map(|b| (b, View::Main))
+}
+
+fn platform(s: &State, view: View) -> Option<&PlatformHost> {
+    match view {
+        View::Main => Some(&s.preview.platform),
+        View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
+    }
+}
+
+fn platform_mut(s: &mut State, view: View) -> Option<&mut PlatformHost> {
+    match view {
+        View::Main => Some(&mut s.preview.platform),
+        View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
+    }
+}
+
+fn is_target(s: &State, view: View, session: &str) -> bool {
+    platform(s, view).is_some_and(|platform| {
+        platform.active_key() == Some(&(ViewKind::WebPreview, session.to_owned()))
+    })
+}
+
+/// The view shows `session` to the person, unobstructed.
+fn showing(s: &State, view: View, session: &str) -> bool {
+    match view {
+        View::Main => {
+            super::is_showing_for_active_session(s)
+                && !super::is_occluded(s)
+                && is_target(s, view, session)
+        }
+        View::Floating => super::detached::showing(s, session),
+    }
 }
 
 impl Bridge {
@@ -209,19 +262,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     if let Some(snapshot) = bridge.snapshot.take() {
-        let doc = s.preview.platform.document();
-        let owned = native_browser_hold::target(s).is_some_and(|backend| {
-            snapshot.request.params["sessionID"] == backend.session
-                && allows_workspace(&snapshot.request.params, &backend.workspace)
-                && s.preview.is_target(ViewKind::WebPreview, &backend.session)
+        let owned = route(s, &snapshot.request.params).is_some_and(|(backend, view)| {
+            view == snapshot.view && showing(s, view, &backend.session)
         });
+        let current = platform(s, snapshot.view).map(PlatformHost::document);
         if !snapshot.request.live()
             || !owned
-            || super::is_occluded(s)
-            || !super::is_showing_for_active_session(s)
-            || !doc.visible
-            || doc.loading
-            || doc.witness() != snapshot.document
+            || !current.is_some_and(|doc| {
+                doc.visible && !doc.loading && doc.witness() == snapshot.document
+            })
         {
             snapshot
                 .request
@@ -229,11 +278,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             match snapshot.content.try_recv() {
                 Ok(Ok(content)) => {
-                    let result = native_browser_snapshot::receive(
-                        &content,
-                        &snapshot.request.params["command"],
-                        s.preview.platform.document_mut(),
-                    );
+                    let result = match platform_mut(s, snapshot.view) {
+                        Some(platform) => native_browser_snapshot::receive(
+                            &content,
+                            &snapshot.request.params["command"],
+                            platform.document_mut(),
+                        ),
+                        None => Err("Browser preview target changed".into()),
+                    };
                     snapshot.request.answer(result);
                 }
                 Err(codenomad_client::TryRecvError::Empty) => {
@@ -274,21 +326,27 @@ fn allows_workspace(params: &Value, workspace: &str) -> bool {
 }
 
 fn confirm(s: &State, flight: Navigation) -> Option<Navigation> {
-    let current = native_browser_hold::target(s);
-    let doc = s.preview.platform.document();
+    let current = route(s, &flight.request.params);
+    let Some(platform) = platform(s, flight.view) else {
+        flight
+            .request
+            .answer(Err("Browser preview target changed".into()));
+        return None;
+    };
+    let doc = platform.document();
     if !flight.request.live()
-        || !current.is_some_and(|backend| {
-            backend.workspace == flight.workspace && backend.session == flight.session
+        || !current.is_some_and(|(backend, view)| {
+            view == flight.view
+                && backend.workspace == flight.workspace
+                && backend.session == flight.session
         })
         || doc.registration != flight.registration
-        || super::is_occluded(s)
-        || !super::is_showing_for_active_session(s)
-        || !s.preview.is_target(ViewKind::WebPreview, &flight.session)
+        || !showing(s, flight.view, &flight.session)
     {
         flight
             .request
             .answer(Err("Browser preview target changed".into()));
-    } else if s.preview.platform.unavailable_key().is_some() {
+    } else if platform.unavailable_key().is_some() {
         flight
             .request
             .answer(Err("Browser preview is unavailable".into()));
@@ -311,19 +369,17 @@ fn confirm(s: &State, flight: Navigation) -> Option<Navigation> {
 }
 
 fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
-    let Some(backend) = native_browser_hold::target(s).filter(|backend| {
-        request.params["sessionID"] == backend.session
-            && allows_workspace(&request.params, &backend.workspace)
-    }) else {
+    let Some((backend, view)) = route(s, &request.params) else {
         request.answer(Err(
             "No visible local window has the owning project tab".into()
         ));
         return false;
     };
-    let doc = s.preview.platform.document();
-    let showing = super::is_showing_for_active_session(s)
-        && !super::is_occluded(s)
-        && s.preview.is_target(ViewKind::WebPreview, &backend.session);
+    let Some(doc) = platform(s, view).map(PlatformHost::document) else {
+        request.answer(Err("Browser preview target changed".into()));
+        return false;
+    };
+    let showing = showing(s, view, &backend.session);
     if request.method == "browser.probe" {
         let available = showing && doc.ready && doc.visible && !doc.registration.is_empty();
         let result = if available {
@@ -344,12 +400,19 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         ));
         return false;
     }
-    if super::is_occluded(s)
-        || super::is_active_sidecar(s)
-        || super::conflict_for_active(s).is_some()
+    let blocked = match view {
+        View::Main => {
+            super::is_occluded(s)
+                || super::is_active_sidecar(s)
+                || super::conflict_for_active(s).is_some()
+        }
+        // Opening shows a main-window preview, but never reveals a hidden floating window.
+        View::Floating => !showing,
+    };
+    if blocked
         || bridge.flight.is_some()
         || bridge.snapshot.is_some()
-        || (s.preview.is_target(ViewKind::WebPreview, &backend.session) && doc.loading)
+        || (is_target(s, view, &backend.session) && doc.loading)
         || (!opening
             && (!showing
                 || !doc.ready
@@ -363,19 +426,23 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         let document = doc.witness();
         let (sender, content) = bounded(1);
         let wake = s.wake.clone();
-        match s.preview.platform.snapshot(move |result| {
-            let _ = sender.try_send(result);
-            wake();
-        }) {
-            Ok(()) => {
+        let started = platform(s, view).map(|platform| {
+            platform.snapshot(move |result| {
+                let _ = sender.try_send(result);
+                wake();
+            })
+        });
+        match started {
+            Some(Ok(())) => {
                 tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
                 bridge.snapshot = Some(Snapshot {
                     request,
+                    view,
                     document,
                     content,
                 });
             }
-            Err(_) => request.answer(Err("Browser preview snapshot is unavailable".into())),
+            _ => request.answer(Err("Browser preview snapshot is unavailable".into())),
         }
         return false;
     }
@@ -398,22 +465,26 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         return false;
     }
     let old = (doc.registration.clone(), doc.navigation);
-    let key = super::active_tab_key(s);
-    super::open_session_preview(s, &backend.session, &key, Some(&url), None, tx);
-    let doc = s.preview.platform.document();
-    if doc.registration.is_empty() || !s.preview.is_target(ViewKind::WebPreview, &backend.session) {
+    match view {
+        View::Main => {
+            let key = super::active_tab_key(s);
+            super::open_session_preview(s, &backend.session, &key, Some(&url), None, tx);
+        }
+        View::Floating => super::detached::navigate(s, &url, tx),
+    }
+    let registration = platform(s, view)
+        .map(|platform| platform.document().registration.clone())
+        .unwrap_or_default();
+    if registration.is_empty() || !is_target(s, view, &backend.session) {
         request.answer(Err("Browser preview is unavailable".into()));
         return true;
     }
-    let first_navigation = if doc.registration == old.0 {
-        old.1 + 1
-    } else {
-        1
-    };
+    let first_navigation = if registration == old.0 { old.1 + 1 } else { 1 };
     tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
     bridge.flight = Some(Navigation {
         request,
-        registration: doc.registration.clone(),
+        view,
+        registration,
         first_navigation,
         session: backend.session,
         workspace: backend.workspace,

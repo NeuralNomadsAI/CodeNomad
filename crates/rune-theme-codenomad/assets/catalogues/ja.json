@@ -2276,6 +2276,7 @@
   "sessionPreview.comment.mode": "コメントモード",
   "sessionPreview.comment.prompt": "選択した要素で変更すべき内容を説明してください。",
   "sessionPreview.comment.title": "プレビューコメントを追加",
+  "sessionPreview.detach": "フローティングウィンドウ",
   "sessionPreview.forward": "進む",
   "sessionPreview.open.button": "Web プレビューを開く",
   "sessionPreview.open.cancel": "キャンセル",
