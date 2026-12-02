@@ -10,7 +10,7 @@ pub mod state;
 mod ui;
 pub(crate) mod view;
 pub use ui::Ui;
-pub(crate) use view::{reader, tree};
+pub(crate) use view::tree;
 
 pub(crate) fn has_preview(s: &crate::State) -> bool {
     s.files

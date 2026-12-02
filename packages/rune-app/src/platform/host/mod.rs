@@ -87,15 +87,20 @@ enum HostLease {
 }
 #[derive(Debug)]
 pub struct StopReport {
+    #[cfg(test)]
     pub forced: bool,
+    #[cfg(test)]
     pub native_cleanup_confirmed: bool,
+    #[cfg(test)]
     pub exit_code: Option<i32>,
 }
 impl Controller {
+    #[cfg(test)]
     pub fn launch(&self, config: LaunchConfig) -> io::Result<ChildHost> {
         self.launch_with_lease_hook(config, || {})
     }
 
+    #[cfg(test)]
     pub(crate) fn launch_with_lease_hook(
         &self,
         config: LaunchConfig,
@@ -345,11 +350,9 @@ impl ChildHost {
     pub fn has_exited(&mut self) -> bool {
         self.stopped || self.process.try_wait().ok().flatten().is_some()
     }
+    #[cfg(test)]
     pub fn generation(&self) -> u64 {
         self.generation
-    }
-    pub fn url(&self) -> &str {
-        &self.url
     }
     #[cfg(not(target_os = "android"))]
     pub fn cookie_name(&self) -> &str {
@@ -430,8 +433,11 @@ impl ChildHost {
         self.pending_renewal.lock().unwrap().take();
         if self.stopped {
             return Ok(StopReport {
+                #[cfg(test)]
                 forced: false,
+                #[cfg(test)]
                 native_cleanup_confirmed: self.output.lock().unwrap().cleanup == Some(true),
+                #[cfg(test)]
                 exit_code: self.process.try_wait()?.and_then(|s| s.code()),
             });
         }
@@ -479,9 +485,14 @@ impl ChildHost {
         );
         self.stopped = true;
         self.lease.take();
+        #[cfg(not(test))]
+        let _ = status;
         Ok(StopReport {
+            #[cfg(test)]
             forced,
+            #[cfg(test)]
             native_cleanup_confirmed: self.output.lock().unwrap().cleanup == Some(true),
+            #[cfg(test)]
             exit_code: status.and_then(|s| s.code()),
         })
     }

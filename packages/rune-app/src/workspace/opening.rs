@@ -234,6 +234,7 @@ impl Openings {
         }
         self.schedule();
     }
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
     pub fn pending(&self) -> Vec<Cleanup> {
         self.state()
             .map(|s| {

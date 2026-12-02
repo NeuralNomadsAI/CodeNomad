@@ -595,7 +595,7 @@ pub(crate) fn render_snapshot(
     let top = allocate(&forest, 0, budget).unwrap_or_else(|| {
         let mut fallback = vec![Emitted::View {
             view: &forest[0],
-            budget: minimum(&forest[0], 0),
+            budget: minimum(&forest[0]),
         }];
         if forest.len() > 1 {
             fallback.push(Emitted::More(forest.len() - 1));
@@ -784,7 +784,7 @@ fn measure_forest(items: &mut [ViewNode], depth: usize, ref_cost: usize) -> usiz
     total
 }
 
-fn minimum(item: &ViewNode, depth: usize) -> usize {
+fn minimum(item: &ViewNode) -> usize {
     item.own
         + if item.children.is_empty() {
             0
@@ -801,7 +801,7 @@ fn allocate<'a>(items: &'a [ViewNode], depth: usize, budget: usize) -> Option<Ve
     if items.is_empty() {
         return Some(Vec::new());
     }
-    let minimums: Vec<usize> = items.iter().map(|item| minimum(item, depth)).collect();
+    let minimums: Vec<usize> = items.iter().map(minimum).collect();
     let floor: usize = minimums.iter().sum();
     if floor <= budget {
         let mut low = 0usize;

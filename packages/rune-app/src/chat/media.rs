@@ -367,6 +367,7 @@ impl Pictures {
         (image.is_ready() && image.error().is_none()).then(|| image.clone())
     }
 
+    #[cfg(test)]
     pub(super) fn local_slot(
         &self,
         key: &str,

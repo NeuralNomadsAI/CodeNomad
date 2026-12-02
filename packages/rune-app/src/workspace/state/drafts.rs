@@ -1656,6 +1656,7 @@ fn reject_unconfirmed_for(
     ui.changed();
 }
 
+#[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub fn bound(s: &mut State, backend: &Backend) -> String {
     bound_with_adopt(s, backend, false)
 }

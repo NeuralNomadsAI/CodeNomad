@@ -9,6 +9,7 @@ use rune_theme_codenomad::{
 };
 use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
+#[cfg(any(target_arch = "wasm32", not(test)))]
 pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization-v1";
 pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
@@ -35,6 +36,7 @@ pub(crate) struct RightPanelCustomization {
 }
 
 impl RightPanelCustomization {
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn parse(raw: &str) -> Self {
         let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw) else {
             return Self::default();
@@ -65,6 +67,7 @@ impl RightPanelCustomization {
         }
     }
 
+    #[cfg(any(target_arch = "wasm32", not(test)))]
     pub(crate) fn to_json_string(&self) -> Option<String> {
         serde_json::to_string(&serde_json::json!({
             "tabOrder": self.tab_order,

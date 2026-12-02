@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use serde_json::Value;
@@ -31,7 +31,8 @@ fn valid_revision(id: &str) -> bool {
             .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9' | b'-'))
 }
 
-pub fn default_preference_path() -> Option<PathBuf> {
+#[cfg(not(test))]
+pub fn default_preference_path() -> Option<std::path::PathBuf> {
     super::manifest::desktop_user_data_base()
         .map(|base| base.join("device-speech").join("choice.json"))
 }

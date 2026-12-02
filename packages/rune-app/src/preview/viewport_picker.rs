@@ -45,6 +45,7 @@ impl Preset {
         }
     }
 
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn fit(self, canvas: [f32; 4], clip: Option<[f32; 4]>) -> Option<Frame> {
         let [x, y, w, h] = canvas.map(f64::from);
         if ![x, y, w, h].into_iter().all(f64::is_finite) || w < 1.0 || h < 1.0 {
@@ -82,6 +83,7 @@ impl Preset {
     }
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Frame {
     pub(super) rect: [f64; 4],

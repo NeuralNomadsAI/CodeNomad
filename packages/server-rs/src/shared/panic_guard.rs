@@ -1,5 +1,5 @@
 //! A handler panic answers 500 and leaves the server usable, as an exception
-//! does in the reference (audit I3). `Lock` keeps the shared inventories usable
+//! does in the reference. `Lock` keeps the shared inventories usable
 //! after a panic while one was held; its `lock()` returns `Result<_, Infallible>`
 //! so existing `lock().unwrap()` call sites stay unchanged.
 use axum::{

@@ -18,6 +18,7 @@ pub struct ParsedPcmWav {
 }
 
 /// Wraps signed 16-bit LE 16 kHz mono PCM bytes in a canonical 44-byte RIFF/WAVE container.
+#[cfg(test)]
 pub fn encode_mono_s16le_wav(pcm: &[u8]) -> Option<Vec<u8>> {
     encode_mono_s16le_wav_at(pcm, PCM_RATE)
 }

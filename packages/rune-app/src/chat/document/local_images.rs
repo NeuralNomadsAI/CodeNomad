@@ -621,6 +621,7 @@ fn decode_uri_component(value: &str) -> Cow<'_, str> {
 /// Matches the literal path against completed tool images, then (for a plain path written in
 /// Markdown, never one already decoded from a `file:` URL, and never after an ambiguous match)
 /// its percent-decoded form.
+#[cfg(test)]
 pub(super) fn match_local_image<'a>(
     candidates: &'a [Candidate],
     path: &str,

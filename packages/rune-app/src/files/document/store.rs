@@ -233,10 +233,6 @@ impl Store {
         total
     }
 
-    pub(super) fn has_edits(&self, server: &str, instance: &str) -> bool {
-        self.has_matching_edits(|key| key.server == server && key.instance == instance)
-    }
-
     fn has_matching_edits(&self, accepts: impl Fn(&Key) -> bool) -> bool {
         // Never hold the registry lock while waiting for a draft.
         let drafts: Vec<_> = lock(&self.0)

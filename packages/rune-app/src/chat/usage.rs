@@ -214,20 +214,6 @@ pub(crate) fn session_thread_body(s: &State) -> Option<El> {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn session(s: &State) -> Option<El> {
-    let (chips, _) = session_header_chips(s, true)?;
-    let mut panel = rune::col().full_width().separate(Space::Sm).child(
-        layout::action_row()
-            .key("status-session-usage")
-            .children(chips),
-    );
-    if let Some(body) = session_thread_body(s) {
-        panel = panel.child(body);
-    }
-    Some(panel)
-}
-
 fn disclosure(
     s: &State,
     key: String,

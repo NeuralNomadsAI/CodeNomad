@@ -19,7 +19,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub type Failure = Box<dyn std::error::Error>;
-/// Handshake, then request headers, must arrive within these (audit M1).
+/// Handshake, then request headers, must arrive within these.
 pub const HANDSHAKE: Duration = Duration::from_secs(5);
 pub const IDLE: Duration = Duration::from_secs(10);
 pub struct Listener {

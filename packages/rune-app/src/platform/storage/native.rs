@@ -644,7 +644,7 @@ impl Store {
         })
         .await?
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(test), not(target_os = "android")))]
     pub(crate) async fn hydrate_draft_snapshot(
         &self,
         bytes: Vec<u8>,
@@ -991,6 +991,7 @@ impl Store {
         })
         .await?
     }
+    #[cfg(test)]
     pub fn start_save_outlines(
         &self,
         bytes: Vec<u8>,
@@ -1044,9 +1045,11 @@ impl Store {
             .await?
         }
     }
+    #[cfg(test)]
     pub async fn save_outlines(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save_outlines(bytes).await
     }
+    #[cfg(test)]
     pub fn start_save(
         &self,
         bytes: Vec<u8>,
@@ -1106,6 +1109,7 @@ impl Store {
             .await?
         }
     }
+    #[cfg(test)]
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save(bytes).await
     }
@@ -1132,6 +1136,7 @@ impl Store {
             }
         }
     }
+    #[cfg(test)]
     pub fn save_exit(&self, bytes: Vec<u8>) -> Result<()> {
         self.save_exit_inner(bytes, None)
     }

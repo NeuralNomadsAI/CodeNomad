@@ -1,9 +1,10 @@
 //! Concise localized summaries of post-#1791 `launch.when` criteria,
 //! native Automation rules, timestamps, and bounded run history (#1802 / #1803).
+#[cfg(test)]
+use codenomad_client::missions::{CalendarLastOutcome, RunState, Status, Summary};
 use codenomad_client::missions::{
-    CalendarLastOutcome, CalendarLaunchHistoryEntry, CalendarTrigger, CalendarView,
-    CriterionConnector, LaunchCriterion, LaunchPolicy, RepositoryEvent, RepositoryProvider,
-    RunState, Status, Summary, Template,
+    CalendarLaunchHistoryEntry, CalendarTrigger, CalendarView, CriterionConnector, LaunchCriterion,
+    LaunchPolicy, RepositoryEvent, RepositoryProvider, Template,
 };
 use rune_theme_codenomad::catalogue;
 

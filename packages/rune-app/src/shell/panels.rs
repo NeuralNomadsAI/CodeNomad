@@ -209,7 +209,7 @@ impl Panels {
         panel_overlay_open: bool,
         tx: &mut Tx,
     ) -> (bool, Option<usize>) {
-        let _ = wake;
+        let _ = (wake, panel_overlay_open);
         let tab_scroll_changed = self.tab_strip.poll_scroll(tx);
         #[cfg(target_arch = "wasm32")]
         {

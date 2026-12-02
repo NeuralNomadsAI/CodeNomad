@@ -142,7 +142,7 @@ fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
     (bytes.len() <= limit).then_some(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn solid_scopes_root() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
@@ -167,7 +167,7 @@ fn solid_scopes_root() -> Option<PathBuf> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn default_solid_client_state_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));

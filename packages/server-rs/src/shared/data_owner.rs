@@ -1,5 +1,5 @@
 //! The data folder belongs to the account running the server and is private
-//! from the first start (audit F2): extension HTML, preferences, receipts and
+//! from the first start: extension HTML, preferences, receipts and
 //! identities under it are never writable by another local account.
 use std::{io, path::Path};
 

@@ -66,6 +66,7 @@ pub(crate) struct Reader {
     request: Demand,
     events: Receiver<(u64, u64, Event)>,
     connection: Arc<AtomicU64>,
+    #[cfg(target_arch = "wasm32")]
     revoked: Arc<AtomicBool>,
     generation: u64,
     prefetched: Option<PrefetchedWindow>,
@@ -146,6 +147,7 @@ impl Reader {
                 request,
                 events,
                 connection: connection.clone(),
+                #[cfg(target_arch = "wasm32")]
                 revoked: revoked.clone(),
                 generation: 0,
                 prefetched: None,

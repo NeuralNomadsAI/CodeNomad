@@ -203,25 +203,6 @@ impl Ui {
     pub fn drawer(&self) -> super::layout::Drawer {
         super::layout::resolve(self.host_width.unwrap_or(0.0), self.panel)
     }
-    pub fn resize(&mut self, width: f32, tx: &mut rune::Tx) {
-        if !width.is_finite() || width < 0.0 || self.host_width == Some(width) {
-            return;
-        }
-        let was_pinned = self.drawer().pinned;
-        self.host_width = Some(width);
-        if !self.shell_managed
-            && was_pinned
-            && !self.drawer().pinned
-            && tx.focused().is_some_and(|key| {
-                key.starts_with("file-row-")
-                    || key.starts_with("file-eye-")
-                    || key.starts_with("file-retry-")
-            })
-        {
-            tx.focus("files-toggle", true);
-        }
-        self.demand();
-    }
     pub fn detach_session(&mut self) {
         self.close_reader();
         self.backend.session.clear();

@@ -139,6 +139,7 @@ impl Tree {
     pub fn busy(&self, path: &str) -> bool {
         self.requests.contains_key(path)
     }
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
     pub fn expanded(&self, path: &str) -> bool {
         self.state.expanded.contains(path)
     }

@@ -164,7 +164,9 @@ impl Drop for AcquireFuture {
     }
 }
 
-pub struct ReadPermit(PermitKind);
+pub struct ReadPermit {
+    _kind: PermitKind,
+}
 
 #[allow(dead_code)]
 enum PermitKind {
@@ -200,7 +202,9 @@ impl Reads {
     pub async fn background(&self, cancelled: &Receiver<()>) -> Option<ReadPermit> {
         cancellable(cancelled, self.shared.acquire(false))
             .await
-            .map(|permit| ReadPermit(PermitKind::Shared(permit)))
+            .map(|permit| ReadPermit {
+                _kind: PermitKind::Shared(permit),
+            })
     }
     /// Interactive reads for the currently visible panel (e.g. Files › Changes / Commits),
     /// sharing the platform budget with background scans while jumping ahead of queued
@@ -208,12 +212,16 @@ impl Reads {
     pub async fn visible(&self, cancelled: &Receiver<()>) -> Option<ReadPermit> {
         cancellable(cancelled, self.shared.acquire(true))
             .await
-            .map(|permit| ReadPermit(PermitKind::Shared(permit)))
+            .map(|permit| ReadPermit {
+                _kind: PermitKind::Shared(permit),
+            })
     }
     pub async fn preview(&self, cancelled: &Receiver<()>) -> Option<ReadPermit> {
         cancellable(cancelled, self.preview.acquire_arc())
             .await
-            .map(|permit| ReadPermit(PermitKind::Preview(permit)))
+            .map(|permit| ReadPermit {
+                _kind: PermitKind::Preview(permit),
+            })
     }
 }
 pub async fn cancellable<T>(cancelled: &Receiver<()>, task: impl Future<Output = T>) -> Option<T> {
