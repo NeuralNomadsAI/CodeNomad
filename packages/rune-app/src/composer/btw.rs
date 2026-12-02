@@ -493,6 +493,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
             has_answer: answer_content.is_some(),
             copy_failed: s.composer.aside.copy_failed,
             viewport,
+            rtl: rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl",
         },
         answer_content,
         &s.composer.aside.floating,

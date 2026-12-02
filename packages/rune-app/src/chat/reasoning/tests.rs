@@ -267,12 +267,20 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
         .iter()
         .find(|el| el.key.as_deref() == Some(&block_key("step2", 0)))
         .expect("step2 continuation reasoning passage");
-    let step1_block = elements
+    let step1_part = elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("step1"))
-        .expect("step1 message block");
-    let assistant_bg = step1_block.fill;
-    assert!(assistant_bg.a > 0.0, "step1 message block must have a fill");
+        .find(|el| el.key.as_deref() == Some(&block_key("step1", 0)))
+        .expect("step1 reasoning passage");
+    let assistant_bg = elements
+        .iter()
+        .find(|el| {
+            el.fill.a > 0.0
+                && el.rect[0] <= step1_part.rect[0] + 0.5
+                && el.rect[1] <= step1_part.rect[1] + 0.5
+                && el.rect[1] + el.rect[3] >= step1_part.rect[1] + step1_part.rect[3] - 0.5
+        })
+        .expect("step1 reasoning passage must sit on message-assistant-bg")
+        .fill;
     assert!(
         elements.iter().any(|el| {
             el.fill == assistant_bg

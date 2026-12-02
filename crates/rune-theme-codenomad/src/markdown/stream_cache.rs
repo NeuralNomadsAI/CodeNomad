@@ -405,9 +405,11 @@ pub(super) fn normalize_prose_cached<'a>(
     fallback_label: &dyn Fn(&str, bool) -> Option<String>,
     normalize_uncached: NormalizeUncached,
 ) -> Cow<'a, str> {
-    // Link reference definitions (`[label]: ...`) and footnote definitions (`[^id]: ...`)
-    // can retroactively alter earlier blocks, so parse whole whenever `]:` is present.
-    if source.contains("]:") || !source.contains('\n') {
+    // Link reference definitions (`[label]: ...`), footnote definitions (`[^id]: ...`),
+    // and Markdown images (`![...](...)`, whose `fallback_label` callback may be stateful
+    // across duplicate destinations) parse whole so they never advance stateful callbacks
+    // speculatively or diverge from uncached normalization.
+    if source.contains("]:") || source.contains("![") || !source.contains('\n') {
         return normalize_tail(source, truncated, fallback_label, normalize_uncached);
     }
 

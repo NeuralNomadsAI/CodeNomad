@@ -33,6 +33,7 @@ pub struct Props<'a> {
     pub has_answer: bool,
     pub copy_failed: bool,
     pub viewport: [f32; 2],
+    pub rtl: bool,
 }
 
 fn button_key<S: 'static>(
@@ -284,7 +285,11 @@ pub fn overlay<S: 'static>(
     let max_width = 36.0 * t.number("font-size-base").px();
     let width = max_width.min((viewport_w - 2.0 * margin).max(0.0));
     let default_top = (viewport_h * 0.15).round().max(margin);
-    let default_left = (viewport_w - width - margin).max(margin);
+    let default_left = if props.rtl {
+        margin
+    } else {
+        (viewport_w - width - margin).max(margin)
+    };
     let [left, top] = floating.pin_in(
         [default_left, default_top],
         [viewport_w, viewport_h],
