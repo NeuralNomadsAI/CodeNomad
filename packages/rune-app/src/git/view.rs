@@ -371,7 +371,7 @@ fn edit(
         {
             return lens(ui);
         }
-        s.rejected_edit = rune::edit::TextEdit::new("");
+        *s.rejected_edit = rune::edit::TextEdit::new("");
         &mut s.rejected_edit
     }
 }

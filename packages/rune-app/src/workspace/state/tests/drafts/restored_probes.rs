@@ -543,6 +543,11 @@ fn restored_draft_probe_fencing_batching_and_reauth_resume() {
                         200,
                         r#"[{"id":"ws-batch","location":{"directory":"/fixture"}}]"#.into(),
                     )
+                } else if path.starts_with("/workspaces/ws-batch/instance/api/session/active") {
+                    (
+                        200,
+                        r#"{"data":{},"paginated":true,"nextCursor":null}"#.into(),
+                    )
                 } else if let Some(id) =
                     path.strip_prefix("/workspaces/ws-batch/instance/api/session/")
                 {

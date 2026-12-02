@@ -76,7 +76,7 @@ struct State {
     input_scope: std::rc::Rc<()>,
     #[cfg(target_arch = "wasm32")]
     web_composer_input_epoch: u64,
-    rejected_edit: TextEdit,
+    rejected_edit: Box<TextEdit>,
     workspace: Option<workspace::Ui>,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
@@ -177,7 +177,7 @@ fn init() -> State {
         input_scope: std::rc::Rc::new(()),
         #[cfg(target_arch = "wasm32")]
         web_composer_input_epoch: 0,
-        rejected_edit: TextEdit::new(""),
+        rejected_edit: Box::new(TextEdit::new("")),
         workspace: None,
         shell: Default::default(),
         command_palette: Default::default(),
@@ -662,7 +662,16 @@ mod state_layout_tests {
         let size = std::mem::size_of::<State>();
         assert!(
             size <= 5 * 1024,
-            "State grew to {size} bytes; keep large sub-states boxed to stay within Windows's 2 MiB debug stack"
+            "State grew to {size} bytes (agent={}, files={}, workspace={}, reader={}, draft={}, rejected_edit={}, screen={}, documents={}, reads={}); keep large sub-states boxed to stay within Windows's 2 MiB debug stack",
+            std::mem::size_of::<Option<crate::agent::Ui>>(),
+            std::mem::size_of::<Option<crate::files::Ui>>(),
+            std::mem::size_of::<Option<crate::workspace::Ui>>(),
+            std::mem::size_of::<Option<crate::chat::reader::Reader>>(),
+            std::mem::size_of::<rune::edit::TextEdit>(),
+            std::mem::size_of::<rune::edit::TextEdit>(),
+            std::mem::size_of::<crate::screen::Screen>(),
+            std::mem::size_of::<crate::files::document::store::Store>(),
+            std::mem::size_of::<crate::platform::reads::Reads>(),
         );
     }
 }

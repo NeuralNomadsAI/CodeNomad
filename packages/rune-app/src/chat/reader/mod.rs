@@ -65,7 +65,7 @@ pub(crate) struct Reader {
     #[cfg(target_arch = "wasm32")]
     revoked: Arc<AtomicBool>,
     generation: u64,
-    prefetched: Option<PrefetchedWindow>,
+    prefetched: Option<Box<PrefetchedWindow>>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
     provisional_empty: bool,
     cached_preview: bool,

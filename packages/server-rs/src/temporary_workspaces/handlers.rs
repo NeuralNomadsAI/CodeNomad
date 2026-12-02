@@ -33,7 +33,7 @@ const REMOVE_RETRIES: usize = if cfg!(test) { 1 } else { 5 };
 const REMOVE_RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 200 });
 
 #[derive(Debug)]
-struct TempError {
+pub(super) struct TempError {
     code: &'static str,
     message: String,
     status: Status,

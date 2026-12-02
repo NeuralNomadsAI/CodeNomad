@@ -12,11 +12,11 @@ impl Reader {
         window: Receiver<(String, crate::history::Page)>,
         fence: codenomad_client::backend::WindowFence,
     ) {
-        self.prefetched = Some(PrefetchedWindow {
+        self.prefetched = Some(Box::new(PrefetchedWindow {
             stamp,
             response: window,
             fence,
-        });
+        }));
     }
 
     pub(in crate::chat) fn cold_start(&mut self) {

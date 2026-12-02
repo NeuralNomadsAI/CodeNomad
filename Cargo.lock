@@ -26,7 +26,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.21.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -49,7 +49,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.2"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -80,7 +80,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.35.2"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2579,7 +2579,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "30.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -3284,7 +3284,7 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "fontique",
  "harfrust",
@@ -3953,7 +3953,7 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -4027,7 +4027,7 @@ dependencies = [
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "js-sys",
  "libc",
@@ -4046,7 +4046,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "js-sys",
  "parley",
@@ -4060,7 +4060,7 @@ dependencies = [
 [[package]]
 name = "rune-gpu"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "bytemuck",
  "objc2 0.6.5",
@@ -4078,7 +4078,7 @@ dependencies = [
 [[package]]
 name = "rune-highlights"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "unicode-ident",
  "wasmparser",
@@ -4087,7 +4087,7 @@ dependencies = [
 [[package]]
 name = "rune-image"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "avif-parse",
  "blake3",
@@ -4109,7 +4109,7 @@ dependencies = [
 [[package]]
 name = "rune-kit"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "icu_normalizer",
  "pulldown-cmark",
@@ -4123,7 +4123,7 @@ dependencies = [
 [[package]]
 name = "rune-luau"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "js-sys",
  "mlua",
@@ -4140,7 +4140,7 @@ dependencies = [
 [[package]]
 name = "rune-media"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "ash",
  "blake3",
@@ -4169,7 +4169,7 @@ dependencies = [
 [[package]]
 name = "rune-mermaid"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "rune",
 ]
@@ -4177,12 +4177,12 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 
 [[package]]
 name = "rune-spell"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -4195,7 +4195,7 @@ dependencies = [
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "wgpu",
  "windows",
@@ -4213,7 +4213,7 @@ dependencies = [
 [[package]]
 name = "rune-taffy"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "stacker",
  "taffy",
@@ -4222,7 +4222,7 @@ dependencies = [
 [[package]]
 name = "rune-text"
 version = "0.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "bytemuck",
  "fontique",
@@ -4238,12 +4238,12 @@ dependencies = [
  "rune-tiny-skia-path",
  "rustc-hash 2.1.3",
  "skrifa",
- "swash",
  "unicode-segmentation",
  "wasm-bindgen",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
+ "zeno",
  "zeroize",
 ]
 
@@ -4262,7 +4262,7 @@ dependencies = [
 [[package]]
 name = "rune-tiny-skia-path"
 version = "0.11.4"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "arrayref",
  "bytemuck",
@@ -4393,7 +4393,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "log",
  "smithay-client-toolkit",
@@ -4744,17 +4744,6 @@ checksum = "68c7541fff44b35860c1a7a47a7cadf3e4a304c457b58f9870d9706ece028afc"
 dependencies = [
  "kurbo",
  "siphasher",
-]
-
-[[package]]
-name = "swash"
-version = "0.2.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e"
-dependencies = [
- "skrifa",
- "yazi",
- "zeno",
 ]
 
 [[package]]
@@ -5811,7 +5800,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -6201,7 +6190,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/NeuralNomadsAI/rune?rev=39c398a744b502032387f3fbc2d63e6ca1b68654#39c398a744b502032387f3fbc2d63e6ca1b68654"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=4aec78769c9db8229f9a982b755aa90b48bd0acc#4aec78769c9db8229f9a982b755aa90b48bd0acc"
 dependencies = [
  "ahash",
  "android-activity",
@@ -6394,12 +6383,6 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
-
-[[package]]
-name = "yazi"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac366ea532fa8ee6a992cec9dea525b1dc284e69702f36c2ab5fbebadc81ec86"
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

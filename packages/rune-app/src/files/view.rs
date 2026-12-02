@@ -626,7 +626,7 @@ fn reader_content(s: &State) -> El {
                     {
                         return &mut ui.presentation.search.query;
                     }
-                    s.rejected_edit = rune::TextEdit::new("");
+                    *s.rejected_edit = rune::TextEdit::new("");
                     &mut s.rejected_edit
                 },
                 document_action_tx(s, move |ui, tx| {

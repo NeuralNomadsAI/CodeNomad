@@ -200,7 +200,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
         if s.current_scope(&edit_scope) {
             &mut s.status_services.plugins.add_spec
         } else {
-            s.rejected_edit = rune::TextEdit::new("");
+            *s.rejected_edit = rune::TextEdit::new("");
             &mut s.rejected_edit
         }
     })

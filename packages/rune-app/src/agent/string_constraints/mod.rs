@@ -82,7 +82,7 @@ pub(super) enum CompileError {
 }
 
 #[derive(Clone)]
-pub(super) enum CachedPattern {
+enum CachedPattern {
     Compiled(Arc<Pattern>),
     Deferred { cannot_match_empty: bool },
     InvalidSyntax,

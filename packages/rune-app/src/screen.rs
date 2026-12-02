@@ -144,7 +144,7 @@ impl State {
         self.renew_scope();
     }
     pub fn editor(&mut self, scope: &Rc<()>, target: Editor) -> &mut TextEdit {
-        self.rejected_edit = TextEdit::new("");
+        *self.rejected_edit = TextEdit::new("");
         if !self.current_scope(scope) {
             return &mut self.rejected_edit;
         }

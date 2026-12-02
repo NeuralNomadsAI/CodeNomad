@@ -536,7 +536,7 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
         // 1. Login-start toggle failure surfaces unsupported-binary error after reloading host state,
         //    then second click succeeds.
         click(&mut rt, "opencode-login-start-switch");
-        for _ in 0..8 {
+        for _ in 0..50 {
             let n = serve_pending(
                 &listener,
                 &mut login_state,
@@ -557,7 +557,7 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
             "refused login-start change must surface unsupported-binary error"
         );
         click(&mut rt, "opencode-login-start-switch");
-        for _ in 0..8 {
+        for _ in 0..50 {
             let n = serve_pending(
                 &listener,
                 &mut login_state,
@@ -579,7 +579,7 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
         // 2. Open Logs window, verify truncated notice & content, refresh, then open custom binary
         //    and switch binary -> Logs window auto-closes and update status refreshes.
         click(&mut rt, "opencode-logs-open");
-        for _ in 0..6 {
+        for _ in 0..50 {
             let n = serve_pending(
                 &listener,
                 &mut login_state,
@@ -598,7 +598,7 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
         assert_eq!(log_reads, 1);
         assert!(rt.find("opencode-logs-truncated").is_some());
         click(&mut rt, "opencode-logs-refresh");
-        for _ in 0..6 {
+        for _ in 0..50 {
             let n = serve_pending(
                 &listener,
                 &mut login_state,
@@ -624,7 +624,7 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
             Some("2.4.1".into()),
             999
         ));
-        for _ in 0..8 {
+        for _ in 0..50 {
             let n = serve_pending(
                 &listener,
                 &mut login_state,

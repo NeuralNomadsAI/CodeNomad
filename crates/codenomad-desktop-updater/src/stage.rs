@@ -379,11 +379,13 @@ impl Drop for PreparedInstall {
     fn drop(&mut self) {
         if !self.executed {
             #[cfg(target_os = "macos")]
-            if let PreparedInstallPlan::Macos { extract_dir, .. } = &self.plan {
+            {
+                let PreparedInstallPlan::Macos { extract_dir, .. } = &self.plan;
                 let _ = fs::remove_dir_all(extract_dir);
             }
             #[cfg(target_os = "linux")]
-            if let PreparedInstallPlan::Linux { temp_sibling, .. } = &self.plan {
+            {
+                let PreparedInstallPlan::Linux { temp_sibling, .. } = &self.plan;
                 let _ = fs::remove_file(temp_sibling);
             }
         }

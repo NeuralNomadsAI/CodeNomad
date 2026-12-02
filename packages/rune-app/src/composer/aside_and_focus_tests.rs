@@ -582,7 +582,7 @@ fn model_selector_shows_friendly_names_filters_provider_slash_id_and_disables_fa
 
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
-            a.search = TextEdit::new("openai/gpt-5");
+            *a.search = TextEdit::new("openai/gpt-5");
         }
     });
     rt.frame(0.02);
