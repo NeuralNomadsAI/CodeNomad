@@ -1375,7 +1375,7 @@ fn attest_server_reprobes_on_voluntary_stream_handoff_but_not_on_transport_drop(
 }
 
 #[test]
-fn sh47_sessions_requests_root_only_desc_and_cursor_limit_continuations() {
+fn sessions_requests_root_only_desc_and_cursor_limit_continuations() {
     run(async {
         let server = Server::start(vec![
             reply(

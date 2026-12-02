@@ -474,7 +474,7 @@ fn impossible_active_total_stops_on_the_first_page() {
 }
 
 #[test]
-fn ba1_two_page_outline_over_16384_entries_accepts_and_projects_19069_messages() {
+fn two_page_outline_over_16384_entries_accepts_and_projects_19069_messages() {
     let total = 19_069usize;
     let first_entries: Vec<Value> = (1..=PAGE_ENTRIES)
         .map(|seq| entry(&format!("m-{seq}"), seq as u64))

@@ -43,7 +43,7 @@ async fn read_request_headers(
 }
 
 #[test]
-fn ba106_native_prompt_connection_refused_before_upload_is_rejected() {
+fn native_prompt_connection_refused_before_upload_is_rejected() {
     run(async {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
@@ -65,7 +65,7 @@ fn ba106_native_prompt_connection_refused_before_upload_is_rejected() {
 }
 
 #[test]
-fn ba106_native_prompt_connection_closes_after_upload_is_unconfirmed() {
+fn native_prompt_connection_closes_after_upload_is_unconfirmed() {
     run(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -321,7 +321,7 @@ fn fresh_session_uses_the_same_projected_history_after_admission() {
 }
 
 #[test]
-fn ba106_a_different_http_receipt_cannot_settle_an_exact_prompt_attempt() {
+fn a_different_http_receipt_cannot_settle_an_exact_prompt_attempt() {
     use crate::{recovery::receipts, transport::PromptOutcome};
     run(async {
         let server = Server::new(vec![

@@ -165,7 +165,7 @@ impl Backend {
     }
 
     /// Returns the native `time.idle` boundary when the latest session inventory observed
-    /// `outcome == "interrupted"` for this session (`BA30`).
+    /// `outcome == "interrupted"` for this session.
     pub fn session_interrupted_boundary(&self, project: &Project, session_id: &str) -> Option<u64> {
         self.client
             .session_interrupted_boundary(&project.id, session_id)

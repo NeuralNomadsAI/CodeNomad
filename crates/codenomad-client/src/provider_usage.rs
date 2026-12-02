@@ -612,7 +612,7 @@ fn windows_preserve_server_json_order() {
     assert_eq!(
         keys,
         vec!["weekly", "credits_balance"],
-        "BA34: windows must keep JSON insertion order (weekly before credits_balance)"
+        "windows must keep JSON insertion order (weekly before credits_balance)"
     );
 }
 
@@ -661,7 +661,7 @@ fn provider_usage_http_fetch_preserves_window_order() {
     assert_eq!(
         keys,
         vec!["weekly", "credits_balance"],
-        "BA34: live HTTP provider_usage() fetch must preserve JSON window key order"
+        "live HTTP provider_usage() fetch must preserve JSON window key order"
     );
 }
 
