@@ -1,0 +1,558 @@
+use super::{
+    IDLE_STATUS_VISIBILITY_SECS, MAX_TRACKED_SESSIONS, RetryMarker, SessionRowStatus, Tracker,
+    retry_seconds_and_wake,
+};
+
+impl Tracker {
+    pub(in crate::workspace::state) fn mission_working_sessions(
+        &self,
+    ) -> impl Iterator<Item = &str> {
+        self.sessions
+            .iter()
+            .filter(|(_, marker)| marker.working)
+            .map(|(id, _)| id.as_str())
+    }
+
+    pub(in crate::workspace::state) fn mission_pending_sessions(
+        &self,
+    ) -> impl Iterator<Item = (&str, bool)> {
+        self.sessions.iter().filter_map(|(id, marker)| {
+            if !marker.pending_permissions.is_empty() {
+                Some((id.as_str(), true))
+            } else if !marker.pending_forms.is_empty() {
+                Some((id.as_str(), false))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(crate) fn any_needs_input(&self) -> bool {
+        self.sessions.values().any(|marker| {
+            !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty()
+        })
+    }
+
+    pub(in crate::workspace::state) fn parent_id(&self, session_id: &str) -> Option<&str> {
+        self.sessions
+            .get(session_id)
+            .and_then(|marker| marker.parent_id.as_deref())
+    }
+
+    pub(in crate::workspace::state) fn children_of(&self, parent_id: &str) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter_map(|(id, marker)| {
+                (marker.parent_id.as_deref() == Some(parent_id)).then(|| id.clone())
+            })
+            .collect()
+    }
+
+    pub(in crate::workspace::state) fn hydrate_seen_interrupted(
+        &mut self,
+        saved: &std::collections::BTreeMap<String, u64>,
+    ) {
+        for (id, &boundary) in saved {
+            self.seen_interrupted.entry(id.clone()).or_insert(boundary);
+        }
+    }
+
+    pub(super) fn record_recent_activity(&mut self, session_id: &str, observed: u64) {
+        const MAX_RECENT_ACTIVITY: usize = MAX_TRACKED_SESSIONS * 2;
+        if let Some(slot) = self.recent_activity.get_mut(session_id) {
+            *slot = (*slot).max(observed);
+            return;
+        }
+        if self.recent_activity.len() >= MAX_RECENT_ACTIVITY
+            && let Some((oldest, oldest_stamp)) = self
+                .recent_activity
+                .iter()
+                .min_by_key(|(_, stamp)| **stamp)
+                .map(|(id, stamp)| (id.clone(), *stamp))
+        {
+            // Never evict a stamp newer than an in-flight `/api/session/active` read or
+            // continuation without fencing it first, or a stale snapshot could resurrect an
+            // idle/deleted session.
+            let invalidates_active = self
+                .active_hydration
+                .as_ref()
+                .is_some_and(|h| oldest_stamp > h.started_at)
+                || self
+                    .active_continuation
+                    .as_ref()
+                    .is_some_and(|c| oldest_stamp > c.started_at);
+            if invalidates_active {
+                self.active_hydration = None;
+                self.active_continuation = None;
+                self.active_hydration_needed = true;
+            }
+            self.recent_activity.remove(&oldest);
+        }
+        self.recent_activity.insert(session_id.to_owned(), observed);
+    }
+
+    pub(in crate::workspace::state) fn clear(&mut self) {
+        self.sessions.clear();
+        self.seen_interrupted.clear();
+        self.recent_activity.clear();
+        self.request_dirs.clear();
+        self.pending_parents.clear();
+        self.parent_lookup = None;
+        self.active_hydration = None;
+        self.active_continuation = None;
+        self.active_hydration_workspace = None;
+        self.active_hydration_needed = false;
+        self.active_retry_after = None;
+        self.active_retry_backoff = 0.0;
+        self.bound_working = None;
+        self.last_visible = false;
+        self.reconciled_agent_instance = 0;
+        self.reconciled_external_perms_rev = 0;
+        self.reconciled_forms_rev = 0;
+        self.reconciled_own_perms_rev = 0;
+        self.reconciled_own_forms_rev = 0;
+        self.reconciled_external_requests_rev = 0;
+    }
+
+    pub(in crate::workspace::state) fn remove(&mut self, session_id: &str) {
+        self.record_recent_activity(session_id, codenomad_client::stream::pending_observation());
+        self.sessions.remove(session_id);
+        self.seen_interrupted.remove(session_id);
+        self.pending_parents.retain(|id| id != session_id);
+        if self
+            .parent_lookup
+            .as_ref()
+            .is_some_and(|lookup| lookup.session_id == session_id)
+        {
+            self.parent_lookup = None;
+        }
+    }
+
+    pub(in crate::workspace::state) fn is_working(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_some_and(|marker| marker.working)
+    }
+
+    pub(in crate::workspace::state) fn any_working(&self) -> bool {
+        self.sessions.values().any(|marker| marker.working)
+    }
+
+    pub(in crate::workspace::state) fn observe_moved(&mut self, session_id: &str) {
+        self.remove(session_id);
+        // Cancel any pre-move in-flight hydration/continuation so its stale complete reply
+        // cannot clear `active_hydration_needed` before a post-move refresh runs.
+        self.active_hydration = None;
+        self.active_continuation = None;
+        self.active_hydration_needed = true;
+        self.active_retry_after = None;
+        self.active_retry_backoff = 0.0;
+    }
+
+    pub(in crate::workspace::state) fn observe_bound_working(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        stamp_fresh: bool,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let was_working = self
+            .sessions
+            .get(session_id)
+            .is_some_and(|entry| entry.working);
+        let observed =
+            (stamp_fresh && !was_working).then(codenomad_client::stream::pending_observation);
+        if let Some(obs) = observed {
+            self.record_recent_activity(session_id, obs);
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        if let Some(obs) = observed {
+            entry.activity_observed = obs;
+        }
+        entry.working = true;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        self.seen_interrupted.remove(session_id);
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_working(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        let obs = codenomad_client::stream::pending_observation();
+        self.record_recent_activity(session_id, obs);
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = true;
+        entry.compacting = false;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        entry.retry = None;
+        entry.activity_observed = obs;
+        self.seen_interrupted.remove(session_id);
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_compacting(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        let obs = codenomad_client::stream::pending_observation();
+        self.record_recent_activity(session_id, obs);
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = true;
+        entry.compacting = true;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        entry.retry = None;
+        entry.activity_observed = obs;
+        self.seen_interrupted.remove(session_id);
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_interrupted(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        let obs = codenomad_client::stream::pending_observation();
+        self.record_recent_activity(session_id, obs);
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = false;
+        entry.compacting = false;
+        entry.interrupted = true;
+        entry.idle_since = None;
+        entry.retry = None;
+        entry.activity_observed = obs;
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_retrying(
+        &mut self,
+        session_id: &str,
+        next_at: f64,
+        attempt: u32,
+        message: String,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        let obs = codenomad_client::stream::pending_observation();
+        self.record_recent_activity(session_id, obs);
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = true;
+        entry.compacting = false;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        entry.activity_observed = obs;
+        let (last_seconds, _) = retry_seconds_and_wake(next_at, now);
+        entry.retry = Some(RetryMarker {
+            next_at,
+            attempt,
+            message,
+            last_seconds,
+            recovering: false,
+        });
+        self.seen_interrupted.remove(session_id);
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(crate) fn observe_permission_asked(
+        &mut self,
+        session_id: &str,
+        request_id: String,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        self.add_pending(
+            false,
+            session_id,
+            request_id,
+            known_parent,
+            now,
+            keep_unseen_subagent_idle_status,
+        );
+    }
+
+    pub(crate) fn record_request_dir(&mut self, form: bool, request_id: &str, dir: &str) {
+        let key = (form, request_id.to_owned());
+        if self.request_dirs.len() < 4096 || self.request_dirs.contains_key(&key) {
+            self.request_dirs.insert(key, dir.to_owned());
+        }
+    }
+
+    fn add_pending(
+        &mut self,
+        form: bool,
+        session_id: &str,
+        request_id: String,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen: bool,
+    ) {
+        if self.settled_requests.contains(form, &request_id) {
+            return;
+        }
+        if !self.ensure_capacity(session_id, now, keep_unseen) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        let pending = if form {
+            &mut entry.pending_forms
+        } else {
+            &mut entry.pending_permissions
+        };
+        if pending.len() < 128 {
+            pending.entry(request_id).or_insert(0);
+        }
+        entry.idle_since = None;
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_permission_replied(
+        &mut self,
+        session_id: &str,
+        request_id: &str,
+    ) {
+        self.settled_requests.record(false, request_id);
+        self.request_dirs.remove(&(false, request_id.to_owned()));
+        if let Some(entry) = self.sessions.get_mut(session_id) {
+            entry.pending_permissions.remove(request_id);
+        }
+    }
+
+    pub(crate) fn observe_form_created(
+        &mut self,
+        session_id: &str,
+        form_id: String,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        self.add_pending(
+            true,
+            session_id,
+            form_id,
+            known_parent,
+            now,
+            keep_unseen_subagent_idle_status,
+        );
+    }
+
+    pub(in crate::workspace::state) fn observe_form_resolved(
+        &mut self,
+        session_id: &str,
+        form_id: &str,
+    ) {
+        self.settled_requests.record(true, form_id);
+        self.request_dirs.remove(&(true, form_id.to_owned()));
+        if let Some(entry) = self.sessions.get_mut(session_id) {
+            entry.pending_forms.remove(form_id);
+        }
+    }
+
+    pub(crate) fn stamp_pending_hint(
+        &mut self,
+        form: bool,
+        session_id: &str,
+        request_id: &str,
+        observed: u64,
+    ) {
+        if let Some(marker) = self.sessions.get_mut(session_id) {
+            let pending = if form {
+                &mut marker.pending_forms
+            } else {
+                &mut marker.pending_permissions
+            };
+            if let Some(stamp) = pending.get_mut(request_id) {
+                *stamp = observed;
+            }
+        }
+    }
+
+    pub(in crate::workspace::state) fn observe_idle(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+    ) {
+        let obs = codenomad_client::stream::pending_observation();
+        self.record_recent_activity(session_id, obs);
+        let Some(entry) = self.sessions.get_mut(session_id) else {
+            // Sessions that start idle never receive an unseen idle marker.
+            return;
+        };
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.retry = None;
+        entry.activity_observed = obs;
+        if entry.working {
+            entry.working = false;
+            entry.compacting = false;
+            entry.idle_since = Some(now);
+            if !entry.parent_known {
+                self.queue_parent_lookup(session_id);
+            }
+        }
+    }
+
+    pub(in crate::workspace::state) fn clear_badge(&mut self, session_id: &str) -> bool {
+        let Some(marker) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        let mut changed = false;
+        if marker.interrupted {
+            marker.interrupted = false;
+            changed = true;
+        }
+        if !marker.working && marker.retry.is_none() && marker.idle_since.is_some() {
+            marker.idle_since = None;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn row_status(
+        &self,
+        session_id: &str,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) -> Option<SessionRowStatus> {
+        let marker = self.sessions.get(session_id)?;
+        if !marker.pending_permissions.is_empty() {
+            return Some(SessionRowStatus::NeedsPermission);
+        }
+        if !marker.pending_forms.is_empty() {
+            return Some(SessionRowStatus::NeedsInput);
+        }
+        if marker.interrupted {
+            return Some(SessionRowStatus::Interrupted);
+        }
+        if let Some(retry) = &marker.retry {
+            let (seconds, _) = retry_seconds_and_wake(retry.next_at, now);
+            return Some(SessionRowStatus::Retrying {
+                seconds,
+                attempt: retry.attempt,
+                message: retry.message.clone(),
+            });
+        }
+        if marker.working {
+            return Some(if marker.compacting {
+                SessionRowStatus::Compacting
+            } else {
+                SessionRowStatus::Working
+            });
+        }
+        let idle_since = marker.idle_since?;
+        if marker.parent_known
+            && marker.parent_id.is_some()
+            && !keep_unseen_subagent_idle_status
+            && idle_since + IDLE_STATUS_VISIBILITY_SECS <= now
+        {
+            return None;
+        }
+        Some(SessionRowStatus::Idle)
+    }
+
+    pub(in crate::workspace::state) fn poll_retry_deadlines(
+        &mut self,
+        now: f64,
+    ) -> (bool, Option<f64>) {
+        let mut changed = false;
+        let mut earliest: Option<f64> = None;
+        let mut prune = Vec::new();
+        for (id, marker) in &mut self.sessions {
+            let Some(retry) = &mut marker.retry else {
+                continue;
+            };
+            if retry.recovering && now >= retry.next_at {
+                marker.retry = None;
+                changed = true;
+                if !marker.working
+                    && marker.idle_since.is_none()
+                    && !marker.interrupted
+                    && marker.pending_permissions.is_empty()
+                    && marker.pending_forms.is_empty()
+                {
+                    prune.push(id.clone());
+                }
+                continue;
+            }
+            let (seconds, wake) = retry_seconds_and_wake(retry.next_at, now);
+            if retry.last_seconds != seconds {
+                retry.last_seconds = seconds;
+                changed = true;
+            }
+            if let Some(deadline) = wake.or_else(|| retry.recovering.then_some(retry.next_at)) {
+                earliest = Some(earliest.map_or(deadline, |prev| prev.min(deadline)));
+            }
+        }
+        for id in prune {
+            self.sessions.remove(&id);
+        }
+        (changed, earliest)
+    }
+}

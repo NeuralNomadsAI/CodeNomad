@@ -354,7 +354,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     );
     assert_eq!(from_value(&missions_json).unwrap(), snapshot(missions_tab));
 
-    // BA30: seenInterruptions round-trips at the Solid top-level tab field without emitting viewState,
+    // seenInterruptions round-trips at the Solid top-level tab field without emitting viewState,
     // tolerates more than MAX_DRAFTS entries, and trims Solid snapshots above MAX_SEEN_INTERRUPTIONS
     // to the newest boundaries instead of rejecting the workspace.
     let mut seen_tab = workspace();
@@ -1175,7 +1175,7 @@ fn utf16_budget_sheds_attachment_only_markers_before_priority_text_and_without_l
     assert!(!saved.drafts.contains_key(&tri_3));
     assert!(!saved.attachment_drafts.contains(&tri_3));
 
-    // 6. R7 Moyen 4: Cross-tier mixed drafts (tier 0: 101/201, tier 4 recovered: 120/175) with
+    // 6. Cross-tier mixed drafts (tier 0: 101/201, tier 4 recovered: 120/175) with
     // excess = 209 (201 < 209 <= 101 + 120) must shed text from both and preserve BOTH markers.
     let mut cross_tabs = Vec::new();
     let mut cross_tab = workspace();
@@ -1216,7 +1216,7 @@ fn utf16_budget_sheds_attachment_only_markers_before_priority_text_and_without_l
     assert!(saved.attachment_drafts.contains(&ord_mix));
     assert!(saved.attachment_drafts.contains(&rec_mix));
 
-    // 7. R7 Moyen 5: At the same tier, two standalone attachment-only markers (50 each) beat one
+    // 7. At the same tier, two standalone attachment-only markers (50 each) beat one
     // mixed marker (100) under keep_budget = 100, retaining 2 markers instead of 1.
     let mut stand_tabs = Vec::new();
     let mut stand_tab = workspace();

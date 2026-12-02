@@ -1,0 +1,377 @@
+use super::super::{Entry, State, Tab, Ui};
+use super::{
+    ActiveHydration, ActiveHydrationReply, MAX_RETRY_REMAINING_SECS, ParentLookup,
+    ParentLookupOutcome,
+};
+use crate::{Phase, backend::Backend, catalog::Project};
+use codenomad_client::{
+    bounded,
+    stream::{SessionActivityHint, SessionActivityKind},
+};
+use std::collections::VecDeque;
+
+pub(super) fn entry_knows_root(entry: &Entry, active: bool, s: &State, session_id: &str) -> bool {
+    if active {
+        s.screen.launcher().is_some_and(|l| {
+            l.listed_sessions.contains(session_id)
+                || l.linked.rows.iter().any(|row| row.id == session_id)
+        })
+    } else {
+        entry.listed_sessions.contains(session_id)
+            || entry.linked.rows.iter().any(|row| row.id == session_id)
+    }
+}
+
+pub(super) fn spawn_active_hydration(
+    s: &State,
+    backend: Backend,
+    project: Project,
+    generation: u64,
+    after: Option<String>,
+    started_at: u64,
+) -> ActiveHydration {
+    let (out, reply) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let workspace_id = project.id.clone();
+    crate::platform::spawn(async move {
+        let work = async {
+            let _permit = reads.background(&cancelled).await?;
+            Some(
+                match backend
+                    .active_sessions_from(&project, after.as_deref())
+                    .await
+                {
+                    Ok(active) => ActiveHydrationReply::Snapshot(active),
+                    Err(err) if err.is::<codenomad_client::catalog::ActiveCursorRejected>() => {
+                        ActiveHydrationReply::CursorRejected
+                    }
+                    Err(_) => ActiveHydrationReply::TransientFailure,
+                },
+            )
+        };
+        let result = codenomad_client::runtime::until_closed(&out, work)
+            .await
+            .flatten();
+        if let Some(reply) = result {
+            let _ = out.try_send(reply);
+            wake();
+        }
+    });
+    ActiveHydration {
+        workspace_id,
+        generation,
+        started_at,
+        reply,
+        _cancel: cancel,
+    }
+}
+
+pub(super) fn spawn_parent_lookup(
+    s: &State,
+    backend: Backend,
+    project: Project,
+    session_id: String,
+) -> ParentLookup {
+    let (out, reply) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let sid = session_id.clone();
+    crate::platform::spawn(async move {
+        let work = async {
+            let _permit = reads.background(&cancelled).await?;
+            Some(match backend.session_parent(&project, &sid).await {
+                Ok(Some(parent)) => ParentLookupOutcome::Resolved(parent),
+                Ok(None) => ParentLookupOutcome::ConfirmedAbsent,
+                Err(_) => ParentLookupOutcome::TransientFailure,
+            })
+        };
+        let result = codenomad_client::runtime::until_closed(&out, work)
+            .await
+            .flatten();
+        if let Some(outcome) = result {
+            let _ = out.try_send(outcome);
+            wake();
+        }
+    });
+    ParentLookup {
+        session_id,
+        reply,
+        _cancel: cancel,
+    }
+}
+
+pub(super) fn observe_bound_tab(
+    entry: &mut Entry,
+    active: bool,
+    s: &State,
+    now: f64,
+    keep_unseen: bool,
+) {
+    let Tab::Workspace(saved) = &entry.saved else {
+        return;
+    };
+    let Some(session_id) = saved.active_session_id.as_deref() else {
+        entry.idle_markers.bound_working = None;
+        return;
+    };
+    let working = if active {
+        !s.screen.is_launcher()
+            && (s.phase == Phase::Streaming
+                || s.agent.as_ref().is_some_and(|a| a.online && a.running))
+    } else {
+        entry
+            .cache
+            .as_ref()
+            .is_some_and(crate::workspace::cache::Cache::is_session_working)
+    };
+    let previous = entry
+        .idle_markers
+        .bound_working
+        .as_ref()
+        .filter(|(id, _)| id == session_id)
+        .map(|(_, prev)| *prev);
+    entry.idle_markers.bound_working = Some((session_id.to_owned(), working));
+    let known_parent = entry_knows_root(entry, active, s, session_id).then_some(None);
+    if working && previous != Some(true) {
+        entry.idle_markers.observe_bound_working(
+            session_id,
+            known_parent,
+            active,
+            now,
+            keep_unseen,
+        );
+    } else if !working && previous == Some(true) {
+        entry
+            .idle_markers
+            .observe_idle(session_id, known_parent, now);
+    }
+}
+
+pub(super) fn apply_hints(
+    ui: &mut Ui,
+    s: &mut State,
+    generation: u64,
+    hints: VecDeque<SessionActivityHint>,
+    now: f64,
+    keep_unseen: bool,
+) -> bool {
+    let mut catalogue_changed = false;
+    let mut seen_changed = false;
+    let mut activity_changed = false;
+    let active = ui.active;
+    let activity_overflowed = hints
+        .iter()
+        .any(|h| matches!(h.kind, SessionActivityKind::ActivityOverflow));
+    for (index, entry) in ui.entries.iter_mut().enumerate() {
+        if entry.idle_markers.watch_generation != generation || activity_overflowed {
+            entry.idle_markers.watch_generation = generation;
+            entry.idle_markers.schedule_reconnect_hydration();
+            activity_changed = true;
+        }
+        let Some(ws_id) = entry
+            .project
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .or(match &entry.saved {
+                Tab::Workspace(w) => w.workspace_id.as_deref(),
+                Tab::Blank | Tab::SideCar(_) => None,
+            })
+        else {
+            continue;
+        };
+        let ws_id = ws_id.to_owned();
+        for hint in hints.iter().filter(|h| h.workspace == ws_id) {
+            activity_changed = true;
+            let known_parent =
+                entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
+            match hint.kind {
+                SessionActivityKind::Working => {
+                    entry.idle_markers.observe_working(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
+                }
+                SessionActivityKind::Compacting => {
+                    entry.idle_markers.observe_compacting(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
+                }
+                SessionActivityKind::Interrupted => {
+                    entry.idle_markers.observe_interrupted(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                }
+                SessionActivityKind::Idle => {
+                    entry
+                        .idle_markers
+                        .observe_idle(&hint.session, known_parent, now);
+                }
+                SessionActivityKind::PermissionAsked(ref request_id) => {
+                    entry.idle_markers.observe_permission_asked(
+                        &hint.session,
+                        request_id.clone(),
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Some(dir) = hint.directory.as_deref() {
+                        entry
+                            .idle_markers
+                            .record_request_dir(false, request_id, dir);
+                    }
+                    entry.idle_markers.stamp_pending_hint(
+                        false,
+                        &hint.session,
+                        request_id,
+                        hint.observed,
+                    );
+                }
+                SessionActivityKind::PermissionReplied(ref request_id) => {
+                    entry
+                        .idle_markers
+                        .observe_permission_replied(&hint.session, request_id);
+                }
+                SessionActivityKind::FormCreated(ref form_id) => {
+                    entry.idle_markers.observe_form_created(
+                        &hint.session,
+                        form_id.clone(),
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Some(dir) = hint.directory.as_deref() {
+                        entry.idle_markers.record_request_dir(true, form_id, dir);
+                    }
+                    entry.idle_markers.stamp_pending_hint(
+                        true,
+                        &hint.session,
+                        form_id,
+                        hint.observed,
+                    );
+                }
+                SessionActivityKind::FormResolved(ref form_id) => {
+                    entry
+                        .idle_markers
+                        .observe_form_resolved(&hint.session, form_id);
+                }
+                SessionActivityKind::Retrying {
+                    next_ms,
+                    attempt,
+                    ref message,
+                } => {
+                    let wall_now_ms = crate::launcher::recent::now_epoch_ms();
+                    let remaining_secs = if next_ms > wall_now_ms {
+                        ((next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
+                    } else {
+                        0.0
+                    };
+                    entry.idle_markers.observe_retrying(
+                        &hint.session,
+                        now + remaining_secs,
+                        attempt,
+                        message.clone(),
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
+                }
+                SessionActivityKind::Deleted => {
+                    entry.idle_markers.remove(&hint.session);
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    s.session_snapshots.remove_session(&ws_id, &hint.session);
+                    s.saved_form_drafts.remove_session(&ws_id, &hint.session);
+                    if let Some(l) = s.screen.launcher_mut() {
+                        if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
+                            l.search_results.forget_session(&hint.session);
+                            l.sessions.retain(|row| row.id != hint.session);
+                            l.linked.rows.retain(|row| row.id != hint.session);
+                            l.listed_sessions.remove(&hint.session);
+                            catalogue_changed = true;
+                        }
+                        if let Some(conn) = &l.connection {
+                            conn.client
+                                .remove_session_archived_flag(&ws_id, &hint.session);
+                            conn.client.remove_session_node(&ws_id, &hint.session);
+                        }
+                    }
+                }
+                SessionActivityKind::Moved => {
+                    entry.idle_markers.observe_moved(&hint.session);
+                    activity_changed = true;
+                    if let Some(l) = s.screen.launcher_mut()
+                        && l.project.as_ref().is_some_and(|p| p.id == ws_id)
+                    {
+                        l.search_results.invalidate_catalogue();
+                        catalogue_changed = true;
+                    }
+                }
+                SessionActivityKind::Archived | SessionActivityKind::Unarchived => {
+                    let archived = matches!(hint.kind, SessionActivityKind::Archived);
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_archived_flag(&ws_id, &hint.session, archived);
+                        catalogue_changed = true;
+                    }
+                    if s.screen
+                        .launcher()
+                        .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
+                    {
+                        crate::shell::session_actions::archive_changed(s, &hint.session, archived);
+                    }
+                }
+                SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
+                    entry.idle_markers.schedule_reconnect_hydration();
+                }
+                SessionActivityKind::ResetWorkspace => {
+                    entry.idle_markers.reset_working_on_reconnect();
+                }
+            }
+        }
+    }
+    if seen_changed {
+        ui.changed();
+    }
+    catalogue_changed || activity_changed
+}
