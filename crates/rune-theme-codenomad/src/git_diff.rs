@@ -751,4 +751,107 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn split_unwrapped_view_keeps_single_line_height_and_scrolls_to_measured_end() {
+        let long = "const measured_split_diff_column_token = alpha_beta_gamma; ".repeat(4);
+        let mut state = DiffState::new(vec![FileDiff::from_texts(
+            "wide.ts",
+            &format!("{long}\n"),
+            &format!("{long}// tail\n"),
+        )]);
+        state.set_mode(DiffMode::Split);
+        state.set_wrap(false);
+
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, cx| {
+                crate::layout::render_with_dark(cx, true, |_| {
+                    rune::col().w_full().h_full().child(view(
+                        s,
+                        "git-diff-split-unwrap".into(),
+                        |s: &DiffState| s,
+                        |s: &mut DiffState| s,
+                        None,
+                    ))
+                })
+            },
+            (480.0, 260.0),
+            rune::Env::new(true, 1.0),
+        );
+        let settle = |rt: &mut rune::Runtime<DiffState>| {
+            for _ in 0..30 {
+                rt.frame(0.016);
+            }
+        };
+        rt.frame(0.0);
+        settle(&mut rt);
+
+        let find = |rt: &rune::Runtime<DiffState>, suffix: &str| {
+            let tail = format!("/{suffix}");
+            rt.elements()
+                .into_iter()
+                .find(|el| el.path.ends_with(&tail) && !el.exiting)
+                .unwrap_or_else(|| panic!("missing diff element ending with {tail}"))
+        };
+
+        let old_text = find(&rt, "df0.o1/old/code/text");
+        let new_text = find(&rt, "df0.o1/new/code/text");
+        let old_num = find(&rt, "df0.o1/old/n");
+        let new_num = find(&rt, "df0.o1/new/n");
+        let divider = find(&rt, "df0.o1/divider");
+        assert_eq!(
+            old_text.rect[3], 18.0,
+            "unwrapped split old line must stay single-line (18 pt): {:?}",
+            old_text.rect
+        );
+        assert_eq!(
+            new_text.rect[3], 18.0,
+            "unwrapped split new line must stay single-line (18 pt): {:?}",
+            new_text.rect
+        );
+        assert!(
+            new_text.rect[2] > 480.0,
+            "wide unwrapped line must exceed viewport width: {:?}",
+            new_text.rect
+        );
+
+        let old_x0 = old_text.rect[0];
+        let new_x0 = new_text.rect[0];
+        let old_num_x0 = old_num.rect[0];
+        let new_num_x0 = new_num.rect[0];
+        let divider_x0 = divider.rect[0];
+
+        rt.wheel_xy(240.0, 80.0, -240.0, 0.0);
+        settle(&mut rt);
+
+        let old_dx = old_x0 - find(&rt, "df0.o1/old/code/text").rect[0];
+        let new_dx = new_x0 - find(&rt, "df0.o1/new/code/text").rect[0];
+        assert!(old_dx > 80.0, "old pane must scroll horizontally: {old_dx}");
+        assert!(
+            (old_dx - new_dx).abs() < 0.5,
+            "split panes must scroll synchronously: old={old_dx}, new={new_dx}"
+        );
+        assert!(
+            (find(&rt, "df0.o1/old/n").rect[0] - old_num_x0).abs() < 0.5
+                && (find(&rt, "df0.o1/new/n").rect[0] - new_num_x0).abs() < 0.5
+                && (find(&rt, "df0.o1/divider").rect[0] - divider_x0).abs() < 0.5,
+            "gutters and split divider must stay pinned during horizontal scroll"
+        );
+
+        for _ in 0..20 {
+            rt.wheel_xy(240.0, 80.0, -400.0, 0.0);
+            settle(&mut rt);
+        }
+        let end_text = find(&rt, "df0.o1/new/code/text");
+        let end_pane = find(&rt, "df0.o1/new/code");
+        let text_right = end_text.rect[0] + end_text.rect[2];
+        let pane_right = end_pane.rect[0] + end_pane.rect[2];
+        assert!(
+            text_right <= pane_right + 1.0 && text_right >= end_pane.rect[0],
+            "trailing end of measured unwrapped line must be reachable: text={:?}, pane={:?}",
+            end_text.rect,
+            end_pane.rect
+        );
+    }
 }
