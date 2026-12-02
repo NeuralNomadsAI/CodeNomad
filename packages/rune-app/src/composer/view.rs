@@ -613,13 +613,11 @@ pub fn view(
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
     );
-    let dictation_button = super::speech::show_footer_button(s).then(|| super::speech::button(s));
-    let conversation_button =
-        super::live_voice::show_footer_button(s).then(|| super::live_voice::footer_button(s));
-    let voice_button = rune_theme_codenomad::live_voice::join_voice_controls(
-        dictation_button,
-        conversation_button,
-    );
+    let voice_button = match s.composer.voice.mode {
+        super::speech::Mode::Off => None,
+        super::speech::Mode::Dictation => Some(super::speech::button(s)),
+        super::speech::Mode::Conversation => Some(super::live_voice::footer_button(s)),
+    };
     let footer = theme_composer::footer_bar(
         context,
         theme_composer::trailing_actions(

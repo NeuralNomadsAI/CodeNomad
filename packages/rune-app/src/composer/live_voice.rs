@@ -22,10 +22,8 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu::Item,
     catalogue,
     live_voice::{self as theme_live, ClassicBarProps, ConsentProps, DockProps, TranscriptItem},
-    workspace_tree,
 };
 use serde_json::json;
 
@@ -455,10 +453,6 @@ pub(crate) fn is_conversation_running(s: &State) -> bool {
         Some(_) => s.composer.live_voice.is_running(),
         None => crate::chat::speech::is_conversation_mode(s),
     }
-}
-
-pub(crate) fn show_footer_button(s: &State) -> bool {
-    is_conversation_running(s) || s.composer.live_voice.is_open()
 }
 
 fn current_session_status(s: &State) -> &'static str {
@@ -1166,7 +1160,7 @@ pub(crate) fn footer_button(s: &State) -> El {
     } else {
         "promptInput.conversationMode.enable.title"
     });
-    if let Some((reason_key, _)) = (!active && !s.composer.live_voice.is_open())
+    if let Some((reason_key, _)) = (!active)
         .then(|| conversation_unavailable_reason(s))
         .flatten()
     {
@@ -1187,51 +1181,6 @@ pub(crate) fn footer_button(s: &State) -> El {
         false,
         screen::action_tx(&s.input_scope, |s, _| toggle_conversation(s)),
     )
-}
-
-pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
-    let locale = crate::strings::locale();
-    let running = is_conversation_running(s);
-    let retained = matches!(s.composer.live_voice.phase, LivePhase::Ended(_, _));
-    let dictation_active = s.composer.voice.is_recording() || s.composer.voice.is_transcribing();
-    let reason = if running || retained || dictation_active {
-        None
-    } else {
-        conversation_unavailable_reason(s)
-    };
-    let label = match reason {
-        Some((reason_key, _)) => catalogue::format(
-            locale,
-            "voice.command.unavailable",
-            &[
-                ("action", t("voice.command.conversation")),
-                ("reason", t(reason_key)),
-            ],
-        ),
-        None => t("voice.command.conversation").to_owned(),
-    };
-    let open_settings = reason.is_some_and(|(_, open)| open);
-    let disabled = dictation_active || reason.is_some_and(|(_, open)| !open);
-    let checkbox = if running {
-        &rune_theme_codenomad::composer::icons::CHECK_SQUARE
-    } else {
-        &rune_theme_codenomad::composer::icons::SQUARE
-    };
-    let mut item = Item::new(
-        "conversation",
-        &label,
-        screen::action_tx(&s.input_scope, move |s, _| {
-            if open_settings {
-                crate::settings::open_preferences(s);
-            } else {
-                toggle_conversation(s);
-            }
-        }),
-    );
-    item.checked = Some(running);
-    item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-    item.disabled = disabled;
-    Rc::new(item)
 }
 
 pub(crate) fn view(s: &State) -> Option<El> {

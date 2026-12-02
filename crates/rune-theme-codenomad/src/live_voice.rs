@@ -284,25 +284,6 @@ pub fn conversation_button<S: 'static>(
     btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-/// Joins optional dictation mic and conversation toggle cleanly inside the composer trailing voice slot.
-pub fn join_voice_controls(mic: Option<El>, conversation: Option<El>) -> Option<El> {
-    match (mic, conversation) {
-        (Some(m), Some(c)) => {
-            let t = tokens(layout::dark());
-            Some(
-                row()
-                    .center_y()
-                    .child(m)
-                    .child(el().w(1.0).h(18.0).fill(t.color("border-divider")))
-                    .child(c),
-            )
-        }
-        (Some(m), None) => Some(m),
-        (None, Some(c)) => Some(c),
-        (None, None) => None,
-    }
-}
-
 fn activity_meter(level: f32) -> El {
     let t = tokens(layout::dark());
     let clamped = level.clamp(0.0, 1.0);

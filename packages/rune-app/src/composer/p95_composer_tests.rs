@@ -364,7 +364,7 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
         );
 
         // When dictation mode IS active, all controls still fit on one row without overflow.
-        rt.update(|s, _| s.composer.voice.fixture_footer_active(true));
+        rt.update(|s, _| s.composer.voice.mode = speech::Mode::Dictation);
         rt.frame(0.02);
 
         let footer = rect(&rt, "composer-footer");
@@ -418,7 +418,7 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
     wait_until(&mut rt, |s| {
         speech::unavailable_reason_key(s) == "voice.command.device"
     });
-    rt.update(|s, _| s.composer.voice.fixture_footer_active(true));
+    rt.update(|s, _| s.composer.voice.mode = speech::Mode::Dictation);
     rt.frame(0.02);
 
     let tree = rt.accessibility_json();
@@ -723,8 +723,6 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     wait_until(&mut rt, |s| speech::unavailable_reason(s).is_none());
     rt.frame(0.02);
 
-    // 0. Footer hides voice buttons at rest (matching Legacy `prompt-input.tsx`);
-    // `showPromptVoiceInput: false` marks dictation off in the overflow menu.
     assert!(
         rt.find("composer-voice").is_none(),
         "voice button must stay hidden in composer footer at rest even when dictation is ready"
@@ -750,13 +748,21 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     });
     rt.frame(0.02);
 
-    // 1. Start dictation from the `…` overflow menu; footer mic appears while recording,
-    // second click on the footer mic stops & transcribes, and hides again once idle.
     click(&mut rt, "composer-more:trigger");
     let menu_tree = rt.accessibility_json();
     let voice_item = node(&menu_tree, "composer-more:item:voice").expect("voice menu item");
     assert!(!has_state(voice_item, "disabled"));
     click(&mut rt, "composer-more:item:voice");
+    assert!(!rt.state.composer.voice.is_recording());
+    click(&mut rt, "composer-more:trigger");
+    let menu = rt.accessibility_json();
+    assert!(has_state(
+        node(&menu, "composer-more:item:conversation").unwrap(),
+        "disabled"
+    ));
+    assert!(node(&menu, "composer-more:item:voice-cancel").is_none());
+    press_key(&mut rt, Key::Escape);
+    click(&mut rt, "composer-voice");
     assert!(rt.state.composer.voice.is_recording());
     // While recording (`!idle`), the Stop mic control remains mounted even if showPromptVoiceInput turns off.
     rt.update(|s, _| {
@@ -773,8 +779,8 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     assert!(!rt.state.composer.voice.is_transcribing());
     rt.frame(0.02);
     assert!(
-        rt.find("composer-voice").is_none(),
-        "voice button hides again once idle"
+        rt.find("composer-voice").is_some(),
+        "dictation stays selected after transcription"
     );
 
     // 2. Completed assistant message exposes Speak button, fetches synthesize/stream, and toggles stop.
@@ -795,4 +801,113 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
             .state_for("msg_a1"),
         crate::chat::speech::MessagePlaybackState::Idle
     );
+}
+
+#[test]
+fn voice_modes_are_mutually_exclusive_and_control_footer_button_visibility() {
+    use crate::platform::speech::{capture::mock_capture, live_audio, playback::mock_playback};
+    use codenomad_client::{
+        bounded,
+        live_voice::{LiveVoiceEngine, LiveVoiceEvent, LiveVoiceSocket},
+        settings::speech::VoiceConversationEngine,
+    };
+
+    let _capture_guard = mock_capture(true, None);
+    let _playback_guard = mock_playback(true);
+    let (_live_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
+
+    let (mut rt, _rx) = bound_runtime("http://127.0.0.1:9", (1280.0, 800.0));
+    rt.update(|s, _| {
+        let backend = s.composer.picker.backend().cloned().expect("backend");
+        s.composer.voice.fixture_capabilities_for_backend(
+            &backend,
+            parse_speech_capabilities(&json!({
+                "available": true,
+                "configured": true,
+                "provider": "openai",
+                "supportsStt": true,
+                "supportsTts": true,
+                "sttConfigured": true,
+                "ttsConfigured": true,
+                "supportsStreamingTts": true,
+                "supportsSeparateProviders": true,
+                "separateProviders": false
+            }))
+            .expect("speech capabilities"),
+        );
+        s.composer
+            .live_voice
+            .fixture_engine(VoiceConversationEngine::Classic);
+    });
+    rt.frame(0.02);
+
+    // Off: neither footer button is shown.
+    assert!(rt.find("composer-voice").is_none());
+    assert!(rt.find("composer-conversation").is_none());
+
+    // Selecting Conversation mode shows only the conversation button without starting it.
+    click(&mut rt, "composer-more:trigger");
+    click(&mut rt, "composer-more:item:conversation");
+    assert!(rt.find("composer-conversation").is_some());
+    assert!(rt.find("composer-voice").is_none());
+    assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
+
+    // Clicking the conversation footer button starts and stops classic conversation while keeping the button.
+    click(&mut rt, "composer-conversation");
+    assert!(crate::chat::speech::is_conversation_mode(&rt.state));
+    click(&mut rt, "composer-conversation");
+    assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
+    assert!(rt.find("composer-conversation").is_some());
+
+    // Re-open conversation, then switch to Dictation mode: conversation stops and button swaps to mic.
+    click(&mut rt, "composer-conversation");
+    assert!(crate::chat::speech::is_conversation_mode(&rt.state));
+    click(&mut rt, "composer-more:trigger");
+    let menu = rt.accessibility_json();
+    assert!(!has_state(
+        node(&menu, "composer-more:item:voice").expect("voice item"),
+        "disabled"
+    ));
+    click(&mut rt, "composer-more:item:voice");
+    assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
+    assert!(rt.find("composer-voice").is_some());
+    assert!(rt.find("composer-conversation").is_none());
+
+    // In Dictation mode, Conversation is disabled (greyed out), and unchecking Dictation returns to Off.
+    click(&mut rt, "composer-more:trigger");
+    let menu = rt.accessibility_json();
+    assert!(has_state(
+        node(&menu, "composer-more:item:conversation").expect("conversation item"),
+        "disabled"
+    ));
+    click(&mut rt, "composer-more:item:voice");
+    assert!(rt.find("composer-voice").is_none());
+    assert!(rt.find("composer-conversation").is_none());
+
+    // Live Voice conversation open -> switching to Dictation dismisses Live Voice and switches to mic.
+    rt.update(|s, _| {
+        s.composer.voice.mode = speech::Mode::Conversation;
+        s.composer
+            .live_voice
+            .fixture_engine(VoiceConversationEngine::OpenAiRealtime);
+        let (_ev_tx, ev_rx) = bounded::<LiveVoiceEvent>(8);
+        let (out_tx, _out_rx) = bounded::<String>(8);
+        let sock = LiveVoiceSocket::from_test_channels(ev_rx, out_tx);
+        let handle = live_audio::start_live_audio(24_000, 24_000, true, Arc::new(|| {}))
+            .expect("mock live audio");
+        super::live_voice::start_live_with_test_socket(
+            s,
+            LiveVoiceEngine::OpenAiRealtime,
+            sock,
+            handle,
+        );
+    });
+    rt.frame(0.02);
+    assert!(rt.state.composer.live_voice.is_running());
+    click(&mut rt, "composer-more:trigger");
+    click(&mut rt, "composer-more:item:voice");
+    assert!(!rt.state.composer.live_voice.is_running());
+    assert!(!rt.state.composer.live_voice.is_open());
+    assert!(rt.find("composer-voice").is_some());
+    assert!(rt.find("composer-conversation").is_none());
 }
