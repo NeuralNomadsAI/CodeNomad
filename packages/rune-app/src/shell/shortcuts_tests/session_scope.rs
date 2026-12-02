@@ -156,16 +156,18 @@ fn user_message_jump_and_clear_input_work_from_transcript_focus_and_respect_guar
         );
     });
     settle(&mut rt);
+    let (_, before_override_jump, _) = rt.state.transcript_display.reading().scroll_snapshot();
     send_key(&mut rt, Key::Command('k'), primary_mods(false));
     assert_eq!(rt.state.draft.text, "override draft");
     send_key(&mut rt, Key::Up, jump_mods());
-    assert_eq!(
-        rt.state.transcript_display.reading().scroll_snapshot().1,
-        back_down_offset
+    let (_, after_disabled_jump, _) = rt.state.transcript_display.reading().scroll_snapshot();
+    assert!(
+        (after_disabled_jump - before_override_jump).abs() < 1.0,
+        "disabled default Alt+Up must not jump: before={before_override_jump}, after={after_disabled_jump}"
     );
     send_key(&mut rt, Key::Function(2), Mods::default());
     assert!(
-        rt.state.transcript_display.reading().scroll_snapshot().1 < back_down_offset,
+        rt.state.transcript_display.reading().scroll_snapshot().1 < before_override_jump - 1.0,
         "custom F2 override must jump upward from transcript focus"
     );
 }
