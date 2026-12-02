@@ -439,7 +439,16 @@ fn filtered_sparse_tail_never_triggers_full_window_mount_fallback() {
         Whitespace(usize, usize),
         LocallyCollapsedGroup(usize),
     }
-    let cases: [(&str, (f32, f32), (f32, f32), usize, TailKind, usize, usize, usize); 10] = [
+    let cases: [(
+        &str,
+        (f32, f32),
+        (f32, f32),
+        usize,
+        TailKind,
+        usize,
+        usize,
+        usize,
+    ); 10] = [
         (
             "desktop-100-hidden",
             (1280.0, 900.0),
