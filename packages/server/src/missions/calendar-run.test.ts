@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { missionCalendarEventsSchema, missionCalendarOccurrence, runMissionCalendar, type MissionCalendarControl, type MissionCalendarNews } from "./calendar-run"
+import { MissionControlError } from "./control-error"
 import type { MissionJsonValue } from "./model"
 
 type Fake = { id: string; status: "active" | "completed" | "failed"; runState: "prepared" | "running"; revision: number; coordinatorSessionId: string
@@ -8,7 +9,8 @@ type Fake = { id: string; status: "active" | "completed" | "failed"; runState: "
 
 function fixture() {
   const missions = new Map<string, Fake>(), values = new Map<string, MissionJsonValue>(), calls: string[] = [], unusable = new Set<string>()
-  let failStart = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
+  // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
+  let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -25,8 +27,11 @@ function fixture() {
       if (failStart) {
         mission.runState = "running"; mission.revision = 2
         mission.control = { requestID: input.requestID, expectedRevision: input.expectedRevision, action: "start", pending: ["ses_coordinator"] }
+        if (failStart === "local") throw new MissionControlError("Mission state saved; retry the remaining native controls", "control-pending")
+        // A damaged journal also answers control-pending, with its control evidence unavailable.
+        if (failStart === "damaged") Object.assign(mission, { controlUnavailable: true })
         // As the RPC rejects it: the start is saved, its admission is not.
-        throw Object.assign(new Error("Mission state saved; retry the remaining native controls"), { data: { code: "control-pending" } })
+        throw Object.assign(new Error("Mission state saved; retry the remaining native controls"), { type: "mission.rejected", data: { code: "control-pending" } })
       }
       mission.runState = "running"; mission.revision = 3; delete mission.control
       return { mission }
@@ -44,7 +49,7 @@ function fixture() {
   const run = (number: number, news?: MissionCalendarNews, automationID = "aut_a", mission: Record<string, unknown> = {}, prepared?: string) =>
     runMissionCalendar(control, storage, "key", { automationID, run: number }, { objective: "Review", template: "custom", ...mission }, { news, prepared, now: () => clock += 1_000 })
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
-  return { missions, calls, run, unusable, prepare, failStarts: (value: boolean) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
+  return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
 }
 const launched = (missionID: string, history: unknown[] = [], coordinatorSessionID = "ses_1") => ({ outcome: "launched", missionID, status: "active", coordinatorSessionID, history, launches: history.length + 1 })
@@ -77,15 +82,24 @@ test("later runs wait while the launch is active; the next launch replaces it in
 
 test("a launch whose start did not finish is started by the next run with its original request", async () => {
   const f = fixture()
-  f.failStarts(true)
+  f.failStarts("rpc")
   // The run still answers with its launch: the programming keeps naming it rather than the one it replaced.
   assert.deepEqual(await f.run(1), launched("msn_calendar_aut_a_1"))
   assert.equal((await f.run(2)).outcome, "waiting", "a start still refused fails no run either")
   f.failStarts(false)
-  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal((await f.run(3)).outcome, "waiting")
   assert.deepEqual(f.calls.slice(-1), ["start msn_calendar_aut_a_1 calendar-start 1"])
   assert.equal(f.missions.get("msn_calendar_aut_a_1")!.control, undefined)
   assert.equal(f.missions.size, 1)
+})
+
+test("only a start still pending is left to the next run; any other refusal fails the run", async () => {
+  const local = fixture()
+  local.failStarts("local")
+  assert.equal((await local.run(1)).outcome, "launched", "the in-process refusal reads the same")
+  const damaged = fixture()
+  damaged.failStarts("damaged")
+  await assert.rejects(damaged.run(1), /retry the remaining native controls/)
 })
 
 test("events gate the launch, and their news waits for the active launch", async () => {
