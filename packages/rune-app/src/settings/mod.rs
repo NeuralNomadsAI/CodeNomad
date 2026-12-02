@@ -1411,7 +1411,7 @@ fn external_link_reports_sync_validation_and_fences_stale_launches() {
 
     rt.update(|link, tx| {
         link.open(
-            "https://neuralnomadsai.github.io/CodeNomad/en/settings.html",
+            "https://codenomad.neuralnomadsai.org/en/settings.html",
             tx,
             |l| Some(l),
         )
@@ -1419,14 +1419,14 @@ fn external_link_reports_sync_validation_and_fences_stale_launches() {
     assert!(!rt.state.failed());
     assert_eq!(
         rt.take_url_requests(),
-        ["https://neuralnomadsai.github.io/CodeNomad/en/settings.html"]
+        ["https://codenomad.neuralnomadsai.org/en/settings.html"]
     );
     rt.frame(0.02);
     assert!(!rt.state.failed());
 
     rt.update(|link, tx| {
         link.open(
-            "https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html",
+            "https://codenomad.neuralnomadsai.org/en/sponsor.html",
             tx,
             |l| Some(l),
         );

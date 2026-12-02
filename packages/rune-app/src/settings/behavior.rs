@@ -44,7 +44,7 @@ impl General {
             let pending = prefs.general_toggle_pending(toggle);
             let info = toggle.help().map(|(info_key, page)| {
                 let url = format!(
-                    "https://neuralnomadsai.github.io/CodeNomad/{}/{page}",
+                    "https://codenomad.neuralnomadsai.org/{}/{page}",
                     locale()
                 );
                 chrome::info_link(t(info_key), move |s: &mut S, tx| {
@@ -119,7 +119,7 @@ impl General {
         let trigger = trigger.description(current.map_or("", |index| labels[index]));
         let hint = t("settings.behavior.newConversationPermissions.info");
         let help = format!(
-            "https://neuralnomadsai.github.io/CodeNomad/{}/permissions.html#conversation-mode",
+            "https://codenomad.neuralnomadsai.org/{}/permissions.html#conversation-mode",
             locale()
         );
         let info = chrome::info_link(hint, move |s: &mut S, tx| {

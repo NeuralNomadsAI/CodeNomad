@@ -646,7 +646,7 @@ impl Info {
                     move |s: &mut S, tx| {
                         if let Some(info) = access(s) {
                             let url = format!(
-                                "https://neuralnomadsai.github.io/CodeNomad/{}/updates.html#feed",
+                                "https://codenomad.neuralnomadsai.org/{}/updates.html#feed",
                                 locale()
                             );
                             info.release_open
@@ -700,7 +700,7 @@ impl Info {
             }));
 
         let sponsor = format!(
-            "https://neuralnomadsai.github.io/CodeNomad/{}/sponsor.html",
+            "https://codenomad.neuralnomadsai.org/{}/sponsor.html",
             locale()
         );
         let support = card("settings.info.support.title")

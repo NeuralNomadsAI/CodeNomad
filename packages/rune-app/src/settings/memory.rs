@@ -472,7 +472,7 @@ pub(super) fn view<S: 'static>(
     let title = t("settings.memory.title");
     let hint = t("settings.memory.info");
     let url = format!(
-        "https://neuralnomadsai.github.io/CodeNomad/{}/settings.html#agent-memory",
+        "https://codenomad.neuralnomadsai.org/{}/settings.html#agent-memory",
         locale()
     );
     let info = chrome::info_link(hint, move |s, tx| {
