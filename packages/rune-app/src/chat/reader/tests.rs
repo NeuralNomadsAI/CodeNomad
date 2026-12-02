@@ -56,7 +56,7 @@ fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replace
     };
     // Live InitialWindowPreview (the event path) over a prefetched/cached one.
     let (mut reader, _lane) = Reader::open();
-    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.provisional_window = Some(Box::new(backend.history_fence().prefetched_window_fence()));
     reader.cached_preview = true;
     assert!(reader.mark_initial_preview(backend.history_fence()));
     assert!(reader.provisional_window.is_none() && !reader.cached_preview);
@@ -66,7 +66,7 @@ fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replace
 
     // Initial live preview over a prefetched/cached one.
     let (mut reader, _lane) = Reader::open();
-    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.provisional_window = Some(Box::new(backend.history_fence().prefetched_window_fence()));
     reader.cached_preview = true;
     assert!(reader.preview_initial(backend.history_fence(), &page("live")));
     assert!(reader.provisional_window.is_none() && !reader.cached_preview);
@@ -76,7 +76,7 @@ fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replace
     reader.install(true);
     let reading = Reading::default();
     reader.jump_latest(&reading);
-    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.provisional_window = Some(Box::new(backend.history_fence().prefetched_window_fence()));
     reader.cached_preview = true;
     let (mut displayed, mut can_older) = (Vec::new(), false);
     assert!(reader.preview_latest(

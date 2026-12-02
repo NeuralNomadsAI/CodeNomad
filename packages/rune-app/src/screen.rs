@@ -189,7 +189,7 @@ impl State {
                     }
                 }),
             Editor::Agent => Some(&mut self.composer.agent_search),
-            Editor::Model => self.agent.as_mut().map(|a| &mut a.search),
+            Editor::Model => self.agent.as_mut().map(|a| &mut *a.search),
             Editor::Composer => (self.composer_active() && !self.composer_editing_locked())
                 .then_some(&mut self.draft),
             Editor::Reason(id) => self.agent.as_mut().and_then(|a| a.reasons.get_mut(&id)),
