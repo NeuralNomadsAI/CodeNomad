@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 // browsers are filtered by `is_host_only_path` to match `gate.ts`.
 static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
-    ("GET",r"^/api/(?:meta|events|auth/status|filesystem|storage/(?:state/ui|config/(?:ui|server))|panel-extensions|workspaces)$"),
+    ("GET",r"^/api/(?:meta|events|auth/status|filesystem(?:/files/content)?|storage/(?:state/ui|config/(?:ui|server))|panel-extensions|workspaces)$"),
     ("POST",r"^/api/filesystem/folders$"),
     ("POST",r"^/api/panel-extensions(?:/inspect)?$"),
     ("PATCH DELETE",r"^/api/panel-extensions/[^/]+$"),
@@ -26,7 +26,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("POST",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+/(?:pause|resume)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),
-    ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
+    ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search|/content)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
     ("PUT",r"^/api/workspaces/[^/]+/files/content$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:git-init|worktrees/[^/]+/git-(?:stage|unstage|discard|commit|commit-amend))$"),
     ("POST",r"^/api/workspaces/[^/]+/(?:worktrees|sessions/[^/]+/worktree)$"),
@@ -576,6 +576,15 @@ mod tests {
         assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/content"));
         assert!(!admitted("POST", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
         assert!(!admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/admission/extra"));
+    }
+
+    #[test]
+    fn remote_catalog_admits_raw_file_content_routes() {
+        assert!(admitted("GET", "/api/filesystem/files/content"));
+        assert!(admitted("GET", "/api/workspaces/ws-1/files/content"));
+        assert!(admitted("PUT", "/api/workspaces/ws-1/files/content"));
+        assert!(!admitted("POST", "/api/filesystem/files/content"));
+        assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content"));
     }
 
     #[tokio::test]

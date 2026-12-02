@@ -32,11 +32,11 @@ pub struct Input {
 fn invalid() -> Error {
     error(Status::BAD_REQUEST, "Path is outside the authorized filesystem root")
 }
-fn text(status: Status, message: &str) -> Response {
+pub(super) fn text(status: Status, message: &str) -> Response {
     (status, [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], message.to_owned()).into_response()
 }
 /// Node's message for a failed `fs` call (`ENOENT: no such file or directory, scandir '…'`).
-fn node_error(e: &io::Error, call: &str, path: &str) -> String {
+pub(super) fn node_error(e: &io::Error, call: &str, path: &str) -> String {
     match e.kind() {
         io::ErrorKind::NotFound => format!("ENOENT: no such file or directory, {call} '{path}'"),
         io::ErrorKind::PermissionDenied => format!("EPERM: operation not permitted, {call} '{path}'"),
@@ -102,7 +102,7 @@ fn finish(prefix: String, rooted: bool, rest: &str, trailing: bool) -> String {
 
 /// `resolveUnrestrictedPath`: the server root by default, else an absolute path or one
 /// relative to the home folder.
-fn resolve_unrestricted(app: &App, input: Option<&str>) -> String {
+pub(super) fn resolve_unrestricted(app: &App, input: Option<&str>) -> String {
     match input {
         None | Some("" | "." | "./") => app.root.to_string_lossy().into_owned(),
         Some(DRIVES) if cfg!(windows) => DRIVES.into(),
