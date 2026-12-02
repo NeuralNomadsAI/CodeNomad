@@ -94,7 +94,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 1. **Ayarlar → Genel** bölümünde, oturum meşgulken gönderilen takipleri kuyruğa almak için **Gönderilen istemleri kuyruğa al** seçeneğini açın; çalışan görevi yönlendirmek için kapalı bırakın (varsayılan).
 2. Oturum meşgulken bu davranışı kullanarak bir takip gönderin. Diğer davranış için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Mesajı kuyruğa ekle** veya **Şimdi yönlendir** öğesini seçin ya da alternatif gönderme kısayolunu kullanın (Windows ve Linux'ta varsayılan **Alt+Enter**, macOS'ta **Cmd+Shift+Return**; bkz. [Kısayollar](shortcuts.md)).
-3. İstem kuyruğunda, giriş hala beklemedeyken **Şimdi yönlendir**, **Kuyruğa al**, **Kuyruktaki promptu düzenle** veya **Kuyruktaki promptu kaldır** öğesini kullanın.
+3. İstem kuyruğunda, giriş hala beklemedeyken **Kopyala**, **Şimdi yönlendir**, **Kuyruğa al**, **Kuyruktaki promptu düzenle** veya **Kuyruktaki promptu kaldır** öğesini kullanın. CodeNomad'ın henüz OpenCode'a iletmediği bir istem, düzenleme dışında aynı eylemleri sunar.
 
 | Teslimat | Etki |
 | --- | --- |
