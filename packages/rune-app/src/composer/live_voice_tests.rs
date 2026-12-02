@@ -870,6 +870,20 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
         speech::loaded_capabilities(&rt.state).is_some(),
         "the current capabilities stay usable until the re-read answers, so queued speech is not lost"
     );
+    // The fixture server is unreachable, so the re-read fails: the last valid capabilities stay.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while rt.state.composer.voice.capabilities_read_pending() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the capabilities re-read never settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(0.02);
+    }
+    assert!(
+        speech::loaded_capabilities(&rt.state).is_some(),
+        "a failed re-read must keep the last valid capabilities so Classic replies are still spoken"
+    );
 }
 
 #[test]

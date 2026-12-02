@@ -438,11 +438,20 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let matches = s.composer.voice.backend_key.as_ref() == Some(&pending.key);
             s.composer.voice.read = None;
             if matches {
-                s.composer.voice.state = match outcome {
-                    SpeechCapabilitiesOutcome::Loaded(caps) => CapState::Loaded(caps),
-                    SpeechCapabilitiesOutcome::Unsupported => CapState::Unsupported,
-                    SpeechCapabilitiesOutcome::Failed => CapState::Error,
-                };
+                match outcome {
+                    SpeechCapabilitiesOutcome::Loaded(caps) => {
+                        s.composer.voice.state = CapState::Loaded(caps);
+                    }
+                    SpeechCapabilitiesOutcome::Unsupported => {
+                        s.composer.voice.state = CapState::Unsupported;
+                    }
+                    // A failed re-read keeps this server's last valid capabilities, as Settings does.
+                    SpeechCapabilitiesOutcome::Failed
+                        if matches!(s.composer.voice.state, CapState::Loaded(_)) => {}
+                    SpeechCapabilitiesOutcome::Failed => {
+                        s.composer.voice.state = CapState::Error;
+                    }
+                }
             }
             changed = true;
         } else if pending.replies.is_closed() {
