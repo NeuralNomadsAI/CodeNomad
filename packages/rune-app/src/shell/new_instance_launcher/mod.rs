@@ -147,6 +147,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+#[cfg(test)]
 pub(crate) fn open(s: &mut State, tx: &mut Tx) -> bool {
     open_with_return_focus(s, None, tx)
 }

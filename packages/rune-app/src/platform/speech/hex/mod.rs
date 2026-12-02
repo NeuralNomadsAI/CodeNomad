@@ -16,16 +16,10 @@ fn shared_service() -> &'static service::HexService {
     HEX_SERVICE.get_or_init(service::HexService::default)
 }
 
+#[cfg(not(test))]
 pub fn read_selected_engine() -> Result<DictationEngine, ()> {
     let path = preference::default_preference_path().ok_or(())?;
     preference::read_preference(&path)
-}
-
-pub fn is_hex_ready() -> bool {
-    let Some(root) = manifest::default_hex_cache_root() else {
-        return false;
-    };
-    manifest::discover_installation(&root).is_some()
 }
 
 pub async fn transcribe_wav(
@@ -116,6 +110,7 @@ mod tests {
             files: vec![bin.clone()],
             directories: vec![dir.clone()],
             verified_artifacts: vec![(bin.clone(), spec)],
+            #[cfg(target_os = "macos")]
             mac_app: None,
             args_override: None,
         };

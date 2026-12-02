@@ -209,6 +209,7 @@ pub struct HexInstallation {
     /// Files whose SHA-256 digest must match before spawning Hex (cached per `FileStamp`).
     pub verified_artifacts: Vec<(PathBuf, ArtifactSpec)>,
     /// On macOS, the `Hex.app` bundle that must pass `codesign --verify --deep --strict` and version checks.
+    #[cfg(target_os = "macos")]
     pub mac_app: Option<PathBuf>,
     #[cfg(test)]
     pub args_override: Option<Vec<std::ffi::OsString>>,
@@ -342,6 +343,7 @@ pub fn discover_installation(root: &Path) -> Option<HexInstallation> {
         models_dir,
     ];
     let mut verified_artifacts = vec![(model_path, PARAKEET_MODEL), (vad_path, SILERO_VAD)];
+    #[cfg(target_os = "macos")]
     let mut mac_app = None;
 
     let engine_archive_or_bin = engine_dir.join(engine_spec.filename);
@@ -372,8 +374,13 @@ pub fn discover_installation(root: &Path) -> Option<HexInstallation> {
         files.push(mac_verified);
         directories.push(macos);
         directories.push(contents);
-        directories.push(app_dir.clone());
-        mac_app = Some(app_dir);
+        #[cfg(target_os = "macos")]
+        {
+            directories.push(app_dir.clone());
+            mac_app = Some(app_dir);
+        }
+        #[cfg(not(target_os = "macos"))]
+        directories.push(app_dir);
         (exe, app_stamp, archive_stamp)
     } else {
         let (exe_receipt, exe_stamp) = receipt_matches(&engine_archive_or_bin, engine_spec)?;
@@ -406,6 +413,7 @@ pub fn discover_installation(root: &Path) -> Option<HexInstallation> {
         files,
         directories,
         verified_artifacts,
+        #[cfg(target_os = "macos")]
         mac_app,
         #[cfg(test)]
         args_override: None,

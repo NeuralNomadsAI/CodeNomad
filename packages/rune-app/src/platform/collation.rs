@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Collation {
     collator: icu_collator::CollatorBorrowed<'static>,
+    #[cfg(test)]
     locale: String,
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,9 +31,11 @@ impl Collation {
             .map_err(|error| format!("Collation unavailable: {error}"))?;
         Ok(Self {
             collator,
+            #[cfg(test)]
             locale: locale.into(),
         })
     }
+    #[cfg(test)]
     pub(crate) fn locale(&self) -> &str {
         &self.locale
     }

@@ -4,11 +4,9 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
 
 mod persistence;
+pub(crate) use persistence::{agent_model_selection, poll, remember_model_pick};
 #[cfg(test)]
-pub(crate) use persistence::fixture_agent_model_selection;
-pub(crate) use persistence::{
-    agent_model_selection, poll, remember_confirmed_model_picks, remember_model_pick,
-};
+pub(crate) use persistence::{fixture_agent_model_selection, remember_confirmed_model_picks};
 
 use codenomad_client::prompt_history::MAX_ENTRIES;
 const MAX_WINDOW_ENTRIES: usize = 3200;

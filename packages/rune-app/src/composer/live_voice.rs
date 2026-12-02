@@ -219,10 +219,7 @@ impl LiveVoice {
         self.phase != LivePhase::Closed
     }
 
-    pub(crate) fn engine(&self) -> VoiceConversationEngine {
-        self.engine
-    }
-
+    #[cfg(test)]
     pub(crate) fn phase(&self) -> LivePhase {
         self.phase
     }

@@ -39,21 +39,6 @@ struct SyncStateDispatcher {
 }
 
 impl SyncStateDispatcher {
-    fn spawn() -> Self {
-        let (tx, rx) = mpsc::channel::<UiTask>();
-        let worker = thread::spawn(move || {
-            let mut state = crate::init();
-            while let Ok(task) = rx.recv() {
-                let mut ui_tx = rune::Tx::default();
-                let _ = task(&mut state, &mut ui_tx);
-            }
-        });
-        Self {
-            tx: Mutex::new(Some(tx)),
-            worker: Mutex::new(Some(worker)),
-        }
-    }
-
     /// Dispatcher mirroring Rune's live `update_if(true) -> Gate::Draw -> on_frame_drawn` loop
     /// by republishing `a11y` whenever a dispatched task returns `true`.
     fn with_static_frame(

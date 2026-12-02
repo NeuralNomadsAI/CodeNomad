@@ -172,6 +172,8 @@ fn is_application_bundle(path: &std::path::Path) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenError {
+    // Constructed on non-desktop targets and in tests; matched cross-platform.
+    #[allow(dead_code)]
     Unavailable,
     CheckoutUnavailable,
     WorktreeChanged,

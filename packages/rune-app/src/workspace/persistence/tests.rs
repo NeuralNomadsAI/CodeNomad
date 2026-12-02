@@ -79,7 +79,7 @@ fn panel_widths_persist_and_restore_even_when_session_restore_is_disabled() {
 
     let mut writer = Persistence::new();
     start_and_wait(&mut writer, root.clone(), &Documents::default());
-    writer.poll_load().expect("profile load must succeed");
+    let (_, _, _) = writer.poll_load().expect("profile load must succeed");
     assert!(!writer.restore_enabled);
     let expected = [Some(340), Some(582)];
     let (wake, save_finished) = completion_signal();

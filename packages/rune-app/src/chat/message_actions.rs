@@ -17,8 +17,7 @@ pub(in crate::chat) use codenomad_client::message_actions::{
 };
 pub(crate) use menu::error_overlay;
 pub(super) use menu::{
-    actions, actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus,
-    restore,
+    actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus, restore,
 };
 
 pub(super) enum PruneConfirmation {

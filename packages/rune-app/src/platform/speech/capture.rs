@@ -27,6 +27,8 @@ pub struct RecordedAudio {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureError {
     Unavailable,
+    // Constructed on macOS, Linux, and wasm32; matched cross-platform.
+    #[allow(dead_code)]
     PermissionDenied,
     Empty,
     Failed,

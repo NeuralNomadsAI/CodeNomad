@@ -1,5 +1,5 @@
 //! Lexical admission of client- and native-supplied paths, applied before any
-//! filesystem call (audit M2). Canonicalisation, which opens the target, only
+//! filesystem call. Canonicalisation, which opens the target, only
 //! follows a path this module admitted: a UNC share, a device namespace
 //! (`\\.\pipe\…`), a verbatim prefix or a path outside the authorized root is
 //! never opened, so it cannot trigger an SMB/WebDAV connection or reach a pipe.
@@ -78,7 +78,7 @@ pub fn canonical(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
 /// canonical nearest existing directory ancestor joined with its remaining missing normal
 /// components, then verifies confinement under `root`.
 ///
-/// Refuses non-local/UNC/device/`..`/NUL/ADS paths without any filesystem call (audit M2),
+/// Refuses non-local/UNC/device/`..`/NUL/ADS paths without any filesystem call,
 /// dangling symlinks, non-directory ancestors, and any target that resolves outside `root`.
 pub fn resolve_under(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
     let path = path.as_ref();

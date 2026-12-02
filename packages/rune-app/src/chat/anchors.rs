@@ -192,6 +192,7 @@ pub(crate) fn visible_slice<'a>(s: &State, rows: &'a [Row]) -> &'a [Row] {
     s.transcript_display.messages.visible(rows)
 }
 
+#[cfg(test)]
 pub(crate) fn collapsed_group_target(
     s: &State,
     rows: &[Row],

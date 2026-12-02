@@ -1,6 +1,6 @@
 //! Publish a cleanup witness in the shared election directory. Rune's private cohort has
 //! no owner there, so Electron and Tauri never include it in state ownership or recovery.
-use super::{ActiveProfile, active, selection::nonce};
+use super::{active, selection::nonce};
 use serde_json::json;
 use std::{
     fs::{self, OpenOptions},

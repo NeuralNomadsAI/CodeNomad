@@ -17,6 +17,8 @@ pub(crate) use persistence::finish;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) use persistence::release_window_store;
 pub(crate) use state::active_workspace;
+#[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
+pub(crate) use state::bound;
 pub(crate) use state::contains_project;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
@@ -43,7 +45,7 @@ pub(crate) use state::{
     MAX_WINDOW_DEVICE_FILES, StashedTemporary, TemporaryTabInfo, Ui, active_project_title,
     active_session, active_temporary_workspace, attachment_draft_admissible,
     auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
-    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound, bound_with_adopt,
+    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound_with_adopt,
     can_close_active, can_new, can_switch_tabs, capture, capture_files_mode,
     check_restored_draft_sessions, clear_temporary_mark, close, close_after_keep, close_ordinary,
     confirm_unconfirmed, connected, conversation_stream_clients, detach_dead_temporary,

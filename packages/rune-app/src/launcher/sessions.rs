@@ -268,6 +268,7 @@ fn insert_opened_by_activity(
 }
 
 impl Launcher {
+    #[cfg(test)]
     pub(super) fn apply_directory_refresh(&mut self, page: Sessions, selected: Option<&str>) {
         self.apply_directory_refresh_preserving(page, selected, &HashSet::new());
     }
@@ -1381,6 +1382,7 @@ fn bind_at(
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn attach(s: &mut State, b: Backend) {
     crate::transport::start_bound(s, b);
 }

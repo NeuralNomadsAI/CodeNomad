@@ -88,6 +88,7 @@ pub(crate) fn can_rename_active(s: &State) -> bool {
     workspace::active_workspace(s).is_some()
 }
 
+#[cfg(test)]
 pub(crate) fn open_active(s: &mut State, tx: &mut Tx) -> bool {
     open_active_with_return_focus(s, None, tx)
 }

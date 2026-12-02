@@ -32,8 +32,6 @@ pub(crate) mod saved_server;
 pub(crate) mod search;
 pub(crate) mod server_add;
 mod sessions;
-#[cfg(test)]
-pub(crate) use sessions::bind as bind_for_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
 pub(crate) use sessions::{departing_display, pending_selection};
@@ -52,7 +50,7 @@ use crate::{
     history::Result,
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use connection::{
     ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
 };

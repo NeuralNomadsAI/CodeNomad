@@ -32,6 +32,7 @@ pub fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
     })
     .locale_direction(crate::strings::locale())
 }
+#[cfg(feature = "test-support")]
 pub fn run() {
     rune::run(rune_theme_codenomad::layout::app_spec(
         crate::strings::t("window.title.main"),

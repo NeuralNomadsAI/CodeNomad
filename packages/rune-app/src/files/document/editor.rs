@@ -117,6 +117,7 @@ impl Editor {
     pub fn rebind_session(&mut self, backend: &Backend) {
         self.backend = backend.clone();
     }
+    #[cfg(test)]
     pub fn key(&self) -> Option<&Key> {
         self.key.as_ref()
     }
@@ -331,9 +332,6 @@ impl Editor {
     }
     pub fn dirty(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| lock(draft).dirty())
-    }
-    pub(crate) fn has_edits(&self) -> bool {
-        self.store.has_edits(&self.backend.base, &self.instance)
     }
     pub fn pending(&self) -> bool {
         self.draft

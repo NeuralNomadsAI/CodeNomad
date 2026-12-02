@@ -13,17 +13,14 @@ use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use std::time::Duration;
 
 pub use codenomad_desktop_updater::{
-    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DEFAULT_MAX_ARTIFACT_BYTES,
-    DEFAULT_MAX_MANIFEST_BYTES, DiscoveredRelease, GithubRelease, InstallLaunchOptions,
-    MinisignAlgorithm, MinisignPublicKey, MinisignSignature, PreparedInstall, PreviewOrdering,
-    RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX, ReleaseCandidate, UpdateCheckOutcome, UpdateError,
-    UpdateFeed, UpdateInfo, UpdateLease, UpdateStageOutcome, UpdaterConfig, VerifiedMinisign,
-    acquire_update_lease, build_installer_args, check_for_update, cleanup_staged, compare_versions,
-    current_target, default_staging_root, download_and_verify, execute_prepared_install,
-    fetch_release_candidate, in_place_update_supported, is_alpha_label, is_rune_target,
-    launch_installer, parse_manifest, parse_public_key, prepare_install, select_release_candidate,
-    sha256_hex_lowercase, trusted_comment_version, validate_update_url, verify_minisign,
+    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, InstallLaunchOptions, PreparedInstall,
+    PreviewOrdering, UpdateCheckOutcome, UpdateError, UpdateFeed, UpdateInfo, UpdateLease,
+    UpdaterConfig, acquire_update_lease, check_for_update, cleanup_staged, default_staging_root,
+    download_and_verify, execute_prepared_install, fetch_release_candidate,
+    in_place_update_supported, parse_public_key, prepare_install,
 };
+#[cfg(all(test, not(target_os = "android")))]
+pub use codenomad_desktop_updater::{RUNE_TARGET_SUFFIX, current_target, is_rune_target};
 
 struct PendingInstall {
     prepared: PreparedInstall,
@@ -154,6 +151,7 @@ pub fn in_place_ready() -> bool {
 }
 
 /// Builds a fail-closed production `UpdaterConfig` targeting this Rune build.
+#[cfg(all(test, not(target_os = "android")))]
 pub fn default_config(
     manifest_url: impl Into<String>,
     public_key: impl Into<String>,

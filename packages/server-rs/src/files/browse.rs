@@ -224,7 +224,7 @@ fn drives(app: &App) -> Value {
         "homePath": home(), "displayPath": "Drives", "pathKind": "drives"}})
 }
 
-/// Only local folders are opened: a UNC share or device path is refused (audit M2).
+/// Only local folders are opened: a UNC share or device path is refused.
 fn local(path: &str) -> Result<&str, String> {
     match paths::local_absolute(path) {
         true => Ok(path),

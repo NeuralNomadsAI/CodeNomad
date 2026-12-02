@@ -83,7 +83,7 @@ impl Drop for Guard {
     }
 }
 
-/// Event streams per principal (audit F3): the local UI and each paired
+/// Event streams per principal: the local UI and each paired
 /// device have their own budget, and a connection key names its owner, so a
 /// device can neither starve the local UI nor replace another client's stream.
 pub const LOCAL_STREAMS: usize = 16;

@@ -1,4 +1,4 @@
-//! Connection admission for the HTTPS listener (audit M1). A connection is
+//! Connection admission for the HTTPS listener. A connection is
 //! anonymous until a paired device is bound to its socket. Idle anonymous
 //! connections can never exhaust the listener: past the per-address or global
 //! anonymous budget, the oldest anonymous connection is closed so the newest

@@ -185,15 +185,6 @@ pub(super) fn split_tool_title(tool: &Tool, full: String) -> (String, Option<Str
     }
 }
 
-pub(super) fn title(tool: &Tool) -> String {
-    let (tool_type, detail) = header_parts(tool);
-    match detail {
-        Some(detail) if !tool_type.is_empty() => format!("{tool_type} {detail}"),
-        Some(detail) => detail,
-        None => tool_type,
-    }
-}
-
 pub(super) fn label(name: &str) -> String {
     let trimmed = name.trim();
     let normalized = trimmed.strip_prefix("opencode_").unwrap_or(trimmed);

@@ -570,10 +570,6 @@ pub(in crate::chat) fn resize_queue_focus(s: &State, from: f32, to: f32, tx: &mu
     tx.return_focus(target, tx.focus_visible());
 }
 
-pub(in crate::chat) fn actions(s: &State, message: &Message) -> Vec<El> {
-    actions_with_id(s, message, &message.id)
-}
-
 pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<El> {
     if is_narrow(s) {
         if let Some(menu) = controls(

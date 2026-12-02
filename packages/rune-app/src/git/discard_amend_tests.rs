@@ -1,6 +1,6 @@
 use super::*;
 use crate::files::test_http::{Http, wait};
-use codenomad_client::git::{Change, Commit, Details, Section, Status};
+use codenomad_client::git::{Change, Commit, Section, Status};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::git_panel as theme;
 

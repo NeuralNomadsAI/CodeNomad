@@ -1,4 +1,6 @@
-use super::{Cache, Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_SESSIONS, Scope, weight};
+#[cfg(test)]
+use super::Cache;
+use super::{Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_SESSIONS, Scope, weight};
 use crate::{Message, State, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};

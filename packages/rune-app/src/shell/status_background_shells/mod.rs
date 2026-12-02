@@ -200,16 +200,6 @@ impl BackgroundShellsPanel {
         }
     }
 
-    pub(crate) fn request_refresh(&mut self) {
-        if !self.online || self.read.is_some() {
-            return;
-        }
-        self.failed = false;
-        self.error = None;
-        self.unsupported = false;
-        self.dirty = true;
-    }
-
     pub(crate) fn confirm_open(&self) -> bool {
         self.confirm_remove_id.is_some()
     }

@@ -482,7 +482,7 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
     // SameSite=Lax still sends the cookie on another site's top-level
     // navigation (no Origin, no Referer with rel=noreferrer): Fetch Metadata
     // names it. Same-origin pages, direct navigations and non-browser callers
-    // (`none` or no header) are unaffected (audit M2).
+    // (`none` or no header) are unaffected.
     if key.is_some()
         && req.headers().get_all("sec-fetch-site").iter().any(|v| {
             v.to_str().is_ok_and(|v| {

@@ -64,7 +64,7 @@ pub(super) fn check_component(name: &str) -> Result<(), Error> {
     if name.is_empty()
         || matches!(name, "." | "..")
         || name == ".git"
-        // APFS and HFS+ are case-insensitive by default (audit I7).
+        // APFS and HFS+ are case-insensitive by default.
         || cfg!(target_os = "macos") && name.eq_ignore_ascii_case(".git")
         || name.contains('\0')
         || cfg!(windows)
@@ -952,7 +952,7 @@ mod tests {
         let dot_git_row = worktree_listed.as_array().unwrap().iter().find(|r| r["name"] == ".git").unwrap();
         assert_eq!(dot_git_row["type"], "file");
 
-        // A symlink or Windows junction named `.git` at root is never admitted (audit I7).
+        // A symlink or Windows junction named `.git` at root is never admitted.
         std::fs::remove_file(ws_dir.join(".git")).unwrap();
         let outside = root_dir.join("outside-git");
         std::fs::create_dir_all(&outside).unwrap();
