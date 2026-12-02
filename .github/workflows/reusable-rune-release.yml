@@ -43,6 +43,7 @@ jobs:
       version: ${{ steps.gate.outputs.version }}
       tag: ${{ steps.gate.outputs.tag }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
+      android_release: ${{ steps.gate.outputs.android_release }}
     steps:
       - name: Restore the original release plan on rerun
         if: ${{ github.run_attempt != 1 }}
@@ -61,6 +62,8 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           CHANNEL: ${{ inputs.channel }}
           INCLUDE_ANDROID: ${{ inputs.include_android != false }}
+          HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_SIGNING_CONFIG: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
           HAS_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY != '' }}
           HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           RESTORE_OUTCOME: ${{ steps.restore-plan.outcome }}
@@ -75,6 +78,122 @@ jobs:
               "$1"
           }
 
+          fetch_repo_file() {
+            local path="$1" sha="$2" body_file status curl_rc=0
+            body_file=$(mktemp)
+            status=$(curl -sSL -o "$body_file" -w '%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github.raw+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${sha}") || curl_rc=$?
+            if (( curl_rc != 0 )); then
+              echo "Failed to fetch ${path} at ${sha} (curl exit ${curl_rc})" >&2
+              rm -f "$body_file"
+              return 2
+            fi
+            if [[ "$status" == 200 ]]; then
+              cat "$body_file"
+              rm -f "$body_file"
+              return 0
+            fi
+            if [[ "$status" == 404 ]]; then
+              rm -f "$body_file"
+              return 1
+            fi
+            echo "GitHub API error (HTTP ${status}) reading ${path} at ${sha}" >&2
+            rm -f "$body_file"
+            return 2
+          }
+
+          validate_commit() {
+            local sha="$1" rc
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Failed to resolve release commit SHA" >&2
+              exit 1
+            fi
+            if [[ "$CHANNEL" == stable && "$sha" != "$GITHUB_SHA" ]]; then
+              echo "Refusing stable commit ${sha}: does not match workflow SHA ${GITHUB_SHA}" >&2
+              exit 1
+            fi
+
+            if [[ "$CHANNEL" == alpha ]]; then
+              COMPARE_STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...rust" | jq -r '.status')
+              if [[ "$COMPARE_STATUS" != identical && "$COMPARE_STATUS" != ahead ]]; then
+                echo "Refusing alpha commit ${sha}: not reachable from rust (status=${COMPARE_STATUS})" >&2
+                exit 1
+              fi
+            else
+              REACHABLE=false
+              for branch in rust dev main; do
+                if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...${branch}" 2>/dev/null | jq -r '.status'); then
+                  if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
+                    REACHABLE=true
+                    break
+                  fi
+                fi
+              done
+              if [[ "$REACHABLE" != true ]]; then
+                echo "Refusing stable commit ${sha}: not reachable from rust, dev, or main" >&2
+                exit 1
+              fi
+            fi
+
+            if [[ "$INCLUDE_ANDROID" == true ]]; then
+              rc=0
+              BUNDLE_ANDROID_SCRIPT=$(fetch_repo_file "scripts/rune/bundle-android.mjs" "$sha") || rc=$?
+              if (( rc == 1 )); then
+                echo "Refusing Android release commit ${sha}: scripts/rune/bundle-android.mjs is missing" >&2
+                exit 1
+              elif (( rc != 0 )); then
+                exit 1
+              fi
+              if [[ "$ANDROID_RELEASE" == true ]]; then
+                if ! grep -Fq 'assembleRelease' <<< "$BUNDLE_ANDROID_SCRIPT" \
+                  || ! grep -Fq 'release:' <<< "$BUNDLE_ANDROID_SCRIPT" \
+                  || ! grep -Fq -- '--version-code' <<< "$BUNDLE_ANDROID_SCRIPT"; then
+                  echo "Refusing signed Android release commit ${sha}: scripts/rune/bundle-android.mjs predates --release/--version-code support" >&2
+                  exit 1
+                fi
+              fi
+            fi
+
+            if [[ "$HAS_UPDATER_PUBKEY" == true ]]; then
+              rc=0
+              UPDATER_SCRIPT=$(fetch_repo_file "scripts/rune/updater-artifacts.mjs" "$sha") || rc=$?
+              if (( rc == 1 )); then
+                echo "Refusing release commit ${sha}: scripts/rune/updater-artifacts.mjs is missing" >&2
+                exit 1
+              elif (( rc != 0 )); then
+                exit 1
+              fi
+              if ! grep -Fq '"merge-signed"' <<< "$UPDATER_SCRIPT" || ! grep -Fq '"verify"' <<< "$UPDATER_SCRIPT"; then
+                echo "Refusing release commit ${sha}: scripts/rune/updater-artifacts.mjs predates merge-signed/verify support" >&2
+                exit 1
+              fi
+              if [[ "$ANDROID_RELEASE" == true ]] && ! grep -Fq '"android-arm64"' <<< "$UPDATER_SCRIPT"; then
+                echo "Refusing signed Android release commit ${sha}: scripts/rune/updater-artifacts.mjs predates android-arm64 updater support" >&2
+                exit 1
+              fi
+            fi
+          }
+
+          fetch_package_version() {
+            local sha="$1" pkg rc=0 ver
+            pkg=$(fetch_repo_file "package.json" "$sha") || rc=$?
+            if (( rc == 1 )); then
+              echo "Refusing release commit ${sha}: package.json is missing" >&2
+              exit 1
+            elif (( rc != 0 )); then
+              exit 1
+            fi
+            ver=$(jq -r '.version' <<< "$pkg")
+            if ! [[ "$ver" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "Invalid base version in package.json: '${ver}'" >&2
+              exit 1
+            fi
+            printf '%s\n' "$ver"
+          }
+
           if [[ "$CHANNEL" != alpha && "$CHANNEL" != stable ]]; then
             echo "Invalid Rune release channel" >&2
             exit 1
@@ -83,10 +202,89 @@ jobs:
             echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
             exit 1
           fi
+          if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
+            echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
+            exit 1
+          fi
+
+          ANDROID_RELEASE=false
+          if [[ "$INCLUDE_ANDROID" == true && "$HAS_ANDROID_KEYSTORE" == true ]]; then
+            if [[ "$HAS_ANDROID_SIGNING_CONFIG" != true ]]; then
+              echo "ANDROID_KEYSTORE_BASE64 is set but one of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing" >&2
+              exit 1
+            fi
+            ANDROID_RELEASE=true
+          fi
 
           PLAN="$RUNNER_TEMP/rune-release-plan.txt"
           if [[ "$RESTORE_OUTCOME" == success ]]; then
-            cat "$PLAN" >> "$GITHUB_OUTPUT"
+            if [[ ! -f "$PLAN" ]]; then
+              echo "Restored Rune release plan file is missing" >&2
+              exit 1
+            fi
+            SHOULD_RUN="" SHA="" BASE_VERSION="" VERSION="" TAG="" PRERELEASE=""
+            declare -A SEEN=()
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              line="${line%$'\r'}"
+              if [[ ! "$line" =~ ^([a-z_]+)=([^[:cntrl:]]*)$ ]]; then
+                echo "Malformed line in restored Rune release plan" >&2
+                exit 1
+              fi
+              key="${BASH_REMATCH[1]}"
+              val="${BASH_REMATCH[2]}"
+              if [[ -n "${SEEN[$key]:-}" ]]; then
+                echo "Duplicate key '${key}' in restored Rune release plan" >&2
+                exit 1
+              fi
+              SEEN[$key]=1
+              case "$key" in
+                run) SHOULD_RUN="$val" ;;
+                sha) SHA="$val" ;;
+                base_version) BASE_VERSION="$val" ;;
+                version) VERSION="$val" ;;
+                tag) TAG="$val" ;;
+                prerelease) PRERELEASE="$val" ;;
+                *)
+                  echo "Unexpected key '${key}' in restored Rune release plan" >&2
+                  exit 1
+                  ;;
+              esac
+            done < "$PLAN"
+            for required in run sha base_version version tag prerelease; do
+              if [[ -z "${SEEN[$required]:-}" ]]; then
+                echo "Missing key '${required}' in restored Rune release plan" >&2
+                exit 1
+              fi
+            done
+            if [[ "$SHOULD_RUN" != true && "$SHOULD_RUN" != false ]]; then
+              echo "Invalid run flag in restored Rune release plan: '${SHOULD_RUN}'" >&2
+              exit 1
+            fi
+            validate_commit "$SHA"
+            ACTUAL_BASE_VERSION=$(fetch_package_version "$SHA")
+            if [[ "$BASE_VERSION" != "$ACTUAL_BASE_VERSION" ]]; then
+              echo "Restored base_version '${BASE_VERSION}' does not match package.json '${ACTUAL_BASE_VERSION}' at ${SHA}" >&2
+              exit 1
+            fi
+            if [[ "$CHANNEL" == stable ]]; then
+              if [[ "$PRERELEASE" != false || "$VERSION" != "$BASE_VERSION" || "$TAG" != "rune-v${VERSION}" ]]; then
+                echo "Restored stable Rune release plan does not match channel metadata" >&2
+                exit 1
+              fi
+              if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+                echo "Expected stable tag ${TAG} for package.json version ${VERSION}" >&2
+                exit 1
+              fi
+            else
+              SHA8="${SHA::8}"
+              SUFFIX="${VERSION#"${BASE_VERSION}-alpha-"}"
+              if [[ "$PRERELEASE" != true || "$VERSION" != "${BASE_VERSION}-alpha-"* || ! "$SUFFIX" =~ ^[0-9]{8}-${SHA8}$ || "$TAG" != "v${VERSION}" ]]; then
+                echo "Restored alpha Rune release plan does not match channel metadata" >&2
+                exit 1
+              fi
+            fi
+            printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
+              "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
@@ -115,50 +313,8 @@ jobs:
               SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
               ;;
           esac
-          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Failed to resolve release commit SHA" >&2
-            exit 1
-          fi
-
-          if [[ "$CHANNEL" == alpha ]]; then
-            COMPARE_STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${SHA}...rust" | jq -r '.status')
-            if [[ "$COMPARE_STATUS" != identical && "$COMPARE_STATUS" != ahead ]]; then
-              echo "Refusing alpha commit ${SHA}: not reachable from rust (status=${COMPARE_STATUS})" >&2
-              exit 1
-            fi
-          else
-            REACHABLE=false
-            for branch in rust dev main; do
-              if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${SHA}...${branch}" 2>/dev/null | jq -r '.status'); then
-                if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
-                  REACHABLE=true
-                  break
-                fi
-              fi
-            done
-            if [[ "$REACHABLE" != true ]]; then
-              echo "Refusing stable commit ${SHA}: not reachable from rust, dev, or main" >&2
-              exit 1
-            fi
-          fi
-
-          if [[ "$HAS_UPDATER_PUBKEY" == true ]]; then
-            UPDATER_SCRIPT=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/scripts/rune/updater-artifacts.mjs?ref=${SHA}" | jq -r '.content' | base64 -d)
-            if ! grep -Fq '"merge-signed"' <<< "$UPDATER_SCRIPT" || ! grep -Fq '"verify"' <<< "$UPDATER_SCRIPT"; then
-              echo "Refusing release commit ${SHA}: scripts/rune/updater-artifacts.mjs predates merge-signed/verify support" >&2
-              exit 1
-            fi
-            if [[ "$INCLUDE_ANDROID" == true ]] && ! grep -Fq '"android-arm64"' <<< "$UPDATER_SCRIPT"; then
-              echo "Refusing Android release commit ${SHA}: scripts/rune/updater-artifacts.mjs predates android-arm64 updater support" >&2
-              exit 1
-            fi
-          fi
-
-          BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${SHA}" | jq -r '.content' | base64 -d | jq -r '.version')
-          if ! [[ "$BASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Invalid base version in package.json: '${BASE_VERSION}'" >&2
-            exit 1
-          fi
+          validate_commit "$SHA"
+          BASE_VERSION=$(fetch_package_version "$SHA")
 
           SHOULD_RUN=true
           if [[ "$CHANNEL" == stable ]]; then
@@ -187,7 +343,8 @@ jobs:
 
           printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
             "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" > "$PLAN"
-          cat "$PLAN" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
+            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" >> "$GITHUB_OUTPUT"
           echo 'new_plan=true' >> "$GITHUB_OUTPUT"
 
       - name: Retain the release plan for reruns
@@ -502,12 +659,33 @@ jobs:
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           $ErrorActionPreference = "Stop"
-          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $rel.draft -or $rel.tag_name -ne $env:TAG) {
-            throw "Refusing to upload Windows asset: release $env:RELEASE_ID is not a matching draft for $env:TAG"
+          if ($env:RELEASE_ID -notmatch '^[0-9]+$') {
+            throw "Invalid release_id: $env:RELEASE_ID"
           }
           $artifact = "target/rune-release/CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
-          gh release upload $env:TAG $artifact --repo $env:GITHUB_REPOSITORY --clobber
+          $name = [System.IO.Path]::GetFileName($artifact)
+          $relJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to read release $env:RELEASE_ID" }
+          $rel = $relJson | ConvertFrom-Json
+          if (-not $rel.draft -or $rel.tag_name -ne $env:TAG) {
+            throw "Refusing to upload Windows asset: release $env:RELEASE_ID is not a matching draft for $env:TAG"
+          }
+          foreach ($existing in @($rel.assets | Where-Object { $_.name -eq $name })) {
+            if ("$($existing.id)" -notmatch '^[0-9]+$') {
+              throw "Invalid existing asset id for $name"
+            }
+            gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($existing.id)"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to delete existing draft asset $name ($($existing.id))" }
+          }
+          $encodedName = [System.Uri]::EscapeDataString($name)
+          $uploadUrl = "https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID/assets?name=$encodedName"
+          & curl.exe --fail-with-body --silent --show-error -X POST `
+            -H "Authorization: Bearer $env:GH_TOKEN" `
+            -H "Accept: application/vnd.github+json" `
+            -H "X-GitHub-Api-Version: 2022-11-28" `
+            -H "Content-Type: application/octet-stream" `
+            --data-binary "@$artifact" `
+            $uploadUrl
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
 
       - name: Upload Windows updater fragment
@@ -657,10 +835,24 @@ jobs:
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-            | jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' >/dev/null
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
-          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+          NAME="${ARCHIVE##*/}"
+          RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+          jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' <<< "$RELEASE" >/dev/null
+          while IFS= read -r old_asset; do
+            [[ -n "$old_asset" ]] || continue
+            [[ "$old_asset" =~ ^[0-9]+$ ]]
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${old_asset}"
+          done < <(jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE")
+          ENCODED_NAME=$(jq -rn --arg name "$NAME" '$name | @uri')
+          curl --fail-with-body --silent --show-error -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@${ARCHIVE}" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ENCODED_NAME}"
 
       - name: Upload macOS updater fragment
         if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
@@ -828,10 +1020,24 @@ jobs:
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-            | jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' >/dev/null
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           APPIMAGE="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
-          gh release upload "$TAG" "$APPIMAGE" --repo "$GITHUB_REPOSITORY" --clobber
+          NAME="${APPIMAGE##*/}"
+          RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+          jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' <<< "$RELEASE" >/dev/null
+          while IFS= read -r old_asset; do
+            [[ -n "$old_asset" ]] || continue
+            [[ "$old_asset" =~ ^[0-9]+$ ]]
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${old_asset}"
+          done < <(jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE")
+          ENCODED_NAME=$(jq -rn --arg name "$NAME" '$name | @uri')
+          curl --fail-with-body --silent --show-error -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@${APPIMAGE}" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ENCODED_NAME}"
 
       - name: Upload Linux updater fragment
         if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
@@ -927,13 +1133,18 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
         run: |
           set -euo pipefail
           cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
           LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
           args=(--abi arm64-v8a --lib "$LIB" --out target/rune-android)
-          if grep -Fq -- '--version-code' scripts/rune/bundle-android.mjs; then
+          if [[ "$ANDROID_RELEASE" == true ]]; then
+            node scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            APK="target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk"
+          elif grep -Fq -- '--version-code' scripts/rune/bundle-android.mjs; then
             node scripts/rune/bundle-android.mjs "${args[@]}" --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           else
             # A selected source ref can have a bundler that predates the version flags.
             cat > "$RUNNER_TEMP/rune-android-version.gradle" <<'GRADLE'
@@ -953,8 +1164,8 @@ jobs:
             chmod +x "$RUNNER_TEMP/rune-android-gradle"
             RUNE_GRADLE="$RUNNER_TEMP/rune-android-gradle" \
               node scripts/rune/bundle-android.mjs "${args[@]}"
+            APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           fi
-          APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           mkdir -p target/rune-release
           cp "$APK" "target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
 
@@ -978,6 +1189,7 @@ jobs:
       VERSION: ${{ needs.gate.outputs.version }}
       TAG: ${{ needs.gate.outputs.tag }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
+      ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
       - name: Checkout
@@ -1018,10 +1230,19 @@ jobs:
         run: |
           set -euo pipefail
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
-          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+          if [[ "$ANDROID_RELEASE" != true ]]; then
+            if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+              echo "ANDROID_KEYSTORE_BASE64 is now set, but build-rune-android built a debug APK. Re-run all jobs to build a release APK." >&2
+              exit 1
+            fi
             echo "::notice::ANDROID_KEYSTORE_BASE64 is unset; the debug APK is available for manual installation."
             mv "$APK" "${APK%.apk}-debug.apk"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 is unset, but build-rune-android built an unsigned release APK. Re-run all jobs." >&2
+            exit 1
           fi
           if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
             echo "ANDROID_KEYSTORE_BASE64 is set but one of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing" >&2
@@ -1042,6 +1263,27 @@ jobs:
             "$ALIGNED"
           "${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK"
           echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the Android APK metadata and alignment
+        shell: bash
+        env:
+          ANDROID_SIGNED: ${{ steps.android-signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          if [[ "$ANDROID_SIGNED" != true ]]; then
+            OUT="${OUT%.apk}-debug.apk"
+          fi
+          BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$OUT")
+          grep -Fq "versionCode='$ANDROID_VERSION_CODE' versionName='$VERSION'" <<< "$BADGING"
+          if [[ "$ANDROID_SIGNED" == true ]]; then
+            if grep -Fq "application-debuggable" <<< "$BADGING"; then
+              echo "Refusing to publish a debuggable signed Android APK" >&2
+              exit 1
+            fi
+          fi
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify "$OUT"
+          "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$OUT"
 
       - name: Stage signed Android updater fragment
         id: android-updater
@@ -1071,20 +1313,6 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 7
-
-      - name: Verify the Android APK metadata and alignment
-        shell: bash
-        env:
-          ANDROID_SIGNED: ${{ steps.android-signing.outputs.signed }}
-        run: |
-          set -euo pipefail
-          OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
-          if [[ "$ANDROID_SIGNED" != true ]]; then
-            OUT="${OUT%.apk}-debug.apk"
-          fi
-          BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$OUT")
-          grep -Fq "versionCode='$ANDROID_VERSION_CODE' versionName='$VERSION'" <<< "$BADGING"
-          "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$OUT"
 
       - name: Retain the publication APK so upload retries use the same bytes
         uses: actions/upload-artifact@v7.0.2
@@ -1119,6 +1347,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           if [[ "$ANDROID_SIGNED" != true ]]; then
             OUT="${OUT%.apk}-debug.apk"
@@ -1141,15 +1370,18 @@ jobs:
             echo "The draft already has an APK with versionCode ${EXISTING}. Re-run all jobs to build a newer APK." >&2
             exit 1
           fi
-          OLD_ASSET=$(jq -r --arg apk "${OUT##*/}" '.assets[] | select(.name == $apk) | .id' <<< "$RELEASE")
-          if [[ -n "$OLD_ASSET" ]]; then
-            [[ "$OLD_ASSET" =~ ^[0-9]+$ ]]
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${OLD_ASSET}"
-          fi
+          while IFS= read -r old_asset; do
+            [[ -n "$old_asset" ]] || continue
+            [[ "$old_asset" =~ ^[0-9]+$ ]]
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${old_asset}"
+          done < <(jq -r --arg apk "${OUT##*/}" '.assets[] | select(.name == $apk) | .id' <<< "$RELEASE")
           QUERY=$(jq -rn --arg name "${OUT##*/}" --arg label "${OUT##*/} (versionCode $ANDROID_VERSION_CODE)" \
             '"name=\($name | @uri)&label=\($label | @uri)"')
           curl --fail-with-body --silent --show-error -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/vnd.android.package-archive" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/vnd.android.package-archive" \
             --data-binary "@$OUT" "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?$QUERY"
 
   publish-rune-updater:
@@ -1225,10 +1457,11 @@ jobs:
           fi
           for name in "${APK_BASE}.apk" "${APK_BASE}-debug.apk"; do
             if [[ "$name" == "$KEEP" ]]; then continue; fi
-            APK_ID=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' release-assets.json)
-            if [[ -z "$APK_ID" ]]; then continue; fi
-            [[ "$APK_ID" =~ ^[0-9]+$ ]]
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${APK_ID}"
+            while IFS= read -r apk_id; do
+              [[ -n "$apk_id" ]] || continue
+              [[ "$apk_id" =~ ^[0-9]+$ ]]
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${apk_id}"
+            done < <(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' release-assets.json)
           done
 
       - name: Verify updater fragments and uploaded payloads
@@ -1282,8 +1515,26 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           node scripts/rune/updater-artifacts.mjs verify latest-rune.json --version "$VERSION"
-          gh release upload "$TAG" latest-rune.json latest-rune.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+          for file in latest-rune.json latest-rune.json.sig; do
+            RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+            jq -e --arg tag "$TAG" --argjson pre "$PRERELEASE" \
+              '.draft == true and .tag_name == $tag and .prerelease == $pre' <<< "$RELEASE" >/dev/null
+            while IFS= read -r old_asset; do
+              [[ -n "$old_asset" ]] || continue
+              [[ "$old_asset" =~ ^[0-9]+$ ]]
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${old_asset}"
+            done < <(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE")
+            ENCODED_NAME=$(jq -rn --arg name "$file" '$name | @uri')
+            curl --fail-with-body --silent --show-error -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${file}" \
+              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ENCODED_NAME}"
+          done
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" > released-updater-assets.json
           for file in latest-rune.json latest-rune.json.sig updater-rune-payloads/*; do
             name="${file##*/}"

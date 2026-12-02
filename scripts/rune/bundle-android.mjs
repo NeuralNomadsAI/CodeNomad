@@ -14,9 +14,11 @@ const {values} = parseArgs({options: {
   out: {type: 'string', default: 'target/rune-android'},
   version: {type: 'string'},
   'version-code': {type: 'string'},
+  release: {type: 'boolean', default: false},
 }})
 const version = values.version
 const versionCode = values['version-code']
+const release = values.release
 // Keep version names safe to forward through the Windows Gradle batch launcher.
 assert(version === undefined || /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version), 'Pass --version with a valid release label (e.g. 1.2.3-alpha.4)')
 assert(versionCode === undefined || (/^[1-9]\d*$/.test(versionCode) && Number(versionCode) <= 2_100_000_000),
@@ -62,12 +64,14 @@ const args = ['--quiet', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in
   `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-Poutput=${path.join(out, 'build')}`]
 if (version !== undefined) args.push(`-PappVersionName=${version}`)
 if (versionCode !== undefined) args.push(`-PappVersionCode=${versionCode}`)
-args.push('assembleDebug')
+args.push(release ? 'assembleRelease' : 'assembleDebug')
 // Gradle's Windows launcher is a batch file, which Node starts only through a shell. A bare
 // name stays unquoted: quoted, the batch file resolves its own directory from the current one.
 const quote = text => `"${text}"`
 if (process.platform === 'win32') execSync([gradle.includes(' ') ? quote(gradle) : gradle, ...args.map(quote)].join(' '), {cwd: root, stdio: 'inherit', windowsHide: true})
 else execFileSync(gradle, args, {cwd: root, stdio: 'inherit'})
-const apk = path.join(out, 'build/outputs/apk/debug/codenomad-rune-android-debug.apk')
+const apk = path.join(out, release
+  ? 'build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk'
+  : 'build/outputs/apk/debug/codenomad-rune-android-debug.apk')
 await access(apk).catch(() => assert.fail('Gradle produced no APK'))
 console.log(apk)
