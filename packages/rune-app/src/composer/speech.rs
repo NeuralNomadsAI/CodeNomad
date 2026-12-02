@@ -82,8 +82,11 @@ impl Default for Mode {
 pub(crate) struct Voice {
     pub(crate) mode: Mode,
     backend_key: Option<(String, String)>,
+    capabilities_epoch: u64,
     state: CapState,
     read: Option<PendingCap>,
+    /// Settings changed the capabilities: re-read them while the current ones stay usable.
+    refresh: bool,
     dictation: DictationState,
     error_key: Option<&'static str>,
 }
@@ -92,9 +95,16 @@ impl Voice {
     pub(crate) fn reset(&mut self) {
         self.cancel_dictation();
         self.backend_key = None;
+        self.capabilities_epoch = 0;
         self.state = CapState::Idle;
         self.read = None;
+        self.refresh = false;
         self.error_key = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capabilities_read_pending(&self) -> bool {
+        self.read.is_some()
     }
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
@@ -147,6 +157,7 @@ impl Voice {
         caps: SpeechCapabilities,
     ) {
         self.backend_key = Some((backend.base.clone(), backend.client_id.clone()));
+        self.capabilities_epoch = crate::settings::voice_capabilities_change_epoch();
         self.fixture_capabilities(caps);
     }
 }
@@ -403,12 +414,22 @@ pub(crate) fn toggle(s: &mut State) {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = backend_identity(s);
+    let epoch = crate::settings::voice_capabilities_change_epoch();
     if s.composer.voice.backend_key != current {
         let _ = s.composer.voice.cancel_dictation();
         s.composer.voice.backend_key = current.clone();
+        s.composer.voice.capabilities_epoch = epoch;
         s.composer.voice.read = None;
+        s.composer.voice.refresh = false;
         s.composer.voice.state = CapState::Idle;
         s.composer.voice.error_key = None;
+        changed = true;
+    } else if s.composer.voice.capabilities_epoch != epoch {
+        // Keep the current capabilities until the re-read answers, so replies finishing
+        // meanwhile are still spoken; a re-read for an unrelated server changes nothing.
+        s.composer.voice.capabilities_epoch = epoch;
+        s.composer.voice.read = None;
+        s.composer.voice.refresh = true;
         changed = true;
     }
 
@@ -417,11 +438,20 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let matches = s.composer.voice.backend_key.as_ref() == Some(&pending.key);
             s.composer.voice.read = None;
             if matches {
-                s.composer.voice.state = match outcome {
-                    SpeechCapabilitiesOutcome::Loaded(caps) => CapState::Loaded(caps),
-                    SpeechCapabilitiesOutcome::Unsupported => CapState::Unsupported,
-                    SpeechCapabilitiesOutcome::Failed => CapState::Error,
-                };
+                match outcome {
+                    SpeechCapabilitiesOutcome::Loaded(caps) => {
+                        s.composer.voice.state = CapState::Loaded(caps);
+                    }
+                    SpeechCapabilitiesOutcome::Unsupported => {
+                        s.composer.voice.state = CapState::Unsupported;
+                    }
+                    // A failed re-read keeps this server's last valid capabilities, as Settings does.
+                    SpeechCapabilitiesOutcome::Failed
+                        if matches!(s.composer.voice.state, CapState::Loaded(_)) => {}
+                    SpeechCapabilitiesOutcome::Failed => {
+                        s.composer.voice.state = CapState::Error;
+                    }
+                }
             }
             changed = true;
         } else if pending.replies.is_closed() {
@@ -430,7 +460,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    if matches!(s.composer.voice.state, CapState::Idle)
+    if (s.composer.voice.refresh || matches!(s.composer.voice.state, CapState::Idle))
         && s.composer.voice.read.is_none()
         && let Some(key) = current
         && let Some(backend) = s.composer.picker.backend().cloned()
@@ -438,7 +468,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         platform::speech::invalidate_dictation_route_cache(Some(s.wake.clone()));
         let (cancel, cancelled) = bounded(1);
         let (done, replies) = bounded(1);
-        s.composer.voice.state = CapState::Loading;
+        s.composer.voice.refresh = false;
+        if matches!(s.composer.voice.state, CapState::Idle) {
+            s.composer.voice.state = CapState::Loading;
+        }
         s.composer.voice.read = Some(PendingCap {
             key,
             _cancel: cancel,

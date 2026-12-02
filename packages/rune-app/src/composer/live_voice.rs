@@ -458,7 +458,7 @@ fn live_unavailable_key(s: &State, engine: LiveVoiceEngine) -> Option<(&'static 
         return Some((key, true));
     }
     if !live_audio_available() {
-        return Some(("voice.command.device", true));
+        return Some(("voice.command.device", false));
     }
     if s.composer.voice.is_recording() {
         return Some(("voice.microphone.dictation", false));

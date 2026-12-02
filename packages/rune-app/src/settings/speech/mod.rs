@@ -24,6 +24,18 @@ use codenomad_client::{
 use rune::{TextEdit, Waker};
 use serde_json::Value;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CAPABILITIES_CHANGE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn capabilities_change_epoch() -> u64 {
+    CAPABILITIES_CHANGE_EPOCH.load(Ordering::Acquire)
+}
+
+pub(crate) fn bump_capabilities_change_epoch() {
+    CAPABILITIES_CHANGE_EPOCH.fetch_add(1, Ordering::Release);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Picker {
     DeviceEngine,
@@ -877,6 +889,7 @@ impl Speech {
         self.cap_error = false;
         self.cancel_cap_flight();
         self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
+        bump_capabilities_change_epoch();
         self.cap_seen_key = None;
         if self.cap_state == CapState::Unsupported {
             self.cap_state = CapState::Idle;
@@ -990,6 +1003,7 @@ impl Speech {
             self.conversation.sync_config(&vc_saved, true);
             if self.cap_state != CapState::Unsupported {
                 self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
+                bump_capabilities_change_epoch();
                 self.cap_seen_key = None;
             }
             changed = true;

@@ -979,6 +979,45 @@ fn command_palette_and_btw_floating_windows_are_draggable_within_window() {
     click(&mut rt, "command-palette-close");
     assert!(!crate::shell::command_palette::is_open(&rt.state));
 
+    // 1b. Command Palette hosted inside a non-zero-origin container does not double-count origin on drag.
+    let mut offset_state = crate::init();
+    offset_state.phase = crate::Phase::Ready;
+    let mut offset_rt = Runtime::new(
+        offset_state,
+        |s, cx| {
+            rune_theme_codenomad::layout::render(cx, |_cx| {
+                let mut host = rune::el().w(1000.0).h(700.0).on_layout_tx(
+                    |s: &mut crate::State, bounds, tx| {
+                        crate::shell::command_palette::measure(s, bounds, tx);
+                    },
+                );
+                if let Some(overlay) = crate::shell::command_palette::overlay(s) {
+                    host = host.child(overlay);
+                }
+                rune::col().w_full().h_full().pt(48.0).pl(24.0).child(host)
+            })
+        },
+        (1280.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    offset_rt.frame(0.02);
+    offset_rt.update(|s, tx| crate::shell::command_palette::open(s, tx));
+    offset_rt.frame(0.02);
+    let offset_before = rect(&offset_rt, "command-palette");
+    let offset_bar = rect(&offset_rt, "command-palette-drag");
+    let osx = offset_bar[0] + 20.0;
+    let osy = offset_bar[1] + offset_bar[3] * 0.5;
+    offset_rt.pointer_down(osx, osy);
+    offset_rt.pointer_move(osx + 140.0, osy + 90.0);
+    offset_rt.pointer_up(osx + 140.0, osy + 90.0);
+    offset_rt.frame(0.02);
+    let offset_moved = rect(&offset_rt, "command-palette");
+    assert!(
+        (offset_moved[0] - (offset_before[0] + 140.0)).abs() < 4.0
+            && (offset_moved[1] - (offset_before[1] + 90.0)).abs() < 4.0,
+        "command palette drag must not double-count nonzero host origin: before={offset_before:?}, moved={offset_moved:?}"
+    );
+
     // 2. /btw floating window drags from its header and clamps inside the window.
     rt.update(|s, tx| {
         s.draft = TextEdit::new("/btw");

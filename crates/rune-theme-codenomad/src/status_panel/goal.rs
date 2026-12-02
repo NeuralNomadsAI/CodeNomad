@@ -6,6 +6,9 @@ use crate::{
 };
 use rune::{El, Icon, Tx, row, text};
 
+/// The goal summary hint opens below its row (`overlays::passive_summary` places it).
+pub(super) const SUMMARY_KEY: &str = "status-goal-summary";
+
 pub struct GoalLine<'a> {
     pub label: &'a str,
     pub status: &'a str,
@@ -35,7 +38,7 @@ pub fn goal_line<S: 'static>(
         .radius(t.length(Length::ChipRadius).px())
         .fill(t.color(bg))
         .child(text(line.status).font(badge_text).color(t.color(fg)));
-    let summary_key = "status-goal-summary";
+    let summary_key = SUMMARY_KEY;
     let single_line = single_line_summary(line.objective);
     let summary_label = if single_line.is_empty() {
         line.status.to_owned()

@@ -88,9 +88,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     actions::poll(s, tx)
 }
 
-pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx) -> bool {
+pub(crate) fn measure(s: &mut State, bounds: [f32; 4], tx: &mut Tx) -> bool {
+    let [_, _, width, height] = bounds;
+    let host_changed = s.command_palette.floating.set_host_bounds(bounds);
     let viewport = &mut s.command_palette.viewport;
-    if *viewport != (width, height) {
+    if *viewport != (width, height) || host_changed {
         *viewport = (width, height);
         if is_open(s) {
             tx.instant();
