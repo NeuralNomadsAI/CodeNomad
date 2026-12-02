@@ -36,6 +36,7 @@ pub fn goal_line<S: 'static>(
         .fill(t.color(bg))
         .child(text(line.status).font(badge_text).color(t.color(fg)));
     let summary_key = "status-goal-summary";
+    let single_line = single_line_summary(line.objective);
     let summary = row()
         .key(summary_key)
         .grow(1.0)
@@ -43,11 +44,11 @@ pub fn goal_line<S: 'static>(
         .items_center()
         .gap(t.space(Space::Sm).px())
         .role("group")
-        .label(format!("{}: {}", line.status, line.objective))
+        .label(format!("{}: {}", line.status, single_line))
         .focusable(true)
         .child(badge)
         .child(
-            text(line.objective)
+            text(single_line)
                 .text_role(TextRole::Small)
                 .color(t.color("text-primary"))
                 .grow(1.0)
@@ -87,6 +88,17 @@ pub fn goal_line<S: 'static>(
         .child(goal_button(&TRASH_2, clear_label, line.disabled, clear).key("status-goal-clear"))
 }
 
+fn single_line_summary(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(256));
+    for word in raw.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 fn goal_button<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -97,4 +109,59 @@ fn goal_button<S: 'static>(
         .disabled(false)
         .aria_disabled(disabled)
         .focusable(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn multiline_goal_objective_stays_one_compact_row() {
+        let objective = (1..=25)
+            .map(|i| format!("Line {i}: keep status goal on a single compact row"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut rt = Runtime::new(
+            objective,
+            |obj: &String, _| {
+                rune::col()
+                    .w_full()
+                    .h_full()
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(goal_line(
+                        GoalLine {
+                            label: "Goal",
+                            status: "Active",
+                            tone: AutomationBadgeTone::Active,
+                            objective: obj,
+                            reason: "",
+                            rounds: "0/50",
+                            rounds_label: "0 of 50 rounds",
+                            disabled: false,
+                            busy: false,
+                        },
+                        Some((&super::super::PAUSE, "Pause", |_: &mut String, _: &mut Tx| {})),
+                        "Clear",
+                        |_: &mut String, _: &mut Tx| {},
+                    ))
+            },
+            (360.0, 600.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let row_rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("status-goal-line"))
+            .expect("status-goal-line element")
+            .rect;
+        assert!(
+            row_rect[3] <= 44.0,
+            "multiline goal must render as one compact row, got height {}",
+            row_rect[3]
+        );
+    }
 }
