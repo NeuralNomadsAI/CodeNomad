@@ -281,6 +281,95 @@ fn open_local_path_keeps_text_and_images_and_opens_folders_and_binary_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn canonicalized_unc_and_device_paths_are_rejected() {
+    #[cfg(windows)]
+    {
+        for ok in [r"\\?\C:\repo\doc.pdf", r"C:\repo\doc.pdf"] {
+            assert!(is_canonical_local_disk_path(Path::new(ok)), "{ok}");
+        }
+        for bad in [
+            r"\\?\UNC\attacker\share\doc.pdf",
+            r"\\attacker\share\doc.pdf",
+            r"\\.\CON",
+            r"\\.\NUL",
+            r"\\.\PhysicalDrive0",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\doc.pdf",
+            r"relative\doc.pdf",
+        ] {
+            assert!(!is_canonical_local_disk_path(Path::new(bad)), "{bad}");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(is_canonical_local_disk_path(Path::new("/home/x/doc.pdf")));
+        assert!(!is_canonical_local_disk_path(Path::new(
+            "//host/share/doc.pdf"
+        )));
+        assert!(!is_canonical_local_disk_path(Path::new("relative/doc.pdf")));
+    }
+
+    let launched = std::cell::Cell::new(false);
+    #[cfg(windows)]
+    let (input, escaped_targets): (&str, &[&str]) = (
+        r"C:\repo\doc.pdf",
+        &[r"\\?\UNC\attacker\share\doc.pdf", r"\\.\CON"],
+    );
+    #[cfg(not(windows))]
+    let (input, escaped_targets): (&str, &[&str]) =
+        ("/repo/doc.pdf", &["//attacker/share/doc.pdf"]);
+
+    for escaped in escaped_targets {
+        assert_eq!(
+            open_local_path_using(
+                input,
+                LocalPathKeep::Text,
+                |_| Ok(PathBuf::from(escaped)),
+                |_| {
+                    launched.set(true);
+                    Ok(())
+                },
+            ),
+            Ok(LocalPathResult::Kept),
+            "{escaped}"
+        );
+        assert!(
+            open_local_path_using(
+                input,
+                LocalPathKeep::None,
+                |_| Ok(PathBuf::from(escaped)),
+                |_| {
+                    launched.set(true);
+                    Ok(())
+                },
+            )
+            .is_err(),
+            "{escaped}"
+        );
+    }
+    assert!(!launched.get());
+
+    #[cfg(windows)]
+    {
+        let nul_path = r"C:\Windows\NUL";
+        assert_ne!(
+            open_local_path_with(nul_path, LocalPathKeep::Text, |_| {
+                launched.set(true);
+                Ok(())
+            }),
+            Ok(LocalPathResult::Opened)
+        );
+        assert!(
+            open_local_path_with(nul_path, LocalPathKeep::None, |_| {
+                launched.set(true);
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!launched.get());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn special_files_are_never_read_or_opened() {

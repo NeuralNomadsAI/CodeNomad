@@ -10,10 +10,10 @@ pub(super) fn can_open_local_paths(s: &State) -> bool {
         && files::is_local(s)
         && s.screen
             .launcher()
-            .is_none_or(|l| !l.authentication_required)
+            .is_none_or(|l| l.local_connection() && !l.authentication_required)
         && (s.workspace.is_none()
             || crate::workspace::active_workspace(s)
-                .is_none_or(|(_, saved)| saved.backend_id.is_none()))
+                .is_some_and(|(_, saved)| saved.backend_id.is_none()))
 }
 
 pub(super) fn scope_dirs(s: &State) -> Option<(String, String)> {
@@ -305,6 +305,10 @@ fn is_windows_drive(path: &str) -> bool {
 }
 
 fn local_file_url_path(href: &str) -> Option<String> {
+    let href = href.trim();
+    if href.len() > 32768 || href.is_empty() {
+        return None;
+    }
     let rest = href
         .get(..5)
         .filter(|prefix| prefix.eq_ignore_ascii_case("file:"))

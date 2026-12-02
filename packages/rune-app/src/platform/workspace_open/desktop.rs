@@ -136,6 +136,26 @@ pub(super) fn is_local_disk_path(path: &Path) -> bool {
     }
 }
 
+/// Canonicalized path on a local disk, excluding UNC shares (`\\?\UNC\...`,
+/// `\\host\share`, `//host/share`), Windows device namespaces (`\\.\CON`,
+/// `\\.\NUL`), and non-disk verbatim prefixes (`\\?\Volume{...}`).
+pub(super) fn is_canonical_local_disk_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut components = path.components();
+        matches!(
+            components.next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::Disk(_))
+        ) && matches!(components.next(), Some(Component::RootDir))
+    }
+    #[cfg(not(windows))]
+    {
+        is_local_disk_path(path)
+    }
+}
+
 /// Whether a file's first bytes read as text, as the file preview decides: no
 /// NUL byte and valid UTF-8 (a character cut at a full sample's end still counts).
 fn looks_like_text(path: &Path) -> io::Result<bool> {
@@ -164,6 +184,15 @@ pub(super) fn open_local_path_with(
     keep: LocalPathKeep,
     launch_default: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<LocalPathResult, String> {
+    open_local_path_using(path, keep, Path::canonicalize, launch_default)
+}
+
+fn open_local_path_using(
+    path: &str,
+    keep: LocalPathKeep,
+    canonicalize: impl FnOnce(&Path) -> io::Result<PathBuf>,
+    launch_default: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<LocalPathResult, String> {
     let path = Path::new(path);
     // Checked before any filesystem access: a UNC path would reach the network.
     if !is_local_disk_path(path) {
@@ -172,13 +201,22 @@ pub(super) fn open_local_path_with(
         }
         return Err("Only absolute paths on a local disk can be opened".into());
     }
-    let selected = match path.canonicalize() {
+    let selected = match canonicalize(path) {
         Ok(selected) => selected,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(LocalPathResult::Missing);
         }
         Err(error) => return Err(error.to_string()),
     };
+    // Re-checked after canonicalize(): Windows symlinks to UNC shares
+    // (`\\?\UNC\...`) and DOS reserved device names (`\\.\CON`, `\\.\NUL`)
+    // resolve outside the local disk namespace.
+    if !is_canonical_local_disk_path(&selected) {
+        if keep != LocalPathKeep::None {
+            return Ok(LocalPathResult::Kept);
+        }
+        return Err("Only absolute paths on a local disk can be opened".into());
+    }
     let metadata = std::fs::metadata(&selected).map_err(|error| error.to_string())?;
     let folder = metadata.is_dir();
     // A FIFO or device is neither shown nor read: reading one can block forever.

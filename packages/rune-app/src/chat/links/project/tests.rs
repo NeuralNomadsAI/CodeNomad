@@ -598,3 +598,118 @@ fn remote_tabs_never_open_local_paths_with_system() {
         );
     });
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn loopback_forwarded_remote_launcher_cannot_open_local_paths() {
+    use crate::{
+        files::test_http::Http, platform::workspace_open::LocalPathResult,
+        shell::workspace_open::set_local_open_hook_for_test,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/fixture-root".into());
+        let mut s = crate::init();
+        // Loopback URL makes files.local true even when the launcher is not a local connection.
+        s.files = Some(http.ui(Default::default(), "test").with_shell(true));
+        crate::git::connected_placed(&mut s, &bound, "root");
+        let launcher = crate::launcher::Launcher::fixture();
+        assert!(!launcher.local_connection());
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(launcher)),
+        };
+
+        let called = Rc::new(Cell::new(false));
+        let called_hook = called.clone();
+        set_local_open_hook_for_test(&mut s, move |_, _| {
+            called_hook.set(true);
+            Some(Ok(LocalPathResult::Opened))
+        });
+
+        assert!(files::is_local(&s));
+        assert!(!can_open_local_paths(&s));
+        assert!(!open(&mut s, "../outside.md", false));
+        assert!(!open(&mut s, "file:///etc/passwd", false));
+        assert!(!open(&mut s, "./README.md", true));
+        assert!(!called.get());
+        // Plain click on a worktree path still opens in the in-app reader.
+        assert!(open(&mut s, "./README.md", false));
+        assert!(!called.get());
+        assert_eq!(
+            s.files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .map(|t| t.path.as_str()),
+            Some("README.md")
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn whitespace_padded_file_urls_open_with_system_and_trim_paths() {
+    use crate::{
+        files::test_http::Http, platform::workspace_open::LocalPathResult,
+        shell::workspace_open::set_local_open_hook_for_test,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let scope = Some(("/fixture-root", "/fixture-root"));
+    assert_eq!(
+        local_link_path("  file:///fixture-root/notes.md  ", scope).as_deref(),
+        Some("/fixture-root/notes.md")
+    );
+    assert_eq!(
+        local_link_path(" file:///C:/Users/me/bato.jpg\t", scope).as_deref(),
+        Some("C:/Users/me/bato.jpg")
+    );
+    let oversized = format!("file:///fixture-root/{}", "a".repeat(32768));
+    assert_eq!(local_file_url_path(&oversized), None);
+    let inside_help =
+        help_for_scope(" file:///fixture-root/notes.md ", true, scope).expect("inside help");
+    assert!(
+        inside_help.ends_with(crate::strings::t("markdown.link.systemOpens")),
+        "{inside_help}"
+    );
+    let outside_help =
+        help_for_scope(" file:///C:/Users/me/bato.jpg ", true, scope).expect("outside help");
+    assert_eq!(
+        outside_help,
+        format!(
+            "C:\\Users\\me\\bato.jpg\n{}",
+            crate::strings::t("markdown.link.systemOpens")
+        )
+    );
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/fixture-root".into());
+        let mut s = crate::init();
+        s.files = Some(http.ui(Default::default(), "test").with_shell(true));
+        crate::git::connected_placed(&mut s, &bound, "root");
+
+        let opened: Rc<RefCell<Vec<(String, LocalPathKeep)>>> = Rc::new(RefCell::new(Vec::new()));
+        let opened_hook = opened.clone();
+        set_local_open_hook_for_test(&mut s, move |path, keep| {
+            opened_hook.borrow_mut().push((path.to_owned(), keep));
+            Some(Ok(LocalPathResult::Opened))
+        });
+
+        assert!(open(&mut s, " file:///fixture-root/notes.md ", false));
+        assert!(open(&mut s, "\tfile:///C:/Users/me/bato.jpg  ", false));
+        assert_eq!(
+            opened.borrow().as_slice(),
+            &[
+                ("/fixture-root/notes.md".into(), LocalPathKeep::None),
+                ("C:/Users/me/bato.jpg".into(), LocalPathKeep::None),
+            ]
+        );
+        assert!(s.files.as_ref().unwrap().reader.target().is_none());
+    });
+}
