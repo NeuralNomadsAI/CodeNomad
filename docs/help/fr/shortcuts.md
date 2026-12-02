@@ -6,7 +6,7 @@
 2. Tapez un nom d’action. La palette inclut les actions de l’application et les commandes personnalisées de la Location actuelle ; leur disponibilité dépend de la vue active.
 3. Exécutez **Ouvrir l’aide** pour ouvrir ce guide dans la langue actuelle de l’interface, dans un contexte de navigateur externe. Le menu natif **Aide → Aide de CodeNomad** ouvre le même guide. **Soutenir CodeNomad** (menu natif **Aide → Soutenir CodeNomad**) ouvre de la même façon la page [Soutenir CodeNomad](sponsor.md).
 
-L’aide laisse la vue et le brouillon intacts. Une commande découvrable n’a pas nécessairement un raccourci personnalisable : le gestionnaire couvre un catalogue fixe de 75 actions du moteur de rendu, pas toutes les actions de palette ou de menu natif. Il inclut des commandes de palette comme **Compacter la session**, **Annuler le dernier message** ou **Ouvrir l’aide**, qui commencent sans raccourci (**Aucun raccourci**) ; les actions de dossier de projet, de terminal et d’éditeur ne s’exécutent que dans les fenêtres de bureau locales.
+L’aide laisse la vue et le brouillon intacts. Une commande découvrable n’a pas nécessairement un raccourci personnalisable : le gestionnaire couvre 68 actions configurables principales sur l’ensemble des clients plus 7 actions de bureau locales (parcours de dossier, dossier du projet, terminal et éditeurs), soit 75 au total, et non chaque action de la palette ou du menu. Il inclut des commandes de palette comme **Compacter la session**, **Supprimer les outils et raisonnements de la session**, **Annuler le dernier message**, **Rétablir le dernier message**, **Ouvrir l’aide**, **Soutenir CodeNomad** et **À propos de CodeNomad**, qui commencent sans raccourci (**Aucun raccourci**).
 
 ## Enregistrer, désactiver et réinitialiser {#customize}
 
@@ -15,7 +15,7 @@ L’aide laisse la vue et le brouillon intacts. Une commande découvrable n’a 
 3. Utilisez **Effacer le raccourci** (×) pour retirer l’affectation de cette action du moteur de rendu, **Réinitialiser** pour sa valeur par défaut, ou **Tout réinitialiser** pour toutes les affectations du moteur de rendu.
 4. Résolvez les avertissements de chaque ligne en conflit ; les conflits sont signalés, pas désactivés silencieusement.
 
-Les affectations sont enregistrées dans la configuration d’interface CodeNomad et affectent les clients qui la partagent. Elles ne modifient pas les raccourcis CLI/TUI d’OpenCode ni les accélérateurs de menu natif. La capture suspend les raccourcis du moteur de rendu, mais ne peut pas suspendre ceux du système ou du menu natif. **Annuler**, la perte de focus, la fermeture de la section ou la sortie de la fenêtre termine la capture. Les modificateurs seuls et la composition IME sont ignorés ; Tab/Shift+Tab simple déplace le focus.
+Les affectations sont enregistrées dans la configuration d’interface CodeNomad et affectent les clients qui la partagent. Elles ne modifient pas les raccourcis CLI/TUI d’OpenCode ni les accélérateurs de menu natif. La capture suspend les raccourcis du moteur de rendu, mais ne peut pas suspendre ceux du système ou du menu natif. **Annuler**, la perte de focus, la fermeture de la section ou la sortie de la fenêtre termine la capture. Les modificateurs seuls et la composition IME sont ignorés ; Tab/Shift+Tab simple déplace le focus, et `F6`/`Shift+F6` seuls sont réservés à la navigation du focus entre les régions de l’interface et les panneaux flottants.
 
 ## Valeurs par défaut du moteur de rendu {#renderer-defaults}
 
@@ -29,7 +29,7 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Onglet d’application précédent / suivant | `Mod+[` / `Mod+]` |
 | Onglet d’application 1–9 | `Mod+1` à `Mod+9` |
 | Renommer l’instance (contexte d’onglet) | `F2` |
-| Nouvelle session | `Mod+Shift+N` |
+| Nouvelle session | `Ctrl+Alt+N` (Windows) ou `Mod+Shift+N` (Linux, macOS) |
 | Fermer la session | `Mod+Shift+W` |
 | Session précédente / suivante | `Mod+Shift+[` / `Mod+Shift+]` |
 | Onglet de session 1–9 | `Mod+Shift+1` à `Mod+Shift+9` |
@@ -54,19 +54,19 @@ Si l’envoi par Entrée est désactivé, **Envoyer la saisie** vaut par défaut
 
 ## Touches natives et interception par la plateforme {#native-keys}
 
-Les touches natives sont fixes et restent actives après modification ou désactivation de l’affectation correspondante du moteur de rendu. En particulier, **New Window** natif utilise `Mod+Shift+N`, valeur par défaut de Nouvelle session. Utilisez une commande Nouvelle session visible ou réaffectez l’action si le menu natif l’intercepte. De même, `Mod+W` natif peut fermer la fenêtre plutôt qu’un onglet de l’application.
+Les touches natives sont fixes et restent actives même après modification ou désactivation des affectations du moteur de rendu. Sous Windows, **Nouvelle fenêtre** utilise `Ctrl+Shift+N`, si bien que **Nouvelle session** vaut par défaut `Ctrl+Alt+N`. `Mod+W` reste affecté à **Fermer l’onglet de l’application**, tandis que **Fermer la fenêtre** utilise `Ctrl+Alt+W` sous Linux et `Cmd+Option+W` sous macOS. `F6` et `Shift+F6` seuls restent réservés à la navigation entre régions.
 
-| Action native | Electron | Tauri |
-| --- | --- | --- |
-| New Window | `Mod+Shift+N` | `Mod+Shift+N` |
-| New Instance / Command Palette | `Mod+N` / `Mod+Shift+P` | `Mod+N` / `Mod+Shift+P` |
-| Reload / Force Reload | `Mod+R` / `Mod+Shift+R` | `Mod+R` / `Mod+Shift+R` |
-| Actual Size | `Mod+0` | `Mod+0` |
-| Zoom | `Mod+Plus` / `Mod+-` | Commandes du menu View et zoom de la webview de la plateforme |
-| Full Screen | `F11` sous Windows/Linux ; `Ctrl+Cmd+F` sous macOS | Accélérateur de menu `Ctrl+Cmd+F` sous macOS ; utiliser le menu sur les autres plateformes |
-| Developer Tools | `Ctrl+Shift+I` sous Windows/Linux ; `Alt+Cmd+I` sous macOS | `Alt+Mod+I` |
+| Action native | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Nouvelle fenêtre | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| Fermer la fenêtre | Menu / fermeture de fenêtre | `Ctrl+Alt+W` | `Cmd+Option+W` |
+| Réduire | Contrôle de fenêtre | Contrôle de fenêtre | `Cmd+M` |
+| Recharger / Forcer le rechargement | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| Taille réelle / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
+| Plein écran | `F11` | `F11` | `Ctrl+Cmd+F` |
+| Outils de développement | `Ctrl+Alt+I` | — | — |
 
-Les fenêtres ordinaires de navigateur gardent aussi leurs raccourcis. Si une affectation n’atteint jamais CodeNomad, choisissez une autre combinaison plutôt que de désactiver la sécurité ou de changer les touches globales du système.
+Dans un onglet ordinaire de navigateur web, les raccourcis réservés par le navigateur (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` et `Mod+V`) restent au navigateur sauf si vous les réaffectez dans **Paramètres → Raccourcis clavier** ou exécutez CodeNomad dans une fenêtre d’application installée ; dans la zone de saisie web, les touches imprimables seules ou avec Alt restent dédiées à la saisie de texte. Si une affectation n’atteint jamais CodeNomad, choisissez une autre combinaison plutôt que de désactiver la sécurité ou de changer les touches globales du système.
 
 ## Dispositions clavier et saisie de texte {#layouts-ime}
 

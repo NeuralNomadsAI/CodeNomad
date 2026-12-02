@@ -1,16 +1,22 @@
 # मोबाइल र PWA
 
-Android को मूल Rune एपमा **सेटिङहरू → जानकारी → अपडेटहरू** खोल्नुहोस् र अपडेट उपलब्ध हुँदा **APK डाउनलोड गर्नुहोस्** छान्नुहोस्। एपभित्रको अपडेट सूचना पनि प्रयोग गर्न सक्नुहुन्छ। Android एपमा आवाजसम्बन्धी सुविधाहरू र प्रणाली सूचनाहरू उपलब्ध छैनन्।
+मूल Android एप वा मोबाइल ब्राउजर / स्थापित PWA प्रयोग गरेर फोन वा ट्याब्लेटबाटै आफ्नो CodeNomad backend host मा काम जारी राख्नुहोस्। दुवै क्लाइन्ट तपाईंको होस्टमा जोडिन्छन्; परियोजना, प्रमाणपत्र र एजेन्ट कार्यान्वयन होस्टमै रहन्छन्।
 
-backend host को काम जारी राख्न phone वा tablet मा browser UI प्रयोग गर्नुहोस्। PWA स्थापनाले UI खोल्ने तरिका बदल्छ, project, credential वा agent execution रहने ठाउँ होइन।
+## Android एप {#android-app}
+
+1. CodeNomad रिलिजहरूबाट हस्ताक्षरित Android `arm64` APK डाउनलोड गरी स्थापना गर्नुहोस्।
+2. **सर्भरको ठेगाना वा लिङ्क** छेउको अन्तरनिर्मित QR स्क्यानर प्रयोग गरेर जोड्नुहोस् (यसले प्रारम्भिक जोडी र पुनः जोडी दुवै सम्हाल्छ), वा जोडी लिङ्क अथवा विश्वसनीय HTTPS सर्भर URL टाँस्नुहोस्।
+3. अपडेट गर्न **सेटिङहरू → जानकारी → अपडेटहरू** खोल्नुहोस् (वा एपभित्रको अपडेट सूचना पछ्याउनुहोस्), नयाँ हस्ताक्षरित रिलिज उपलब्ध हुँदा **APK डाउनलोड गर्नुहोस्** छान्नुहोस् र Android को प्रणाली प्याकेज इन्स्टलरमार्फत स्थापना पुष्टि गर्नुहोस्।
+
+प्रम्प्टमा फाइल संलग्न गर्न र डाउनलोड वा निदान प्रतिवेदन बचत गर्न Android को मूल प्रणाली फाइल चयनकर्ता (Storage Access Framework) प्रयोग हुन्छ। एम्बेडेड वेब पूर्वावलोकन र SideCar हरू Android WebView भित्र खुल्छन्। Android एपमा आवाजसम्बन्धी सुविधाहरू (श्रुतलेखन, प्लेब्याक र प्रत्यक्ष आवाज कुराकानी) र प्रणाली सूचनाहरू उपलब्ध छैनन्; एपभित्रका सूचना र सूचना इतिहास भने उपलब्ध रहन्छन्।
 
 ## phone वा tablet बाट जडान {#connect}
 
-सुरक्षित सर्भरहरू खाली ट्याबको **ब्राउज गर्नुहोस्** र सेटिङहरू → सर्भरहरूमा उपलब्ध हुन्छन्। [रिमोट ट्याबहरू पुनर्स्थापना गर्नुहोस्](projects.md#restore-remote-tabs).
+सुरक्षित सर्भरहरू खाली ट्याबको **ब्राउज गर्नुहोस्** र **सेटिङहरू → सर्भरहरू** मा उपलब्ध हुन्छन्। [रिमोट ट्याबहरू पुनर्स्थापना गर्नुहोस्](projects.md#restore-remote-tabs).
 
 1. host मा **सेटिङहरू → रिमोट पहुँच → रिमोट कन्ट्रोल** खोली **रिमोट कन्ट्रोल सुरु गर्नुहोस्** रोज्नुहोस्।
-2. mobile device बाट pairing QR scan गरी प्रयोग गरिरहने browser मा link खोल्नुहोस्।
-3. वा [प्रत्यक्ष पहुँच](remote-access.md) कन्फिगर गरी host को पहुँचयोग्य trusted HTTPS URL खोल्नुहोस् र server password बाट sign in गर्नुहोस्।
+2. Android एपमा **सर्भरको ठेगाना वा लिङ्क** छेउको QR स्क्यानर बटन ट्याप गरी जोडी QR कोड स्क्यान गर्नुहोस्। मोबाइल ब्राउजरमा उपकरणबाट QR स्क्यान गरी प्रयोग गरिरहने ब्राउजरमा लिङ्क खोल्नुहोस्।
+3. वा [प्रत्यक्ष पहुँच](remote-access.md) कन्फिगर गरी host को पहुँचयोग्य trusted HTTPS URL प्रविष्ट गर्नुहोस् वा खोल्नुहोस् र server password बाट sign in गर्नुहोस्।
 
 Remote Control लाई device pairing चाहिन्छ; direct connection लाई routing, reachable listener र authentication चाहिन्छ। workstation पुग्न phone मा `localhost` प्रयोग नगर्नुहोस्। site data गुम्दा वा browser profile बदल्दा sign-in/pairing फेरि चाहिन सक्छ; [Remote Control](remote-control.md) हेर्नुहोस्। tunnel block भए, बरु विश्वसनीय HTTPS ठेगानामा pair गर्नुहोस्; [direct HTTPS मार्फत pair गर्नुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
 
@@ -36,14 +42,14 @@ navigation र tool खोल्न **बायाँ प्यानल** र *
 
 ## क्षमता र जडान सीमा {#limits}
 
-| क्षमता | मोबाइल browser / PWA |
-| --- | --- |
-| project, कुराकानी, file र permission | access control अन्तर्गत जोडिएको backend host मा चल्छन्। device attachment phone बाट upload हुन्छन्; project reference host मा resolve हुन्छन्। |
-| native desktop window, OS menu र host-native automation | PWA स्थापनाले दिँदैन। |
-| browser preview | native guest-browser क्षमता पाउँदैन; fallback rendering browser सीमामै रहन्छ। |
-| SideCar content र WebSocket | connection path मा निर्भर; Remote Control ले SideCar content proxy रोक्छ र host ले अनुमति दिँदा वेब पूर्वावलोकन तिनका WebSocket सहित दिन्छ। [ठ्याक्कै प्रतिबन्ध](remote-control.md) हेर्नुहोस्। |
-| microphone, clipboard, notification र install prompt | browser/OS support, secure context र user permission मा निर्भर। |
-| offline काम | offline backend वा cached API history छैन। static UI asset cache हुन सक्छन्, तर document र API response offline workspace होइनन्। |
+| क्षमता | Android एप | मोबाइल browser / PWA |
+| --- | --- | --- |
+| project, कुराकानी, file र permission | जोडिएको backend host मा चल्छन्। फाइल संलग्न गर्न र डाउनलोड वा निदान बचत गर्न Android को मूल प्रणाली फाइल चयनकर्ता (Storage Access Framework) प्रयोग हुन्छ; project reference host मा resolve हुन्छन्। | access control अन्तर्गत जोडिएको backend host मा चल्छन्। device attachment phone बाट upload हुन्छन्; project reference host मा resolve हुन्छन्। |
+| जोडी र अपडेट | **सर्भरको ठेगाना वा लिङ्क** छेउको अन्तरनिर्मित QR स्क्यानर; **सेटिङहरू → जानकारी → अपडेटहरू → APK डाउनलोड गर्नुहोस्** मार्फत हस्ताक्षरित APK अपडेट। | प्रणाली क्यामेरा/लिङ्कबाट जोडी; UI अपडेट जोडिएको होस्टबाटै आउँछ। |
+| browser preview | एम्बेडेड Android WebView पूर्वावलोकन (डेस्कटप ब्राउजर अटोमेसन वा viewport प्रिसेट छैन)। | ब्राउजर iframe फलब्याक (आयाम मात्र; मूल गेस्ट-ब्राउजर क्षमता छैन)। |
+| SideCar content र WebSocket | connection path मा निर्भर; Remote Control ले SideCar content proxy रोक्छ र host ले अनुमति दिँदा वेब पूर्वावलोकन तिनका WebSocket सहित दिन्छ। [ठ्याक्कै प्रतिबन्ध](remote-control.md) हेर्नुहोस्। | connection path मा निर्भर; Remote Control ले SideCar content proxy रोक्छ र host ले अनुमति दिँदा वेब पूर्वावलोकन तिनका WebSocket सहित दिन्छ। [ठ्याक्कै प्रतिबन्ध](remote-control.md) हेर्नुहोस्। |
+| आवाज र प्रणाली सूचना | आवाजसम्बन्धी सुविधा र प्रणाली सूचना उपलब्ध छैनन्; एपभित्रका सूचना र इतिहास चलिरहन्छन्। | microphone, clipboard, notification र install prompt browser/OS support, secure context र user permission मा निर्भर। |
+| डेस्कटप विन्डो र offline काम | स्थानीय backend, डेस्कटप विन्डो वा offline workspace छैन; परियोजना, प्रमाणपत्र र एजेन्ट कार्यान्वयन होस्टमै रहन्छन्। | PWA स्थापनाले दिँदैन। static UI asset cache हुन सक्छन्, तर document र API response offline workspace होइनन्। |
 
 backend पहुँचयोग्य राख्नुहोस्। retry अघि कार्य सकियो कि जाँच्नुहोस्। PWA बन्द गर्दा standalone backend रोकिँदैन; host desktop app र backend quit हुँदा अर्को launch सम्म Remote Control अनुपलब्ध हुन्छ।
 

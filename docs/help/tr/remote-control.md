@@ -4,10 +4,8 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 
 ## Başlatın ve eşleştirin {#start-and-pair}
 
-CodeNomad Rune’da **Bağlanılıyor…** görünürken başlatmayı iptal etmek için **Uzaktan Kontrolü durdur** seçeneğini kullanın.
-
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın.
-2. **Uzaktan Kontrolü başlat** öğesini seçin. **Uzak bağlantılar için hazır** öğesini bekleyin; ilk kullanımda tünel kimliğinin ve sertifikasının sağlanması zaman alabilir.
+2. **Uzaktan Kontrolü başlat** öğesini seçin. **Uzak bağlantılar için hazır** öğesini bekleyin; ilk kullanımda tünel kimliğinin ve sertifikasının sağlanması zaman alabilir. **Bağlanılıyor…** görünürken başlatmayı iptal etmek için **Uzaktan Kontrolü durdur** öğesini seçin.
 3. **Başka bir cihaz bağla** altında, QR kodunu tarayın veya **Bağlantıyı kopyala** öğesini seçin, ardından amaçlanan cihazda o tek kullanımlık bağlantıyı açın.
 4. Eşleştirilen tarayıcının site verilerini saklayın. Arka uç çalışırken yeniden bağlanmak için tünel adresini yeniden açın.
 

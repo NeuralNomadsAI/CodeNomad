@@ -6,7 +6,7 @@
 2. Geben Sie einen Aktionsnamen ein. Die Palette enthält Anwendungsaktionen und benutzerdefinierte Befehle der aktuellen Location; Verfügbarkeit hängt von der aktiven Ansicht ab.
 3. Führen Sie **Hilfe öffnen** aus, um diese Anleitung in der aktuellen Oberflächensprache in einem externen Browserkontext zu öffnen. Natives **Hilfe → CodeNomad-Hilfe** öffnet dieselbe Anleitung. **CodeNomad unterstützen** (natives **Hilfe → CodeNomad unterstützen**) öffnet ebenso die Seite [CodeNomad unterstützen](sponsor.md).
 
-Hilfe lässt Anwendungsansicht und Entwurf unangetastet. Ein auffindbarer Befehl hat nicht zwangsläufig ein anpassbares Tastenkürzel: Die Verwaltung umfasst einen festen Katalog von 75 Renderer-Aktionen, nicht jede Palette- oder native Menüaktion. Er enthält Palettenbefehle wie **Sitzung komprimieren**, **Letzte Nachricht rückgängig machen** oder **Hilfe öffnen**, die mit **Kein Tastenkürzel** beginnen; Aktionen für Projektordner, Terminal und Editor laufen nur in lokalen Desktop-Fenstern.
+Hilfe lässt Anwendungsansicht und Entwurf unangetastet. Ein auffindbarer Befehl hat nicht zwangsläufig ein anpassbares Tastenkürzel: Die Verwaltung umfasst 68 konfigurierbare Kernaktionen über alle Clients sowie 7 lokale Desktop-Aktionen (Ordnerauswahl, Projektordner, Terminal und Editoren), insgesamt 75, nicht jede Palette- oder Menüaktion. Sie enthält Palettenbefehle wie **Sitzung komprimieren**, **Sitzungs-Tools und Denkprozesse entfernen**, **Letzte Nachricht rückgängig machen**, **Letzte Nachricht wiederherstellen**, **Hilfe öffnen**, **CodeNomad unterstützen** und **Über CodeNomad**, die mit **Kein Tastenkürzel** beginnen.
 
 ## Aufzeichnen, deaktivieren und zurücksetzen {#customize}
 
@@ -15,7 +15,7 @@ Hilfe lässt Anwendungsansicht und Entwurf unangetastet. Ein auffindbarer Befehl
 3. **Tastenkürzel löschen** (×) entfernt die Renderer-Belegung dieser Aktion, **Zurücksetzen** stellt deren Standard wieder her, **Alle zurücksetzen** alle Renderer-Belegungen.
 4. Beheben Sie Warnungen an jeder Konfliktzeile; Konflikte werden gemeldet, nicht stillschweigend deaktiviert.
 
-Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clients derselben Konfiguration. Sie bearbeiten weder OpenCodes CLI-/TUI-Belegungen noch native Menü-Tastenkürzel. Aufzeichnen unterdrückt App-Renderer-Kürzel, aber nicht Betriebssystem oder natives Menü. **Abbrechen**, Fokusverlust, Abschnittsschließen oder Verlassen des Fensters beendet die Aufzeichnung. Reine Modifikatortasten und IME-Komposition werden ignoriert; Tab/Shift+Tab ohne weitere Tasten bewegt den Fokus.
+Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clients derselben Konfiguration. Sie bearbeiten weder OpenCodes CLI-/TUI-Belegungen noch native Menü-Tastenkürzel. Aufzeichnen unterdrückt App-Renderer-Kürzel, aber nicht Betriebssystem oder natives Menü. **Abbrechen**, Fokusverlust, Abschnittsschließen oder Verlassen des Fensters beendet die Aufzeichnung. Reine Modifikatortasten und IME-Komposition werden ignoriert; Tab/Shift+Tab ohne weitere Tasten bewegt den Fokus, und `F6`/`Shift+F6` ohne weitere Modifikatoren sind für den Fokuswechsel zwischen UI-Bereichen und schwebenden Panels reserviert.
 
 ## Renderer-Standards {#renderer-defaults}
 
@@ -29,7 +29,7 @@ Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clien
 | Vorheriger / nächster App-Tab | `Mod+[` / `Mod+]` |
 | App-Tab 1–9 | `Mod+1` bis `Mod+9` |
 | Instanz umbenennen (Tab-Kontext) | `F2` |
-| Neue Sitzung | `Mod+Shift+N` |
+| Neue Sitzung | `Ctrl+Alt+N` (Windows) oder `Mod+Shift+N` (Linux, macOS) |
 | Sitzung schließen | `Mod+Shift+W` |
 | Vorherige / nächste Sitzung | `Mod+Shift+[` / `Mod+Shift+]` |
 | Sitzungs-Tab 1–9 | `Mod+Shift+1` bis `Mod+Shift+9` |
@@ -54,19 +54,19 @@ Bei deaktiviertem Senden mit Enter ist **Eingabe senden** standardmäßig `Mod+E
 
 ## Native Tasten und Abfangen durch die Plattform {#native-keys}
 
-Native Tasten sind fest und bleiben auch nach Änderung/Deaktivierung der entsprechenden Renderer-Belegung aktiv. Insbesondere verwendet natives **New Window** `Mod+Shift+N`, den Renderer-Standard für Neue Sitzung. Verwenden Sie eine sichtbare Neue-Sitzung-Steuerung oder belegen Sie die Renderer-Aktion um, falls das native Menü sie abfängt. Ebenso kann natives `Mod+W` das Fenster statt nur eines App-Tabs schließen.
+Native Tasten sind fest und bleiben auch nach Änderung oder Deaktivierung von Renderer-Belegungen aktiv. Unter Windows nutzt natives **Neues Fenster** `Ctrl+Shift+N`, daher ist **Neue Sitzung** standardmäßig `Ctrl+Alt+N`. `Mod+W` bleibt für **App-Tab schließen** reserviert, während natives **Fenster schließen** unter Linux `Ctrl+Alt+W` und unter macOS `Cmd+Option+W` verwendet. `F6` und `Shift+F6` ohne weitere Modifikatoren sind stets für die Bereichsnavigation reserviert.
 
-| Native Aktion | Electron | Tauri |
-| --- | --- | --- |
-| New Window | `Mod+Shift+N` | `Mod+Shift+N` |
-| New Instance / Command Palette | `Mod+N` / `Mod+Shift+P` | `Mod+N` / `Mod+Shift+P` |
-| Reload / Force Reload | `Mod+R` / `Mod+Shift+R` | `Mod+R` / `Mod+Shift+R` |
-| Actual Size | `Mod+0` | `Mod+0` |
-| Zoom | `Mod+Plus` / `Mod+-` | View-Menüsteuerung und Zoom-Eingabe der Plattform-Webview |
-| Full Screen | `F11` unter Windows/Linux; `Ctrl+Cmd+F` unter macOS | `Ctrl+Cmd+F` als Menü-Tastenkürzel unter macOS; auf anderen Plattformen Menü verwenden |
-| Developer Tools | `Ctrl+Shift+I` unter Windows/Linux; `Alt+Cmd+I` unter macOS | `Alt+Mod+I` |
+| Native Aktion | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Neues Fenster | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| Fenster schließen | Menü / Fenster schließen | `Ctrl+Alt+W` | `Cmd+Option+W` |
+| Minimieren | Fenstersteuerung | Fenstersteuerung | `Cmd+M` |
+| Neu laden / Neu laden erzwingen | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| Originalgröße / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
+| Vollbild | `F11` | `F11` | `Ctrl+Cmd+F` |
+| Entwicklerwerkzeuge | `Ctrl+Alt+I` | — | — |
 
-Normale Browserfenster behalten ebenfalls ihre Browserkürzel. Erreicht eine Belegung CodeNomad nie, wählen Sie eine andere Kombination, statt Sicherheit abzuschalten oder OS-weite Tasten zu ändern.
+In einem normalen Browser-Tab bleiben vom Browser reservierte Kürzel (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` und `Mod+V`) beim Browser, sofern Sie sie nicht in **Einstellungen → Tastenkürzel** umbelegen oder CodeNomad in einem installierten App-Fenster ausführen; im Web-Eingabefeld bleiben druckbare Tasten ohne Modifikator oder nur mit Alt bei der Texteingabe. Erreicht eine Belegung CodeNomad nie, wählen Sie eine andere Kombination, statt Sicherheit abzuschalten oder OS-weite Tasten zu ändern.
 
 ## Tastaturlayouts und Texteingabe {#layouts-ime}
 

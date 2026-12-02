@@ -1,16 +1,22 @@
 # Mobil und PWA
 
-Öffne in der nativen Rune-App für Android **Einstellungen → Info → Updates** und wähle **APK herunterladen**, wenn ein Update verfügbar ist. Du kannst auch den Update-Hinweis in der App nutzen. Sprachfunktionen und Systembenachrichtigungen sind in der Android-App nicht verfügbar.
+Setzen Sie Ihre Arbeit auf dem CodeNomad-Backend-Host von einem Telefon oder Tablet aus fort – entweder mit der nativen Android-App oder über einen mobilen Browser bzw. eine installierte PWA. Beide Clients verbinden sich mit Ihrem Host; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host.
 
-Verwenden Sie die Browseroberfläche auf Telefon oder Tablet, um Arbeit auf dem Backend-Host fortzusetzen. Die PWA-Installation ändert, wie die Oberfläche geöffnet wird, nicht den Ort von Projekten, Zugangsdaten oder Agentenausführung.
+## Android-App {#android-app}
+
+1. Laden Sie die signierte Android-`arm64`-APK aus den CodeNomad-Releases herunter und installieren Sie sie.
+2. Verbinden Sie sich über den integrierten QR-Scanner neben **Serveradresse oder -link** (für Erstkopplung und erneute Kopplung) oder fügen Sie einen Kopplungslink bzw. eine vertrauenswürdige HTTPS-Serveradresse ein.
+3. Öffnen Sie zum Aktualisieren **Einstellungen → Info → Updates** (oder nutzen Sie den Update-Hinweis in der App), wählen Sie bei einer neueren signierten Version **APK herunterladen** und bestätigen Sie die Installation über das Android-Systeminstallationsprogramm.
+
+Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen und SideCars werden in einer Android WebView geöffnet. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
 
 ## Mit Telefon oder Tablet verbinden {#connect}
 
-Gespeicherte Server sind über **Durchsuchen** im leeren Tab und Einstellungen → Server verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
+Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen → Server** verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung** und wählen Sie **Fernsteuerung starten**.
-2. Scannen Sie den Kopplungs-QR-Code mit Ihrem Mobilgerät und öffnen Sie den Link im Browser, den Sie weiterverwenden möchten.
-3. Alternativ konfigurieren Sie [Direktzugriff](remote-access.md), öffnen die erreichbare vertrauenswürdige HTTPS-URL des Hosts und melden sich mit dessen Serverpasswort an.
+2. Tippen Sie in der Android-App auf die QR-Scanner-Schaltfläche neben **Serveradresse oder -link**, um den Kopplungs-QR-Code zu scannen. Im mobilen Browser scannen Sie den QR-Code mit Ihrem Gerät und öffnen den Link im Browser, den Sie weiterverwenden möchten.
+3. Alternativ konfigurieren Sie [Direktzugriff](remote-access.md), geben die erreichbare vertrauenswürdige HTTPS-URL des Hosts ein oder öffnen sie und melden sich mit dessen Serverpasswort an.
 
 Fernsteuerung erfordert Gerätekopplung; Direktverbindungen benötigen Routing, erreichbaren Listener und Authentifizierung. Verwenden Sie auf dem Telefon nicht `localhost`, um Ihren Arbeitsplatzrechner zu erreichen. Verlust von Websitedaten oder Profilwechsel kann erneute Anmeldung/Kopplung erfordern; siehe [Fernsteuerung](remote-control.md). Ist der Tunnel blockiert, koppeln Sie stattdessen über eine vertrauenswürdige HTTPS-Adresse; siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
 
@@ -36,14 +42,14 @@ Das Eingabefeld behält Agent, Modell und Denken in der Fußzeile. Seine Größe
 
 ## Fähigkeits- und Verbindungsgrenzen {#limits}
 
-| Funktion | Mobiler Browser / PWA |
-| --- | --- |
-| Projekte, Unterhaltungen, Dateien und Berechtigungen | Arbeiten auf dem verbundenen Backend-Host unter dessen Zugriffskontrollen. Geräteanhänge werden vom Telefon hochgeladen; Projektreferenzen auf dem Host aufgelöst. |
-| Native Desktop-Fenster, OS-Menüs und hostnative Automatisierung | Werden nicht durch PWA-Installation bereitgestellt. |
-| Browser-Vorschau | Erhält keine nativen Gastbrowserfähigkeiten; Ersatzdarstellung bleibt browserbegrenzt. |
-| SideCar-Inhalte und WebSockets | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). |
-| Mikrofon, Zwischenablage, Benachrichtigungen und Installationsaufforderung | Hängen von Browser-/OS-Unterstützung, sicherem Kontext und Benutzerrechten ab. |
-| Offline-Arbeit | Kein Offline-Backend und kein zwischengespeicherter API-Verlauf. Statische Oberflächendateien können im Cache liegen, Dokumente und API-Antworten sind aber kein Offline-Arbeitsbereich. |
+| Funktion | Android-App | Mobiler Browser / PWA |
+| --- | --- | --- |
+| Projekte, Unterhaltungen, Dateien und Berechtigungen | Arbeiten auf dem verbundenen Backend-Host. Dateianhänge und das Speichern von Downloads oder Diagnosen nutzen die native Android-Dateiauswahl (Storage Access Framework); Projektreferenzen werden auf dem Host aufgelöst. | Arbeiten auf dem verbundenen Backend-Host unter dessen Zugriffskontrollen. Geräteanhänge werden vom Telefon hochgeladen; Projektreferenzen auf dem Host aufgelöst. |
+| Kopplung und Updates | Integrierter QR-Scanner neben **Serveradresse oder -link**; signierte APK-Updates über **Einstellungen → Info → Updates → APK herunterladen**. | Kopplung über Systemkamera/Link; UI-Updates kommen direkt vom verbundenen Host. |
+| Browser-Vorschau | Eingebettete Android-WebView-Vorschau (ohne Desktop-Browserautomatisierung oder Viewport-Vorlagen). | Iframe-Fallback des Browsers (nur Abmessungen; keine nativen Gastbrowserfähigkeiten). |
+| SideCar-Inhalte und WebSockets | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). | Hängen vom Verbindungsweg ab; Fernsteuerung blockiert den SideCar-Inhaltsproxy und liefert Web-Vorschauen samt WebSockets aus, solange der Host sie erlaubt. Siehe deren [genaue Einschränkungen](remote-control.md). |
+| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage, Benachrichtigungen und Installationsaufforderung hängen von Browser-/OS-Unterstützung, sicherem Kontext und Benutzerrechten ab. |
+| Native Desktop-Fenster und Offline-Arbeit | Kein lokales Backend, keine Desktop-Fenster und kein Offline-Arbeitsbereich; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. | Werden nicht durch PWA-Installation bereitgestellt. Statische Oberflächendateien können im Cache liegen, Dokumente und API-Antworten sind aber kein Offline-Arbeitsbereich. |
 
 Halten Sie das Backend erreichbar. Prüfen Sie vor Wiederholung, ob eine Aktion abgeschlossen wurde. PWA-Schließen stoppt kein eigenständiges Backend; das Beenden der Host-Desktop-App samt Backend macht Fernsteuerung bis zum nächsten Start unverfügbar.
 

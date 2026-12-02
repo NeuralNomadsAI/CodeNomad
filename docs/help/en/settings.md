@@ -5,7 +5,7 @@ Preferences uses the selected project's server for project settings, providers, 
 ## Open settings and identify the scope {#open-settings}
 
 1. Open **Settings** with the **Open settings** gear in the tab bar. Shortcuts such as **Manage Providers** in the model selector, the Missions panel gear or the **Settings** gear in the notification history open the matching section directly.
-2. Select a section. Local Electron and Tauri windows open or focus one native Preferences window; browser and remote views use the embedded settings screen.
+2. Select a section. Local desktop windows open or focus one native Preferences window; browser, mobile and remote views use the embedded settings screen.
 3. Check the setting's scope and any **Save** action before leaving.
 
 Most choices apply immediately, including Mission preferences, which save each change as you make it. Voice API settings, custom palette colors and Config Files keep an explicit **Save**. Hover or focus the **i** beside a setting's title for a short explanation. When it links to help, click, press Enter or tap to open the relevant section in your interface language, in the system browser or a separate browser tab. Tooltip-only icons show their explanation on tap. **Settings → Info** also holds the **Support CodeNomad** card: **Sponsor or contribute** opens the [Support CodeNomad](sponsor.md) page.
@@ -73,7 +73,7 @@ Memory is agent-maintained. An agent already keeping memory elsewhere, such as `
 Drag a docked panel's inner edge to resize it.
 
 1. Use **Left panel** and **Right panel** at the outer header corners, or their **View** menu items, to show or hide each panel.
-2. Open **Customize right panel** in the right panel. Use checkboxes to choose built-in tabs and Status sections; at least one Status section remains visible. Drag across these checkboxes to set several at once.
+2. Open **Customize right panel** in the right panel. Use checkboxes to choose built-in tabs and Status sections; at least one Status section remains visible. Drag across these checkboxes with a pointer to toggle several at once.
 3. Drag right-panel tabs to reorder them. Use **Reset** to restore built-in layout choices.
 
 Reorder any Status section by dragging its grip or with Up/Down keys. Visibility and order persist across reloads.
@@ -105,7 +105,7 @@ Compaction of technical Mission sessions is silent.
 
 By default, **A session needs your answer** and **A session finished** go to System only, so passing session states do not pile up in History; they concern main sessions, not subagents, and a session you stop yourself is not announced. Errors always appear on screen and in History, whatever the table says, and short progress messages stay on screen only.
 
-Browser/OS permission belongs to the device and application origin; a saved preference cannot override a denial. If blocked, enable notifications in browser or operating-system settings, then return here. Unsupported environments keep the System column disabled.
+Browser/OS permission belongs to the device and application origin; a saved preference cannot override a denial. If blocked, enable notifications in browser or operating-system settings, then return here. Unsupported environments, including the Android app, keep the **System** column and **Notify when the app is focused** disabled (in-app notifications and history still work).
 
 The bell/history unread count, which only counts notifications routed to History, drives the browser favicon dot and native application badge.
 
@@ -113,7 +113,7 @@ If your system supports notification actions, clicking a notification opens the 
 
 ## Advanced options {#advanced}
 
-In Rune, focus **i** beside an unavailable switch to learn why it is disabled. Config Files reports JSON/JSONC syntax errors by line and still lets you save.
+Focus or hover **i** beside an unavailable switch to learn why it is disabled. Config Files reports JSON/JSONC syntax errors by line and still lets you save.
 
 1. Open **Advanced**.
 2. Check or clear only the options you need; each change saves through CodeNomad preferences. To change the session execution environment, expand the folded **Environment Variables** group at the end.

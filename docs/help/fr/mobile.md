@@ -1,16 +1,22 @@
 # Mobile et PWA
 
-Dans l’application native Rune pour Android, ouvre **Paramètres → Info → Mises à jour** et choisis **Télécharger l’APK** quand une mise à jour est disponible. Tu peux aussi passer par la notification de mise à jour dans l’application. Les fonctions vocales et les notifications système sont indisponibles dans l’application Android.
+Poursuivez votre travail sur votre hôte backend CodeNomad depuis un téléphone ou une tablette avec l’application native Android ou un navigateur mobile / une PWA installée. Les deux clients se connectent à votre hôte ; les projets, identifiants et l’exécution des agents restent sur l’hôte.
 
-Utilisez l’interface navigateur sur téléphone ou tablette pour poursuivre le travail sur l’hôte du backend. Installer la PWA change la manière d’ouvrir l’interface, pas le lieu des projets, identifiants ou de l’exécution des agents.
+## Application Android {#android-app}
+
+1. Téléchargez et installez l’APK Android `arm64` signé depuis les versions publiées de CodeNomad.
+2. Connectez-vous avec le scanner QR intégré à côté d’**Adresse ou lien du serveur** (qui gère l’appairage initial et le ré-appairage), ou collez un lien d’appairage ou une URL HTTPS de confiance.
+3. Pour mettre à jour, ouvrez **Paramètres → Info → Mises à jour** (ou suivez la notification de mise à jour dans l’application) et choisissez **Télécharger l’APK** lorsqu’une version signée plus récente est disponible, puis confirmez l’installation via l’installateur système d’Android.
+
+Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargements et des rapports de diagnostic utilisent le sélecteur de fichiers système d’Android (Storage Access Framework). Les aperçus web et les SideCars s’ouvrent dans une Android WebView intégrée. Les fonctions vocales (dictée, lecture et conversation vocale en direct) et les notifications système sont indisponibles dans l’application Android ; les notifications intégrées et l’historique restent disponibles.
 
 ## Se connecter depuis un téléphone ou une tablette {#connect}
 
-Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet vide et dans Paramètres → Serveurs. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
+Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet vide et dans **Paramètres → Serveurs**. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**, puis choisissez **Démarrer le contrôle à distance**.
-2. Scannez le QR code d’appairage avec votre appareil mobile et ouvrez le lien dans le navigateur que vous comptez garder.
-3. Sinon, configurez l’[accès direct](remote-access.md), ouvrez l’URL HTTPS accessible et de confiance de l’hôte, puis connectez-vous avec son mot de passe serveur.
+2. Dans l’application Android, touchez le bouton du scanner QR à côté d’**Adresse ou lien du serveur** pour scanner le QR code d’appairage. Dans un navigateur mobile, scannez le QR code avec votre appareil et ouvrez le lien dans le navigateur que vous comptez garder.
+3. Sinon, configurez l’[accès direct](remote-access.md), saisissez ou ouvrez l’URL HTTPS accessible et de confiance de l’hôte, puis connectez-vous avec son mot de passe serveur.
 
 Le Contrôle à distance exige un appairage ; les connexions directes nécessitent routage, écoute accessible et authentification. N’utilisez pas `localhost` sur le téléphone pour atteindre votre poste. Perdre les données de site ou changer de profil navigateur peut nécessiter une nouvelle connexion ou un appairage ; voir [Contrôle à distance](remote-control.md). Si le tunnel est bloqué, appairez plutôt l’appareil sur une adresse HTTPS de confiance ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
@@ -36,14 +42,14 @@ La zone de saisie garde Agent, Modèle et Réflexion dans son pied. La taille du
 
 ## Limites de capacité et connectivité {#limits}
 
-| Fonctionnalité | Navigateur mobile / PWA |
-| --- | --- |
-| Projets, conversations, fichiers et autorisations | Opèrent sur l’hôte backend connecté, sous ses contrôles d’accès. Les pièces jointes d’appareil sont transférées depuis le téléphone ; les références de projet sont résolues sur l’hôte. |
-| Fenêtres natives de bureau, menus système et automatisation native de l’hôte | Non fournis par l’installation de la PWA. |
-| Aperçu navigateur | N’acquiert pas de capacités natives de navigateur invité ; le rendu de repli reste limité par le navigateur. |
-| Contenu SideCar et WebSockets | Dépendent du chemin de connexion ; le Contrôle à distance bloque le proxy de contenu SideCar et sert les aperçus web, avec leurs WebSockets, tant que l’hôte les autorise. Voir ses [restrictions exactes](remote-control.md). |
-| Microphone, presse-papiers, notifications et proposition d’installation | Dépendent de la prise en charge navigateur/système, du contexte sécurisé et des permissions utilisateur. |
-| Travail hors ligne | Aucun backend hors ligne ni historique API en cache. Les ressources d’interface statiques peuvent être en cache, mais les documents et réponses API ne constituent pas un espace de travail hors ligne. |
+| Fonctionnalité | Application Android | Navigateur mobile / PWA |
+| --- | --- | --- |
+| Projets, conversations, fichiers et autorisations | Opèrent sur l’hôte backend connecté. Les pièces jointes et l’enregistrement des téléchargements ou diagnostics utilisent le sélecteur de fichiers système d’Android (Storage Access Framework) ; les références de projet sont résolues sur l’hôte. | Opèrent sur l’hôte backend connecté, sous ses contrôles d’accès. Les pièces jointes d’appareil sont transférées depuis le téléphone ; les références de projet sont résolues sur l’hôte. |
+| Appairage et mises à jour | Scanner QR intégré à côté d’**Adresse ou lien du serveur** ; mises à jour APK signées via **Paramètres → Info → Mises à jour → Télécharger l’APK**. | Appairage via appareil photo/lien ; les mises à jour de l’interface sont servies par l’hôte connecté. |
+| Aperçu navigateur | Aperçu intégré Android WebView (sans outils d’automatisation navigateur de bureau ni préréglages de viewport). | Iframe de repli du navigateur (dimensions seules ; sans capacités natives de navigateur invité). |
+| Contenu SideCar et WebSockets | Dépendent du chemin de connexion ; le Contrôle à distance bloque le proxy de contenu SideCar et sert les aperçus web, avec leurs WebSockets, tant que l’hôte les autorise. Voir ses [restrictions exactes](remote-control.md). | Dépendent du chemin de connexion ; le Contrôle à distance bloque le proxy de contenu SideCar et sert les aperçus web, avec leurs WebSockets, tant que l’hôte les autorise. Voir ses [restrictions exactes](remote-control.md). |
+| Voix et notifications système | Les fonctions vocales et les notifications système sont indisponibles ; les notifications intégrées et l’historique restent disponibles. | Microphone, presse-papiers, notifications et proposition d’installation dépendent du navigateur/système, du contexte sécurisé et des permissions utilisateur. |
+| Fenêtres de bureau et travail hors ligne | Aucun backend local, fenêtre de bureau ni espace de travail hors ligne ; les projets, identifiants et l’exécution des agents restent sur l’hôte. | Non fournis par l’installation de la PWA. Les ressources statiques peuvent être en cache, mais les documents et réponses API ne constituent pas un espace de travail hors ligne. |
 
 Gardez le backend accessible. Vérifiez si une action s’est terminée avant de réessayer. Fermer la PWA n’arrête pas un backend autonome ; quitter l’application de bureau hôte et son backend rend le Contrôle à distance indisponible jusqu’au prochain lancement.
 
