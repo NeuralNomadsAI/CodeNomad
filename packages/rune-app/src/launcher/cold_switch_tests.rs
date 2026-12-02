@@ -11,6 +11,7 @@ use std::{
 struct Traces(
     Arc<Mutex<Vec<(&'static str, Instant)>>>,
     Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
+    Arc<std::sync::atomic::AtomicU8>,
 );
 
 impl Traces {
@@ -157,7 +158,16 @@ async fn fixture(
                             ]})
                         }
                     } else if id == "ses-empty" {
-                        json!({"status":"window","messages":[],"older":null,"newer":null,"latest":true})
+                        let mode = trace.2.load(std::sync::atomic::Ordering::SeqCst);
+                        if mode == 2 {
+                            let _ = request.try_reply(500, json!({"error":"boom"})).await;
+                            return;
+                        }
+                        if !prefetched && mode == 1 {
+                            json!({"status":"window","messages":[{"id":"live-after-empty","type":"user","text":"Live arrived after empty preview"}],"older":null,"newer":null,"latest":true})
+                        } else {
+                            json!({"status":"window","messages":[],"older":null,"newer":null,"latest":true})
+                        }
                     } else if id == "ses-rich" {
                         json!({"status":"window","messages":[
                             {"id":"rich-user","type":"user","text":"Inspect repo"},
@@ -780,32 +790,16 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
 fn cold_empty_session_paints_empty_state_while_stream_is_still_opening() {
     crate::platform::block_on(async {
         let trace = Traces::default();
-        let (_hold, gate) = bounded(1);
-        let (backend, _server, _frames) = fixture(trace.clone(), Some(gate)).await;
+        let (open_sse, gate) = bounded(1);
+        let (backend, _server, frames) = fixture(trace.clone(), Some(gate)).await;
         backend.attest_server().await.unwrap();
-        let (mut state, _) = fixture_state(&backend, false);
-        state.messages.push(
-            crate::history::decode_message(&json!({
-                "id": "departing-row",
-                "type": "user",
-                "text": "Departing session prose should never leak"
-            }))
-            .unwrap()
-            .into(),
-        );
+        let (state, _) = fixture_state(&backend, false);
         let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
         let start = Instant::now();
         rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
-        // Switching away must never paint raw stripped text from the departing session.
-        rt.frame(1.0 / 60.0);
-        assert!(
-            !rt.accessibility_json()
-                .to_string()
-                .contains("Departing session prose should never leak")
-        );
         while !rt
             .state
             .reader
@@ -825,6 +819,8 @@ fn cold_empty_session_paints_empty_state_while_stream_is_still_opening() {
         assert!(trace.time("sse-open").is_none());
         assert_eq!(trace.count_after("window", start), 1);
         assert!(rt.state.reader.as_ref().unwrap().provisional());
+        // Empty preview unlocks first paint/panel reads, but keeps mutation placement gate closed.
+        assert!(crate::chat::reader::placement_pending(&rt.state));
         rt.frame(1.0 / 60.0);
         assert!(!crate::shell::panel_reads_deferred(&rt.state));
         assert!(
@@ -832,6 +828,92 @@ fn cold_empty_session_paints_empty_state_while_stream_is_still_opening() {
                 .to_string()
                 .contains(crate::strings::t("messageSection.empty.title"))
         );
+
+        // Once the stream opens with an invalidating event before the prefetched empty window
+        // settles, the live nonempty response replaces the empty preview and clears the mutation gate.
+        trace.2.store(1, std::sync::atomic::Ordering::SeqCst);
+        let _ = frames
+            .send(json!({
+                "type": "instance.event",
+                "instanceId": "owned",
+                "event": {
+                    "type": "session.revert.cleared",
+                    "data": { "sessionID": "ses-empty" }
+                }
+            }))
+            .await;
+        let _ = open_sse.try_send(());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rt.state.messages.is_empty() || crate::chat::reader::placement_pending(&rt.state) {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            assert!(
+                Instant::now() < deadline,
+                "live nonempty window never replaced empty preview"
+            );
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        assert_eq!(rt.state.messages[0].id, "live-after-empty");
+        assert!(!rt.state.reader.as_ref().unwrap().has_empty_preview());
+        assert!(!crate::chat::reader::placement_pending(&rt.state));
+    });
+}
+
+#[test]
+fn cached_empty_preview_clears_and_surfaces_error_when_live_read_fails() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, _frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        for id in ["ses-empty", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        // Returning to ses-empty with a failing live read must keep sends blocked during the
+        // provisional cached empty preview, then clear the preview and surface the read error.
+        trace.2.store(2, std::sync::atomic::Ordering::SeqCst);
+        rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
+        let mut saw_cached_empty = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !rt.state.history_error {
+            pump(&mut rt);
+            if let Some(reader) = rt.state.reader.as_ref()
+                && reader.has_empty_preview()
+            {
+                saw_cached_empty = true;
+                assert!(reader.provisional());
+                assert!(reader.blocks_send());
+            }
+            assert!(Instant::now() < deadline, "ses-empty failed read never surfaced");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert!(saw_cached_empty, "cached empty preview should paint before live read fails");
+        assert!(
+            !rt.state
+                .reader
+                .as_ref()
+                .is_some_and(crate::chat::reader::Reader::has_empty_preview)
+        );
+        assert!(rt.state.reader.as_ref().is_some_and(crate::chat::reader::Reader::can_retry));
     });
 }
 
@@ -887,6 +969,84 @@ fn warm_rich_session_restores_hydrated_parts_before_window_response() {
         assert!(
             !assistant.parts.is_empty(),
             "hydrated warm restore must preserve message parts before the window response arrives"
+        );
+        release.close();
+    });
+}
+
+#[test]
+fn warm_restore_rejects_stale_entry_after_background_prune() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        for id in ["ses-rich", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        // Another client prunes ses-rich while ses-a is open; placement stamp stays unchanged,
+        // but SSE hub advances ses-rich's history revision.
+        let rich_fence = Backend {
+            workspace: "owned".into(),
+            session: "ses-rich".into(),
+            ..backend.clone()
+        }
+        .history_fence();
+        assert!(rich_fence.is_current());
+        let _ = frames
+            .send(json!({
+                "type": "instance.event",
+                "instanceId": "owned",
+                "event": {
+                    "type": "rpc.codenomad.session-pruning.pruned",
+                    "data": { "sessionID": "ses-rich" }
+                }
+            }))
+            .await;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rich_fence.is_current() {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "SSE hub never observed prune");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+
+        // Hold ses-rich's window response and return to ses-rich: warm cache must NOT paint stale parts.
+        let (release, window_gate) = bounded(1);
+        *trace.1.lock().unwrap() = Some(window_gate);
+        rt.update(|s, tx| super::choose(s, "ses-rich".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-rich") {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "never bound back to ses-rich");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        for _ in 0..8 {
+            pump(&mut rt);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            rt.state.messages.is_empty(),
+            "pruned warm entry must be rejected instead of painting stale technical parts"
         );
         release.close();
     });

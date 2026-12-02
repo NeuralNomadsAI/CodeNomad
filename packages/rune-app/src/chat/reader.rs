@@ -77,7 +77,6 @@ pub(crate) struct Reader {
     pub(super) pending_placement: bool,
     cold_initial: bool,
     first_draw: Option<rune::Live<[f32; 4]>>,
-    pub(crate) departing_display: Option<Box<super::switch_display::Display>>,
     pub(crate) snapshot_scope: Option<
         Box<(
             super::session_cache::Scope,
@@ -159,7 +158,6 @@ impl Reader {
                 pending_placement: false,
                 cold_initial: false,
                 first_draw: None,
-                departing_display: None,
                 snapshot_scope: None,
                 cached_context_avail: None,
                 selection_suspended: false,
@@ -661,7 +659,6 @@ impl Reader {
     }
 
     pub(crate) fn install(&mut self, gap: bool) {
-        self.departing_display = None;
         self.cached_context_avail = None;
         self.prefetched = None;
         self.provisional = None;
@@ -736,10 +733,6 @@ impl Reader {
                 self.provisional = Some(pending.fence.boundary());
                 self.cached_preview = false;
                 self.provisional_empty = page.rows.is_empty();
-                if self.provisional_empty {
-                    self.pending_placement = false;
-                    self.departing_display = None;
-                }
                 Some(page)
             }
             _ => None,
@@ -774,7 +767,6 @@ impl Reader {
         self.pending_placement = false;
         self.provisional = Some(fence);
         self.provisional_empty = page.rows.is_empty();
-        self.departing_display = None;
         self.pending_scroll = !self.provisional_empty;
         true
     }
@@ -849,9 +841,7 @@ impl Reader {
         if !self.mark_cached_preview(boundary) {
             return false;
         }
-        self.pending_placement = false;
         self.provisional_empty = true;
-        self.departing_display = None;
         true
     }
 

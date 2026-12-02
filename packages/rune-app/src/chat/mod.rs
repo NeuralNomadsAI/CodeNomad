@@ -27,7 +27,6 @@ pub(crate) mod reasoning;
 mod rtl_tests;
 pub(crate) mod session_cache;
 pub(crate) mod speech;
-pub(crate) mod switch_display;
 #[cfg(test)]
 mod tests;
 mod tool_diff;

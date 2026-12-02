@@ -33,28 +33,17 @@ pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     let rows: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
-            let scope = &entry.scope;
-            let mut kept = Vec::new();
-            let mut bytes = 0usize;
-            for row in entry.snapshot.messages.iter().rev() {
-                if row.body.is_empty() {
-                    continue;
-                }
-                let row_bytes = weight(row);
-                if kept.len() == MAX_ROWS || bytes + row_bytes > MAX_BYTES_PER_SESSION {
-                    break;
-                }
-                kept.push(row);
-                bytes += row_bytes;
-            }
-            if kept.is_empty() {
+            if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
                 return None;
             }
-            kept.reverse();
-            let can_older =
-                entry.snapshot.can_older || kept.len() < entry.snapshot.messages.len();
-            let messages: Vec<_> = kept
-                .into_iter()
+            let disk = entry.disk.as_ref()?;
+            if disk.messages.is_empty() {
+                return None;
+            }
+            let scope = &entry.scope;
+            let messages: Vec<_> = disk
+                .messages
+                .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
             Some(json!([
@@ -62,9 +51,9 @@ pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
                 scope.root,
                 scope.session,
                 scope.placement,
-                can_older,
+                disk.can_older,
                 messages,
-                entry.snapshot.avail_tokens
+                disk.avail_tokens
             ]))
         })
         .collect();
@@ -134,12 +123,14 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
             Some(Entry {
                 scope,
                 workspace: None,
-                snapshot: super::Snapshot {
+                fence: None,
+                warm: None,
+                disk: Some(super::Snapshot {
                     messages,
                     can_older,
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
-                },
+                }),
                 bytes,
             })
         })
@@ -242,7 +233,7 @@ fn disk_keeps_only_bounded_scoped_prose() {
         usage: None,
     }
     .into();
-    cache.save(scope.clone(), "owned", &[row], false, None);
+    cache.save(scope.clone(), "owned", None, &[row], false, None);
     let bytes = encode(cache.entries.clone());
     assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
     let mut restored = Cache::default();
