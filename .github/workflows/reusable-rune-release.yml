@@ -3239,11 +3239,20 @@ jobs:
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout the Node runtime pin
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Setup Node
         if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         uses: actions/setup-node@v7.1.0
         with:
-          node-version: "24.22.3"
+          node-version-file: .node-version
 
       - name: Download and verify immutable release artifacts
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
