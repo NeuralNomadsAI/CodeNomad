@@ -62,7 +62,6 @@ async fn fake(State(f): State<Arc<Fixture>>, request: Request) -> Response {
     f.trace.lock().unwrap_or_else(|e| e.into_inner()).push(format!("native {} {path}", request.method()));
     match (request.method().clone(), path) {
         (Method::GET, p) if p == session_path => json(json!({"data":session})),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => json(json!({"output":{"owned":false}})),
         (Method::PUT, p) if p == env_path => Status::NO_CONTENT.into_response(),
         (Method::POST, p) if p == prompt_path => json(json!({"data":{"type":"user"}})),
         (Method::GET, "/api/location") => {
@@ -217,7 +216,6 @@ impl Harness {
             PathBuf::new(),
             None,
             files::watch::Watches::new(tx),
-            None,
         ));
         let id = Uuid::new_v4();
         let ws = Workspace {

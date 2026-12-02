@@ -213,7 +213,6 @@ mod tests {
             "opencode2".into(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
 
         let bad_uri: Uri = "/api/opencode/logs?file=foo".parse().unwrap();
@@ -280,7 +279,6 @@ mod tests {
             "opencode2".into(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
 
         let selected = selection_with(&app, || async {
@@ -405,7 +403,6 @@ mod tests {
             binary.clone(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
 
         // 1. Remote router: authenticated paired device is refused BEFORE binary discovery.

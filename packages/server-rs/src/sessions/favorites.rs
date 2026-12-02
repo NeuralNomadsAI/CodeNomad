@@ -393,7 +393,6 @@ mod tests {
             PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         ))
     }
 
@@ -724,7 +723,6 @@ mod tests {
             PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
         let wid = uuid::Uuid::new_v4();
         let workspace = Workspace {

@@ -829,7 +829,6 @@ mod tests {
             PathBuf::new(),
             None,
             files::watch::Watches::new(tx),
-            None,
         ));
         let id = Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -987,7 +986,6 @@ mod tests {
             PathBuf::new(),
             None,
             files::watch::Watches::new(tx),
-            None,
         ));
         let id = Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {

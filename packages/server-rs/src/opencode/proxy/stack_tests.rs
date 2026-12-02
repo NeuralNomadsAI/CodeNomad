@@ -69,7 +69,6 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, request: Request) ->
                 "time": {"created": 1}
             }
         })),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => json(json!({"output": {"owned": false}})),
         (Method::PUT, "/api/session/ses_linked/environment") => Status::NO_CONTENT.into_response(),
         (Method::POST, "/api/session/ses_linked/prompt") => {
             state.prompts.fetch_add(1, Ordering::SeqCst);
@@ -158,7 +157,6 @@ fn prompt_relay_with_http_read_fits_within_one_mib_current_thread_stack() {
                     PathBuf::new(),
                     None,
                     crate::files::watch::Watches::new(tx),
-                    None,
                 ));
                 let id = Uuid::new_v4();
                 let ws = Workspace {

@@ -174,9 +174,6 @@ async fn setup_cascade_fixture(
                     }
                     (Method::GET, "/api/session/active") => Json(json!({ "data": {} })).into_response(),
                     (Method::GET, "/api/plugin") => Json(json!([])).into_response(),
-                    (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-                        Json(json!({ "output": { "owned": false } })).into_response()
-                    }
                     (Method::GET, p) if p.starts_with("/api/session/") => {
                         let id = p.trim_start_matches("/api/session/");
                         let row = h.sessions.lock().unwrap().iter().find(|s| s["id"] == id).cloned();
@@ -269,7 +266,6 @@ async fn setup_cascade_fixture(
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let ws_id = Uuid::new_v4();
     let ws = Workspace {

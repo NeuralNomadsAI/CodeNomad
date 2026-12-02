@@ -69,32 +69,28 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             {"directory": f.linked}
         ])),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let owned = parsed["input"]["sessionID"].as_str() == Some("ses_p95_carrier");
-            ok(json!({"output": {"owned": owned}}))
-        }
         (Method::PUT, p) if p.starts_with("/api/session/") && p.ends_with("/environment") => {
             *f.env_mutations.lock().unwrap() += 1;
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => {
             let id = p.trim_start_matches("/api/session/");
-            let session = |dir: &Path| {
+            let session = |dir: &Path, title: &str| {
                 ok(json!({
                     "data": {
                         "id": id,
                         "projectID": "project_p95",
                         "location": {"directory": dir},
-                        "title": id,
+                        "title": title,
                         "time": {"created": 1}
                     }
                 }))
             };
             match id {
-                "ses_p95_owned" | "ses_p95_carrier" => session(&f.root),
-                "ses_p95_linked" => session(&f.linked),
-                "ses_p95_foreign" => session(&f.foreign),
+                "ses_p95_owned" => session(&f.root, id),
+                "ses_p95_carrier" => session(&f.root, "Mission schedule carrier"),
+                "ses_p95_linked" => session(&f.linked, id),
+                "ses_p95_foreign" => session(&f.foreign, id),
                 _ => (
                     Status::NOT_FOUND,
                     Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
@@ -388,7 +384,6 @@ async fn make_harness(label: &str) -> Harness {
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let ws_id = Uuid::new_v4();
     app.inner.lock().unwrap().workspaces.push(Workspace {

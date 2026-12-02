@@ -106,7 +106,6 @@ async fn setup_repo(label: &str) -> RepoFixture {
         PathBuf::new(),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
     let id = Uuid::new_v4();
     app.inner.lock().unwrap().workspaces.push(Workspace {

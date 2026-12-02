@@ -65,10 +65,6 @@ struct NativeMock {
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
-    carrier_owned: Option<bool>,
-    carrier_status: Status,
-    carrier_content_type: String,
-    carrier_raw_body: Option<String>,
     rpc_status: Status,
     rpc_content_type: String,
     rpc_output: Option<Value>,
@@ -96,10 +92,6 @@ impl NativeMock {
             session_gets: 0,
             plugin_status: "active".into(),
             plugin_polls: 0,
-            carrier_owned: Some(false),
-            carrier_status: Status::OK,
-            carrier_content_type: "application/json".into(),
-            carrier_raw_body: None,
             rpc_status: Status::OK,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
@@ -203,19 +195,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             (g.session_content_type.clone(), p.to_string())
         };
         return raw_response(Status::OK, &ct, payload);
-    }
-    if method == Method::POST && path == "/api/rpc/codenomad.missions/scheduleCarrierRead" {
-        let (owned, status, ct, raw_body) = {
-            let g = mock.lock().unwrap();
-            (g.carrier_owned, g.carrier_status, g.carrier_content_type.clone(), g.carrier_raw_body.clone())
-        };
-        if let Some(raw) = raw_body {
-            return raw_response(status, &ct, raw);
-        }
-        return match owned {
-            Some(flag) => raw_response(status, &ct, json!({ "output": { "owned": flag } }).to_string()),
-            None => raw_response(Status::INTERNAL_SERVER_ERROR, &ct, json!({ "error": "boom" }).to_string()),
-        };
     }
     if method == Method::POST
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
@@ -378,7 +357,6 @@ impl Harness {
             PathBuf::new(),
             Some(devices),
             files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let now = crate::now();
@@ -832,10 +810,11 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     }
     h.mock.lock().unwrap().session_workspace_id = None;
 
-    // 4. Schedule carrier blocks prune (0 pruning RPC calls) while read-only preview stays available.
+    // 4. Static schedule carrier markers (metadata, model provider, title) block prune
+    //    (0 pruning RPC calls) while read-only preview stays available.
     {
         let mut g = h.mock.lock().unwrap();
-        g.carrier_owned = Some(true);
+        g.session_metadata = json!({ "codenomad.schedule-carrier": true });
         g.rpc_output = Some(json!({ "status": "preview", "revision": rev_a, "liveMutation": false, "parts": [] }));
     }
     let blocked_prune = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
@@ -848,34 +827,21 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     assert_eq!(ok_preview.json::<Value>().await.unwrap()["status"], "preview");
     assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
 
-    // Non-JSON or 201 carrier response with `owned: false` must fail closed (0 pruning RPC calls).
-    for (st, ct) in [(Status::OK, "text/plain"), (Status::CREATED, "application/json")] {
-        {
-            let mut g = h.mock.lock().unwrap();
-            g.calls.clear();
-            g.carrier_owned = Some(false);
-            g.carrier_status = st;
-            g.carrier_content_type = ct.into();
-            g.carrier_raw_body = None;
-            g.rpc_output = Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }));
-        }
-        let r = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-        assert_eq!(r.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-        assert!(h.mock.lock().unwrap().calls.is_empty());
-    }
-
-    // Absent scheduleCarrierRead RPC in 400 or 404 (UTF-16 message length up to 4096) allows
-    // ordinary sessions, rejects carrier title, >4096 UTF-16 message, and plain 404.
-    let utf16_4096: String = "é".repeat(4096); // 8192 UTF-8 bytes, 4096 UTF-16 code units
-    let utf16_4097: String = "é".repeat(4097);
     {
         let mut g = h.mock.lock().unwrap();
         g.calls.clear();
-        g.carrier_owned = None;
-        g.carrier_status = Status::NOT_FOUND;
-        g.carrier_content_type = "application/json".into();
-        g.carrier_raw_body =
-            Some(json!({ "_tag": "RpcError", "type": "rpc.unavailable", "message": utf16_4096 }).to_string());
+        g.session_metadata = json!({});
+        g.session_model = json!({ "providerID": "codenomad-missions-local", "id": "schedule-noop" });
+        g.rpc_output = Some(json!({ "status": "pruned", "messageID": "m", "revision": rev_a, "removedCount": 1 }));
+    }
+    let blocked_model = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
+    assert_eq!(blocked_model.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
+    assert!(h.mock.lock().unwrap().calls.is_empty());
+
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.calls.clear();
+        g.session_model = json!({ "providerID": "openai", "id": "gpt" });
         g.session_title = "Mission schedule carrier".into();
     }
     let blocked_title = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
@@ -883,42 +849,9 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
     assert!(h.mock.lock().unwrap().calls.is_empty());
 
     h.mock.lock().unwrap().session_title = "Ordinary".into();
-    let ok_404_u16 = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-    assert_eq!(ok_404_u16.json::<Value>().await.unwrap()["status"], "pruned");
-
-    for (ct, bad_absent) in [
-        (
-            "application/json",
-            json!({ "_tag": "RpcError", "type": "rpc.unavailable", "message": utf16_4097 }).to_string(),
-        ),
-        (
-            "application/json",
-            json!({ "_tag": "RpcError", "type": "rpc.method_not_found", "message": utf16_4097 }).to_string(),
-        ),
-        (
-            "application/problem+json",
-            json!({ "_tag": "RpcError", "type": "rpc.method_not_found", "message": "missing" }).to_string(),
-        ),
-        ("application/json", json!({ "error": "Not found" }).to_string()),
-    ] {
-        {
-            let mut g = h.mock.lock().unwrap();
-            g.calls.clear();
-            g.carrier_content_type = ct.into();
-            g.carrier_raw_body = Some(bad_absent);
-        }
-        let r = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
-        assert_eq!(r.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
-        assert!(h.mock.lock().unwrap().calls.is_empty());
-    }
-    {
-        let mut g = h.mock.lock().unwrap();
-        g.carrier_status = Status::OK;
-        g.carrier_content_type = "application/json".into();
-        g.carrier_raw_body = None;
-        g.carrier_owned = Some(false);
-        g.calls.clear();
-    }
+    let ok_prune = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
+    assert_eq!(ok_prune.json::<Value>().await.unwrap()["status"], "pruned");
+    h.mock.lock().unwrap().calls.clear();
 
     // 5. Failed plugin readiness refuses RPC; inactive lifecycle or foreign-endpoint lease also fails closed.
     h.mock.lock().unwrap().plugin_status = "failed".into();
@@ -1257,12 +1190,13 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     {
         let mut g = h.mock.lock().unwrap();
         g.calls.clear();
-        g.carrier_owned = Some(true);
+        g.session_title = "Mission schedule carrier".into();
     }
     let carrier_resp = h.client.post(&batch_url).json(&valid_batch).send().await.unwrap();
     assert_eq!(carrier_resp.status(), Status::OK);
     assert_eq!(carrier_resp.json::<Value>().await.unwrap()["results"][0]["result"]["reason"], "unavailable");
     assert!(h.mock.lock().unwrap().calls.is_empty());
+    h.mock.lock().unwrap().session_title = "Ordinary".into();
 
     let ws_fence = fence::identity(&h.workspace_dir);
     let _blocked = fence::block(&[ws_fence]).await.unwrap();

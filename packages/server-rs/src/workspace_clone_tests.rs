@@ -65,7 +65,6 @@ fn build_app(root: &Path, unrestricted: bool, ingress: Option<bool>) -> Shared {
         PathBuf::from("opencode"),
         dev,
         watches,
-        None,
     ))
 }
 

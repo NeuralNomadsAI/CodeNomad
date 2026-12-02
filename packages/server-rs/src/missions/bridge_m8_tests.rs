@@ -1,5 +1,5 @@
 //! End-to-end bridge dispatch tests for the M8 Missions commands against a local fake native service.
-use crate::{App, Workspace, missions::recurrence_contract::sign};
+use crate::{App, Workspace, missions::wire::sign};
 use axum::{
     Json, Router,
     body::Body,
@@ -292,7 +292,6 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     );
     let secret = "test-bridge-secret".to_owned();
     app.mission_bridge = Some(secret.clone());
@@ -475,7 +474,6 @@ async fn m8_bridge_child_agent_holds_provenance_and_refusals() {
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     );
     let secret = "edge-bridge-secret".to_owned();
     app.mission_bridge = Some(secret.clone());

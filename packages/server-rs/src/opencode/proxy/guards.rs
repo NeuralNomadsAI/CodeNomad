@@ -1,5 +1,5 @@
 //! Route allowlist, header/location validation, and schedule-carrier mutation checks.
-use std::{path::PathBuf, sync::LazyLock, time::Duration};
+use std::{path::PathBuf, sync::LazyLock};
 
 use axum::{
     http::{Method, StatusCode as Status, header},
@@ -7,9 +7,11 @@ use axum::{
 };
 use percent_encoding::percent_decode_str;
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
-use crate::opencode::{native_rpc_absent, upstream_error};
+use crate::opencode::upstream_error;
 use crate::{App, Error, error};
 
 // The reference gate is separate from forwarding: allowlisted features whose
@@ -234,6 +236,13 @@ pub(crate) async fn verify_mutation_at(
     verify_ordinary_session_at(app, endpoint, id, directory, None, record).await
 }
 
+pub(crate) fn is_carrier_session(id: &str, record: &Value) -> bool {
+    id.starts_with("ses_cn_schedule_")
+        || marker(record)
+        || record["model"]["providerID"] == "codenomad-missions-local"
+        || record["title"] == "Mission schedule carrier"
+}
+
 pub(crate) async fn verify_ordinary_session_at(
     app: &App,
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
@@ -242,39 +251,8 @@ pub(crate) async fn verify_ordinary_session_at(
     workspace_id: Option<&str>,
     record: &Value,
 ) -> Result<(), Error> {
-    if id.starts_with("ses_cn_schedule_") || marker(record) {
+    if is_carrier_session(id, record) {
         return Err(carrier_denied());
-    }
-    let uncertain = || error(Status::SERVICE_UNAVAILABLE, "Mission schedule carrier ownership could not be verified");
-    let route = endpoint.url.join("/api/rpc/codenomad.missions/scheduleCarrierRead").map_err(|_| uncertain())?;
-    let mut req = app
-        .native
-        .client
-        .post(route)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)]);
-    if let Some(ws_id) = workspace_id {
-        req = req.query(&[("location[workspaceID]", ws_id)]);
-    }
-    let response = req
-        .json(&json!({"input":{"sessionID":id}}))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .map_err(|_| uncertain())?;
-    let status = response.status();
-    let body: Value = crate::opencode::read_json(response, 128 * 1024).await.map_err(|_| uncertain())?;
-    if status.is_success() {
-        match body["output"]["owned"].as_bool() {
-            Some(false) => {}
-            Some(true) => return Err(carrier_denied()),
-            _ => return Err(uncertain()),
-        }
-    } else if !native_rpc_absent(&body, status)
-        || record["model"]["providerID"] == "codenomad-missions-local"
-        || record["title"] == "Mission schedule carrier"
-    {
-        return Err(uncertain());
     }
     let fresh = crate::opencode::session_record_at(app, endpoint, id).await?;
     let fresh_ws_id = fresh["location"].get("workspaceID");
@@ -282,7 +260,11 @@ pub(crate) async fn verify_ordinary_session_at(
         None => fresh_ws_id.is_none(),
         Some(expected) => fresh_ws_id.and_then(Value::as_str) == Some(expected),
     };
-    if fresh["id"] != id || fresh["location"]["directory"] != directory || !ws_id_matches || marker(&fresh) {
+    if fresh["id"] != id
+        || fresh["location"]["directory"] != directory
+        || !ws_id_matches
+        || is_carrier_session(id, &fresh)
+    {
         return Err(carrier_denied());
     }
     Ok(())

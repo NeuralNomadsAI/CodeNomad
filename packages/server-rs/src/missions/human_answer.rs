@@ -13,7 +13,7 @@ use crate::{
     App, Error, Shared, Workspace,
     auth::{Principal, cookies, remote::BrowserDevice, tls::Channel},
     error,
-    missions::recurrence_contract::{self as wire, units},
+    missions::wire::{self, units},
     opencode::{Endpoint, proxy::verify_mutation, read_json, session_record_at, upstream_error},
     settings::profile,
     worktrees,

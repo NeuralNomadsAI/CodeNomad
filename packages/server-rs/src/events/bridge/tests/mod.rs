@@ -315,7 +315,6 @@ fn build_bridge_test_app(
         std::path::PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let ws = crate::Workspace {
         id: Uuid::new_v4(),

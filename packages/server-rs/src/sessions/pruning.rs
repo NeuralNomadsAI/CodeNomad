@@ -33,7 +33,6 @@ use crate::{
 };
 
 const READY_CAP: Duration = Duration::from_secs(5);
-const CARRIER_TIMEOUT: Duration = Duration::from_secs(5);
 const DETACHED_RPC_DRAIN: Duration = Duration::from_secs(60);
 const SESSION_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const PLUGIN_LIST_LIMIT: usize = 1024 * 1024;
@@ -208,10 +207,7 @@ async fn execute(
     };
 
     if action.mutating() {
-        if verify_ordinary_session(app, endpoint, &parsed.session_id, &target.directory, &latest, remaining())
-            .await
-            .is_err()
-        {
+        if !is_ordinary_session(&parsed.session_id, &latest) {
             return parsed.blocked_response();
         }
         let Ok(post_carrier) =
@@ -219,7 +215,7 @@ async fn execute(
         else {
             return parsed.blocked_response();
         };
-        if post_carrier["metadata"].get("codenomad.schedule-carrier").is_some() {
+        if !is_ordinary_session(&parsed.session_id, &post_carrier) {
             return parsed.blocked_response();
         }
     }
@@ -515,77 +511,11 @@ async fn fetch_session(app: &App, endpoint: &Endpoint, session_id: &str, timeout
     Ok(data.clone())
 }
 
-fn is_exact_application_json(headers: &reqwest::header::HeaderMap) -> bool {
-    headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
-}
-
-fn is_carrier_rpc_absent(body: &Value, status: Status) -> bool {
-    if !matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
-        || body.as_object().is_none_or(|o| o.len() != 3)
-        || body["_tag"] != "RpcError"
-    {
-        return false;
-    }
-    matches!(body["type"].as_str(), Some("rpc.method_not_found" | "rpc.unavailable"))
-        && body["message"].as_str().is_some_and(|s| {
-            let len = s.encode_utf16().count();
-            (1..=4096).contains(&len)
-        })
-}
-
-async fn verify_ordinary_session(
-    app: &App,
-    endpoint: &Endpoint,
-    session_id: &str,
-    directory: &str,
-    record: &Value,
-    remaining: Duration,
-) -> Result<(), ()> {
-    if session_id.starts_with("ses_cn_schedule_")
-        || record["metadata"].get("codenomad.schedule-carrier").is_some()
-        || remaining.is_zero()
-    {
-        return Err(());
-    }
-    let route = endpoint.url.join("/api/rpc/codenomad.missions/scheduleCarrierRead").map_err(|_| ())?;
-    let response = app
-        .native
-        .client
-        .post(route)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .query(&[("location[directory]", directory)])
-        .json(&json!({ "input": { "sessionID": session_id } }))
-        .timeout(remaining.min(CARRIER_TIMEOUT))
-        .send()
-        .await
-        .map_err(|_| ())?;
-    let status = response.status();
-    // Match TS `transport.ts:59`: non-OK responses must carry `application/json` (not
-    // `application/problem+json`), otherwise the transport turns them into `OpenCodeContractError`.
-    let mime_ok = if status == Status::OK {
-        is_json_content_type(response.headers())
-    } else {
-        is_exact_application_json(response.headers())
-    };
-    if !mime_ok {
-        return Err(());
-    }
-    let raw = opencode::read_bytes(response, 64 * 1024).await?;
-    let body: Value = serde_json::from_slice(&raw).map_err(|_| ())?;
-    if status == Status::OK {
-        return (body["output"]["owned"].as_bool() == Some(false)).then_some(()).ok_or(());
-    }
-    if is_carrier_rpc_absent(&body, status)
+fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
+    !session_id.starts_with("ses_cn_schedule_")
+        && record["metadata"].get("codenomad.schedule-carrier").is_none()
         && record["model"]["providerID"] != "codenomad-missions-local"
         && record["title"] != "Mission schedule carrier"
-    {
-        Ok(())
-    } else {
-        Err(())
-    }
 }
 
 async fn call_pruning_rpc(

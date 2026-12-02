@@ -297,7 +297,6 @@ impl Harness {
             PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let id = Uuid::new_v4();
         let ws = crate::Workspace {

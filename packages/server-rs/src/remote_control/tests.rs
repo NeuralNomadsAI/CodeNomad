@@ -134,7 +134,6 @@ fn build_test_app_with_port(dir: &PathBuf, port: u16, origins: Vec<String>, disa
         PathBuf::new(),
         Some(devices),
         files::watch::Watches::new(tx),
-        None,
     ));
     let remote_router = Router::new()
         .merge(auth::routes())

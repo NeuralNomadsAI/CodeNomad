@@ -65,10 +65,6 @@ pub struct App {
     pub automation_pins: crate::automation::Pins,
     pub mission_control_slot: Semaphore,
     pub mission_creations: missions::creation_admission::Creations,
-    pub calendar_profile: Option<PathBuf>,
-    pub calendar_slot: tokio::sync::Mutex<()>,
-    pub calendar_claims: missions::calendar::Claims,
-    pub calendar_holds: missions::calendar::Holds,
     pub calendar_taken_over: missions::calendars::TakenOver,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
     pub usage: crate::usage::Usage,
@@ -191,7 +187,6 @@ impl App {
         binary: PathBuf,
         devices: Option<Arc<Lock<auth::devices::Devices>>>,
         watches: watch::Watches,
-        calendar_profile: Option<PathBuf>,
     ) -> Self {
         let mission_bridge = missions::run::new_token();
         let remote_control = crate::remote_control::Manager::new(&data);
@@ -258,10 +253,6 @@ impl App {
             mission_bridge,
             mission_control_slot: Semaphore::new(1),
             mission_creations: Default::default(),
-            calendar_profile,
-            calendar_slot: Default::default(),
-            calendar_claims: Default::default(),
-            calendar_holds: Default::default(),
             calendar_taken_over: Default::default(),
         }
     }

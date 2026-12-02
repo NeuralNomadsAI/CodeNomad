@@ -122,7 +122,6 @@ async fn handle(State(app): State<Shared>, request: Request) -> Response {
             Some(()) => result(json!({ "admitted": true })),
             None => refuse(Status::FORBIDDEN, "Human answer admission unavailable"),
         },
-        "recurrence-control-verify" => missions(app, parts, bytes).await,
         mode @ ("memory-probe" | "memory-input" | "memory-context") => match body["sessionID"].as_str() {
             Some(session) => {
                 crate::memory::bridge(&app, mode, session, body.get("command").cloned()).await.into_response()

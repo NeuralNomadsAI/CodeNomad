@@ -8,9 +8,9 @@ use super::{
     configuration,
     creation_admission::Scope,
     run,
-    schedule_contract::{input_invalid, unavailable as schedule_unavailable},
+    wire,
 };
-use crate::{App, Error, Shared, opencode::Endpoint};
+use crate::{App, Error, Shared, error, opencode::Endpoint};
 use axum::{
     Extension, Json,
     extract::{Path, RawQuery, State, rejection::JsonRejection},
@@ -96,7 +96,7 @@ fn valid_dir(s: &str) -> bool {
 }
 
 fn parse_directory_query(raw: Option<&str>) -> Result<Option<String>, ()> {
-    let q = super::recurrence::query(raw).ok_or(())?;
+    let q = wire::query(raw).ok_or(())?;
     if q.keys().any(|k| k != "directory") {
         return Err(());
     }
@@ -588,7 +588,20 @@ fn agent_program_view(calendar: &CalendarView) -> Value {
     Value::Object(out)
 }
 
-pub(super) async fn agent_program(app: Shared, scope: Scope, row: Value, raw: &Value) -> Result<Value, Error> {
+fn input_invalid() -> Error {
+    (Status::BAD_REQUEST, Json(json!({"error":"Invalid Mission schedule request","code":"schedule-input-invalid"})))
+}
+
+fn schedule_unavailable() -> Error {
+    error(Status::SERVICE_UNAVAILABLE, "Mission calendar unavailable")
+}
+
+pub(super) async fn agent_schedule(app: Shared, scope: Scope, row: Value, raw: Value) -> Result<Value, Error> {
+    let program = raw.as_object().and_then(|o| o.get("program")).ok_or_else(input_invalid)?;
+    agent_program(app, scope, row, program).await
+}
+
+async fn agent_program(app: Shared, scope: Scope, row: Value, raw: &Value) -> Result<Value, Error> {
     let op = parse_program_input(raw).map_err(|()| input_invalid())?;
     bridge::current_agent(&app, &scope, &row).await?;
     let cancel = CancellationToken::new();

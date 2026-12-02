@@ -78,10 +78,6 @@ pub async fn panel(app: Shared, id: String, input: Value) -> Response {
     observe_panel(app, id, input, None).await
 }
 
-pub async fn current_panel(app: Shared, id: String, input: Value, passage: Value) -> Response {
-    observe_panel(app, id, input, Some(passage)).await
-}
-
 async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Value>) -> Response {
     let Some(request) = context::request(&input) else {
         return json(Status::BAD_REQUEST, &obj(vec![("available", J::Bool(false)), ("reason", J::s("invalid-request"))]));

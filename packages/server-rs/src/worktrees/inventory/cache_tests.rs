@@ -249,7 +249,6 @@ impl Harness {
             PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let events = app.events.subscribe();
         let id = Uuid::new_v4();

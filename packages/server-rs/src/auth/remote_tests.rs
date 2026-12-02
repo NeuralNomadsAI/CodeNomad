@@ -52,9 +52,6 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
         .into_response(),
         (Method::GET, "/api/worktree") => Json(json!([{"directory": state.root}])).into_response(),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            Json(json!({"output": {"owned": false}})).into_response()
-        }
         (Method::GET, "/api/plugin") if query_dir.as_deref() == state.root.to_str() => Json(
             json!({"location":{"directory":state.root},"data":[{"id":"opencode.goal","state":{"status":"active"}}]}),
         )
@@ -322,7 +319,6 @@ fn build_app(
         PathBuf::new(),
         Some(devices),
         files::watch::Watches::new(tx),
-        None,
     ))
 }
 
@@ -1241,7 +1237,6 @@ async fn paired_browser_and_server_device_admit_provider_accounts_and_connect_ro
         PathBuf::new(),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
     let local_ws = Uuid::new_v4();
     let local_router = crate::provider_usage::routes()

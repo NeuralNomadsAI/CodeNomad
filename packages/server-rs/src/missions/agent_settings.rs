@@ -637,7 +637,6 @@ mod tests {
             std::path::PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
         // Rejects non-empty input
         assert_eq!(configurations(&app, json!({"extra":true})).unwrap_err().0, Status::CONFLICT);

@@ -176,7 +176,6 @@ impl Harness {
             "opencode".into(),
             devices,
             files::watch::Watches::new(watch_tx),
-            None,
         ));
 
         let workspace_uuid = Uuid::new_v4();

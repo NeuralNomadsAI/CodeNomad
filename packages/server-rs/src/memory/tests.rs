@@ -668,7 +668,6 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
 
     // Hold the memory repository lock so the HTTP handler reaches its detached `tokio::spawn`

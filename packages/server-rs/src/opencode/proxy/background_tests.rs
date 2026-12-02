@@ -40,7 +40,7 @@ struct FakeNative {
     foreign: PathBuf,
     backgrounds: Mutex<Vec<RecordedBackground>>,
     error_override: Mutex<Option<(Status, Value)>>,
-    stall_carrier_read: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    stall_session_get: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 async fn git_fixture(path: &Path, args: &[&str]) {
@@ -66,24 +66,19 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             {"directory": f.linked}
         ])),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            let stall = f.stall_carrier_read.lock().unwrap().clone();
+        (Method::GET, p) if p.starts_with("/api/session/") => {
+            let stall = f.stall_session_get.lock().unwrap().clone();
             if let Some((entered, release)) = stall {
                 entered.notify_one();
                 release.notified().await;
             }
-            let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let owned = parsed["input"]["sessionID"].as_str() == Some("ses_bg_carrier_rpc");
-            ok(json!({"output": {"owned": owned}}))
-        }
-        (Method::GET, p) if p.starts_with("/api/session/") => {
             let id = p.trim_start_matches("/api/session/");
-            let session = |dir: &Path, extra_meta: Option<Value>| {
+            let session = |dir: &Path, extra_meta: Option<Value>, title: &str| {
                 let mut data = json!({
                     "id": id,
                     "projectID": "project_bg",
                     "location": {"directory": dir},
-                    "title": id,
+                    "title": title,
                     "time": {"created": 1}
                 });
                 if let Some(meta) = extra_meta {
@@ -92,13 +87,13 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 ok(json!({"data": data}))
             };
             match id {
-                "ses_bg_owned" => session(&f.root, None),
-                "ses_bg_sub" => session(&f.root_sub, None),
-                "ses_bg_linked" => session(&f.linked, None),
-                "ses_bg_foreign" => session(&f.foreign, None),
-                "ses_bg_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true}))),
-                "ses_bg_carrier_rpc" => session(&f.root, None),
-                "ses_cn_schedule_1" => session(&f.root, None),
+                "ses_bg_owned" => session(&f.root, None, id),
+                "ses_bg_sub" => session(&f.root_sub, None, id),
+                "ses_bg_linked" => session(&f.linked, None, id),
+                "ses_bg_foreign" => session(&f.foreign, None, id),
+                "ses_bg_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true})), id),
+                "ses_bg_carrier_rpc" => session(&f.root, None, "Mission schedule carrier"),
+                "ses_cn_schedule_1" => session(&f.root, None, id),
                 _ => (
                     Status::NOT_FOUND,
                     Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
@@ -178,7 +173,7 @@ impl Harness {
             foreign: foreign.clone(),
             backgrounds: Mutex::new(Vec::new()),
             error_override: Mutex::new(None),
-            stall_carrier_read: Mutex::new(None),
+            stall_session_get: Mutex::new(None),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native_conn = Native::test_connection(listener.local_addr().unwrap());
@@ -219,7 +214,6 @@ impl Harness {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let ws = Workspace {
@@ -461,25 +455,25 @@ async fn background_enforces_ownership_carrier_body_validation_and_deletion_fenc
     assert_eq!(err.0, Status::CONFLICT);
     drop(_session_lock);
 
-    // Principal revocation during `scheduleCarrierRead` aborts with 401 before dispatching `/background`.
+    // Principal revocation during session admission aborts with 401 before dispatching `/background`.
     let (entered, release) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
-    *h.native.stall_carrier_read.lock().unwrap() = Some((entered.clone(), release.clone()));
+    *h.native.stall_session_get.lock().unwrap() = Some((entered.clone(), release.clone()));
     let cancel = CancellationToken::new();
     let mut req = h.background_req("ses_bg_owned", None, None, None, None);
     req.extensions_mut().insert(Principal(cancel.clone()));
     let app_bg = h.app.clone();
     let mut task = tokio::spawn(async move { proxy::relay(State(app_bg), req).await });
     tokio::select! {
-        res = &mut task => panic!("relay exited before scheduleCarrierRead stall: {res:?}"),
+        res = &mut task => panic!("relay exited before session.get stall: {res:?}"),
         waited = tokio::time::timeout(Duration::from_secs(15), entered.notified()) => {
-            waited.expect("timed out waiting for scheduleCarrierRead stall");
+            waited.expect("timed out waiting for session.get stall");
         }
     }
     cancel.cancel();
     let err = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap().unwrap_err();
     assert_eq!(err.0, Status::UNAUTHORIZED);
     release.notify_waiters();
-    *h.native.stall_carrier_read.lock().unwrap() = None;
+    *h.native.stall_session_get.lock().unwrap() = None;
 
     assert!(h.recorded().is_empty(), "none of the rejected requests may reach native /background");
 }
