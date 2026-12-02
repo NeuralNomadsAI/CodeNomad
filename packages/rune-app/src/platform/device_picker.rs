@@ -64,12 +64,7 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
             }],
         );
     }
-    if content.text().is_empty() {
-        return true;
-    }
-    // The text beside the image pastes next; its edit keeps this paste's notice.
-    s.composer.device.keep_notice = s.composer.device.notice.is_some();
-    false
+    content.text().is_empty()
 }
 
 pub fn choose(s: &mut State, tx: &mut Tx) {

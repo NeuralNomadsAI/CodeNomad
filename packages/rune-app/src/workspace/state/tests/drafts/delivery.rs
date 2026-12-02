@@ -99,44 +99,90 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
     else {
         panic!("{attachments:?}")
     };
-    assert_eq!((name.as_str(), mime.as_str()), ("clipboard.png", "image/png"));
+    assert_eq!(
+        (name.as_str(), mime.as_str()),
+        ("clipboard.png", "image/png")
+    );
     assert_eq!(&bytes[..], image.png());
 }
 
 #[test]
-fn an_oversized_image_pasted_with_text_keeps_its_notice() {
+fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
     use rune::clipboard::{ClipboardContent, ClipboardImage};
-    let mut s = init();
-    let mut ui = Ui::new();
-    ui.ready = true;
-    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
-    ui.entries[0].binding = Some(backend("alpha"));
-    s.workspace = Some(ui);
-    s.phase = Phase::Ready;
-    s.composer.picker.set_attachments_supported(true);
-    let mut rt = runtime(s);
-    rt.update(|_, tx| tx.focus("composer", false));
-    rt.frame(0.0);
-    let mut png = vec![
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    // Noise does not compress, so this valid PNG exceeds the attachment limit.
+    let (w, h) = (1300u32, 1100u32);
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let rgba: Vec<u8> = (0..w * h * 4)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u8
+        })
+        .collect();
+    let image = ClipboardImage::from_rgba(w, h, &rgba).unwrap();
+    assert!(image.png().len() > crate::composer::draft::MAX_FILE);
+    let long = "line\n".repeat(8);
+    // (draft before, selected, caption, draft after)
+    let cases = [
+        ("", false, "caption", "caption".to_string()),
+        ("same", true, "same", "same".to_string()),
+        ("", false, long.as_str(), String::new()),
     ];
-    png.resize(crate::composer::draft::MAX_FILE + 1, 0);
-    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
-    let clipboard = rune::clipboard::memory();
-    clipboard.set_content(ClipboardContent::from("caption").with_image(image));
-    rt.use_clipboard(&clipboard);
-    rt.update(|_, tx| tx.request_paste());
-    for _ in 0..5 {
+    for (before, select, caption, after) in cases {
+        let mut s = init();
+        let mut ui = Ui::new();
+        ui.ready = true;
+        ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", before)));
+        ui.entries[0].binding = Some(backend("alpha"));
+        s.workspace = Some(ui);
+        s.phase = Phase::Ready;
+        s.draft = TextEdit::new(before);
+        if select {
+            s.draft.set_selection(0, before.len());
+        }
+        s.composer.picker.set_attachments_supported(true);
+        let mut rt = runtime(s);
+        rt.update(|_, tx| tx.focus("composer", false));
         rt.frame(0.0);
+        let clipboard = rune::clipboard::memory();
+        clipboard.set_content(ClipboardContent::from(caption).with_image(image.clone()));
+        rt.use_clipboard(&clipboard);
+        rt.update(|_, tx| tx.request_paste());
+        for _ in 0..5 {
+            rt.frame(0.0);
+        }
+        if !after.is_empty() {
+            assert_eq!(rt.state.draft.text, after, "{caption:?}");
+        } else {
+            assert!(
+                rt.state.draft.text.contains("[pasted #"),
+                "{:?}",
+                rt.state.draft.text
+            );
+        }
+        assert!(
+            !rt.state
+                .composer
+                .draft
+                .attachments
+                .iter()
+                .any(|a| matches!(a, crate::composer::draft::Attachment::Device { .. })),
+            "{caption:?}"
+        );
+        assert!(
+            rt.state.composer.device.notice.is_some(),
+            "{caption:?}: the notice stays"
+        );
+        rt.update(|s, tx| {
+            s.draft.insert("!");
+            crate::composer::view::changed(s, tx);
+        });
+        assert!(
+            rt.state.composer.device.notice.is_none(),
+            "{caption:?}: the next edit clears it"
+        );
     }
-    assert_eq!(rt.state.draft.text, "caption");
-    assert!(rt.state.composer.draft.attachments.is_empty());
-    assert!(rt.state.composer.device.notice.is_some(), "the too-large notice stays");
-    rt.update(|s, tx| {
-        s.draft.insert("!");
-        crate::composer::view::changed(s, tx);
-    });
-    assert!(rt.state.composer.device.notice.is_none(), "the next edit clears it");
 }
 
 #[test]

@@ -903,8 +903,17 @@ fn editor(
             if platform::device_picker::paste(s, content) {
                 return true;
             }
+            // A refused image's notice outlives the edits that land the text beside it.
+            let notice = content.image().and(s.composer.device.notice.clone());
             if super::long_paste::paste(s, content.text(), tx) {
+                super::device::hold_notice(s, notice, s.draft.text.clone());
                 return true;
+            }
+            // Rune replaces the selection with the text once this hook returns.
+            let (a, b) = s.draft.range();
+            if let (Some(head), Some(tail)) = (s.draft.text.get(..a), s.draft.text.get(b..)) {
+                let landed = [head, content.text(), tail].concat();
+                super::device::hold_notice(s, notice, landed);
             }
             false
         });
@@ -1234,7 +1243,8 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
-    if !std::mem::take(&mut s.composer.device.keep_notice) {
+    if s.composer.device.keep_notice.as_ref() != Some(&s.draft.text) {
+        s.composer.device.keep_notice = None;
         s.composer.device.notice = None;
     }
     s.composer.draft_was_empty.set(s.draft.text.is_empty());

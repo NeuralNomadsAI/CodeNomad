@@ -59,13 +59,15 @@ pub fn request(s: &mut State, tx: &mut Tx) {
         {
             return;
         }
-        if !platform::device_picker::paste(s, content)
-            && !content.text().is_empty()
-            && !super::long_paste::paste(s, content.text(), tx)
-        {
+        if platform::device_picker::paste(s, content) || content.text().is_empty() {
+            return;
+        }
+        let notice = content.image().and(s.composer.device.notice.clone());
+        if !super::long_paste::paste(s, content.text(), tx) {
             s.draft.paste(content.text());
             super::view::changed(s, tx);
         }
+        super::device::hold_notice(s, notice, s.draft.text.clone());
     });
 }
 

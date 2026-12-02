@@ -29,9 +29,9 @@ pub struct Device {
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
-    /// The notice was raised by a paste whose text is still to land: the edit that text makes
-    /// must not clear it.
-    pub(crate) keep_notice: bool,
+    /// The draft text a paste lands beside the notice its image raised: composer edits that
+    /// leave exactly this text keep the notice, any other edit clears it.
+    pub(crate) keep_notice: Option<String>,
 }
 
 impl Device {
@@ -52,6 +52,14 @@ impl Device {
             generation: self.generation.wrapping_add(1),
             ..Self::default()
         };
+    }
+}
+
+/// Keeps `notice`, raised by a pasted image, while the paste's text lands as `text`.
+pub fn hold_notice(s: &mut State, notice: Option<String>, text: String) {
+    if notice.is_some() {
+        s.composer.device.notice = notice;
+        s.composer.device.keep_notice = Some(text);
     }
 }
 
