@@ -65,6 +65,7 @@ enum DictationState {
         scope: Weak<()>,
         draft_snapshot: DraftSnapshot,
         started: bool,
+        finishing: bool,
         use_hex: bool,
         handle: CaptureHandle,
     },
@@ -144,11 +145,23 @@ impl Voice {
     }
 
     pub(crate) fn is_recording(&self) -> bool {
-        matches!(self.dictation, DictationState::Recording { .. })
+        matches!(
+            self.dictation,
+            DictationState::Recording {
+                finishing: false,
+                ..
+            }
+        )
     }
 
     pub(crate) fn is_transcribing(&self) -> bool {
-        matches!(self.dictation, DictationState::Transcribing(_))
+        matches!(
+            self.dictation,
+            DictationState::Recording {
+                finishing: true,
+                ..
+            } | DictationState::Transcribing(_)
+        )
     }
 
     #[cfg(test)]
@@ -513,6 +526,7 @@ fn start_recording(s: &mut State) -> bool {
                     range: s.draft.range(),
                 },
                 started: false,
+                finishing: false,
                 use_hex,
                 handle,
             };
@@ -538,15 +552,17 @@ fn drain_capture_events(s: &mut State, current_scope: &Weak<()>) -> bool {
         Result<RecordedAudio, CaptureError>,
     )> = None;
     let mut recording_closed = false;
+    let dictation_mode = s.composer.voice.mode == Mode::Dictation;
     if let DictationState::Recording {
         scope,
         draft_snapshot,
         started,
         use_hex,
         handle,
+        ..
     } = &mut s.composer.voice.dictation
     {
-        if !scope.ptr_eq(current_scope) {
+        if !scope.ptr_eq(current_scope) || !dictation_mode {
             recording_closed = true;
         } else {
             while let Ok(ev) = handle.events.try_recv() {
@@ -601,9 +617,11 @@ fn finish_recording(s: &mut State) {
     let cancel_before_start = match &mut s.composer.voice.dictation {
         DictationState::Recording {
             started: true,
+            finishing,
             handle,
             ..
         } => {
+            *finishing = true;
             handle.finish();
             false
         }
@@ -621,7 +639,7 @@ fn handle_hold(s: &mut State, event: theme_composer::VoiceHoldEvent) -> bool {
             if s.composer.voice.hold.is_some() {
                 return false;
             }
-            if s.composer.voice.is_recording() || start_recording(s) {
+            if start_recording(s) {
                 s.composer.voice.hold = Some(VoiceHold::Pointer);
                 return true;
             }
@@ -646,7 +664,7 @@ fn handle_hold(s: &mut State, event: theme_composer::VoiceHoldEvent) -> bool {
             if s.composer.voice.hold.is_some() {
                 return false;
             }
-            if s.composer.voice.is_recording() || start_recording(s) {
+            if start_recording(s) {
                 s.composer.voice.hold = Some(VoiceHold::Key(key));
                 return true;
             }

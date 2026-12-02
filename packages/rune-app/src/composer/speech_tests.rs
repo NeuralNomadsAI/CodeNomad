@@ -2,8 +2,8 @@ use super::speech::*;
 use crate::{
     Phase, State, init,
     platform::speech::{
-        DictationRoute,
-        capture::{RecordedAudio, mock_capture},
+        CaptureEvent, DictationRoute,
+        capture::{RecordedAudio, mock_capture, mock_deferred_capture},
         mock_dictation_route,
     },
     strings::t,
@@ -203,10 +203,13 @@ fn spawn_transcribe_mock(
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_bg = hits.clone();
     thread::spawn(move || {
-        for _ in 0..expected_requests {
+        let mut served = 0usize;
+        let max_total = expected_requests.saturating_add(16);
+        while hits_bg.load(Ordering::SeqCst) < expected_requests && served < max_total {
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
+            served += 1;
             let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
             let mut buf = Vec::new();
             let mut tmp = [0u8; 4096];
@@ -222,6 +225,7 @@ fn spawn_transcribe_mock(
                 }
             };
             let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+            let req_line = head.lines().next().unwrap_or("").to_owned();
             let content_len = head
                 .lines()
                 .find_map(|line| {
@@ -237,8 +241,24 @@ fn spawn_transcribe_mock(
                     Ok(n) => buf.extend_from_slice(&tmp[..n]),
                 }
             }
-            hits_bg.fetch_add(1, Ordering::SeqCst);
-            let body = json!({ "text": transcript }).to_string();
+            let body = if req_line.contains("/api/speech/capabilities") {
+                json!({
+                    "available": true,
+                    "configured": true,
+                    "provider": "openai",
+                    "supportsStt": true,
+                    "supportsTts": false,
+                    "sttConfigured": true,
+                    "ttsConfigured": false,
+                    "supportsStreamingTts": false,
+                    "supportsSeparateProviders": false,
+                    "separateProviders": false
+                })
+                .to_string()
+            } else {
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                json!({ "text": transcript }).to_string()
+            };
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
@@ -514,4 +534,163 @@ fn transcribing_state_shows_spinner_glyph_and_overflow_menu_toggles_dictation_mo
     rt.frame(0.02);
     assert_eq!(rt.state.composer.voice.mode, Mode::Off);
     assert!(rt.find("composer-voice").is_none());
+}
+
+#[test]
+fn window_deactivation_during_keyboard_hold_cancels_recording_and_releases_hold() {
+    for key in [Key::Text(" ".into()), Key::Enter] {
+        let (base, hits) = spawn_transcribe_mock(1, "recovered after refocus");
+        let _mic = mock_capture(true, Some(Ok(sample_audio())));
+        let _route = mock_dictation_route(DictationRoute::Api);
+        let mut rt = ready_dictation_runtime(&base);
+
+        rt.update(|_, tx| tx.focus("composer-voice", true));
+        rt.frame(0.02);
+
+        let ev = KeyEvent {
+            key: key.clone(),
+            mods: Mods::default(),
+        };
+        rt.key(ev);
+        rt.frame(0.02);
+        assert!(
+            rt.state.composer.voice.is_recording(),
+            "key down for {key:?} must start recording"
+        );
+
+        // OS window deactivation while holding Space/Enter must stop recording and clear hold.
+        rt.window_focus(false);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(
+            !rt.state.composer.voice.is_recording(),
+            "window_focus(false) during {key:?} hold must cancel recording"
+        );
+        assert!(
+            !rt.state.composer.voice.is_transcribing(),
+            "window_focus(false) during {key:?} hold must not transcribe"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        // Returning to the window allows a fresh pointer push-to-talk (hold is not stuck latched).
+        rt.window_focus(true);
+        rt.frame(0.02);
+        drop(_route);
+        drop(_mic);
+        let _mic = mock_capture(true, Some(Ok(sample_audio())));
+        let _route = mock_dictation_route(DictationRoute::Api);
+
+        let (vx, vy) = rt.find("composer-voice").expect("voice button");
+        rt.pointer_down(vx, vy);
+        rt.frame(0.02);
+        assert!(
+            rt.state.composer.voice.is_recording(),
+            "pointer push-to-talk must work after window_focus(false) released {key:?} hold"
+        );
+        rt.pointer_up(vx, vy);
+        wait_until(&mut rt, |s| s.draft.text == "recovered after refocus");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn deferred_finish_transitions_immediately_to_transcribing_supports_cancel_and_preserves_recovery_banner()
+ {
+    // 1. Immediate spinner transition on release and click-to-cancel before CaptureEvent::Finished.
+    let (base, hits) = spawn_transcribe_mock(1, "preserved during finalization");
+    let (_mic, event_tx, stop_rx) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = ready_dictation_runtime(&base);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    assert!(rt.state.composer.voice.is_recording());
+    event_tx
+        .try_send(CaptureEvent::Started)
+        .expect("send capture started");
+    rt.frame(0.02);
+
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
+    assert_eq!(
+        stop_rx.try_recv().ok(),
+        Some(true),
+        "releasing push-to-talk must signal handle.finish()"
+    );
+    assert!(
+        !rt.state.composer.voice.is_recording(),
+        "finishing capture must immediately leave recording state"
+    );
+    assert!(
+        rt.state.composer.voice.is_transcribing(),
+        "finishing capture must immediately enter transcribing state"
+    );
+    assert!(
+        rt.find("composer-voice-spinner").is_some(),
+        "finishing capture must immediately render the transcribing spinner"
+    );
+    let tree = rt.accessibility_json();
+    let voice = find_node(&tree, "composer-voice").expect("finishing voice node");
+    assert_eq!(
+        voice["name"].as_str(),
+        Some(t("promptInput.voiceInput.transcribing.title"))
+    );
+    assert!(!has_state(voice, "checked"));
+
+    // Clicking the spinner before CaptureEvent::Finished arrives cancels cleanly.
+    click(&mut rt, "composer-voice");
+    assert!(!rt.state.composer.voice.is_transcribing());
+    assert!(rt.find("composer-voice-spinner").is_none());
+    let _ = event_tx.try_send(CaptureEvent::Finished(Ok(sample_audio())));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert!(rt.state.draft.text.is_empty());
+
+    // 2. Composer becoming blocked during deferred finalization keeps the finished capture alive
+    //    so the completed transcript reaches the dictation recovery banner.
+    drop(_route);
+    drop(_mic);
+    let (_mic, event_tx, stop_rx) = mock_deferred_capture();
+    let _route = mock_dictation_route(DictationRoute::Api);
+
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
+    event_tx
+        .try_send(CaptureEvent::Started)
+        .expect("send capture started");
+    rt.frame(0.02);
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
+    assert_eq!(stop_rx.try_recv().ok(), Some(true));
+    assert!(rt.state.composer.voice.is_transcribing());
+    assert!(rt.find("composer-voice-spinner").is_some());
+
+    // Block composer (shell mode) while capture is still finalizing WAV/Blob data.
+    rt.update(|s, _| s.composer.shell_mode = true);
+    rt.frame(0.02);
+    assert!(
+        rt.state.composer.voice.is_transcribing(),
+        "composer_blocked during finalization must not discard a finished recording"
+    );
+
+    // CaptureEvent::Finished arrives while composer is blocked -> transcribes into recovery banner.
+    event_tx
+        .try_send(CaptureEvent::Finished(Ok(sample_audio())))
+        .expect("send capture finished");
+    wait_until(&mut rt, |s| {
+        recovered_transcript(s) == Some("preserved during finalization")
+    });
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(rt.state.draft.text.is_empty());
+    assert!(rt.find("composer-dictation-recovery").is_some());
+
+    // Unblock composer and insert from recovery banner.
+    rt.update(|s, _| s.composer.shell_mode = false);
+    rt.frame(0.02);
+    click(&mut rt, "composer-dictation-recovery-insert");
+    assert_eq!(rt.state.draft.text, "preserved during finalization");
+    assert_eq!(recovered_transcript(&rt.state), None);
 }

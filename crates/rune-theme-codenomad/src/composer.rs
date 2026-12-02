@@ -730,7 +730,8 @@ pub fn voice_button<S: 'static>(
             let on_drag = on_event.clone();
             let on_key = on_event.clone();
             let on_key_up = on_event.clone();
-            let on_blur = on_event;
+            let on_blur = on_event.clone();
+            let on_focus_lost = on_event;
             button = button
                 .preserve_focus_on_press(true)
                 .touch_drags_at_once()
@@ -777,6 +778,9 @@ pub fn voice_button<S: 'static>(
                     if !focused {
                         on_blur(s, VoiceHoldEvent::Blur, tx);
                     }
+                })
+                .on_focus_lost(move |s, tx| {
+                    on_focus_lost(s, VoiceHoldEvent::Blur, tx);
                 });
         }
     }
@@ -1278,7 +1282,7 @@ mod tests {
             ]
         );
 
-        // Keyboard Space down -> repeat ignored -> key_up -> blur
+        // Keyboard Space down -> repeat ignored -> key_up -> in-window blur
         rt.state.events.clear();
         rt.update(|_, tx| tx.focus("composer-voice", true));
         rt.frame(0.0);
@@ -1295,13 +1299,44 @@ mod tests {
         rt.update(|_, tx| tx.blur());
         rt.frame(0.02);
         assert_eq!(
+            rt.state.events.get(..2),
+            Some(
+                [
+                    VoiceHoldEvent::KeyDown(VoiceHoldKey::Space),
+                    VoiceHoldEvent::KeyUp(VoiceHoldKey::Space),
+                ]
+                .as_slice()
+            )
+        );
+        assert!(
+            rt.state.events[2..]
+                .iter()
+                .all(|ev| *ev == VoiceHoldEvent::Blur)
+                && !rt.state.events[2..].is_empty(),
+            "in-window blur must emit VoiceHoldEvent::Blur, got {:?}",
+            rt.state.events
+        );
+
+        // OS window deactivation (`window_focus(false)`) during Enter hold must emit Blur.
+        rt.state.events.clear();
+        rt.update(|_, tx| tx.focus("composer-voice", true));
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        rt.window_focus(false);
+        rt.frame(0.02);
+        assert_eq!(
             rt.state.events,
             vec![
-                VoiceHoldEvent::KeyDown(VoiceHoldKey::Space),
-                VoiceHoldEvent::KeyUp(VoiceHoldKey::Space),
+                VoiceHoldEvent::KeyDown(VoiceHoldKey::Enter),
                 VoiceHoldEvent::Blur,
             ]
         );
+        rt.window_focus(true);
+        rt.frame(0.0);
 
         // Transcribing state renders animated spinner glyph instead of mic icon.
         rt.update(|s, _| s.state = VoiceButtonState::Transcribing);

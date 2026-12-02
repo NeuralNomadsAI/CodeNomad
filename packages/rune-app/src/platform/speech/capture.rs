@@ -74,6 +74,7 @@ mod test_override {
     pub(super) struct MockCapture {
         pub available: bool,
         pub next_result: Option<Result<RecordedAudio, CaptureError>>,
+        pub deferred: Option<(Receiver<CaptureEvent>, codenomad_client::Sender<bool>)>,
     }
 
     static SERIALIZE: Mutex<()> = Mutex::new(());
@@ -97,13 +98,30 @@ mod test_override {
         *MOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(MockCapture {
             available,
             next_result,
+            deferred: None,
         });
         CaptureMockGuard { _lock: lock }
+    }
+
+    pub(crate) fn mock_deferred_capture() -> (
+        CaptureMockGuard,
+        codenomad_client::Sender<CaptureEvent>,
+        Receiver<bool>,
+    ) {
+        let lock = SERIALIZE.lock().unwrap_or_else(|e| e.into_inner());
+        let (event_tx, event_rx) = codenomad_client::bounded(4);
+        let (stop_tx, stop_rx) = codenomad_client::bounded(2);
+        *MOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(MockCapture {
+            available: true,
+            next_result: None,
+            deferred: Some((event_rx, stop_tx)),
+        });
+        (CaptureMockGuard { _lock: lock }, event_tx, stop_rx)
     }
 }
 
 #[cfg(test)]
-pub(crate) use test_override::mock_capture;
+pub(crate) use test_override::{mock_capture, mock_deferred_capture};
 
 pub fn microphone_available() -> bool {
     #[cfg(test)]
@@ -139,12 +157,21 @@ pub fn start_capture(
             .lock()
             .unwrap()
             .as_mut()
-            .map(|m| (m.available, m.next_result.take()));
-        let Some((available, result)) = mock else {
+            .map(|m| (m.available, m.next_result.take(), m.deferred.take()));
+        let Some((available, result, deferred)) = mock else {
             return Err(CaptureError::Unavailable);
         };
         if !available {
             return Err(CaptureError::Unavailable);
+        }
+        if let Some((events, stop_tx)) = deferred {
+            return Ok(CaptureHandle {
+                events,
+                stop_fn: Some(Box::new(move |finish| {
+                    let _ = stop_tx.try_send(finish);
+                    wake();
+                })),
+            });
         }
         let (tx, rx) = codenomad_client::bounded(2);
         let _ = tx.try_send(CaptureEvent::Started);
