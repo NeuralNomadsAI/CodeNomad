@@ -117,17 +117,22 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
 fn receipts_are_anchored_without_becoming_native_message_parts() {
     let mut state = crate::init();
     state.phase = crate::Phase::Ready;
-    for (id, kind, body) in [
-        ("first", "assistant", "First native text"),
-        ("last", "user", "Last native text"),
+    for row in [
+        json!({
+            "id": "first",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [{ "type": "text", "text": "First native text" }],
+        }),
+        json!({
+            "id": "last",
+            "type": "user",
+            "text": "Last native text",
+        }),
     ] {
-        state.messages.push(
-            crate::history::decode_message(&json!({
-                "id":id,"type":kind,"text":body,
-            }))
-            .unwrap()
-            .into(),
-        );
+        state
+            .messages
+            .push(crate::history::decode_message(&row).unwrap().into());
     }
     for (message, reason) in [
         (Some("first"), "Anchored reason"),
@@ -162,7 +167,9 @@ fn receipts_are_anchored_without_becoming_native_message_parts() {
     );
     assert!(!tree.contains("Unanchored reason"));
     for row in &rt.state.messages {
-        assert!(row.parts.is_empty() && !row.body.contains("reason"));
+        let expected_parts = usize::from(row.role == "assistant");
+        assert_eq!(row.parts.len(), expected_parts);
+        assert!(!row.body.contains("reason"));
     }
 }
 
@@ -193,7 +200,10 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
         s.phase = crate::Phase::Ready;
         s.messages.push(
             crate::history::decode_message(&json!({
-                "id": "msg_1", "type": "assistant", "text": "Hello from launcher chat"
+                "id": "msg_1",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "text", "text": "Hello from launcher chat" }]
             }))
             .unwrap()
             .into(),
@@ -319,7 +329,12 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
             json!({ "id": "msg_user", "type": "user", "text": "User prompt" }),
             json!({ "id": "msg_compaction", "type": "compaction", "summary": "Compacted" }),
             json!({ "id": "msg_shell", "type": "shell", "command": "ls", "output": "ok" }),
-            json!({ "id": "msg_asst", "type": "assistant", "text": "Assistant reply" }),
+            json!({
+                "id": "msg_asst",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "text", "text": "Assistant reply" }]
+            }),
         ] {
             s.messages
                 .push(crate::history::decode_message(&row).unwrap().into());
