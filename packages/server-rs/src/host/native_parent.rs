@@ -23,7 +23,14 @@ impl Drop for PendingRequest {
 }
 
 pub fn available() -> bool {
-    crate::config::native_parent()
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        crate::config::native_parent()
+    }
 }
 
 pub async fn request(method: &str, params: Value, deadline: Duration) -> Result<Value, String> {
