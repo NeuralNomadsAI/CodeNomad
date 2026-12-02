@@ -1707,7 +1707,9 @@ jobs:
   sign-rune-macos:
     needs: [gate, prepare-release, build-rune-macos-arm64, build-rune-macos-x64]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: macos-26
+    # Signs, notarizes and packages bundles built elsewhere: no arm64 code runs here, and the
+    # Intel pool stays available when hosted arm64 runners are not acquired.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     permissions:
       actions: read
