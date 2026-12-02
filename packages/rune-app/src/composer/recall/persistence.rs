@@ -150,6 +150,11 @@ impl Storage {
             if let Some(entry) = self.loaded.remove(pos) {
                 self.loaded.push_back(entry);
             }
+            if let Some(pos) = self.agent_models_order.iter().position(|p| p == project)
+                && let Some(entry) = self.agent_models_order.remove(pos)
+            {
+                self.agent_models_order.push_back(entry);
+            }
             true
         } else {
             false
@@ -163,6 +168,7 @@ impl Storage {
             while self.agent_models.len() >= MAX_CACHED_PROJECTS {
                 if let Some(evicted) = self.agent_models_order.pop_front() {
                     self.agent_models.remove(&evicted);
+                    self.loaded.retain(|p| p != &evicted);
                 } else {
                     break;
                 }
@@ -646,23 +652,40 @@ mod tests {
         assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
         assert_eq!(storage.agent_models.len(), MAX_CACHED_PROJECTS);
 
-        // Touch project(0) so project(1) becomes the least recently used.
+        // Touching project(0) via `touch_loaded` alone protects its order in both `loaded`
+        // and `agent_models_order`, making project(1) the least recently used.
         assert!(storage.touch_loaded(&project(0)));
-        storage.agent_models_slot(project(0));
 
-        // Adding project(128) evicts LRU project(1), retaining touched project(0).
+        // Adding project(128) via `agent_models_slot` evicts LRU project(1) from both
+        // `agent_models` and `loaded` while retaining touched project(0).
         let newest = project(MAX_CACHED_PROJECTS);
-        storage.mark_loaded(newest.clone());
         storage
             .agent_models_slot(newest.clone())
             .insert("build".into(), ("prov".into(), "model-newest".into()));
-        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
         assert_eq!(storage.agent_models.len(), MAX_CACHED_PROJECTS);
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS - 1);
         assert!(!storage.loaded.contains(&project(1)));
         assert!(!storage.agent_models.contains_key(&project(1)));
+        assert!(!storage.touch_loaded(&project(1)));
         assert!(storage.loaded.contains(&project(0)));
         assert!(storage.agent_models.contains_key(&project(0)));
-        assert!(storage.loaded.contains(&newest));
         assert!(storage.agent_models.contains_key(&newest));
+
+        // Marking `newest` loaded fills the freed slot, and adding one more project via
+        // `mark_loaded` evicts the next LRU project(2) from both `loaded` and `agent_models`.
+        storage.mark_loaded(newest.clone());
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
+        assert!(storage.loaded.contains(&newest));
+        assert!(storage.loaded.contains(&project(2)));
+        assert!(storage.agent_models.contains_key(&project(2)));
+
+        let next = project(MAX_CACHED_PROJECTS + 1);
+        storage.mark_loaded(next.clone());
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
+        assert!(!storage.loaded.contains(&project(2)));
+        assert!(!storage.agent_models.contains_key(&project(2)));
+        assert!(storage.loaded.contains(&project(0)));
+        assert!(storage.agent_models.contains_key(&project(0)));
+        assert!(storage.loaded.contains(&next));
     }
 }

@@ -199,6 +199,13 @@ impl Host {
         self.listed = false;
         self.list_retry_at = None;
         self.list_retry_failures = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.list_generation = self.list_generation.wrapping_add(1);
+            for failed in self.failed_loads.values_mut() {
+                failed.retry_once = true;
+            }
+        }
         self.invalidate_solid();
     }
 
@@ -228,7 +235,10 @@ impl Host {
     pub(crate) fn bind(&mut self, backend: Option<&Backend>) {
         self.attach(backend);
         #[cfg(not(target_arch = "wasm32"))]
-        self.failed_loads.clear();
+        {
+            self.list_generation = self.list_generation.wrapping_add(1);
+            self.failed_loads.clear();
+        }
     }
 
     fn list(&mut self, wake: &codenomad_client::Wake) {
@@ -281,7 +291,10 @@ impl Host {
         self.error = None;
         self.list_retry_failures = 0;
         #[cfg(not(target_arch = "wasm32"))]
-        self.failed_loads.clear();
+        {
+            self.list_generation = self.list_generation.wrapping_add(1);
+            self.failed_loads.clear();
+        }
         self.invalidate_solid();
         self.list(wake);
         self.read_catalogue(wake);
