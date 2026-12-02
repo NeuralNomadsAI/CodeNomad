@@ -18,7 +18,11 @@ use rune_theme_codenomad::{
 use std::{rc::Rc, sync::Arc};
 
 pub(in crate::chat) fn candidate(tool: &Tool, patch: &str) -> bool {
-    tool.name == "edit"
+    matches!(tool.name.as_str(), "edit" | "patch")
+        && !(tool.name == "patch"
+            && tool.metadata["files"]
+                .as_array()
+                .is_some_and(|files| files.len() > 1))
         && matches!(tool.status.as_str(), "running" | "completed")
         && structured_candidate(patch)
 }
@@ -34,6 +38,45 @@ pub(in crate::chat) fn body(
     tool: &Arc<Tool>,
     patch: &str,
     path: &str,
+    fallback: impl FnOnce() -> El,
+) -> El {
+    render_body(s, message, key, tool, patch, path, true, None, fallback)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::chat) fn patch_file_body(
+    s: &State,
+    message: &str,
+    key: &str,
+    tool: &Arc<Tool>,
+    patch: &str,
+    path: &str,
+    copy_text: String,
+    fallback: impl FnOnce() -> El,
+) -> El {
+    render_body(
+        s,
+        message,
+        key,
+        tool,
+        patch,
+        path,
+        false,
+        Some(copy_text),
+        fallback,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_body(
+    s: &State,
+    message: &str,
+    key: &str,
+    tool: &Arc<Tool>,
+    patch: &str,
+    path: &str,
+    show_title: bool,
+    copy_text: Option<String>,
     fallback: impl FnOnce() -> El,
 ) -> El {
     let path = &path[..path.floor_char_boundary(path.len().min(4096))];
@@ -52,8 +95,8 @@ pub(in crate::chat) fn body(
             s,
             key,
             entry,
-            (tool.name != "apply_patch")
-                .then(|| path.rsplit(['/', '\\']).next().unwrap_or_default()),
+            show_title.then(|| path.rsplit(['/', '\\']).next().unwrap_or_default()),
+            copy_text,
         ),
         _ => {
             let stamp = (
@@ -121,7 +164,7 @@ pub(in crate::chat) fn body(
         })
 }
 
-fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>) -> El {
+fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>, copy_text: Option<String>) -> El {
     let split = entry.state.mode() == DiffMode::Split;
     let wrapped = entry.state.wrap();
     let file = path
@@ -138,12 +181,12 @@ fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>) -> El {
     let mode_key = key.to_owned();
     let wrap_card = key.to_owned();
     let wrap_key = format!("{key}-wrap");
-    let patch = entry.patch.clone();
+    let copy_source = copy_text.unwrap_or_else(|| entry.patch.clone());
     let copy_patch = markdown::copy_button(
         t("toolCall.diff.copyPatch"),
         screen::action_tx(&s.input_scope, move |s, tx| {
             s.transcript_display.children.cancel_copy();
-            tx.copy(patch.as_str());
+            tx.copy(copy_source.as_str());
         }),
     )
     .key(format!("{key}-copy-patch"));

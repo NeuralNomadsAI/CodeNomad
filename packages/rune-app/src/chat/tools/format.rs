@@ -14,7 +14,7 @@ pub(super) fn string<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
 pub(super) fn path(tool: &Tool) -> &str {
     match tool.name.as_str() {
         "read" => read::path(tool),
-        "edit" => edit::path(tool),
+        "edit" | "patch" => edit::path(tool),
         _ => write::path(tool),
     }
 }
@@ -76,7 +76,7 @@ pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
         detail.push_str(&label(string(&tool.input, &["tool"])));
     }
     let summary = match name {
-        "read" | "edit" | "write" => {
+        "read" | "edit" | "write" | "patch" => {
             let path = path(tool);
             path.rsplit(['/', '\\'])
                 .next()
@@ -291,7 +291,7 @@ pub(super) fn output<'a>(tool: &'a Tool, parts: &mut [&'a str; 4]) -> &'a str {
     if shell::matches(tool) {
         *parts = shell::output(tool);
         "bash"
-    } else if tool.name == "edit" {
+    } else if matches!(tool.name.as_str(), "edit" | "patch") {
         parts[0] = edit::output(tool, live);
         "diff"
     } else if tool.name == "write" {

@@ -163,9 +163,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     if has_output
         || report_truncated
         || is_tool_truncated
-        || !pending
-            && matches!(tool.name.as_str(), "apply_patch" | "patch")
-            && apply_patch::has_patch(tool)
+        || !pending && apply_patch::handles(tool) && apply_patch::has_patch(tool)
         || tool.name == "todowrite"
             && tool.metadata["todos"]
                 .as_array()

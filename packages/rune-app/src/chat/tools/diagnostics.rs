@@ -33,7 +33,7 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
     .filter(|p| !p.is_empty() && p.len() <= 4096)
     .map(|p| p.replace('\\', "/"))
     .collect();
-    let multi_file = tool.name == "apply_patch";
+    let multi_file = super::apply_patch::handles(tool);
     if let Some(patch_files) = tool.metadata["files"].as_array() {
         for file in patch_files.iter().take(FILE_LIMIT) {
             for field in ["filePath", "relativePath", "file", "path"] {

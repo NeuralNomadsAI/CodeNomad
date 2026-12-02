@@ -89,7 +89,7 @@ pub(super) fn render_body(
         split_tool_title(tool, todo::title(tool))
     } else if tool.name == "question" {
         split_tool_title(tool, question::title(tool).into())
-    } else if tool.name == "apply_patch" {
+    } else if apply_patch::handles(tool) {
         split_tool_title(tool, apply_patch::title(tool))
     } else {
         header_parts(tool)
@@ -119,7 +119,7 @@ pub(super) fn render_body(
         && has_output
         && !is_task
         && !skill
-        && (tool.name != "apply_patch" || !apply_patch::has_patch(tool))
+        && (!apply_patch::handles(tool) || !apply_patch::has_patch(tool))
         && !is_patch(tool)
         && !has_result_list
         && !rich_diff

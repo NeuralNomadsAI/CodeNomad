@@ -81,7 +81,8 @@ pub(super) fn render_output_section(
     let is_tool_truncated = tool_expand_key.is_some();
     let mut pre_diff: Option<El> = None;
     let mut diff_section: Option<El> = None;
-    let apply_patch_body = (!pending && tool.name == "apply_patch")
+    let handles_apply_patch = apply_patch::handles(tool);
+    let apply_patch_body = (!pending && handles_apply_patch)
         .then(|| apply_patch::view(s, message, key, tool, query))
         .flatten();
     let has_apply_patch_body = apply_patch_body.is_some();
@@ -127,6 +128,8 @@ pub(super) fn render_output_section(
         if !patch_native_fallback
             && !pending
             && is_patch(tool)
+            && !rich_diff
+            && !has_output
             && let Some(patch) = tool_patch::view(s, tool, key, query)
         {
             push_section(block, has_body_content, tool_card::padded_block(patch));
@@ -170,7 +173,7 @@ pub(super) fn render_output_section(
                     )),
                 );
             }
-        } else if tool.name == "apply_patch" && has_output && !is_tool_truncated {
+        } else if handles_apply_patch && has_output && !is_tool_truncated {
             let output_key = format!("{key}-tool_output");
             if probe {
                 *has_body_content = true;
@@ -241,11 +244,7 @@ pub(super) fn render_output_section(
                 let (parts, lang) = if let Some(full) = expanded_tool_output {
                     (
                         [full, "", "", ""],
-                        if tool.name == "apply_patch" {
-                            "diff"
-                        } else {
-                            lang
-                        },
+                        if is_patch(tool) { "diff" } else { lang },
                     )
                 } else if let Some(formatted) = formatted.as_deref() {
                     ([formatted, "", "", ""], formatted_lang)
@@ -290,7 +289,7 @@ pub(super) fn render_output_section(
                                         }
                                     },
                                 ),
-                                matches!(tool.name.as_str(), "edit" | "write"),
+                                matches!(tool.name.as_str(), "edit" | "write" | "patch"),
                             ),
                             !wrap,
                         );

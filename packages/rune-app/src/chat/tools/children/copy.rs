@@ -265,7 +265,7 @@ impl Children {
                                 }
                             } else if tool.name == "todowrite" {
                                 todo::copy(tool)
-                            } else if matches!(tool.name.as_str(), "apply_patch" | "patch") {
+                            } else if apply_patch::handles(tool) {
                                 apply_patch::copy_all(None, tool).or_else(|| {
                                     let mut parts = [""; 4];
                                     output(tool, &mut parts);
