@@ -1,7 +1,7 @@
 {
   "language": "नेपाली",
   "search": { "label": "मद्दत खोज्नुहोस्", "clear": "खाली गर्नुहोस्", "empty": "लेख र शीर्षकहरू खोज्नुहोस्।", "noResults": "'{query}' का लागि नतिजा भेटिएन। अर्को शब्द प्रयोग गर्नुहोस्।", "failure": "खोज लोड हुन सकेन। यो पृष्ठ फेरि लोड गर्नुहोस् वा मद्दतका विषयहरू प्रयोग गर्नुहोस्।", "loading": "खोज लोड हुँदैछ…", "count": "{count} नतिजाहरू" },
-  "release": { "published": "संस्करण {version}, {date} मा प्रकाशित", "unavailable": "संस्करणको विवरण नवीनतम रिलिज पृष्ठमा छ।" },
+  "release": { "published": "संस्करण {version}, {date} मा प्रकाशित", "publishedRune": "CodeNomad Rune {version}, {date} मा प्रकाशित", "unavailable": "संस्करणको विवरण नवीनतम रिलिज पृष्ठमा छ।" },
   "siteTitle": "CodeNomad मद्दत",
   "brand": "मद्दत",
   "tagline": "परियोजना, सत्र र वर्कट्रीहरू समेट्ने OpenCode कार्यक्षेत्र।",

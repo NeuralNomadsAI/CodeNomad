@@ -11,5 +11,18 @@
     "electron-macos-arm64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.0.0/CodeNomad-Electron-macos-arm64-1.0.0.zip", "size": 204637290 },
     "electron-macos-x64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.0.0/CodeNomad-Electron-macos-x64-1.0.0.zip", "size": 212641823 },
     "electron-linux-x64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.0.0/CodeNomad-Electron-linux-x64-1.0.0.deb", "size": 133958416 }
+  },
+  "rune": {
+    "tag": "rune-v1.2.1",
+    "version": "1.2.1",
+    "publishedAt": "2026-12-01T14:30:00Z",
+    "assets": {
+      "rune-windows-x64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-windows-x64-1.2.1-setup.exe", "size": 31457280 },
+      "rune-macos-arm64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-macos-arm64-1.2.1.app.tar.gz", "size": 29360128 },
+      "rune-macos-x64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-macos-x64-1.2.1.app.tar.gz", "size": 32505856 },
+      "rune-linux-x64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-linux-x64-1.2.1.AppImage", "size": 39845888 },
+      "rune-linux-arm64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-linux-arm64-1.2.1.AppImage", "size": 38797312 },
+      "rune-android-arm64": { "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-android-arm64-1.2.1.apk", "size": 25165824 }
+    }
   }
 }

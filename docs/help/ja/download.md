@@ -1,26 +1,28 @@
 # CodeNomad をダウンロード
 
-Windows、macOS、Linux 向けの無料のオープンソース（MIT）デスクトップアプリです。お使いの OpenCode サービスに接続します。まず[要件](install.md#requirements)を確認してください。
+Windows、macOS、Linux 向けの無料のオープンソース（MIT）デスクトップアプリと、Android 向けリモートアプリです。お使いの OpenCode サービスに接続します。まず[要件](install.md#requirements)を確認してください。
 
-## デスクトップアプリ {#desktop}
+## デスクトップおよび Android アプリ {#desktop}
 
 {{release}}
 
 {{download-button}}
 
-| プラットフォーム | Tauri（推奨） | Electron |
-| --- | --- | --- |
-| Windows 10 以降 | [インストーラー、x64](release:tauri-windows-x64) | [ZIP、x64](release:electron-windows-x64) |
-| macOS — Tauri は 14 以降、Electron は 13.5 以降 | [ZIP、Apple Silicon](release:tauri-macos-arm64) · [ZIP、Intel](release:tauri-macos-x64) | [ZIP、Apple Silicon](release:electron-macos-arm64) · [ZIP、Intel](release:electron-macos-x64) |
-| Linux x64（Ubuntu 24.04 でテスト済み） | [AppImage、x64](release:tauri-linux-x64) | [Debian パッケージ、x64](release:electron-linux-x64) |
+| プラットフォーム | Rune（新ネイティブ） | Tauri | Electron |
+| --- | --- | --- | --- |
+| Windows 10 以降 | [インストーラー、x64](release:rune-windows-x64) | [インストーラー、x64](release:tauri-windows-x64) | [ZIP、x64](release:electron-windows-x64) |
+| macOS — Rune・Tauri は 14 以降、Electron は 13.5 以降 | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | [ZIP、Apple Silicon](release:tauri-macos-arm64) · [ZIP、Intel](release:tauri-macos-x64) | [ZIP、Apple Silicon](release:electron-macos-arm64) · [ZIP、Intel](release:electron-macos-x64) |
+| Linux（Ubuntu 24.04 でテスト済み） | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | [AppImage、x64](release:tauri-linux-x64) | [Debian パッケージ、x64](release:electron-linux-x64) |
+| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | — | — |
 
-どちらのビルドも同じワークスペースを提供し、Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。Tauri はアプリ内から更新をインストールでき、Electron は新しいリリースをダウンロードして更新します。macOS/Linux の Tauri はネイティブの WebKit モバイルプロファイルを使用し、密度と入力にはエンジン固有の制限があります。[ビルドを比較する](install.md#desktop-downloads)。
+3 つのデスクトップビルドはいずれも同じワークスペースを提供し、Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。Rune は新しいネイティブ Rust アプリ（Node.js ランタイム不要の `codenomad-rs` バックエンドを同梱し、Linux arm64 および Android リモート APK に対応）です。Rune と Tauri はアプリ内から更新をインストールでき、Electron は新しいリリースをダウンロードして更新します。macOS/Linux の Rune と Tauri はネイティブの WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ビルドを比較する](install.md#desktop-downloads)。
 
 ## パッケージマネージャー {#package-managers}
 
-Windows では、winget で Tauri ビルドがインストールされます。
+Windows では、winget で Rune ビルドまたは Tauri ビルドをインストールできます。
 
 ```sh
+winget install NeuralNomadsAI.CodeNomadRune
 winget install NeuralNomadsAI.CodeNomad
 ```
 
@@ -36,8 +38,9 @@ npx @neuralnomads/codenomad --generate-token --launch
 
 ダウンロードはこのページまたは[公式リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases)からのみ行い、警告を回避するためだけに信頼できないアーカイブを実行しないでください。
 
-- **Linux**：AppImage を実行可能にするか、Debian パッケージをインストールします。[Linux へのインストール](install.md#linux-install)を参照してください。
+- **Linux**：AppImage を実行可能にする（Rune x64/arm64 または Tauri x64）か、Electron の Debian パッケージをインストールします。[Linux へのインストール](install.md#linux-install)を参照してください。
 - **macOS**：macOS が初回起動をブロックする場合は、[macOS の隔離属性](troubleshooting.md#macos-quarantine)を参照してください。
+- **Android**：署名済み Rune APK をインストールし、実行中の CodeNomad ホストとペアリングします。[モバイルと PWA](mobile.md)を参照してください。
 - **すべてのプラットフォーム**：[要件](install.md#requirements)に記載された Git と互換性のある OpenCode CLI をインストールし、[初回起動時に OpenCode を選びます](install.md#first-launch)。その他の起動の問題は[トラブルシューティング](troubleshooting.md#desktop-launch)で説明しています。
 
 ## 開発を支援する {#support-development}
