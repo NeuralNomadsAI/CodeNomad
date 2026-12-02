@@ -31,6 +31,8 @@ pub(super) struct DirectAccess {
     meta_flight: Option<(u64, FlightStamp, Sender<()>, Receiver<MetaReply>)>,
     mode_flight: Option<(FlightStamp, Receiver<Result<Option<String>, remote::Error>>)>,
     password_flight: Option<(FlightStamp, Receiver<PasswordReply>)>,
+    #[cfg(target_os = "android")]
+    unconfirmed: bool,
     meta_error: Option<ErrorText>,
     disclosure_override: Option<bool>,
     locked_info_open: bool,
@@ -87,11 +89,21 @@ impl DirectAccess {
                     .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.mode_flight.is_some() || self.password_flight.is_some() || self.unconfirmed
+    }
+
     pub fn close(&mut self) {
+        #[cfg(target_os = "android")]
+        let unconfirmed =
+            self.unconfirmed || self.mode_flight.is_some() || self.password_flight.is_some();
         let open_seq = self.open_seq.wrapping_add(1);
         self.wipe_password_fields();
         *self = Self {
             open_seq,
+            #[cfg(target_os = "android")]
+            unconfirmed,
             ..Self::default()
         };
     }
@@ -237,6 +249,13 @@ impl DirectAccess {
                         Ok(meta) if verified => {
                             self.meta = Some(meta);
                             self.meta_verified = true;
+                            #[cfg(target_os = "android")]
+                            if flight_auth_gen == self.auth_gen
+                                && reply.auth.is_ok()
+                                && !self.mutating(prefs)
+                            {
+                                self.unconfirmed = false;
+                            }
                             self.meta_server =
                                 backend.and_then(|b| b.client.server_identity().map(str::to_owned));
                             self.meta_drop_gen = backend.map(|b| b.client.drop_generation());
@@ -296,6 +315,10 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         Ok(warning) if current => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = false;
+                            }
                             self.restart_notice = true;
                             self.mode_error = warning.map(ErrorText::Raw);
                             if let Some(backend) = backend {
@@ -303,11 +326,19 @@ impl DirectAccess {
                             }
                         }
                         Ok(_) => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = true;
+                            }
                             self.on_unverified();
                             self.restart_notice = false;
                             self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                         }
                         Err(err) => {
+                            #[cfg(target_os = "android")]
+                            if !current || !matches!(err, remote::Error::Server(_)) {
+                                self.unconfirmed = true;
+                            }
                             self.restart_notice = false;
                             if !current {
                                 self.on_unverified();
@@ -323,6 +354,10 @@ impl DirectAccess {
                 }
                 Err(_) if flight.is_closed() => {
                     self.mode_flight = None;
+                    #[cfg(target_os = "android")]
+                    {
+                        self.unconfirmed = true;
+                    }
                     prefs.clear_direct_access_lock();
                     self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                     changed = true;
@@ -340,6 +375,10 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         PasswordReply::Verified(saved) if current => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = false;
+                            }
                             self.auth_gen = self.auth_gen.wrapping_add(1);
                             self.wipe_password_fields();
                             self.password_form_open = false;
@@ -359,6 +398,10 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::ReauthRequired => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = false;
+                            }
                             // Saving the password revoked the calling session cookie as expected;
                             // close the form and wait for an attested new session to report auth
                             // status without replaying POST or surfacing a bogus failure.
@@ -370,6 +413,10 @@ impl DirectAccess {
                             self.on_unverified();
                         }
                         PasswordReply::Verified(_) => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = true;
+                            }
                             self.on_unverified();
                             self.password_error =
                                 Some(ErrorText::Key("settings.preferenceSaveFailed"));
@@ -378,6 +425,10 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::Failed(err) => {
+                            #[cfg(target_os = "android")]
+                            if !current || !matches!(err, remote::Error::Server(_)) {
+                                self.unconfirmed = true;
+                            }
                             if !current {
                                 self.on_unverified();
                             }
@@ -458,6 +509,8 @@ impl DirectAccess {
         self.mode_flight = Some((flight_stamp, input));
         prefs.set_direct_access_lock(backend.client_id.clone(), lock_rx);
         let (backend, wake) = (backend.clone(), wake.clone());
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_ok = || {
                 prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
@@ -474,7 +527,14 @@ impl DirectAccess {
                         || backend.attest_server().await.is_ok())
                     && still_ok()
             };
-            let result = if attest().await {
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let result = if marker_ok && attest().await {
                 match remote::set_listening_mode(&backend, target).await {
                     Ok(warning) if attest().await => Ok(warning),
                     Ok(_) => Err(remote::Error::Transport),
@@ -523,6 +583,8 @@ impl DirectAccess {
         self.password_flight = Some((flight_stamp, input));
         prefs.set_direct_access_lock(backend.client_id.clone(), lock_rx);
         let (backend, wake) = (backend.clone(), wake.clone());
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_ok = || {
                 prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
@@ -539,7 +601,14 @@ impl DirectAccess {
                         || backend.attest_server().await.is_ok())
                     && still_ok()
             };
-            let result = if attest().await {
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let result = if marker_ok && attest().await {
                 match remote::set_password(&backend, &next).await {
                     Ok(saved) => {
                         let auth_revoked = matches!(&saved.auth, Ok(auth) if !auth.authenticated);

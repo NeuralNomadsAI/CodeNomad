@@ -66,7 +66,7 @@ fn attested_backend(capabilities_json: &'static str) -> Backend {
                 continue;
             }
             let body = if buf[..n].starts_with(b"GET /api/sidecars ") {
-                r#"{"sidecars":[{"id":"docs","name":"Docs","port":3000,"status":"running"},{"id":"paused","name":"Paused","port":4000,"status":"stopped"}]}"#.to_owned()
+                r#"{"sidecars":[{"id":"docs","name":"Docs","port":3000,"insecure":false,"prefixMode":"strip","status":"running"},{"id":"paused","name":"Paused","port":4000,"insecure":false,"prefixMode":"strip","status":"stopped"}]}"#.to_owned()
             } else if buf[..n].starts_with(b"GET /api/storage/config/ui") {
                 r#"{"settings":{"locale":"en"}}"#.to_owned()
             } else if buf[..n].starts_with(b"GET /api/storage/state/ui") {

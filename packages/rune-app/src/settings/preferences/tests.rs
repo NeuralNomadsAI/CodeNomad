@@ -7,16 +7,23 @@ mod custom_palettes;
 mod events;
 mod info;
 mod memory;
+#[cfg(not(target_os = "android"))]
 mod missions;
+#[cfg(not(target_os = "android"))]
 mod missions_regressions;
+#[cfg(not(target_os = "android"))]
 mod missions_regressions_depth;
+#[cfg(not(target_os = "android"))]
 mod missions_regressions_events;
+#[cfg(not(target_os = "android"))]
 mod missions_regressions_lifecycle;
 mod notifications;
 mod opencode;
+#[cfg(not(target_os = "android"))]
 mod providers;
 mod quick_recovery;
 mod shortcuts;
+#[cfg(not(target_os = "android"))]
 mod speech;
 mod tab_shortcuts;
 mod transcript;
@@ -743,6 +750,7 @@ fn settings_passive_reads_never_retry_unconfirmed_writes_but_the_retry_action_do
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[test]
 fn settings_window_close_waits_and_warns_only_if_the_choice_is_unconfirmed() {
     use std::{

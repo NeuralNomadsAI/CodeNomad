@@ -1,24 +1,24 @@
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 use super::web;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use super::{Preferences, memory, notification_settings, providers, responsive::Section, view};
 use crate::State;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use crate::strings;
 use rune::El;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
 pub(crate) fn entries(touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     return [rune_theme_codenomad::tabs::BarAction::Settings
         .button(touch, strings::t("settings.title"), open)
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")];
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     return [web::entry(touch, skip_tab)];
 }
 
@@ -30,62 +30,62 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn open(s: &mut State) {
     s.shell.leave_project();
     open_window(s, None);
 }
 
 pub(crate) fn open_preferences(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open(s);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open(s);
 }
 
 pub(crate) fn open_providers(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::Providers));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_providers(s);
 }
 
 pub(crate) fn open_remote(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::Remote));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_remote(s);
 }
 
 pub(crate) fn open_sidecars(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::SideCars));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_sidecars(s);
 }
 
 pub(crate) fn open_opencode(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::OpenCode));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_opencode(s);
 }
 
 pub(crate) fn open_info(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::Info));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_info(s);
 }
 
 pub(crate) fn open_notifications(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     open_window(s, Some(Section::Notifications));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     web::open_notifications(s);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
     if rune_theme_codenomad::automation::refuse_native_activation(
         "Automation cannot activate the separate Preferences window",
@@ -141,7 +141,7 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
     launch_preferences(s, Rc::new(view::CloseRequest::default()), None);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn launch_preferences(
     s: &mut State,
     request: Rc<view::CloseRequest>,
@@ -170,7 +170,7 @@ pub(super) fn launch_preferences(
     s.settings.window = Some((window, token, request));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn settle_close(shared: &RefCell<Preferences>, warn: impl FnOnce(&'static str)) {
     let mut prefs = shared.borrow_mut();
     if !prefs.flush() {
@@ -180,7 +180,7 @@ pub(super) fn settle_close(shared: &RefCell<Preferences>, warn: impl FnOnce(&'st
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn warn_save_failed(locale: &'static str) {
     crate::platform::preferences_save_warning(locale, view::save_warning);
 }
@@ -189,7 +189,7 @@ pub(crate) fn close_request(
     s: &mut State,
     _tx: &mut rune::Tx,
 ) -> rune_theme_codenomad::shell::CloseResponse {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     if defer_main_exit(s, view::MainExit::Close) {
         return rune_theme_codenomad::shell::CloseResponse::Defer;
     }
@@ -204,7 +204,7 @@ pub(crate) fn request_quit(s: &mut State, tx: &mut rune::Tx) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::Tx) {
     match exit {
         view::MainExit::Close => tx.close_window(),
@@ -222,7 +222,7 @@ pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
     if let Some((window, token, request)) = &s.settings.window {
         let alive = Rc::strong_count(token) > 1;
@@ -259,7 +259,7 @@ fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
 }
 
 pub(crate) fn close(s: &mut State) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
         close_secondary(SETTINGS_WINDOW_ID);
@@ -272,11 +272,21 @@ pub(crate) fn close(s: &mut State) {
             window.close();
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        super::sync_android_unconfirmed(s);
+        let mut prefs = s.settings.shared.borrow_mut();
+        prefs.memory.bind_seen(None);
+        prefs.hide_opencode();
+    }
     #[cfg(target_arch = "wasm32")]
     let _ = s;
 }
 
-#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "test-support",
+    not(any(target_arch = "wasm32", target_os = "android"))
+))]
 pub(crate) fn gallery() {
     rune::run(view::gallery_spec())
 }

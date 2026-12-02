@@ -66,12 +66,12 @@ pub(super) struct Info {
     install_requested: bool,
     #[cfg(target_os = "android")]
     apk_open: Option<(String, Receiver<Result<bool, String>>)>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     announced: [Option<&'static str>; 4],
 }
 
 impl Info {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub fn announce(&mut self, prefs: &Preferences, tx: &mut rune::Tx) {
         let notices = [
             self.release_open
@@ -381,7 +381,11 @@ impl Info {
         let Some(feed) = self.updater_checked_feed else {
             return true;
         };
-        let Some(wake) = prefs.window_wake.clone() else {
+        let Some(wake) = prefs
+            .window_wake
+            .clone()
+            .or_else(|| prefs.main_wake.clone())
+        else {
             return true;
         };
         let (out, reply) = bounded(1);
@@ -733,7 +737,9 @@ impl Info {
         )
         .children(value.as_object().map(|_| connectivity(value)))
         .children(remote.map(|open| {
-            layout::action_row().child(layout::button(t("settings.nav.remote"), false, open))
+            layout::action_row().child(
+                layout::button(t("settings.nav.remote"), false, open).key("info-open-remote"),
+            )
         }));
         col()
             .full_width()

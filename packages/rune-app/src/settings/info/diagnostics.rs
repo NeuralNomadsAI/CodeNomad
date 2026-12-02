@@ -57,7 +57,7 @@ impl Diagnostics {
             .unwrap_or_else(|| device::Client::snapshot().os)
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn feedback(&self) -> Option<&'static str> {
         self.feedback
     }
@@ -331,7 +331,11 @@ fn save_report<S: 'static>(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let Some(wake) = prefs.window_wake.clone() else {
+        let Some(wake) = prefs
+            .window_wake
+            .clone()
+            .or_else(|| prefs.main_wake.clone())
+        else {
             return;
         };
         let owner = info.owner.clone();

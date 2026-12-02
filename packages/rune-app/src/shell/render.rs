@@ -46,13 +46,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::new_instance_launcher::append_overlay(s, &mut layer);
         shell::directory_browser::append_overlay(s, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         layer.extend(chat::authentication::dialog(s));
         let body = layout::with_overlays(base, layer);
-        // Android draws the window under its system bars and keyboard: the shell and its
-        // overlays are laid out, and measured, in what those leave.
+        // Android draws the window under its system bars and keyboard: settings::render wraps the
+        // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
         #[cfg(target_os = "android")]
-        let body = layout::safe_area(cx, body.on_layout_tx(measure));
+        let body = body.on_layout_tx(measure);
         #[cfg(target_arch = "wasm32")]
         {
             rune::col()

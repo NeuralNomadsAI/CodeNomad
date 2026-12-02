@@ -1,15 +1,17 @@
 use super::Preferences;
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+use super::web;
 #[cfg(target_arch = "wasm32")]
-use super::{web, web_contrast};
+use super::web_contrast;
 use crate::{State, strings};
 use rune::{Cx, El};
 
 pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<State>) -> El) -> El {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     s.settings.web.commit_palette(
         &s.settings.shared,
         cx.system_dark(),
-        !crate::platform::pairing::required(s),
+        !web::pairing_required(s),
     );
     let prefs = s.settings.shared.borrow();
     if awaiting_appearance(s, &prefs) {
@@ -23,9 +25,9 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         .is_some_and(web_contrast::Watch::more);
     #[cfg(not(target_arch = "wasm32"))]
     let more = cx.system_increased_contrast();
-    #[cfg(target_arch = "wasm32")]
-    let include_preview = s.settings.web.shown() && !crate::platform::pairing::required(s);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let include_preview = s.settings.web.shown() && !web::pairing_required(s);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let include_preview = false;
     render_with(cx, &prefs, more, include_preview, |cx| {
         let body = view(cx);
@@ -42,7 +44,20 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
                 keyboard_inset,
             )
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(target_os = "android")]
+        {
+            // Android draws the window under its system bars and keyboard: keep the shell, the
+            // in-app Settings overlay, and native sign-in recovery above it clear of them while
+            // keeping the shell at one Rune path.
+            let root =
+                rune_theme_codenomad::layout::web_root(body, web::view(s, &prefs, more, cx), 0.0);
+            let auth = crate::chat::authentication::dialog(s).into_iter().collect();
+            rune_theme_codenomad::layout::safe_area(
+                cx,
+                rune_theme_codenomad::layout::with_overlays(root, auth),
+            )
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         body
     })
 }

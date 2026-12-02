@@ -270,7 +270,7 @@ impl StartupState {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn wait_for_flight(s: &mut crate::State, timeout: std::time::Duration) {
     // Promote any already-accepted pending command into flight before bounded shutdown wait.
     StartupState::poll_main(s);

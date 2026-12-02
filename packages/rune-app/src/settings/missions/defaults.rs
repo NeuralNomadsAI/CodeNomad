@@ -540,22 +540,32 @@ impl State {
         let (out, inbox) = bounded(1);
         let wake = wake.clone();
         self.delete_flight = Some((next, inbox));
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let (outcome, pre_send_aborted) = if !send_authority.authorize_send(&backend).await {
-                (MissionPatchOutcome::Failed, true)
-            } else {
-                match patch_mission_preferences_checked(
-                    &backend,
-                    json!({ "missionDeleteSessions": next }),
-                    &[expected],
-                    || send_authority.still_ok(&backend),
-                )
-                .await
-                {
-                    Some(outcome) => (outcome, false),
-                    None => (MissionPatchOutcome::Failed, true),
-                }
-            };
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let (outcome, pre_send_aborted) =
+                if !marker_ok || !send_authority.authorize_send(&backend).await {
+                    (MissionPatchOutcome::Failed, true)
+                } else {
+                    match patch_mission_preferences_checked(
+                        &backend,
+                        json!({ "missionDeleteSessions": next }),
+                        &[expected],
+                        || send_authority.still_ok(&backend),
+                    )
+                    .await
+                    {
+                        Some(outcome) => (outcome, false),
+                        None => (MissionPatchOutcome::Failed, true),
+                    }
+                };
             if out
                 .send(Reply::DeleteSessions {
                     outcome,
@@ -629,22 +639,32 @@ impl State {
         let wake = wake.clone();
         self.in_flight_edit = Some(edit);
         self.write_flight = Some(inbox);
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            let (outcome, pre_send_aborted) = if !send_authority.authorize_send(&backend).await {
-                (MissionPatchOutcome::Failed, true)
-            } else {
-                match patch_mission_preferences_checked(
-                    &backend,
-                    json!({ "missionProfileDefaults": encoded }),
-                    &[current_expected],
-                    || send_authority.still_ok(&backend),
-                )
-                .await
-                {
-                    Some(outcome) => (outcome, false),
-                    None => (MissionPatchOutcome::Failed, true),
-                }
-            };
+            #[cfg(target_os = "android")]
+            let marker_ok =
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok();
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
+            let (outcome, pre_send_aborted) =
+                if !marker_ok || !send_authority.authorize_send(&backend).await {
+                    (MissionPatchOutcome::Failed, true)
+                } else {
+                    match patch_mission_preferences_checked(
+                        &backend,
+                        json!({ "missionProfileDefaults": encoded }),
+                        &[current_expected],
+                        || send_authority.still_ok(&backend),
+                    )
+                    .await
+                    {
+                        Some(outcome) => (outcome, false),
+                        None => (MissionPatchOutcome::Failed, true),
+                    }
+                };
             if out
                 .send(Reply::Patch {
                     outcome,

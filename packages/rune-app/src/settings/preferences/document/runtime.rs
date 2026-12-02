@@ -634,6 +634,8 @@ impl Document {
         } else {
             None
         };
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             #[cfg(test)]
             if let Some(gate) = pre_patch_gate {
@@ -680,15 +682,52 @@ impl Document {
                     if write_needs_fresh && (read_rev != snapshot_rev || read_inv != prepared_inv) {
                         skipped = Skip::Stale;
                     } else {
-                        match owner.patch(&backend, &patch, atomic_bound).await {
-                            PatchOutcome::Applied(value) => {
-                                snapshot = Some(value);
-                                patched = true;
+                        #[cfg(target_os = "android")]
+                        let marker_ok =
+                            crate::platform::storage::persist_unconfirmed_preference_writes(
+                                marker_gen,
+                            )
+                            .await
+                            .is_ok();
+                        #[cfg(not(target_os = "android"))]
+                        let marker_ok = true;
+                        if !marker_ok {
+                            rejected = true;
+                        } else {
+                            // Recheck transport, capability, and document freshness after marker
+                            // persistence so an invalidation or disconnect during disk I/O never
+                            // admits a stale write.
+                            read_drops = backend.client.transport_drops_sum(&active_client_ids);
+                            read_gen = backend.client.drop_generation();
+                            let post_marker_ok = epoch_guard.load(Ordering::Acquire)
+                                == transport_epoch
+                                && read_drops == seen_drops
+                                && read_gen == prepared_gen
+                                && !backend.client.needs_capability_recheck()
+                                && (!backend.client.tracks_server_attestation()
+                                    || !backend.client.has_unattested_stream_drop())
+                                && prepared_atomic
+                                    == backend.client.supports_atomic_settings_patches();
+                            read_rev = backend.client.preferences_revision(owner);
+                            read_inv = invalidation_seq.load(Ordering::Acquire);
+                            if !post_marker_ok {
+                                skipped = Skip::Transport;
+                            } else if write_needs_fresh
+                                && (read_rev != snapshot_rev || read_inv != prepared_inv)
+                            {
+                                skipped = Skip::Stale;
+                            } else {
+                                match owner.patch(&backend, &patch, atomic_bound).await {
+                                    PatchOutcome::Applied(value) => {
+                                        snapshot = Some(value);
+                                        patched = true;
+                                    }
+                                    PatchOutcome::Rejected => {
+                                        rejected = true;
+                                    }
+                                    PatchOutcome::Uncertain => {}
+                                }
                             }
-                            PatchOutcome::Rejected => {
-                                rejected = true;
-                            }
-                            PatchOutcome::Uncertain => {}
                         }
                     }
                 }

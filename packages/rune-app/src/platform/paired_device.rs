@@ -108,6 +108,11 @@ fn parse_android_user_id(status: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn android_app_data_dir() -> Option<PathBuf> {
+    default_store_dir()
+}
+
+#[cfg(target_os = "android")]
 fn default_store_dir() -> Option<PathBuf> {
     let cmdline = fs::read("/proc/self/cmdline").ok()?;
     let package = parse_android_package(&cmdline)?;

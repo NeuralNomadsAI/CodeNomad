@@ -14,6 +14,12 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+enum WriteOutcome {
+    Saved(String),
+    Refused,
+    Uncertain,
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     authority: Arc<AtomicU64>,
@@ -26,7 +32,8 @@ pub(super) struct Editor {
     crlf: bool,
     syntax_line: Option<usize>,
     read: Option<(Stamp, Sender<()>, Receiver<Read>)>,
-    write: Option<Receiver<(String, bool)>>,
+    write: Option<(String, String, Receiver<WriteOutcome>)>,
+    unconfirmed_writes: std::collections::BTreeMap<String, String>,
     goal: Option<usize>,
     confirm: Option<usize>,
     notice: Option<&'static str>,
@@ -62,6 +69,42 @@ impl Editor {
 
     pub fn busy(&self) -> bool {
         self.write.is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn has_unconfirmed_write(&self) -> bool {
+        self.busy() || !self.unconfirmed_writes.is_empty()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn acknowledge_unconfirmed_write(&mut self) {
+        self.unconfirmed_writes.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_dirty_unconfirmed_for_test(
+        &mut self,
+        file_id: &str,
+        original: &str,
+        submitted: &str,
+    ) {
+        self.original = Some(original.to_owned());
+        self.draft = TextEdit::new(submitted);
+        self.unconfirmed_writes
+            .insert(file_id.to_owned(), submitted.to_owned());
+    }
+
+    pub fn discard_draft(&mut self) {
+        if let Some(original) = &self.original {
+            self.draft = TextEdit::new(original);
+        } else {
+            self.active = None;
+            self.draft = TextEdit::new("");
+        }
+        self.confirm = None;
+        self.notice = None;
+        self.saved_notice = false;
+        self.diagnose();
     }
 
     pub fn suspend(&mut self) {
@@ -137,23 +180,35 @@ impl Editor {
         }
         // Drain in-flight saves even while authentication/transport is down so busy() never
         // locks Preferences open; a foreign owner adoption above already dropped stale writes.
-        if let Some(inbox) = self.write.as_ref() {
+        if let Some((file_id, payload, inbox)) = self.write.as_ref() {
+            let file_id = file_id.clone();
+            let payload = payload.clone();
             match inbox.try_recv() {
-                Ok((draft, saved)) => {
+                Ok(WriteOutcome::Saved(draft)) => {
                     self.write = None;
-                    if saved {
-                        self.original = Some(draft);
-                        self.exists = true;
-                        self.notice = None;
-                        self.saved_notice = true;
-                    } else {
-                        self.saved_notice = false;
-                        self.notice = Some("settings.configFiles.errors.save");
-                    }
+                    self.unconfirmed_writes.remove(&file_id);
+                    self.original = Some(draft);
+                    self.exists = true;
+                    self.notice = None;
+                    self.saved_notice = true;
+                    changed = true;
+                }
+                Ok(WriteOutcome::Refused) => {
+                    self.write = None;
+                    self.saved_notice = false;
+                    self.notice = Some("settings.configFiles.errors.save");
+                    changed = true;
+                }
+                Ok(WriteOutcome::Uncertain) => {
+                    self.write = None;
+                    self.unconfirmed_writes.insert(file_id, payload);
+                    self.saved_notice = false;
+                    self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
                 }
                 Err(_) if inbox.is_closed() => {
                     self.write = None;
+                    self.unconfirmed_writes.insert(file_id, payload);
                     self.saved_notice = false;
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
@@ -243,6 +298,16 @@ impl Editor {
                                     if self.goal == Some(index) {
                                         self.goal = None;
                                     }
+                                    if let Some(file) =
+                                        self.files.as_ref().and_then(|files| files.get(index))
+                                        && self.unconfirmed_writes.get(&file.id).is_some_and(
+                                            |submitted| {
+                                                content.exists && content.contents == *submitted
+                                            },
+                                        )
+                                    {
+                                        self.unconfirmed_writes.remove(&file.id);
+                                    }
                                     self.active = Some(index);
                                     self.exists = content.exists;
                                     self.crlf = content.contents.contains("\r\n")
@@ -260,6 +325,16 @@ impl Editor {
                                     self.notice = Some("settings.configFiles.errors.loadContent");
                                 }
                                 Read::Verify(index, Some(content)) => {
+                                    if let Some(file) =
+                                        self.files.as_ref().and_then(|files| files.get(index))
+                                        && self.unconfirmed_writes.get(&file.id).is_some_and(
+                                            |submitted| {
+                                                content.exists && content.contents == *submitted
+                                            },
+                                        )
+                                    {
+                                        self.unconfirmed_writes.remove(&file.id);
+                                    }
                                     if self.active == Some(index) {
                                         let disk_crlf = content.contents.contains("\r\n")
                                             && !content.contents.replace("\r\n", "").contains('\n');
@@ -498,9 +573,11 @@ impl Editor {
         } else {
             draft.clone()
         };
-        self.write = Some(inbox);
+        self.write = Some((id.clone(), payload.clone(), inbox));
         self.notice = None;
         self.saved_notice = false;
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let same_server = || {
                 backend.client.drop_generation() == prepared_gen
@@ -515,43 +592,71 @@ impl Editor {
                     && backend.client.stream_drop_epoch() == prepared_stream_epoch
                     && same_server()
             };
+            #[cfg(target_os = "android")]
+            let marker_ok = if still_authorized() {
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok()
+            } else {
+                false
+            };
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
             // Re-attest live HTTP routing right before sending the draft when attestation is
             // tracked; the server HTTP route has no server-id precondition header, so a fresh
             // /api/meta check on the same client prevents sending to a foreign profile even if
             // SSE remained attached to the old host.
-            let verified = if !still_authorized() {
+            let verified = if !marker_ok || !still_authorized() {
                 false
             } else if backend.client.tracks_server_attestation() {
                 backend.attest_server().await.is_ok() && still_authorized()
             } else {
                 true
             };
-            let saved = if !verified || !still_authorized() {
-                false
+            let outcome = if !verified || !still_authorized() {
+                WriteOutcome::Refused
             } else {
                 match api::save(&backend, &id, &payload).await {
                     Ok(()) => {
-                        same_server()
+                        let attested = same_server()
                             && (!backend.client.tracks_server_attestation()
                                 || backend.attest_server().await.is_ok())
-                            && same_server()
+                            && same_server();
+                        if attested {
+                            WriteOutcome::Saved(draft)
+                        } else {
+                            WriteOutcome::Uncertain
+                        }
                     }
-                    Err(_) => {
-                        let read_ok = still_authorized()
+                    Err(err) => {
+                        if api::is_definitive_refusal(err.as_ref()) {
+                            WriteOutcome::Refused
+                        } else if still_authorized()
                             && (!backend.client.tracks_server_attestation()
                                 || backend.attest_server().await.is_ok())
                             && still_authorized()
-                            && api::read(&backend, &id).await.is_ok_and(|content| {
-                                still_authorized() && content.exists && content.contents == payload
-                            });
-                        read_ok
-                            && (!backend.client.tracks_server_attestation()
-                                || backend.attest_server().await.is_ok())
-                            && still_authorized()
+                        {
+                            match api::read(&backend, &id).await {
+                                Ok(content) => {
+                                    let post_ok = still_authorized()
+                                        && (!backend.client.tracks_server_attestation()
+                                            || backend.attest_server().await.is_ok())
+                                        && still_authorized();
+                                    if post_ok && content.exists && content.contents == payload {
+                                        WriteOutcome::Saved(draft)
+                                    } else {
+                                        WriteOutcome::Uncertain
+                                    }
+                                }
+                                Err(_) => WriteOutcome::Uncertain,
+                            }
+                        } else {
+                            WriteOutcome::Uncertain
+                        }
                     }
                 }
             };
-            if out.try_send((draft, saved)).is_ok() {
+            if out.try_send(outcome).is_ok() {
                 wake();
             }
         });

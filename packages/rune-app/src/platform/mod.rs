@@ -525,7 +525,7 @@ pub fn has_flag(flag: &str) -> bool {
         false
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn preferences_window<S: 'static>(
     owner: &crate::State,
     spec: rune::AppSpec<S>,
@@ -548,12 +548,12 @@ pub fn preferences_window<S: 'static>(
 
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_file;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) mod preferences_placement;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod window_placement;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn preferences_save_warning(
     locale: &'static str,
     view: fn(&&'static str, &mut rune::Cx<&'static str>) -> rune::El,

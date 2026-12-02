@@ -3,7 +3,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Key, Mods, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{El, Key, Mods, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Placement, Select, SelectAppearance};
 use std::rc::Rc;
 
@@ -49,6 +49,7 @@ pub struct SettingsSelect {
     open: bool,
     disabled: bool,
     step_closed: bool,
+    anchor_bounds: Option<String>,
     toggle: Option<ToggleFn>,
     toggle_key: Option<Box<dyn Fn(El, Option<String>) -> El>>,
     close_modal: Option<CloseFn>,
@@ -72,6 +73,7 @@ impl SettingsSelect {
             open: false,
             disabled: false,
             step_closed: false,
+            anchor_bounds: None,
             toggle: None,
             toggle_key: None,
             close_modal: None,
@@ -83,6 +85,11 @@ impl SettingsSelect {
 
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn anchor_bounds(mut self, bounds: Option<&str>) -> Self {
+        self.anchor_bounds = bounds.map(str::to_owned);
         self
     }
 
@@ -505,13 +512,12 @@ impl SettingsPicker for SettingsSelect {
                 .focus_return(trigger_key.clone())
                 .min_w(min_menu_w)
                 .max_w(min_menu_w.max(384.0))
+                .min_h(0.0)
+                .shrink()
                 .max_h(320.0)
                 .fill(t.color("surface-overlay"))
                 .border(1.0, t.color("border-base"))
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list)
+                .child(rune_kit::popover::fit_scroll(list))
                 .modal_click_outside(true);
             if let Some(close_modal) = self.close_modal.take() {
                 popover = close_modal(popover);
@@ -519,13 +525,17 @@ impl SettingsPicker for SettingsSelect {
             if let Some(close_esc) = self.close_esc.take() {
                 popover = close_esc(popover, trigger_key.clone(), enabled_keys);
             }
-            layers.push(rune_kit::popover::anchored(
+            let anchored = rune_kit::popover::anchored(
                 &kit,
                 popover,
                 &trigger_key,
                 Placement::BottomStart,
                 t.popover_gap(),
-            ));
+            );
+            layers.push(match self.anchor_bounds.as_deref() {
+                Some(bounds) => anchored.anchored_in(bounds),
+                None => anchored,
+            });
         }
 
         root

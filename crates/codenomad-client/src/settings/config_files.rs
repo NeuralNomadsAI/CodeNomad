@@ -76,6 +76,12 @@ pub async fn read(backend: &Backend, id: &str) -> Result<Content> {
     Ok(content)
 }
 
+pub fn is_definitive_refusal(err: &(dyn std::error::Error + 'static)) -> bool {
+    err.downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_some_and(|s| s.is_client_error() && s != reqwest::StatusCode::REQUEST_TIMEOUT)
+}
+
 pub async fn save(backend: &Backend, id: &str, contents: &str) -> Result<()> {
     if contents.len() > MAX_CONTENT {
         return Err("Configuration file is too large".into());

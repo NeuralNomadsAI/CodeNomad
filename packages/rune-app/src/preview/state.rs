@@ -194,7 +194,10 @@ impl SideCarPreview {
     }
 
     pub(crate) fn platform_key(&self) -> String {
-        format!("{}::{}", self.backend.base, self.sidecar.id)
+        format!(
+            "{}::{}::{}",
+            self.backend.base, self.backend.client_id, self.sidecar.id
+        )
     }
 
     pub(crate) fn base_url_prefix(&self) -> String {

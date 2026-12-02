@@ -2517,6 +2517,19 @@ pub fn schedule_catalogue_refresh(s: &mut State) {
         l.linked.mark_reload();
     }
 }
+fn active_stream_matches_backend(s: &State, backend: &crate::backend::Backend) -> bool {
+    let active_binding = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .and_then(|entry| entry.binding.as_ref())
+        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()));
+    match active_binding {
+        Some(binding) => binding.client.same_connection(&backend.client),
+        None => s.screen.launcher().is_none(),
+    }
+}
+
 pub fn has_conversation_stream(s: &State) -> bool {
     s.incoming
         .as_ref()
@@ -2527,6 +2540,25 @@ pub fn has_conversation_stream(s: &State) -> bool {
                     .cache
                     .as_ref()
                     .is_some_and(Cache::has_conversation_stream)
+            })
+        })
+}
+
+pub fn has_conversation_stream_for(s: &State, backend: &crate::backend::Backend) -> bool {
+    (s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend))
+        || s.workspace.as_ref().is_some_and(|ui| {
+            ui.entries.iter().any(|entry| {
+                entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(Cache::has_conversation_stream)
+                    && entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.client.same_connection(&backend.client))
             })
         })
 }
@@ -2544,6 +2576,37 @@ pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
         for entry in &ui.entries {
             if let Some(cache) = &entry.cache
                 && cache.has_conversation_stream()
+                && let Some(id) = cache.conversation_client_id()
+                && !clients.iter().any(|(existing, _)| existing == id)
+            {
+                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
+            }
+        }
+    }
+    clients
+}
+
+pub fn conversation_stream_clients_for(
+    s: &State,
+    backend: &crate::backend::Backend,
+) -> Vec<(String, bool)> {
+    let mut clients = Vec::new();
+    if s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend)
+        && let Some(id) = &s.conversation_client_id
+    {
+        clients.push((id.clone(), s.conversation_stream_connected));
+    }
+    if let Some(ui) = &s.workspace {
+        for entry in &ui.entries {
+            if let Some(cache) = &entry.cache
+                && cache.has_conversation_stream()
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
                 && let Some(id) = cache.conversation_client_id()
                 && !clients.iter().any(|(existing, _)| existing == id)
             {

@@ -14,6 +14,29 @@ pub(crate) struct Selection {
     pub(crate) pairing: TextEdit,
 }
 
+#[cfg(test)]
+impl Selection {
+    pub(crate) fn fixture_connected(
+        profile: RemoteServerProfile,
+        backend: Backend,
+        server: String,
+    ) -> Self {
+        Self {
+            profile,
+            connection: Some(Connection {
+                backend,
+                server: server.clone(),
+                projects: Vec::new(),
+            }),
+            allow_secrets: false,
+            expected_server: Some(server),
+            recent_folders: None,
+            username: TextEdit::default(),
+            pairing: TextEdit::default(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Connection {
     backend: Backend,
@@ -37,6 +60,21 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
     } else {
         l.connection.as_ref()
     }
+}
+
+pub(crate) fn rebind_home_server(
+    l: &mut Launcher,
+    verified: Backend,
+    expected_server: Option<&str>,
+) -> bool {
+    let Some(home) = l.home_server.as_mut() else {
+        return false;
+    };
+    if expected_server.is_some_and(|expected| expected != home.server) {
+        return false;
+    }
+    home.backend = verified;
+    true
 }
 pub(crate) fn saving_recents(l: &Launcher) -> bool {
     l.saved_server.is_some() && l.recent_save_job.is_some()

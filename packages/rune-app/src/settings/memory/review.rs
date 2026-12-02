@@ -86,6 +86,37 @@ impl Default for TidyState {
     }
 }
 
+enum EntryWriteOutcome {
+    Confirmed,
+    Refused(&'static str),
+    Uncertain(&'static str),
+}
+
+struct UnconfirmedEntryWrite {
+    key: Key,
+    entry_id: String,
+    prior_revision: String,
+    submitted: Option<Fields>,
+}
+
+impl UnconfirmedEntryWrite {
+    fn confirmed_by(&self, key: &Key, list: &List) -> bool {
+        if !self.key.same_target(key) {
+            return false;
+        }
+        match &self.submitted {
+            None => !list.entries.iter().any(|e| e.id == self.entry_id),
+            Some(fields) => list.entries.iter().any(|e| {
+                e.id == self.entry_id
+                    && e.revision != self.prior_revision
+                    && e.title == fields.title
+                    && e.kind == fields.kind
+                    && e.text == fields.text
+            }),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Review {
     scope: Option<Scope>,
@@ -102,9 +133,10 @@ pub(super) struct Review {
     refresh: bool,
     failed: Option<&'static str>,
     pending: Option<(Edit, Option<Fields>, u64)>,
-    write: Option<Receiver<Result<(), &'static str>>>,
+    write: Option<Receiver<EntryWriteOutcome>>,
     write_result: Option<(Edit, Result<(), &'static str>)>,
-    writing: Option<Edit>,
+    unconfirmed_writes: Vec<UnconfirmedEntryWrite>,
+    writing: Option<(Edit, Option<Fields>)>,
     tidy: Option<cleanup::Intent>,
     cleanup: Option<cleanup::Intent>,
     tidy_state: [TidyState; 2],
@@ -180,6 +212,16 @@ impl Review {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn bind_seen(&mut self, store: Option<crate::platform::storage::Store>) {
         self.seen.bind(store);
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn has_seen_store(&self) -> bool {
+        self.seen.has_store()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_seen_store(&mut self) -> Option<crate::platform::storage::Store> {
+        self.seen.take_store()
     }
     pub fn active_scope(&self, project: Option<&Target>) -> Scope {
         self.scope(project)
@@ -501,6 +543,15 @@ impl Review {
         self.pending.is_some() || self.write.is_some()
     }
 
+    pub fn has_unconfirmed_write(&self) -> bool {
+        self.writing() || !self.unconfirmed_writes.is_empty()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn acknowledge_unconfirmed_write(&mut self) {
+        self.unconfirmed_writes.clear();
+    }
+
     pub fn write_result(&self, edit: &Edit) -> Option<Result<(), &'static str>> {
         self.write_result
             .as_ref()
@@ -516,13 +567,37 @@ impl Review {
         let Some(reply) = &self.write else {
             return false;
         };
-        let result = match reply.try_recv() {
-            Ok(result) => result,
-            Err(_) if reply.is_closed() => Err(UNAVAILABLE),
+        let outcome = match reply.try_recv() {
+            Ok(outcome) => outcome,
+            Err(_) if reply.is_closed() => EntryWriteOutcome::Uncertain(UNAVAILABLE),
             Err(_) => return false,
         };
         self.write = None;
-        self.write_result = self.writing.take().map(|edit| (edit, result));
+        let writing = self.writing.take();
+        let result = match outcome {
+            EntryWriteOutcome::Confirmed => {
+                if let Some((edit, _)) = &writing {
+                    self.unconfirmed_writes
+                        .retain(|u| !(u.key.same_target(&edit.key) && u.entry_id == edit.entry.id));
+                }
+                Ok(())
+            }
+            EntryWriteOutcome::Refused(err) => Err(err),
+            EntryWriteOutcome::Uncertain(err) => {
+                if let Some((edit, submitted)) = &writing {
+                    self.unconfirmed_writes
+                        .retain(|u| !(u.key.same_target(&edit.key) && u.entry_id == edit.entry.id));
+                    self.unconfirmed_writes.push(UnconfirmedEntryWrite {
+                        key: edit.key.clone(),
+                        entry_id: edit.entry.id.clone(),
+                        prior_revision: edit.entry.revision.clone(),
+                        submitted: submitted.clone(),
+                    });
+                }
+                Err(err)
+            }
+        };
+        self.write_result = writing.map(|(edit, _)| (edit, result));
         self.invalidate();
         true
     }
@@ -555,7 +630,8 @@ impl Review {
         self.unverified = transport_lost
             || target_offline
             || backend.is_some_and(|b| !ServerOwner::backend_verified(b));
-        let mut changed = was_unverified != self.unverified;
+        let mut changed =
+            (was_unverified != self.unverified) | self.seen.poll(window.as_ref().or(main.as_ref()));
         match (&mut self.key, next_key) {
             (Some(current), Some(next)) if current.same_target(&next) => {
                 if let Some(backend) = backend
@@ -587,6 +663,7 @@ impl Review {
                 if switching_owner {
                     self.revoke_authority();
                     self.tidy_state = [TidyState::Idle; 2];
+                    self.unconfirmed_writes.clear();
                 }
                 self.suspend();
                 self.key = next;
@@ -660,6 +737,8 @@ impl Review {
                     if let Ok(list) = result {
                         self.seen
                             .observe(key.owner.seen_key(), &list, self.expanded);
+                        self.unconfirmed_writes
+                            .retain(|u| !u.confirmed_by(key, &list));
                         self.snapshot = Some(list);
                     }
                 } else {
@@ -784,7 +863,7 @@ impl Review {
         let mut input =
             json!({"action":"delete", "id":edit.entry.id, "revision":edit.entry.revision});
         let save = fields.is_some();
-        if let Some(fields) = fields {
+        if let Some(fields) = &fields {
             input["action"] = json!("save");
             input["content"] =
                 json!({"title":fields.title,"type":fields.kind.key(),"text":fields.text});
@@ -798,9 +877,11 @@ impl Review {
         let review_gen = review_auth.load(Ordering::SeqCst);
         let (out, reply) = bounded(1);
         self.write_result = None;
-        self.writing = Some(edit);
+        self.writing = Some((edit, fields));
         self.write = Some(reply);
         let (backend, main, window) = (backend.clone(), main.clone(), window.clone());
+        #[cfg(target_os = "android")]
+        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let same_server = || {
                 backend.client.drop_generation() == prepared_gen
@@ -815,11 +896,21 @@ impl Review {
                     && backend.client.stream_drop_epoch() == prepared_stream_epoch
                     && same_server()
             };
+            #[cfg(target_os = "android")]
+            let marker_ok = if still_authorized() {
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok()
+            } else {
+                false
+            };
+            #[cfg(not(target_os = "android"))]
+            let marker_ok = true;
             // Re-attest live HTTP routing right before sending the draft when attestation is
             // tracked; the server HTTP route has no server-id precondition header, so a fresh
             // /api/meta check on the same client prevents sending to a foreign profile even if
             // SSE remained attached to the old host.
-            let verified = if !still_authorized() {
+            let verified = if !marker_ok || !still_authorized() {
                 false
             } else if backend.client.tracks_server_attestation() {
                 backend.attest_server().await.is_ok() && still_authorized()
@@ -827,36 +918,36 @@ impl Review {
                 true
             };
             let result = if !verified || !still_authorized() {
-                Err(UNAVAILABLE)
+                EntryWriteOutcome::Refused(UNAVAILABLE)
             } else {
                 let context = workspace
                     .as_deref()
                     .map(|workspace| (workspace, directory.as_deref()));
-                let ack_ok = memory::operation(&backend, scope, context, input)
-                    .await
-                    .map_err(error_key)
-                    .and_then(|ack| {
+                match memory::operation(&backend, scope, context, input).await {
+                    Ok(ack)
                         if (save
                             && ack["id"] == entry_id
                             && ack["revision"].as_str().is_some_and(|r| r.len() == 64))
-                            || (!save && ack["deleted"] == true)
-                        {
-                            Ok(())
-                        } else {
-                            Err(UNAVAILABLE)
-                        }
-                    });
-                match ack_ok {
-                    Ok(())
+                            || (!save && ack["deleted"] == true) =>
+                    {
                         if same_server()
                             && (!backend.client.tracks_server_attestation()
                                 || backend.attest_server().await.is_ok())
-                            && same_server() =>
-                    {
-                        Ok(())
+                            && same_server()
+                        {
+                            EntryWriteOutcome::Confirmed
+                        } else {
+                            EntryWriteOutcome::Uncertain(UNAVAILABLE)
+                        }
                     }
-                    Ok(()) => Err(UNAVAILABLE),
-                    Err(err) => Err(err),
+                    Ok(_) => EntryWriteOutcome::Uncertain(UNAVAILABLE),
+                    Err(err) => {
+                        if let Some(refused) = err.downcast_ref::<memory::Refused>() {
+                            EntryWriteOutcome::Refused(refused.0)
+                        } else {
+                            EntryWriteOutcome::Uncertain(UNAVAILABLE)
+                        }
+                    }
                 }
             };
             let _ = out.send(result).await;

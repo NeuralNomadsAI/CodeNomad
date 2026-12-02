@@ -119,9 +119,20 @@ pub fn save_warning_spec<S: 'static>(
 
 pub fn authentication_dialog<S: 'static>(
     title: &str,
-    fields: [El; 2],
+    fields: impl IntoIterator<Item = El>,
     error: Option<El>,
-    actions: [El; 2],
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    authentication_dialog_with_dismiss(title, None, fields, error, actions, None::<fn(&mut S)>)
+}
+
+pub fn authentication_dialog_with_dismiss<S: 'static>(
+    title: &str,
+    target_label: Option<&str>,
+    fields: impl IntoIterator<Item = El>,
+    error: Option<El>,
+    actions: impl IntoIterator<Item = El>,
+    on_dismiss: Option<impl Fn(&mut S) + 'static>,
 ) -> El {
     let dark = layout::dark();
     let tokens = tokens(dark);
@@ -129,24 +140,27 @@ pub fn authentication_dialog<S: 'static>(
         .full_width()
         .pad(Space::Md)
         .separate(Space::Sm)
+        .children(target_label.map(|label| text(label).wrap().key("direct-recovery-target")))
         .children(fields)
         .children(error)
         .child(layout::action_row().children(actions));
     let kit = crate::kit(dark);
-    let dialog = kit.elevate(
-        col()
-            .key("direct-recovery-dialog")
-            .role("dialog")
-            .label(title)
-            .full_width()
-            .max_w(460.0)
-            .fill(tokens.color("surface-overlay"))
-            .child(heading(title))
-            .child(body)
+    let modal = col()
+        .key("direct-recovery-dialog")
+        .role("dialog")
+        .label(title)
+        .full_width()
+        .max_w(460.0)
+        .fill(tokens.color("surface-overlay"))
+        .child(heading(title))
+        .child(body);
+    let modal = match on_dismiss {
+        Some(dismiss) => modal.modal(true, dismiss).modal_click_outside(false),
+        None => modal
             .modal(false, |_: &mut S| {})
             .modal_click_outside(false),
-        &kit.elevation.overlay,
-    );
+    };
+    let dialog = kit.elevate(modal, &kit.elevation.overlay);
     el().key("direct-recovery-layer")
         .absolute(0.0, 0.0)
         .full_width()
@@ -403,6 +417,41 @@ pub fn compact_bar<S: 'static>(
     on_select: impl Fn(&mut S, &'static str, &mut rune::Tx) + Clone + 'static,
     on_close_window: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    compact_bar_in(
+        nav_label,
+        current_key,
+        current_label,
+        open,
+        sections,
+        close_label,
+        touch,
+        None,
+        layers,
+        on_toggle,
+        on_close_picker,
+        on_select,
+        on_close_window,
+    )
+}
+
+/// Compact mobile header bar whose section picker stays within an explicit anchor boundary
+/// (for example the safe-area-inset embedded Settings frame on Android).
+#[allow(clippy::too_many_arguments)]
+pub fn compact_bar_in<S: 'static>(
+    nav_label: &str,
+    current_key: &'static str,
+    current_label: &str,
+    open: bool,
+    sections: impl IntoIterator<Item = (&'static str, &'static str, bool)>,
+    close_label: &str,
+    touch: bool,
+    anchor_bounds: Option<&str>,
+    layers: &mut Vec<El>,
+    on_toggle: impl Fn(&mut S, &mut rune::Tx) + Clone + 'static,
+    on_close_picker: impl Fn(&mut S, &mut rune::Tx) + Clone + 'static,
+    on_select: impl Fn(&mut S, &'static str, &mut rune::Tx) + Clone + 'static,
+    on_close_window: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
@@ -566,10 +615,7 @@ pub fn compact_bar<S: 'static>(
             .max_h(440.0)
             .fill(t.color("surface-overlay"))
             .border(1.0, t.color("border-base"))
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(list)
+            .child(rune_kit::popover::fit_scroll(list))
             .focus_return("settings-section-picker-trigger")
             .modal_tx(true, move |s, tx| close_modal(s, tx))
             .modal_click_outside(true)
@@ -603,13 +649,17 @@ pub fn compact_bar<S: 'static>(
                 }
                 false
             });
-        layers.push(rune_kit::popover::anchored(
+        let anchored = rune_kit::popover::anchored(
             kit,
             popover,
             "settings-section-picker-trigger",
             rune_kit::Placement::BottomStart,
             t.popover_gap(),
-        ));
+        );
+        layers.push(match anchor_bounds {
+            Some(bounds) => anchored.anchored_in(bounds),
+            None => anchored,
+        });
     }
 
     row()
@@ -1614,6 +1664,25 @@ pub fn build_language_picker<S: 'static>(
     on_close: impl Fn(&mut S) + Clone + 'static,
     on_choose: impl Fn(&mut S, &'static str) + Clone + 'static,
 ) -> El {
+    build_language_picker_in(
+        key, label, options, current, open, disabled, layers, None, on_toggle, on_close, on_choose,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_language_picker_in<S: 'static>(
+    key: &str,
+    label: &str,
+    options: &[&str],
+    current: Option<&str>,
+    open: bool,
+    disabled: bool,
+    layers: &mut Vec<El>,
+    anchor_bounds: Option<&str>,
+    on_toggle: impl Fn(&mut S) + Clone + 'static,
+    on_close: impl Fn(&mut S) + Clone + 'static,
+    on_choose: impl Fn(&mut S, &'static str) + Clone + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
@@ -1818,13 +1887,12 @@ pub fn build_language_picker<S: 'static>(
         let popover = col()
             .key(format!("{key}-popover"))
             .w(LANGUAGE_PICKER_WIDTH)
+            .min_h(0.0)
+            .shrink()
             .max_h(320.0)
             .fill(t.color("surface-overlay"))
             .border(1.0, t.color("border-base"))
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(list)
+            .child(rune_kit::popover::fit_scroll(list))
             .focus_return(trigger_key.clone())
             .modal_tx(true, move |s, _| close_modal(s))
             .modal_click_outside(true)
@@ -1860,13 +1928,17 @@ pub fn build_language_picker<S: 'static>(
                 }
                 false
             });
-        layers.push(rune_kit::popover::anchored(
+        let anchored = rune_kit::popover::anchored(
             kit,
             popover,
             &trigger_key,
             rune_kit::Placement::BottomStart,
             t.popover_gap(),
-        ));
+        );
+        layers.push(match anchor_bounds {
+            Some(bounds) => anchored.anchored_in(bounds),
+            None => anchored,
+        });
     }
     trigger
 }

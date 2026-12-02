@@ -136,6 +136,12 @@ pub fn parse_sidecar(value: &Value) -> Option<SideCar> {
     }
     let port_raw = value["port"].as_u64()?;
     let port = u16::try_from(port_raw).ok().filter(|p| *p > 0)?;
+    let insecure = value["insecure"].as_bool()?;
+    let prefix_mode = match value["prefixMode"].as_str()? {
+        "strip" => PrefixMode::Strip,
+        "preserve" => PrefixMode::Preserve,
+        _ => return None,
+    };
     let status = match value["status"].as_str() {
         Some("running") => SideCarStatus::Running,
         _ => SideCarStatus::Stopped,
@@ -144,8 +150,8 @@ pub fn parse_sidecar(value: &Value) -> Option<SideCar> {
         id: id.to_owned(),
         name: name.to_owned(),
         port,
-        insecure: value["insecure"] == true,
-        prefix_mode: PrefixMode::parse(value["prefixMode"].as_str().unwrap_or("strip")),
+        insecure,
+        prefix_mode,
         status,
         created_at: value["createdAt"].as_str().unwrap_or_default().to_owned(),
         updated_at: value["updatedAt"].as_str().unwrap_or_default().to_owned(),
@@ -191,12 +197,63 @@ pub async fn list(backend: &Backend) -> Result<Vec<SideCar>> {
     let items = value["sidecars"]
         .as_array()
         .ok_or("Invalid SideCars response")?;
-    let mut out: Vec<SideCar> = items.iter().filter_map(parse_sidecar).collect();
+    let mut out: Vec<SideCar> = items
+        .iter()
+        .map(|item| parse_sidecar(item).ok_or("Invalid SideCars response"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }
 
-pub async fn create(backend: &Backend, input: &SideCarInput) -> Result<SideCar> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MutationError {
+    /// Server returned a definitive 4xx refusal (other than 408 Request Timeout); the write did not commit.
+    Refused { status: u16, message: String },
+    /// Transport dropped, timed out, returned 5xx/408, or returned an unreadable response; commit state is unknown.
+    Uncertain(String),
+}
+
+impl MutationError {
+    pub fn is_definitive_refusal(&self) -> bool {
+        matches!(self, Self::Refused { .. })
+    }
+}
+
+impl std::fmt::Display for MutationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused { message, .. } | Self::Uncertain(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for MutationError {}
+
+async fn read_mutation_json(
+    response: reqwest::Response,
+) -> std::result::Result<Value, MutationError> {
+    let status = response.status();
+    if !status.is_success() {
+        let bytes = response.bytes().await.unwrap_or_default();
+        let message = extract_error(status, &bytes);
+        return if status.is_client_error() && status != reqwest::StatusCode::REQUEST_TIMEOUT {
+            Err(MutationError::Refused {
+                status: status.as_u16(),
+                message,
+            })
+        } else {
+            Err(MutationError::Uncertain(message))
+        };
+    }
+    read_json(response)
+        .await
+        .map_err(|err| MutationError::Uncertain(err.to_string()))
+}
+
+pub async fn create(
+    backend: &Backend,
+    input: &SideCarInput,
+) -> std::result::Result<SideCar, MutationError> {
     let payload = json!({
         "kind": "port",
         "name": input.name.trim(),
@@ -204,42 +261,44 @@ pub async fn create(backend: &Backend, input: &SideCarInput) -> Result<SideCar> 
         "insecure": input.insecure,
         "prefixMode": input.prefix_mode.as_str(),
     });
-    let value = read_checked_json(
-        backend
-            .client
-            .post(format!("{}api/sidecars", backend.base))
-            .json(&payload)
-            .send()
-            .await?,
-    )
-    .await?;
-    parse_sidecar(&value).ok_or_else(|| "Invalid SideCar response".into())
+    let response = backend
+        .client
+        .post(format!("{}api/sidecars", backend.base))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
+    let value = read_mutation_json(response).await?;
+    parse_sidecar(&value).ok_or_else(|| MutationError::Uncertain("Invalid SideCar response".into()))
 }
 
-pub async fn update(backend: &Backend, id: &str, input: &SideCarInput) -> Result<SideCar> {
+pub async fn update(
+    backend: &Backend,
+    id: &str,
+    input: &SideCarInput,
+) -> std::result::Result<SideCar, MutationError> {
     let payload = json!({
         "name": input.name.trim(),
         "port": input.port,
         "insecure": input.insecure,
         "prefixMode": input.prefix_mode.as_str(),
     });
-    let value = read_checked_json(
-        backend
-            .client
-            .put(format!(
-                "{}api/sidecars/{}",
-                backend.base,
-                encode_component(id)
-            ))
-            .json(&payload)
-            .send()
-            .await?,
-    )
-    .await?;
-    parse_sidecar(&value).ok_or_else(|| "Invalid SideCar response".into())
+    let response = backend
+        .client
+        .put(format!(
+            "{}api/sidecars/{}",
+            backend.base,
+            encode_component(id)
+        ))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
+    let value = read_mutation_json(response).await?;
+    parse_sidecar(&value).ok_or_else(|| MutationError::Uncertain("Invalid SideCar response".into()))
 }
 
-pub async fn delete(backend: &Backend, id: &str) -> Result<()> {
+pub async fn delete(backend: &Backend, id: &str) -> std::result::Result<(), MutationError> {
     let response = backend
         .client
         .delete(format!(
@@ -248,11 +307,20 @@ pub async fn delete(backend: &Backend, id: &str) -> Result<()> {
             encode_component(id)
         ))
         .send()
-        .await?;
+        .await
+        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
     let status = response.status();
     if !status.is_success() {
         let bytes = response.bytes().await.unwrap_or_default();
-        return Err(extract_error(status, &bytes).into());
+        let message = extract_error(status, &bytes);
+        return if status.is_client_error() && status != reqwest::StatusCode::REQUEST_TIMEOUT {
+            Err(MutationError::Refused {
+                status: status.as_u16(),
+                message,
+            })
+        } else {
+            Err(MutationError::Uncertain(message))
+        };
     }
     Ok(())
 }

@@ -16,9 +16,9 @@ use std::{cell::RefCell, rc::Rc};
 type Route = (Category, Destination);
 pub(super) type RoutingSweep = Sweep<Route>;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) use native::NativePermission;
 
 #[cfg(target_arch = "wasm32")]
