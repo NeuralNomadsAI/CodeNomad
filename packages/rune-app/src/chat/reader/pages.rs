@@ -1,6 +1,8 @@
 //! Page gestures, admission and installation for the visible conversation.
 use super::*;
-use crate::chat::transcript::paints_message;
+use crate::{State, chat::transcript::paints_message, transport::HistoryEdge};
+use codenomad_client::recovery::demand::Target;
+use rune::Tx;
 
 pub(crate) fn older(s: &mut State) -> bool {
     let edge = s

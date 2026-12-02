@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat::reading::Reading;
+use std::sync::atomic::Ordering::SeqCst;
 
 #[test]
 fn losing_the_tail_preview_restores_the_original_confirmed_window() {
