@@ -35,17 +35,17 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = String>,
 {
-    if let Some(binary) = launch::custom_binary(&app.settings) {
+    if let Some(binary) = launch::custom_binary(&app.settings).await {
         return binary;
     }
     let resolved = resolve_default().await;
     // Re-read configured `opencodeBinary` after async default resolution so a concurrent
     // settings update is never shadowed by a stale resolved default.
-    launch::custom_binary(&app.settings).unwrap_or(resolved)
+    launch::custom_binary(&app.settings).await.unwrap_or(resolved)
 }
 
 async fn selection(app: &crate::App) -> String {
-    selection_with(app, || async { launch::resolve(&install::plan::resolve_default().await.0) }).await
+    selection_with(app, || async { launch::resolve(&install::plan::resolve_default().await.0).await }).await
 }
 
 async fn discover_directory(binary: &str) -> Result<String, LogError> {

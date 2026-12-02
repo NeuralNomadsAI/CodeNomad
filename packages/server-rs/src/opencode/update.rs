@@ -205,7 +205,7 @@ pub(crate) async fn selected_binary(app: &crate::App) -> (String, Option<&'stati
         return (pinned, None, false);
     }
     let user = install::plan::user_prefix();
-    match launch::custom_binary(&app.settings) {
+    match launch::custom_binary(&app.settings).await {
         Some(path) => (path, None, false),
         None => {
             let (path, source) = install::plan::resolve_default().await;
@@ -213,7 +213,7 @@ pub(crate) async fn selected_binary(app: &crate::App) -> (String, Option<&'stati
                 (Some("user" | "managed"), Some(prefix)) => install::installed(prefix).binary,
                 _ => path,
             };
-            (launch::resolve(&path), source, true)
+            (launch::resolve(&path).await, source, true)
         }
     }
 }

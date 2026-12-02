@@ -9,7 +9,7 @@ mod tests;
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, RwLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,7 +24,11 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{Shared, auth::devices::direct_origin};
+use crate::{
+    Shared,
+    auth::devices::{self, direct_origin},
+    shared::panic_guard::{Lock, Rw},
+};
 use ingress::RemoteIngress;
 use lease::OwnerLease;
 use tunnel::{OpenRequest, TunnelOpener, TunnelSession, TunnelState};
@@ -102,16 +106,16 @@ struct StartingGuard {
 }
 
 impl StartingGuard {
-    fn finish(mut self, outcome: Result<Arc<ActiveTunnel>, String>) {
+    async fn finish(mut self, outcome: Result<Arc<ActiveTunnel>, String>) {
         self.settled = true;
         {
-            let mut state = self.app.remote_control.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.app.remote_control.state.lock().unwrap();
             state.active_starts = state.active_starts.saturating_sub(1);
             if state.starting.as_ref().is_some_and(|s| s.generation == self.generation) {
                 state.starting = None;
             }
-            self.app.remote_control.release_lease_if_idle(&state);
         }
+        self.app.remote_control.release_lease_if_idle_async().await;
         let _ = self.result_tx.send(Some(outcome));
     }
 }
@@ -123,8 +127,8 @@ impl Drop for StartingGuard {
         }
         let msg = "Remote Control start aborted".to_owned();
         let _ = self.result_tx.send(Some(Err(msg.clone())));
-        let cleanup_info = {
-            let mut state = self.app.remote_control.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (cleanup_info, check_idle) = {
+            let mut state = self.app.remote_control.state.lock().unwrap();
             state.active_starts = state.active_starts.saturating_sub(1);
             if state.starting.as_ref().is_some_and(|s| s.generation == self.generation) {
                 state.starting = None;
@@ -136,10 +140,9 @@ impl Drop for StartingGuard {
                 }
                 let (close_tx, close_rx) = watch::channel(false);
                 let (close_id, prev_closing) = state.register_closing(close_rx);
-                Some((close_id, close_tx, prev_closing))
+                (Some((close_id, close_tx, prev_closing)), false)
             } else {
-                self.app.remote_control.release_lease_if_idle(&state);
-                None
+                (None, Manager::is_idle(&state))
             }
         };
         if let Some((close_id, close_tx, prev_closing)) = cleanup_info {
@@ -152,15 +155,24 @@ impl Drop for StartingGuard {
                         let _ = prev.wait_for(|&done| done).await;
                     }
                     app.remote_control.ingress.stop_up_to(generation).await;
-                    let mut state = app.remote_control.state.lock().unwrap_or_else(|e| e.into_inner());
-                    state.finish_closing(close_id);
-                    app.remote_control.release_lease_if_idle(&state);
+                    app.remote_control.state.lock().unwrap().finish_closing(close_id);
+                    app.remote_control.release_lease_if_idle_async().await;
                 });
             } else {
-                let mut state = self.app.remote_control.state.lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = self.app.remote_control.state.lock().unwrap();
                 state.finish_closing(close_id);
-                self.app.remote_control.release_lease_if_idle(&state);
+                self.app.remote_control.release_lease_if_idle_sync(&state);
                 let _ = close_tx.send(true);
+            }
+        } else if check_idle {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let app = self.app.clone();
+                handle.spawn(async move {
+                    app.remote_control.release_lease_if_idle_async().await;
+                });
+            } else {
+                let state = self.app.remote_control.state.lock().unwrap();
+                self.app.remote_control.release_lease_if_idle_sync(&state);
             }
         }
     }
@@ -173,34 +185,55 @@ pub enum StartError {
 }
 
 pub struct Manager {
-    state: Mutex<ManagerState>,
+    state: Lock<ManagerState>,
+    lifecycle_gate: tokio::sync::Mutex<()>,
+    lease_io: tokio::sync::Mutex<()>,
     ingress: Arc<RemoteIngress>,
-    lease: RwLock<OwnerLease>,
-    opener: RwLock<TunnelOpener>,
-    api: RwLock<Option<String>>,
+    lease: Rw<OwnerLease>,
+    opener: Rw<TunnelOpener>,
+    api: Rw<Option<String>>,
     #[cfg(test)]
-    prior_wait: RwLock<Duration>,
+    prior_wait: Rw<Duration>,
 }
 
 impl Manager {
     pub fn new(data: &Path) -> Self {
         Self {
-            state: Mutex::new(ManagerState::default()),
+            state: Lock::new(ManagerState::default()),
+            lifecycle_gate: tokio::sync::Mutex::new(()),
+            lease_io: tokio::sync::Mutex::new(()),
             ingress: Arc::new(RemoteIngress::default()),
-            lease: RwLock::new(OwnerLease::new(data)),
-            opener: RwLock::new(tunnel::default_opener()),
-            api: RwLock::new(crate::config::remote_control_api()),
+            lease: Rw::new(OwnerLease::new(data)),
+            opener: Rw::new(tunnel::default_opener()),
+            api: Rw::new(crate::config::remote_control_api()),
             #[cfg(test)]
-            prior_wait: RwLock::new(Duration::from_secs(15)),
+            prior_wait: Rw::new(Duration::from_secs(15)),
         }
     }
 
-    /// Releases the owner lease only when no tunnel is desired, live, starting, or closing.
-    /// Always called while holding `self.state` so acquire/release never race.
-    fn release_lease_if_idle(&self, state: &ManagerState) {
+    fn is_idle(state: &ManagerState) -> bool {
         let closing_active = state.closing.as_ref().is_some_and(|(_, rx)| !*rx.borrow());
-        if !state.enabled && state.tunnel.is_none() && state.active_starts == 0 && !closing_active {
-            self.lease.read().unwrap_or_else(|e| e.into_inner()).release();
+        !state.enabled && state.tunnel.is_none() && state.active_starts == 0 && !closing_active
+    }
+
+    /// Releases the owner lease only when no tunnel is desired, live, starting, or closing.
+    /// Serialized through `lease_io` so acquire and release never race while blocking disk I/O
+    /// runs on Tokio's blocking pool instead of reactor workers.
+    async fn release_lease_if_idle_async(&self) {
+        let _lease_guard = self.lease_io.lock().await;
+        let lease = {
+            let state = self.state.lock().unwrap();
+            if !Self::is_idle(&state) {
+                return;
+            }
+            self.lease.read().unwrap().clone()
+        };
+        lease.release_async().await;
+    }
+
+    fn release_lease_if_idle_sync(&self, state: &ManagerState) {
+        if Self::is_idle(state) {
+            self.lease.read().unwrap().release();
         }
     }
 
@@ -364,9 +397,9 @@ impl Manager {
         let Some(devices) = &app.devices else {
             return Err(StartError::Failed("Remote Control registry unavailable".into()));
         };
-        // Serialize `startsOnLaunch` persistence with `state` transitions (`state -> devices` order)
-        // so concurrent `start`, `stop`, and `shutdown` can never invert persisted vs live state.
-        let generation = {
+        // Fast path: joining an already-enabled tunnel whose `startsOnLaunch` is persisted
+        // needs no blocking disk I/O and never holds `lifecycle_gate`.
+        let fast_generation = {
             let mut state = self.state.lock().unwrap();
             if state.shutting_down {
                 return Err(StartError::Failed("Remote Control is shutting down".into()));
@@ -375,22 +408,95 @@ impl Manager {
             if request.is_some_and(|id| state.cancelled_starts.contains_key(&id)) {
                 return Err(StartError::Failed("Remote Control was stopped".into()));
             }
-            let mut d = devices.lock().unwrap();
+            let d = devices.lock().unwrap();
             if d.disabled_by_admin {
                 return Err(StartError::Disabled);
             }
-            d.set_starts_on_launch(true).map_err(|e| StartError::Failed(e.to_string()))?;
-            drop(d);
-            if !state.enabled {
-                state.generation = state.generation.wrapping_add(1);
-                state.enabled = true;
-                state.start_request = request;
+            if state.enabled && d.starts_on_launch() && d.is_persisted() {
+                state.error = None;
+                Some(state.generation)
+            } else {
+                None
             }
-            state.error = None;
-            // Explicit Start proceeds even if another backend holds the launch lease; acquire
-            // under `state` lock so it is serialized with `release_lease_if_idle`.
-            let _ = self.lease.read().unwrap().try_acquire();
-            state.generation
+        };
+        // Serialize `startsOnLaunch` persistence and lease acquisition with `state` transitions
+        // so concurrent `start`, `stop`, and `shutdown` can never invert persisted vs live state.
+        let generation = match fast_generation {
+            Some(generation) => generation,
+            None => {
+                let _lifecycle = self.lifecycle_gate.lock().await;
+                {
+                    let mut state = self.state.lock().unwrap();
+                    if state.shutting_down {
+                        return Err(StartError::Failed("Remote Control is shutting down".into()));
+                    }
+                    state.prune_cancelled_starts();
+                    if request.is_some_and(|id| state.cancelled_starts.contains_key(&id)) {
+                        return Err(StartError::Failed("Remote Control was stopped".into()));
+                    }
+                    if devices.lock().unwrap().disabled_by_admin {
+                        return Err(StartError::Disabled);
+                    }
+                }
+                devices::set_starts_on_launch_async(devices, true).await.map_err(StartError::Failed)?;
+                let _lease_guard = self.lease_io.lock().await;
+                let pre_lease = {
+                    let state = self.state.lock().unwrap();
+                    if state.shutting_down {
+                        Err((true, false))
+                    } else if request.is_some_and(|id| state.cancelled_starts.contains_key(&id)) {
+                        Err((false, !state.enabled))
+                    } else {
+                        Ok(())
+                    }
+                };
+                if let Err((shutting_down, revert)) = pre_lease {
+                    if revert {
+                        let _ = devices::set_starts_on_launch_async(devices, false).await;
+                    }
+                    return Err(StartError::Failed(if shutting_down {
+                        "Remote Control is shutting down".into()
+                    } else {
+                        "Remote Control was stopped".into()
+                    }));
+                }
+                // Explicit Start proceeds even if another backend holds the launch lease; acquire
+                // under `lease_io` so it is serialized with `release_lease_if_idle_async`.
+                let lease = self.lease.read().unwrap().clone();
+                let acquired = lease.try_acquire_async().await;
+                let transition = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.shutting_down {
+                        Err((true, acquired && Self::is_idle(&state), false))
+                    } else if request.is_some_and(|id| state.cancelled_starts.contains_key(&id)) {
+                        Err((false, acquired && Self::is_idle(&state), !state.enabled))
+                    } else {
+                        if !state.enabled {
+                            state.generation = state.generation.wrapping_add(1);
+                            state.enabled = true;
+                            state.start_request = request;
+                        }
+                        state.error = None;
+                        Ok(state.generation)
+                    }
+                };
+                match transition {
+                    Ok(generation) => generation,
+                    Err((shutting_down, should_release, revert_launch)) => {
+                        if should_release {
+                            lease.release_async().await;
+                        }
+                        if revert_launch {
+                            let _ = devices::set_starts_on_launch_async(devices, false).await;
+                        }
+                        return Err(StartError::Failed(if shutting_down {
+                            "Remote Control is shutting down".into()
+                        } else {
+                            "Remote Control was stopped".into()
+                        }));
+                    }
+                }
+            }
         };
         let tunnel = self.ensure_tunnel(app, generation).await.map_err(StartError::Failed)?;
         let pairing = {
@@ -414,23 +520,43 @@ impl Manager {
             return;
         };
         let generation = {
-            let mut state = self.state.lock().unwrap();
-            if state.shutting_down || state.enabled {
+            let _lifecycle = self.lifecycle_gate.lock().await;
+            {
+                let state = self.state.lock().unwrap();
+                if state.shutting_down || state.enabled {
+                    return;
+                }
+                let d = devices.lock().unwrap();
+                if d.disabled_by_admin || !d.starts_on_launch() {
+                    return;
+                }
+            }
+            let _lease_guard = self.lease_io.lock().await;
+            let lease = self.lease.read().unwrap().clone();
+            if !lease.try_acquire_async().await {
                 return;
             }
-            let d = devices.lock().unwrap();
-            if d.disabled_by_admin || !d.starts_on_launch() {
-                return;
+            let transition = {
+                let mut state = self.state.lock().unwrap();
+                if state.shutting_down || state.enabled {
+                    Err(Self::is_idle(&state))
+                } else {
+                    state.generation = state.generation.wrapping_add(1);
+                    state.enabled = true;
+                    state.start_request = None;
+                    state.error = None;
+                    Ok(state.generation)
+                }
+            };
+            match transition {
+                Ok(generation) => generation,
+                Err(should_release) => {
+                    if should_release {
+                        lease.release_async().await;
+                    }
+                    return;
+                }
             }
-            drop(d);
-            if !self.lease.read().unwrap().try_acquire() {
-                return;
-            }
-            state.generation = state.generation.wrapping_add(1);
-            state.enabled = true;
-            state.start_request = None;
-            state.error = None;
-            state.generation
         };
         // Failure is surfaced through `status()`; `startsOnLaunch` stays true until explicit Stop.
         let _ = self.ensure_tunnel(app, generation).await;
@@ -441,36 +567,53 @@ impl Manager {
     }
 
     async fn stop_requested(&self, app: &Shared, request: Option<Uuid>) -> Result<Value, crate::Error> {
-        let (close_tx, mut close_rx) = watch::channel(false);
-        let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing, persist_err) = {
+        // Record targeted start cancellations immediately before awaiting `lifecycle_gate` so
+        // cancelling a non-owning or concurrently-starting request never blocks on another start's I/O.
+        if let Some(id) = request {
             let mut state = self.state.lock().unwrap();
-            if let Some(id) = request {
-                state.prune_cancelled_starts();
-                if !state.cancelled_starts.contains_key(&id) && state.cancelled_starts.len() >= MAX_CANCELLED_STARTS {
-                    return Err((Status::TOO_MANY_REQUESTS, Json(json!({"code": "remote_control_cancel_limit"}))));
-                }
-                state.cancelled_starts.insert(id, Instant::now());
-                if state.start_request != request {
+            state.prune_cancelled_starts();
+            if !state.cancelled_starts.contains_key(&id) && state.cancelled_starts.len() >= MAX_CANCELLED_STARTS {
+                return Err((Status::TOO_MANY_REQUESTS, Json(json!({"code": "remote_control_cancel_limit"}))));
+            }
+            state.cancelled_starts.insert(id, Instant::now());
+            if state.start_request != request {
+                drop(state);
+                return Ok(self.status(app, true));
+            }
+        }
+        let (close_tx, mut close_rx) = watch::channel(false);
+        let persist_err = {
+            let _lifecycle = self.lifecycle_gate.lock().await;
+            let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing) = {
+                let mut state = self.state.lock().unwrap();
+                if request.is_some() && state.start_request != request {
                     drop(state);
                     return Ok(self.status(app, true));
                 }
+                state.enabled = false;
+                state.start_request = None;
+                state.error = None;
+                state.generation = state.generation.wrapping_add(1);
+                let prev_cleanup = state.starting.as_ref().map(|s| {
+                    s.cancel.cancel();
+                    s.cleanup.clone()
+                });
+                let (close_id, prev_closing) = state.register_closing(close_rx.clone());
+                (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing)
+            };
+            self.spawn_release(app, stop_gen, close_id, tunnel, prev_cleanup, prev_closing, close_tx);
+            let persist_err = match &app.devices {
+                Some(devices) => devices::set_starts_on_launch_async(devices, false).await.err(),
+                None => None,
+            };
+            if let Some(err) = &persist_err {
+                let mut state = self.state.lock().unwrap();
+                if state.generation == stop_gen {
+                    state.error = Some(err.clone());
+                }
             }
-            let persist_err = app
-                .devices
-                .as_ref()
-                .and_then(|devices| devices.lock().unwrap().set_starts_on_launch(false).err().map(|e| e.to_string()));
-            state.enabled = false;
-            state.start_request = None;
-            state.error = persist_err.clone();
-            state.generation = state.generation.wrapping_add(1);
-            let prev_cleanup = state.starting.as_ref().map(|s| {
-                s.cancel.cancel();
-                s.cleanup.clone()
-            });
-            let (close_id, prev_closing) = state.register_closing(close_rx.clone());
-            (state.generation, close_id, state.tunnel.take(), prev_cleanup, prev_closing, persist_err)
+            persist_err
         };
-        self.spawn_release(app, stop_gen, close_id, tunnel, prev_cleanup, prev_closing, close_tx);
         let closed = tokio::time::timeout(Duration::from_secs(15), close_rx.wait_for(|&done| done)).await.is_ok();
         if let Some(err) = persist_err {
             return Err(crate::error(Status::SERVICE_UNAVAILABLE, &err));
@@ -541,9 +684,8 @@ impl Manager {
                 }
             };
             tokio::join!(close_tunnel, app.remote_control.ingress.stop_up_to(stop_gen));
-            let mut state = app.remote_control.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.finish_closing(close_id);
-            app.remote_control.release_lease_if_idle(&state);
+            app.remote_control.state.lock().unwrap().finish_closing(close_id);
+            app.remote_control.release_lease_if_idle_async().await;
         });
     }
 
@@ -591,7 +733,7 @@ impl Manager {
                     {
                         let msg = "Previous Remote Control start is still stopping".to_owned();
                         app.remote_control.record_start_failure(generation, &msg).await;
-                        guard.finish(Err(msg));
+                        guard.finish(Err(msg)).await;
                         return;
                     }
                     if let Some(mut closing) = prev_closing
@@ -599,11 +741,11 @@ impl Manager {
                     {
                         let msg = "Previous Remote Control tunnel is still closing".to_owned();
                         app.remote_control.record_start_failure(generation, &msg).await;
-                        guard.finish(Err(msg));
+                        guard.finish(Err(msg)).await;
                         return;
                     }
                     let outcome = app.remote_control.open_for_generation(&app, generation, cancel).await;
-                    guard.finish(outcome);
+                    guard.finish(outcome).await;
                 });
                 result_rx
             }
@@ -625,12 +767,9 @@ impl Manager {
                 return Err("Remote Control was stopped".to_owned());
             }
         }
-        let route = {
-            let Some(devices) = &app.devices else {
-                return Err("Remote Control registry unavailable".to_owned());
-            };
-            let mut d = devices.lock().unwrap();
-            d.route().map_err(|e| e.to_string())
+        let route = match &app.devices {
+            Some(devices) => devices::route_async(devices).await,
+            None => Err("Remote Control registry unavailable".to_owned()),
         };
         let route = match route {
             Ok(route) => route,
@@ -746,9 +885,8 @@ impl Manager {
             let _ = prev.wait_for(|&done| done).await;
         }
         self.ingress.stop_up_to(stopped_gen).await;
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.finish_closing(close_id);
-        self.release_lease_if_idle(&state);
+        self.state.lock().unwrap().finish_closing(close_id);
+        self.release_lease_if_idle_async().await;
     }
 }
 

@@ -2,14 +2,14 @@
 //! and lane key selection for the native event bridge.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{App, Shared};
+use crate::{App, Shared, shared::panic_guard::Lock};
 
 /// A session's directory from its last located event or native read (TS `sessionLocations`).
 const LOCATION_TTL: Duration = Duration::from_secs(2);
@@ -159,9 +159,9 @@ fn shell_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
 
 #[derive(Default)]
 pub(super) struct Routes {
-    pub(super) held: Mutex<Held>,
-    pub(super) locations: Mutex<(u64, LocationCaches)>,
-    resyncs: Mutex<(u64, HashMap<Uuid, ResyncState>)>,
+    pub(super) held: Lock<Held>,
+    pub(super) locations: Lock<(u64, LocationCaches)>,
+    resyncs: Lock<(u64, HashMap<Uuid, ResyncState>)>,
 }
 
 impl Routes {

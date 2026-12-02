@@ -11,6 +11,7 @@ use std::{
 
 type AliveCheck = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 
+#[derive(Clone)]
 pub struct OwnerLease {
     file: PathBuf,
     pid: u32,
@@ -60,6 +61,18 @@ impl OwnerLease {
         if self.owner() == Some(self.pid) {
             let _ = fs::remove_file(&self.file);
         }
+    }
+
+    /// Non-blocking async wrapper around `try_acquire` for Tokio handlers.
+    pub async fn try_acquire_async(&self) -> bool {
+        let lease = self.clone();
+        tokio::task::spawn_blocking(move || lease.try_acquire()).await.unwrap_or(false)
+    }
+
+    /// Non-blocking async wrapper around `release` for Tokio handlers.
+    pub async fn release_async(&self) {
+        let lease = self.clone();
+        let _ = tokio::task::spawn_blocking(move || lease.release()).await;
     }
 
     fn lock_mutex_file(&self) -> std::io::Result<fs::File> {
@@ -171,4 +184,32 @@ fn is_process_alive(pid: u32) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn is_process_alive(_pid: u32) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn owner_lease_async_does_not_block_tokio_reactor() {
+        let dir = crate::shared::test_dir("lease-nonblocking");
+        let file = dir.join("remote-control.owner");
+        let lease = OwnerLease::with_hooks(file.clone(), 4242, Arc::new(|_| true));
+        // Hold the OS advisory lock before invoking try_acquire_async on a single-threaded
+        // Tokio runtime: if lock acquisition ran on the reactor thread, this task would deadlock.
+        let held = lease.lock_mutex_file().unwrap();
+        let lease_task = tokio::spawn({
+            let lease = lease.clone();
+            async move { lease.try_acquire_async().await }
+        });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!lease_task.is_finished(), "acquire must wait on the blocking pool while OS lock is held");
+        drop(held);
+        let acquired = tokio::time::timeout(Duration::from_secs(5), lease_task).await.unwrap().unwrap();
+        assert!(acquired);
+        lease.release_async().await;
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

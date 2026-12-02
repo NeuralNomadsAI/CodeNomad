@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicU64},
+    sync::{Arc, atomic::AtomicU64},
 };
 
 use axum::{
@@ -49,15 +49,15 @@ pub struct App {
     pub favorite_scan: Arc<Semaphore>,
     pub session_cleanup: crate::sessions::cleanup::Fence,
     pub history_placements: crate::sessions::history::PlacementFlights,
-    pub file_watches: Mutex<watch::Watches>,
+    pub file_watches: Lock<watch::Watches>,
     pub file_reader: Semaphore,
     pub mission_reads: bool,
     pub mission_read_slot: Semaphore,
     pub linked_events: crate::worktrees::linked::EventCache,
     pub linked_authority_changed: Notify,
-    pub session_placement: Mutex<SessionPlacementTracker>,
+    pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
-    pub active_cursors: Mutex<std::collections::VecDeque<ActiveCursor>>,
+    pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
     pub mission_bridge: Option<String>,
     /// The published automation bridge token: the Missions fixture's when it runs, else fresh.
     pub bridge_token: Option<String>,
@@ -246,7 +246,7 @@ impl App {
             favorite_scan: Arc::new(Semaphore::new(1)),
             session_cleanup: Default::default(),
             history_placements: Default::default(),
-            file_watches: Mutex::new(watches),
+            file_watches: Lock::new(watches),
             file_reader: Semaphore::new(1),
             mission_reads: crate::config::serve() || crate::bench::missions_read(),
             mission_read_slot: Semaphore::new(1),

@@ -1,18 +1,18 @@
 //! Watches of the files a client reads, reported as file events on the UI stream.
-use crate::{Shared, Workspace};
+use crate::{Shared, Workspace, shared::panic_guard::Lock};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
 
 pub type Signal = (Uuid, String, Uuid);
 type Tx = tokio::sync::mpsc::Sender<Signal>;
-type TargetMap = Arc<Mutex<HashMap<PathBuf, TargetState>>>;
+type TargetMap = Arc<Lock<HashMap<PathBuf, TargetState>>>;
 
 const MAX_WATCHES: usize = 256;
 
@@ -41,17 +41,12 @@ struct Entry {
 
 fn dispatch_event(targets: &TargetMap, tx: &Tx, event: notify::Result<notify::Event>) {
     let signals: Vec<Signal> = match event {
-        Err(_) => targets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .flat_map(|state| state.signals.iter().cloned())
-            .collect(),
+        Err(_) => targets.lock().unwrap().values().flat_map(|state| state.signals.iter().cloned()).collect(),
         Ok(event) => {
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
-            let map = targets.lock().unwrap_or_else(|e| e.into_inner());
+            let map = targets.lock().unwrap();
             if event.need_rescan() || event.paths.is_empty() {
                 map.values().flat_map(|state| state.signals.iter().cloned()).collect()
             } else {
@@ -107,7 +102,7 @@ fn dispatch_event(targets: &TargetMap, tx: &Tx, event: notify::Result<notify::Ev
 
 impl Watches {
     pub fn new(tx: Tx) -> Self {
-        Self { tx, entries: VecDeque::new(), watcher: None, targets: Arc::new(Mutex::new(HashMap::new())) }
+        Self { tx, entries: VecDeque::new(), watcher: None, targets: Arc::new(Lock::new(HashMap::new())) }
     }
 
     fn ensure_watcher(&mut self) -> Option<&mut RecommendedWatcher> {
@@ -126,7 +121,7 @@ impl Watches {
         }
         let mut unwatch = Vec::new();
         {
-            let mut map = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = self.targets.lock().unwrap();
             for (target, key) in removed {
                 let empty = if let Some(state) = map.get_mut(&target) {
                     state.signals.retain(|existing| existing != &key);
@@ -149,7 +144,7 @@ impl Watches {
 
     fn clear_all(&mut self) {
         self.entries.clear();
-        self.targets.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.targets.lock().unwrap().clear();
         self.watcher = None;
     }
 
@@ -199,7 +194,7 @@ pub fn observe(app: &Shared, w: &Workspace, logical: &str, target: &Path) {
     }
     let key = (w.id, logical.to_owned(), Uuid::new_v4());
     let (needs_watch, prev_identity) = {
-        let mut map = registry.targets.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = registry.targets.lock().unwrap();
         match map.get_mut(&normalized) {
             Some(state) => {
                 let prev =
@@ -219,7 +214,7 @@ pub fn observe(app: &Shared, w: &Workspace, logical: &str, target: &Path) {
             .is_some_and(|watcher| watcher.watch(&normalized, RecursiveMode::NonRecursive).is_ok());
         if !watched {
             if let Some(prev) = prev_identity {
-                let mut map = registry.targets.lock().unwrap_or_else(|e| e.into_inner());
+                let mut map = registry.targets.lock().unwrap();
                 if let Some(state) = map.get_mut(&normalized) {
                     state.identity = prev;
                 }

@@ -1,7 +1,7 @@
 //! Authoritative blank-session cleanup fence and route (`routes/session-cleanup.ts`).
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,6 +17,7 @@ use crate::{
     App, Shared, Workspace,
     auth::Principal,
     opencode::{Endpoint, proxy::guards, read_json, session_record_at},
+    shared::panic_guard::Lock,
 };
 
 #[derive(Default)]
@@ -33,7 +34,7 @@ const MAX_CONCURRENT_CLEANUPS: usize = 4;
 /// Mutual exclusion between blank-session cleanup and addressed session mutations across tabs.
 #[derive(Clone)]
 pub struct Fence {
-    inner: Arc<Mutex<FenceInner>>,
+    inner: Arc<Lock<FenceInner>>,
     slots: Arc<tokio::sync::Semaphore>,
 }
 
@@ -44,7 +45,7 @@ impl Default for Fence {
 }
 
 pub struct CleanupGuard {
-    inner: Arc<Mutex<FenceInner>>,
+    inner: Arc<Lock<FenceInner>>,
     id: String,
 }
 
@@ -57,7 +58,7 @@ impl Drop for CleanupGuard {
 }
 
 pub struct MutationGuard {
-    inner: Arc<Mutex<FenceInner>>,
+    inner: Arc<Lock<FenceInner>>,
     id: String,
 }
 

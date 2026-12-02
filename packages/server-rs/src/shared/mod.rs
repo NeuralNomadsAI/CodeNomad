@@ -63,11 +63,11 @@ pub type AbortFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 
 /// Extension registering an abort future with the connection's `WriteStallIo` so principal
 /// revocation, workspace close, or daemon retirement aborts already-buffered socket writes.
 #[derive(Clone)]
-pub struct CancelWrite(std::sync::Arc<std::sync::Mutex<Option<AbortFuture>>>);
+pub struct CancelWrite(std::sync::Arc<panic_guard::Lock<Option<AbortFuture>>>);
 
 impl CancelWrite {
     pub fn new(fut: AbortFuture) -> Self {
-        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(fut))))
+        Self(std::sync::Arc::new(panic_guard::Lock::new(Some(fut))))
     }
 
     pub fn token(token: tokio_util::sync::CancellationToken) -> Self {

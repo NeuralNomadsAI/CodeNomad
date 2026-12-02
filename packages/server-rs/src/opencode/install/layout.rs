@@ -240,9 +240,10 @@ pub(super) fn sh(target: &str) -> String {
 
 /// `registerUserPath`: the user PATH (Windows registry, kept unexpanded, then a settings broadcast)
 /// or the shell profiles.
-pub fn register_path(bin: &Path) -> Result<(), String> {
-    let bin_text = bin.to_string_lossy().into_owned();
+pub async fn register_path(bin: &Path) -> Result<(), String> {
+    let bin = bin.to_path_buf();
     if cfg!(windows) {
+        let bin_text = bin.to_string_lossy().into_owned();
         let script = format!(
             "$ErrorActionPreference = 'Stop'\n$bin = '{}'\n$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')\ntry {{\n\
              \x20 $raw = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)\n\
@@ -257,7 +258,7 @@ pub fn register_path(bin: &Path) -> Result<(), String> {
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let mut command =
-            std::process::Command::new(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+            tokio::process::Command::new(Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
         command.args([
             "-NoProfile",
             "-NonInteractive",
@@ -265,53 +266,60 @@ pub fn register_path(bin: &Path) -> Result<(), String> {
             &base64::engine::general_purpose::STANDARD.encode(utf16),
         ]);
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let status = command
+        command.creation_flags(0x0800_0000);
+        command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
-        if !status.is_ok_and(|s| s.success()) {
+            .kill_on_drop(true);
+        let status = tokio::time::timeout(std::time::Duration::from_secs(15), command.status()).await;
+        if !matches!(status, Ok(Ok(s)) if s.success()) {
             return Err("Could not register the user terminal PATH".into());
         }
+        Ok(())
     } else {
-        let home = PathBuf::from(
-            std::env::var_os("HOME")
-                .ok_or("Register the OpenCode installation directory in this shell's PATH manually")?,
-        );
-        let shell = std::env::var("SHELL")
-            .unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() });
-        let quoted = format!("'{}'", bin_text.replace('\'', "'\\''"));
-        let line = format!("case \":$PATH:\" in *:{quoted}:*) ;; *) export PATH=\"$PATH\":{quoted} ;; esac");
-        match Path::new(&shell).file_name().and_then(|n| n.to_str()).unwrap_or("") {
-            "fish" => {
-                let config =
-                    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-                let fish = format!("'{}'", bin_text.replace('\\', "\\\\").replace('\'', "\\'"));
-                profile_line(
-                    &config.join("fish/conf.d/opencode-path.fish"),
-                    &format!("if not contains -- {fish} $PATH; set -gx PATH $PATH {fish}; end"),
-                )?;
+        tokio::task::spawn_blocking(move || register_path_unix(&bin))
+            .await
+            .map_err(|_| "Could not register the user terminal PATH".to_owned())?
+    }
+}
+
+fn register_path_unix(bin: &Path) -> Result<(), String> {
+    let bin_text = bin.to_string_lossy().into_owned();
+    let home = PathBuf::from(
+        std::env::var_os("HOME").ok_or("Register the OpenCode installation directory in this shell's PATH manually")?,
+    );
+    let shell = std::env::var("SHELL")
+        .unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() });
+    let quoted = format!("'{}'", bin_text.replace('\'', "'\\''"));
+    let line = format!("case \":$PATH:\" in *:{quoted}:*) ;; *) export PATH=\"$PATH\":{quoted} ;; esac");
+    match Path::new(&shell).file_name().and_then(|n| n.to_str()).unwrap_or("") {
+        "fish" => {
+            let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+            let fish = format!("'{}'", bin_text.replace('\\', "\\\\").replace('\'', "\\'"));
+            profile_line(
+                &config.join("fish/conf.d/opencode-path.fish"),
+                &format!("if not contains -- {fish} $PATH; set -gx PATH $PATH {fish}; end"),
+            )?;
+        }
+        "zsh" => {
+            let dir = std::env::var_os("ZDOTDIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
+            for name in [".zprofile", ".zshrc"] {
+                profile_line(&dir.join(name), &line)?;
             }
-            "zsh" => {
-                let dir = std::env::var_os("ZDOTDIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
-                for name in [".zprofile", ".zshrc"] {
-                    profile_line(&dir.join(name), &line)?;
-                }
-            }
-            shell @ ("bash" | "sh") => {
-                profile_line(&home.join(".profile"), &line)?;
-                if shell == "bash" {
-                    profile_line(&home.join(".bashrc"), &line)?;
-                    for name in [".bash_profile", ".bash_login"] {
-                        if home.join(name).exists() {
-                            profile_line(&home.join(name), &line)?;
-                        }
+        }
+        shell @ ("bash" | "sh") => {
+            profile_line(&home.join(".profile"), &line)?;
+            if shell == "bash" {
+                profile_line(&home.join(".bashrc"), &line)?;
+                for name in [".bash_profile", ".bash_login"] {
+                    if home.join(name).exists() {
+                        profile_line(&home.join(name), &line)?;
                     }
                 }
             }
-            _ => return Err("Register the OpenCode installation directory in this shell's PATH manually".into()),
         }
+        _ => return Err("Register the OpenCode installation directory in this shell's PATH manually".into()),
     }
     Ok(())
 }

@@ -1,9 +1,5 @@
 //! Reconnect snapshots inspect only already-loaded native Locations.
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -12,18 +8,19 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Error, Shared, Workspace,
     opencode::{Endpoint, upstream_error},
+    shared::panic_guard::Lock,
     worktrees::ownership::LoadedOwnership,
 };
 
 #[derive(Default)]
 pub(crate) struct Recovery {
     wake: tokio::sync::Notify,
-    active: Mutex<Option<Arc<Scan>>>,
+    active: Lock<Option<Arc<Scan>>>,
 }
 
 #[derive(Default)]
 struct Scan {
-    deleted: Mutex<HashSet<String>>,
+    deleted: Lock<HashSet<String>>,
     stopped: CancellationToken,
 }
 

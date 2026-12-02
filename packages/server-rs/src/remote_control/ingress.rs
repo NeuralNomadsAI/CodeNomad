@@ -6,7 +6,7 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex,
         atomic::{AtomicU16, Ordering},
     },
     time::Duration,
@@ -18,7 +18,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use crate::auth::tls::Channel;
+use crate::{auth::tls::Channel, shared::panic_guard::Rw};
 
 /// Matches `INGRESS_TIMEOUTS.headersTimeout` (60 s); no request timeout so long
 /// uploads and SSE streams work identically to the local listener. Hyper 1.x applies
@@ -45,8 +45,8 @@ struct Lifecycle {
 }
 
 pub struct RemoteIngress {
-    router: RwLock<Option<Router>>,
-    origin: Arc<RwLock<OriginState>>,
+    router: Rw<Option<Router>>,
+    origin: Arc<Rw<OriginState>>,
     port: AtomicU16,
     lifecycle: tokio::sync::Mutex<Lifecycle>,
 }
@@ -54,8 +54,8 @@ pub struct RemoteIngress {
 impl Default for RemoteIngress {
     fn default() -> Self {
         Self {
-            router: RwLock::new(None),
-            origin: Arc::new(RwLock::new(OriginState { generation: 0, origin: None })),
+            router: Rw::new(None),
+            origin: Arc::new(Rw::new(OriginState { generation: 0, origin: None })),
             port: AtomicU16::new(0),
             lifecycle: tokio::sync::Mutex::new(Lifecycle { stopped_up_to: None, running: None }),
         }
@@ -139,7 +139,7 @@ impl RemoteIngress {
 async fn serve_ingress(
     listener: TcpListener,
     router: Router,
-    origin_slot: Arc<RwLock<OriginState>>,
+    origin_slot: Arc<Rw<OriginState>>,
     generation: u64,
     stop: CancellationToken,
 ) {

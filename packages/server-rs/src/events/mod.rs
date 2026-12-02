@@ -91,7 +91,7 @@ pub const DEVICE_STREAMS: usize = 8;
 fn owner(channel: Option<&crate::auth::tls::Channel>) -> String {
     match channel {
         None => "local".into(),
-        Some(c) => match *c.principal.lock().unwrap() {
+        Some(c) => match *c.principal.lock().unwrap_or_else(|e| e.into_inner()) {
             Some(device) => device.to_string(),
             None => "unbound".into(),
         },

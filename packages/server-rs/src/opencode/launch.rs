@@ -4,20 +4,22 @@
 use std::{
     env,
     path::{Path, PathBuf},
-    process::Command,
+    process::Stdio,
+    time::Duration,
 };
 
 use crate::settings::{Kind, Settings};
 
 /// `BinaryResolver.resolveDefault`: a saved custom path wins over automatic discovery.
-pub fn custom_binary(settings: &Settings) -> Option<String> {
-    settings
+pub async fn custom_binary(settings: &Settings) -> Option<String> {
+    let raw = settings
         .owner(Kind::Config, "server")
         .get("opencodeBinary")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
-        .filter(|s| !matches!(*s, "" | "opencode" | "opencode2") && !retired(s))
-        .map(resolve)
+        .filter(|s| !matches!(*s, "" | "opencode" | "opencode2") && !retired(s))?
+        .to_owned();
+    Some(resolve(&raw).await)
 }
 
 /// One CLI invocation: `verbatim` passes the arguments to `cmd.exe` unquoted (Windows only).
@@ -214,17 +216,19 @@ pub fn path_command() -> Option<String> {
 }
 
 /// `resolveBinaryPath`: a bare name through `where`/`which`; Windows prefers `.exe`, `.cmd`, `.bat`, `.ps1`.
-pub fn resolve(identifier: &str) -> String {
+pub async fn resolve(identifier: &str) -> String {
     let path_like =
         identifier.contains(['/', '\\']) || identifier.starts_with('.') || Path::new(identifier).is_absolute();
     if identifier.is_empty() || path_like {
         return identifier.into();
     }
-    let mut locator = Command::new(if cfg!(windows) { "where" } else { "which" });
-    locator.arg(identifier);
+    let mut locator = tokio::process::Command::new(if cfg!(windows) { "where" } else { "which" });
+    locator.arg(identifier).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut locator, 0x0800_0000);
-    let Ok(output) = locator.output() else { return identifier.into() };
+    locator.creation_flags(0x0800_0000);
+    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), locator.output()).await else {
+        return identifier.into();
+    };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let candidates: Vec<&str> = stdout
         .lines()
@@ -399,5 +403,18 @@ mod tests {
         assert_eq!(script.command, "powershell.exe");
         assert_eq!(script.args[4..], [s(&ps1), "--version".into()]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn resolve_runs_asynchronously_without_blocking_reactor() {
+        assert_eq!(resolve("").await, "");
+        assert_eq!(resolve("./opencode").await, "./opencode");
+        let bare = if cfg!(windows) { "cmd" } else { "sh" };
+        let (resolved, ticked) = tokio::join!(resolve(bare), async {
+            tokio::task::yield_now().await;
+            true
+        });
+        assert!(ticked);
+        assert!(Path::new(&resolved).is_absolute(), "expected resolved path for {bare}, got {resolved}");
     }
 }

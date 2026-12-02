@@ -3,17 +3,13 @@
 //! Uses the shared `"default"` OpenTunnel profile (same identity as OpenCode and the
 //! OpenTunnel CLI), never calls `Client::remove`, and keeps PROXY protocol disabled so
 //! the loopback ingress receives plain HTTP.
-use std::{
-    future::Future,
-    path::PathBuf,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use opentunnel::{Client, ClientOptions, Route, Routes, State, Status};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
+
+use crate::shared::panic_guard::Lock;
 
 /// Remote Control waits up to five minutes for initial certificate provisioning and
 /// first bridge attachment; `stop()` cancels any in-flight start immediately.
@@ -180,8 +176,8 @@ struct OpentunnelSession {
     hostname: String,
     url: String,
     status: watch::Receiver<Status>,
-    closed_rx: Mutex<Option<oneshot::Receiver<Option<String>>>>,
-    close_tx: Mutex<Option<oneshot::Sender<()>>>,
+    closed_rx: Lock<Option<oneshot::Receiver<Option<String>>>>,
+    close_tx: Lock<Option<oneshot::Sender<()>>>,
     done_rx: watch::Receiver<bool>,
 }
 
@@ -219,8 +215,8 @@ impl OpentunnelSession {
             hostname,
             url,
             status,
-            closed_rx: Mutex::new(Some(closed_rx)),
-            close_tx: Mutex::new(Some(close_tx)),
+            closed_rx: Lock::new(Some(closed_rx)),
+            close_tx: Lock::new(Some(close_tx)),
             done_rx,
         }
     }

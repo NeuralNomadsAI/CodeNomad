@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -15,7 +15,7 @@ use super::{
     delivery::{deliver, route},
     routes::Routes,
 };
-use crate::Shared;
+use crate::{Shared, shared::panic_guard::Lock};
 
 /// Routing work one upstream connection may hold, and one event's routing time, before it
 /// reconnects: the UI then reconciles every workspace (TS `InstanceEventQueue` limits).
@@ -66,7 +66,7 @@ pub(super) struct Job {
 /// One upstream connection's lanes; `failed` ends the connection.
 #[derive(Default)]
 pub(super) struct Lanes {
-    queues: Mutex<HashMap<String, VecDeque<Job>>>,
+    queues: Lock<HashMap<String, VecDeque<Job>>>,
     jobs: AtomicUsize,
     bytes: AtomicUsize,
     pub(super) failed: CancellationToken,

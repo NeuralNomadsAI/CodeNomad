@@ -366,13 +366,18 @@ async fn admit_inner(
         return cors(reply(Status::BAD_REQUEST, "Invalid cookie"), supplied);
     };
     let tunnel_active = app.remote_control.is_tunnel_active();
-    let owner = token.filter(|_| direct).and_then(|token| {
-        app.devices.as_ref()?.lock().unwrap().authenticate(
-            &token,
-            (!channel.ingress).then_some(channel.origin.as_str()),
-            tunnel_active,
-        )
-    });
+    let owner = match (token.filter(|_| direct), app.devices.as_ref()) {
+        (Some(token), Some(devices)) => {
+            devices::authenticate_async(
+                devices,
+                &token,
+                (!channel.ingress).then_some(channel.origin.as_str()),
+                tunnel_active,
+            )
+            .await
+        }
+        _ => None,
+    };
     let server_authenticated = server && !browser_metadata(h) && owner.is_some();
     // Direct HTTPS server-device requests authenticate before origin/catalog checks
     // (TS `gate.ts:133-138`); ingress unauthenticated mutations fail origin check with 403
@@ -456,7 +461,7 @@ async fn admit_inner(
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
     {
-        let mut socket = channel.principal.lock().unwrap();
+        let mut socket = channel.principal.lock().unwrap_or_else(|e| e.into_inner());
         if socket.is_some_and(|previous| previous != id) {
             return reply(Status::FORBIDDEN, "Device socket authority changed");
         }

@@ -2,12 +2,11 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
-use crate::Workspace;
+use crate::{Workspace, shared::panic_guard::Lock};
 
-static FALLBACKS: Mutex<VecDeque<(PathBuf, Vec<Workspace>)>> = Mutex::new(VecDeque::new());
+static FALLBACKS: Lock<VecDeque<(PathBuf, Vec<Workspace>)>> = Lock::new(VecDeque::new());
 
 pub(super) fn remember(file: &Path, recipients: Vec<Workspace>) {
     let mut recent = FALLBACKS.lock().unwrap();
