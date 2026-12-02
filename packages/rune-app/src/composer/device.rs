@@ -29,6 +29,8 @@ pub struct Device {
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
+    /// Counts raised notices, so a paste can tell whether it raised one.
+    raised: u64,
     /// The draft text a paste lands beside the notice its image raised: composer edits that
     /// leave exactly this text keep the notice, any other edit clears it.
     pub(crate) keep_notice: Option<String>,
@@ -47,24 +49,30 @@ impl Device {
         self.choosing || self.read.is_some() || !self.queued.is_empty()
     }
 
+    pub fn raise(&mut self, notice: String) {
+        self.notice = Some(notice);
+        self.raised = self.raised.wrapping_add(1);
+    }
+
     pub fn cancel(&mut self) {
         *self = Self {
             generation: self.generation.wrapping_add(1),
+            raised: self.raised,
             ..Self::default()
         };
     }
 }
 
 /// Attaches `content`'s files or image; returns whether that consumed the paste and the notice
-/// this paste raised. An earlier notice stays as it was when the paste raises none.
+/// this paste raised, if any.
 pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> (bool, Option<String>) {
-    let earlier = s.composer.device.notice.take();
+    let raised = s.composer.device.raised;
     let consumed = platform::device_picker::paste(s, content);
-    let raised = s.composer.device.notice.clone();
-    if raised.is_none() {
-        s.composer.device.notice = earlier;
-    }
-    (consumed, raised)
+    let device = &s.composer.device;
+    let notice = (device.raised != raised)
+        .then(|| device.notice.clone())
+        .flatten();
+    (consumed, notice)
 }
 
 /// Keeps `notice`, raised by a pasted image, while the draft holds the text its paste landed.
@@ -103,7 +111,7 @@ pub fn enqueue(s: &mut State, offers: impl IntoIterator<Item = Offer>) {
     }
     for offer in offers {
         if queue.queued.len() >= MAX_FILES {
-            queue.notice = Some(notice(&offer.name, Error::Limit));
+            queue.raise(notice(&offer.name, Error::Limit));
             break;
         }
         queue.queued.push_back(offer);
@@ -169,7 +177,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             Err(error) => Some(error),
         };
         if let Some(error) = error {
-            s.composer.device.notice = Some(notice(&offer.name, error));
+            s.composer.device.raise(notice(&offer.name, error));
         }
         changed = true;
     }
@@ -179,7 +187,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             || s.composer.draft.active_count(&s.draft) >= MAX_PARTS
             || total >= MAX_TOTAL
         {
-            s.composer.device.notice = Some(notice(&offer.name, Error::Limit));
+            s.composer.device.raise(notice(&offer.name, Error::Limit));
             s.composer.device.queued.clear();
             return true;
         }

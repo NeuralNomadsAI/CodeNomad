@@ -912,8 +912,9 @@ fn editor(
             if notice.is_none() {
                 return false;
             }
+            // Paste here so the notice is held against the real result; Rune reports the edit
+            // through `on_input_change` when the text changed.
             s.draft.paste(content.text());
-            changed(s, tx);
             super::device::hold_notice(s, notice);
             true
         });

@@ -123,12 +123,12 @@ fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
     let image = ClipboardImage::from_rgba(w, h, &rgba).unwrap();
     assert!(image.png().len() > crate::composer::draft::MAX_FILE);
     let long = "line\n".repeat(8);
-    // (draft before, selected, caption, text the draft must contain)
+    // (draft before, selected, caption, resulting draft)
     let cases = [
         ("", false, "caption", "caption"),
         ("same", true, "same", "same"),
-        ("", false, "first\r\nsecond", "second"),
-        ("", false, long.as_str(), "[pasted #"),
+        ("", false, "first\r\nsecond", "first\nsecond"),
+        ("", false, long.as_str(), "[pasted #1]"),
     ];
     for (before, select, caption, after) in cases {
         let mut s = init();
@@ -153,10 +153,10 @@ fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
         for _ in 0..5 {
             rt.frame(0.0);
         }
+        assert_eq!(rt.state.draft.text, after, "{caption:?}");
         assert!(
-            rt.state.draft.text.contains(after),
-            "{caption:?}: {:?}",
-            rt.state.draft.text
+            !rt.state.composer.device.busy(),
+            "{caption:?}: nothing was queued"
         );
         assert!(
             !rt.state
@@ -208,6 +208,33 @@ fn a_pasted_image_and_caption_do_not_hold_an_earlier_notice() {
         rt.frame(0.0);
     }
     assert_eq!(rt.state.draft.text, "caption");
+    assert_eq!(rt.state.composer.device.notice, None);
+}
+
+#[test]
+fn a_pasted_image_alone_clears_an_earlier_notice() {
+    use rune::clipboard::{ClipboardContent, ClipboardImage};
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
+    ui.entries[0].binding = Some(backend("alpha"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Ready;
+    s.composer.picker.set_attachments_supported(true);
+    s.composer.device.notice = Some("earlier".into());
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    let image = ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(ClipboardContent::default().with_image(image));
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.request_paste());
+    for _ in 0..5 {
+        rt.frame(0.0);
+    }
+    assert!(rt.state.composer.device.busy(), "the image is queued");
     assert_eq!(rt.state.composer.device.notice, None);
 }
 
