@@ -639,7 +639,7 @@ fn response_total_respects_boundaries_synthetics_content_blocks_and_omitted_part
 }
 
 #[test]
-fn ba35_tokens_panel_does_not_render_lingering_loading_label() {
+fn tokens_panel_does_not_render_lingering_loading_label() {
     let mut s = init();
     s.phase = Phase::Ready;
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
@@ -672,7 +672,7 @@ fn ba35_tokens_panel_does_not_render_lingering_loading_label() {
     );
     assert!(
         session_thread_body(&s).is_none(),
-        "BA35: loading family totals must not emit a standalone Loading text node under Tokens"
+        "loading family totals must not emit a standalone Loading text node under Tokens"
     );
 
     // Failed (not loading) state still exposes the unavailable/retry row.
