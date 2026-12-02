@@ -506,8 +506,38 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert!(rt.state.0.calendars.editor.is_some());
     assert!(rt.find("mission-calendar-editor").is_some());
     assert!(rt.find("mission-calendar-edit-title").is_some());
+    assert!(rt.find("mission-calendar-edit-notes").is_some());
     assert!(rt.find("mission-calendar-edit-goal").is_some());
     assert!(rt.find("mission-calendar-save").is_some());
+    let notes_h_before = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-calendar-edit-notes"))
+        .expect("notes field")
+        .rect[3];
+    let (nx, ny) = rt.find("mission-calendar-edit-notes").unwrap();
+    rt.pointer_down(nx, ny);
+    rt.pointer_up(nx, ny);
+    rt.frame(0.02);
+    rt.key(rune::Key::Text("Line 1".into()).into());
+    rt.key(rune::Key::Enter.into());
+    rt.key(rune::Key::Text("Line 2".into()).into());
+    rt.frame(1.0);
+    assert_eq!(
+        rt.state.0.calendars.editor.as_ref().unwrap().notes.text,
+        "Line 1\nLine 2",
+        "calendar Notes field must accept multiline text"
+    );
+    let notes_h_after = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-calendar-edit-notes"))
+        .expect("notes field after newline")
+        .rect[3];
+    assert!(
+        notes_h_after > notes_h_before,
+        "calendar Notes field must grow across lines: before={notes_h_before}, after={notes_h_after}"
+    );
     let remove_btn = rt
         .elements()
         .into_iter()

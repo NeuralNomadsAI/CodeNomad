@@ -1,4 +1,6 @@
-use super::{Actions, Intent, PruneConfirmation, available, empty_draft, start};
+use super::{
+    Actions, ErrorMessage, Intent, PruneConfirmation, ReturnFocus, available, empty_draft, start,
+};
 use crate::chat::queue;
 use crate::{
     Message, State,
@@ -7,7 +9,7 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::{inbox::QueuedPrompt, prompt::Delivery};
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
     catalogue, document_reader, git_panel, layout,
@@ -62,7 +64,7 @@ enum ActionKind {
     Speak { loading: bool, playing: bool },
     Fork,
     Revert,
-    Prune,
+    Prune { loading: bool },
     Queued(QueuedActionIcon),
 }
 
@@ -78,6 +80,19 @@ impl Target {
             Self::Message(id) => format!("message-actions-{id}"),
             Self::Queued(id) => format!("queued-actions-{id}"),
         }
+    }
+}
+
+impl ReturnFocus {
+    fn restore(self, s: &State, tx: &mut Tx) {
+        let key = match self {
+            Self::Control(key) => key,
+            Self::Message { segment, .. } if is_narrow(s) => {
+                format!("{}:trigger", Target::Message(segment).key())
+            }
+            Self::Message { action, segment } => format!("{action}-message-{segment}"),
+        };
+        tx.return_focus(key, tx.focus_visible());
     }
 }
 
@@ -206,6 +221,10 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
     let eligible = user || message.role == "assistant" && message.completed;
     let id = &message.id;
     let mut actions = Vec::new();
+    let focus = |action| ReturnFocus::Message {
+        action,
+        segment: scope_id.to_owned(),
+    };
     if !raw(message).trim().is_empty() {
         actions.push(ActionEntry {
             kind: ActionKind::Copy,
@@ -233,23 +252,25 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             "messageItem.actions.speak"
         });
         let id_owned = id.clone();
+        let return_focus = focus("speak");
         actions.push(ActionEntry {
             kind: ActionKind::Speak { loading, playing },
             menu_key: "speak",
-            inline_key: format!("speak-message-{id}"),
+            inline_key: format!("speak-message-{scope_id}"),
             label,
             description: None,
             disabled: !loading && !playing && s.composer.voice.is_recording(),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
                 if let Some(row) = lookup(s, &id_owned) {
                     let text = raw(row);
-                    crate::chat::speech::toggle(s, id_owned.clone(), text);
+                    crate::chat::speech::toggle(s, id_owned.clone(), text, return_focus.clone());
                 }
             })),
         });
     }
     if eligible && owner.backend.is_some() {
         let id_owned = id.clone();
+        let return_focus = focus("fork");
         actions.push(ActionEntry {
             kind: ActionKind::Fork,
             menu_key: "fork",
@@ -259,13 +280,18 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             disabled: !available(s) || !crate::launcher::can_change_session(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
                 if lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed) {
-                    start(s, Intent::Fork(id_owned.clone()));
+                    start(
+                        s,
+                        Intent::Fork(id_owned.clone()),
+                        Some(return_focus.clone()),
+                    );
                 }
             })),
         });
     }
     if user && owner.backend.is_some() {
         let id_owned = id.clone();
+        let return_focus = focus("revert");
         actions.push(ActionEntry {
             kind: ActionKind::Revert,
             menu_key: "revert",
@@ -281,6 +307,7 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
                             id: id_owned.clone(),
                             text: row.body.clone(),
                         },
+                        Some(return_focus.clone()),
                     );
                 }
             })),
@@ -288,11 +315,17 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
     }
     if eligible && !user && has_turn_technical_parts(s, message) {
         let id_owned = id.clone();
+        let return_focus = focus("prune");
+        let loading = owner.pruning(id);
         actions.push(ActionEntry {
-            kind: ActionKind::Prune,
+            kind: ActionKind::Prune { loading },
             menu_key: "delete-technical-parts",
             inline_key: format!("prune-message-{scope_id}"),
-            label: t("messageItem.actions.deleteTechnicalParts"),
+            label: t(if loading {
+                "messagePart.actions.deleting"
+            } else {
+                "messageItem.actions.deleteTechnicalParts"
+            }),
             description: owner
                 .backend
                 .is_none()
@@ -310,15 +343,21 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
                     return;
                 }
                 if !spans_turn {
-                    start(s, Intent::PreviewPrune(id_owned.clone()));
+                    start(
+                        s,
+                        Intent::PreviewPrune(id_owned.clone()),
+                        Some(return_focus.clone()),
+                    );
                 } else if available(s) && s.transcript_display.messages.backend.is_some() {
                     s.transcript_display.messages.confirmation = Some((
                         Rc::downgrade(&s.input_scope),
                         PruneConfirmation::Turn {
+                            anchor: id_owned.clone(),
                             tools,
                             reasoning,
                             targets,
                         },
+                        Some(return_focus.clone()),
                     ));
                 }
             })),
@@ -344,9 +383,10 @@ fn inline_button(entry: ActionEntry) -> El {
         ActionKind::Revert => {
             transcript::revert_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
         }
-        ActionKind::Prune => transcript::prune_action(
+        ActionKind::Prune { loading } => transcript::prune_action(
             entry.label,
             entry.description,
+            loading,
             entry.disabled,
             move |s, tx| press(s, tx),
         ),
@@ -412,12 +452,19 @@ fn queued_entries(s: &State, item: &QueuedPrompt) -> Vec<ActionEntry> {
     .collect()
 }
 
-fn controls(s: &State, target: Target, actions: Vec<ActionEntry>) -> Option<Rc<Menu<State>>> {
+fn controls(
+    s: &State,
+    target: Target,
+    actions: Vec<ActionEntry>,
+) -> Option<(Rc<Menu<State>>, bool)> {
     if actions.is_empty()
         || matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy))
     {
         return None;
     }
+    let pruning = actions
+        .iter()
+        .any(|entry| matches!(entry.kind, ActionKind::Prune { loading: true }));
     let items: Vec<Rc<Item<State>>> = actions
         .into_iter()
         .map(|entry| {
@@ -449,11 +496,15 @@ fn controls(s: &State, target: Target, actions: Vec<ActionEntry>) -> Option<Rc<M
             }
         }
     }));
-    Some(Rc::new(menu))
+    Some((Rc::new(menu), pruning))
 }
 
-fn parts(s: &State, menu: Rc<Menu<State>>) -> (El, Option<El>) {
-    let trigger = git_panel::overflow_trigger(&menu.label);
+fn parts(s: &State, (menu, pruning): (Rc<Menu<State>>, bool)) -> (El, Option<El>) {
+    let trigger = if pruning {
+        transcript::pruning_menu_trigger(&menu.label, t("messagePart.actions.deleting"))
+    } else {
+        git_panel::overflow_trigger(&menu.label)
+    };
     action_menu::view(
         &s.transcript_display.messages.menu,
         at,
@@ -552,7 +603,7 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     {
         layers.push(popup);
     }
-    if let Some((scope, confirmation)) = &owner.confirmation
+    if let Some((scope, confirmation, _)) = &owner.confirmation
         && scope.ptr_eq(&Rc::downgrade(&s.input_scope))
     {
         let owner_scope = scope.clone();
@@ -575,18 +626,27 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
             &message,
             t("alertDialog.actions.cancel"),
             t("messageItem.actions.deleteTechnicalParts.confirmLabel"),
-            move |s: &mut State, accepted, _| {
+            move |s: &mut State, accepted, tx| {
                 if !owner_scope.ptr_eq(&Rc::downgrade(&s.input_scope)) {
                     return;
                 }
-                if let Some((_, confirmation)) = s.transcript_display.messages.confirmation.take()
-                    && accepted
-                {
-                    match confirmation {
-                        PruneConfirmation::Single(preview) => start(s, Intent::Prune(preview)),
-                        PruneConfirmation::Turn { targets, .. } => {
-                            super::delete_parts(s, targets);
-                        }
+                let Some((_, confirmation, back)) =
+                    s.transcript_display.messages.confirmation.take()
+                else {
+                    return;
+                };
+                if !accepted {
+                    if let Some(back) = back {
+                        back.restore(s, tx);
+                    }
+                    return;
+                }
+                match confirmation {
+                    PruneConfirmation::Single(preview) => start(s, Intent::Prune(preview), back),
+                    PruneConfirmation::Turn {
+                        anchor, targets, ..
+                    } => {
+                        super::delete_parts_with_anchor(s, Some(anchor), back, targets);
                     }
                 }
             },
@@ -594,22 +654,57 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     }
 }
 
+pub(crate) fn error_overlay(s: &State) -> Option<El> {
+    let error = s.transcript_display.messages.errors.front()?;
+    let scope = error.scope.clone();
+    if !scope.ptr_eq(&Rc::downgrade(&s.input_scope)) {
+        return None;
+    }
+    let message = match &error.message {
+        ErrorMessage::Key(key) => t(key),
+        ErrorMessage::Text(message) => message,
+    };
+    Some(transcript::error_dialog(
+        t(error.title),
+        message,
+        t("alertDialog.actions.ok"),
+        move |s: &mut State, tx: &mut Tx| {
+            if !scope.ptr_eq(&Rc::downgrade(&s.input_scope)) {
+                return;
+            }
+            let errors = &mut s.transcript_display.messages.errors;
+            let back = errors.pop_front().and_then(|error| error.return_focus);
+            if let Some(next) = errors.front_mut() {
+                if next.return_focus.is_none() {
+                    next.return_focus = back;
+                }
+            } else if let Some(back) = back {
+                back.restore(s, tx);
+            }
+        },
+    ))
+}
+
 pub(in crate::chat) fn restore(s: &State) -> impl Iterator<Item = El> {
     let owner = &s.transcript_display.messages;
-    let restore = owner.boundary.is_some().then(|| {
-        layout::button(
-            t("commands.redoLastMessage.label"),
-            !available(s) || !owner.can_restore(),
-            screen::action(&s.input_scope, |s| start(s, Intent::Restore)),
-        )
-        .key("restore-message-history")
-    });
-    restore.into_iter().chain(owner.error.map(|error| {
-        text(t(error))
-            .key("message-action-error")
-            .role("alert")
-            .wrap()
-    }))
+    owner
+        .boundary
+        .is_some()
+        .then(|| {
+            layout::button(
+                t("commands.redoLastMessage.label"),
+                !available(s) || !owner.can_restore(),
+                screen::action(&s.input_scope, |s| {
+                    start(
+                        s,
+                        Intent::Restore,
+                        Some(ReturnFocus::Control("restore-message-history".into())),
+                    );
+                }),
+            )
+            .key("restore-message-history")
+        })
+        .into_iter()
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -632,4 +727,5 @@ pub(super) fn close(owner: &mut Actions) {
     owner.menu = Default::default();
     owner.open_menu = None;
     owner.confirmation = None;
+    owner.errors.clear();
 }

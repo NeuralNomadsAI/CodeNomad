@@ -194,7 +194,8 @@ fn unified_markdown_style_matches_solid_values() {
             prose_els.iter().any(|n| n.fill == quote_fill),
             "prose blockquote must paint surface-muted fill"
         );
-        for heading in ["H1", "H2", "H3", "H4", "H5", "H6"] {
+        let mut heading_heights = Vec::new();
+        for (expected_level, heading) in (1u32..=6).zip(["H1", "H2", "H3", "H4", "H5", "H6"]) {
             let node = prose_els
                 .iter()
                 .find(|n| n.role == "heading" && n.text.as_deref() == Some(heading))
@@ -203,6 +204,17 @@ fn unified_markdown_style_matches_solid_values() {
                 node.text_color,
                 Some(primary_ink),
                 "assistant heading '{heading}' must use text-primary"
+            );
+            heading_heights.push((expected_level, node.rect[3]));
+        }
+        for pair in heading_heights.windows(2) {
+            assert!(
+                pair[0].1 > pair[1].1,
+                "heading h{} height ({}) must exceed h{} height ({}) (dark={dark}): {heading_heights:?}",
+                pair[0].0,
+                pair[0].1,
+                pair[1].0,
+                pair[1].1
             );
         }
 

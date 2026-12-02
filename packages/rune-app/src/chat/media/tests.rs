@@ -587,3 +587,53 @@ fn shared_decoded_image_deduplicates_accounting_and_eviction() {
     );
     assert_eq!(pictures.retained_bytes(), 4 + shared_bytes);
 }
+
+#[test]
+fn non_image_tool_files_render_filename_and_mime_without_image_error() {
+    let state = crate::init();
+    let files = vec![
+        crate::content::Picture {
+            name: Some("report.pdf".into()),
+            mime: "application/pdf".into(),
+            source: PictureSource::Unavailable,
+        },
+        crate::content::Picture {
+            name: None,
+            mime: "text/csv".into(),
+            source: PictureSource::Unavailable,
+        },
+        crate::content::Picture {
+            name: None,
+            mime: "image/png".into(),
+            source: PictureSource::Unavailable,
+        },
+    ];
+    let mut rt = rune::Runtime::new(
+        (state, files),
+        |(s, files), _| {
+            crate::strings::with_locale("en", || {
+                rune::col().children(super::tool(s, "call-1", files))
+            })
+        },
+        (640.0, 240.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("report.pdf · application/pdf"),
+        "named non-image tool file must render filename and MIME: {tree}"
+    );
+    assert!(
+        tree.contains("attachment · text/csv"),
+        "unnamed non-image tool file must use localized fallback name and MIME: {tree}"
+    );
+    assert!(
+        tree.contains("Image 1") && !tree.contains("Image 3"),
+        "unnamed tool image numbering must ignore preceding non-image files: {tree}"
+    );
+    assert!(
+        rt.state.0.transcript_display.pictures.images.is_empty(),
+        "non-image tool files must not register image decode slots"
+    );
+}

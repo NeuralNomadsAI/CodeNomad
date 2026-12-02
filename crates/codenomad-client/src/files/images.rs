@@ -28,20 +28,35 @@ impl Images {
     }
 
     pub async fn read(&self, base: &str, source: &str, maximum: usize) -> Result<Vec<u8>> {
-        let maximum = maximum.min(MAX_FILE_BYTES);
-        let url = source_url(base, source).ok_or("unsupported Markdown image source")?;
-        #[cfg(target_arch = "wasm32")]
-        let bytes = browser::read(url, maximum).await?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let bytes = self.read_native(url, maximum).await?;
+        let bytes = self.read_bytes(base, source, maximum, true).await?;
         if !can_decode(&bytes) {
             return Err("unavailable Markdown image".into());
         }
         Ok(bytes)
     }
 
+    pub(crate) async fn download(&self, source: &str) -> Result<Vec<u8>> {
+        self.read_bytes("", source, MAX_FILE_BYTES, false).await
+    }
+
+    async fn read_bytes(
+        &self,
+        base: &str,
+        source: &str,
+        maximum: usize,
+        image: bool,
+    ) -> Result<Vec<u8>> {
+        let maximum = maximum.min(MAX_FILE_BYTES);
+        let url = source_url(base, source).ok_or("unsupported Markdown image source")?;
+        #[cfg(target_arch = "wasm32")]
+        let bytes = browser::read(url, maximum, image).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let bytes = self.read_native(url, maximum, image).await?;
+        Ok(bytes)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    async fn read_native(&self, url: Url, maximum: usize) -> Result<Vec<u8>> {
+    async fn read_native(&self, url: Url, maximum: usize, image: bool) -> Result<Vec<u8>> {
         let response = self
             .client
             .get(url)
@@ -64,7 +79,9 @@ impl Images {
                 return Err("oversized Markdown image".into());
             }
             bytes.extend_from_slice(&chunk);
-            reject_svgz(&bytes)?;
+            if image {
+                reject_svgz(&bytes)?;
+            }
         }
         Ok(bytes)
     }

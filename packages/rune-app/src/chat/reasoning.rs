@@ -10,7 +10,7 @@ use crate::{
     settings::TranscriptRow,
     strings::{locale, t},
 };
-use rune::{El, col, text};
+use rune::{El, text};
 use rune_theme_codenomad::{
     catalogue, layout::Layout, markdown, timeline::search::Query, transcript,
 };
@@ -330,6 +330,7 @@ pub(super) fn view_chunk<'a>(
         meta.push(duration);
     }
     let mut group_actions = Vec::new();
+    let mut group_deleting = false;
     if group.count > 1
         && group.completed
         && group.all_completed
@@ -337,18 +338,30 @@ pub(super) fn view_chunk<'a>(
         && message_actions::has_backend(s)
     {
         let members = group.members.to_vec();
+        let delete_key = format!("delete-group-{}", group.key);
+        group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
+        let focus_key = delete_key.clone();
         group_actions.push(
             transcript::delete_button(
-                t("messagePart.actions.delete"),
+                t(if group_deleting {
+                    "messagePart.actions.deleting"
+                } else {
+                    "messagePart.actions.delete"
+                }),
                 !message_actions::can_delete_parts(s),
+                group_deleting,
                 screen::action(&s.input_scope, move |s| {
-                    message_actions::delete_parts(s, members.clone());
+                    message_actions::delete_parts_with_focus(
+                        s,
+                        Some(focus_key.clone()),
+                        members.clone(),
+                    );
                 }),
             )
-            .key(format!("delete-group-{}", group.key)),
+            .key(delete_key),
         );
     }
-    let reveal_group_actions = group.touch || group_header_focused(s, group.key);
+    let reveal_group_actions = group.touch || group_header_focused(s, group.key) || group_deleting;
     let header = transcript::group_header_with_actions(
         format!("toggle-{}", group.key),
         group.agent_meta,
@@ -368,8 +381,7 @@ pub(super) fn view_chunk<'a>(
             }
         }),
     );
-    let mut container = col().full_width().child(header);
-    if expanded {
+    let expanded_parts = if expanded {
         let rtl = catalogue::direction(locale()) == "rtl";
         let mut group_parts = transcript::reasoning_group_parts(rtl);
         let mut is_first_visible = true;
@@ -404,8 +416,11 @@ pub(super) fn view_chunk<'a>(
                 ));
             }
         }
-        container = container.child(group_parts);
-    }
+        Some(group_parts)
+    } else {
+        None
+    };
+    let container = transcript::technical_group(Some(header), expanded_parts);
     Some(super::reading::passage(
         s,
         container,
@@ -492,7 +507,13 @@ fn reasoning_card(
         .search_highlight
         .as_ref()
         .filter(|hit| hit.message == message);
-    let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment);
+    let delete_target =
+        (message_completed && part.part_index.is_some() && message_actions::has_backend(s))
+            .then(|| message_actions::reasoning_target(message, part));
+    let deleting = delete_target
+        .as_ref()
+        .is_some_and(|target| s.transcript_display.messages.pruning_target(target));
+    let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment) || deleting;
     let stamp = (
         (
             &toggle_key,
@@ -518,6 +539,7 @@ fn reasoning_card(
             search_hit,
             message_actions::has_backend(s),
             message_actions::can_delete_parts(s),
+            deleting,
             std::rc::Rc::as_ptr(&s.input_scope) as usize,
             locale(),
         ),
@@ -599,17 +621,27 @@ fn reasoning_card(
                 .key(format!("copy-{fragment}")),
             );
         }
-        if message_completed && part.part_index.is_some() && message_actions::has_backend(s) {
-            let target = message_actions::reasoning_target(message, part);
+        if let Some(target) = delete_target {
+            let delete_key = format!("delete-{fragment}");
+            let focus_key = delete_key.clone();
             card_actions.push(
                 transcript::delete_button(
-                    t("messagePart.actions.delete"),
+                    t(if deleting {
+                        "messagePart.actions.deleting"
+                    } else {
+                        "messagePart.actions.delete"
+                    }),
                     !message_actions::can_delete_parts(s),
+                    deleting,
                     screen::action(&s.input_scope, move |s| {
-                        message_actions::delete_parts(s, vec![target.clone()]);
+                        message_actions::delete_parts_with_focus(
+                            s,
+                            Some(focus_key.clone()),
+                            vec![target.clone()],
+                        );
                     }),
                 )
-                .key(format!("delete-{fragment}")),
+                .key(delete_key),
             );
         }
         let header = transcript::reasoning_header(

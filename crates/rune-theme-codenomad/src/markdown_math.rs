@@ -44,6 +44,7 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
     let mut image_depth = 0usize;
     let mut quote_depth = 0usize;
     let mut list_depth = 0usize;
+    let mut link = None;
 
     for (ev, r) in Parser::new_ext(source, options).into_offset_iter() {
         match &ev {
@@ -94,11 +95,15 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
         }
 
         let inline = match &ev {
-            Event::Code(_) | Event::InlineHtml(_) | Event::Html(_) => {
+            Event::Code(_) | Event::Html(_) => {
                 scan.opaque.push(r.clone());
                 if let Some(clean) = &mut scan.para_clean {
                     *clean = false;
                 }
+                true
+            }
+            Event::InlineHtml(_) => {
+                scan.opaque.push(r.clone());
                 true
             }
             Event::Start(Tag::Link {
@@ -111,14 +116,26 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
                 }
                 true
             }
-            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. }) => {
+            Event::Start(Tag::Link { .. }) => {
+                link = Some((r.start + 1, r.end));
                 scan.elements.push(r.clone());
                 true
             }
-            Event::End(
-                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
-            ) => true,
+            Event::End(TagEnd::Link) => {
+                if let Some((label_end, link_end)) = link.take() {
+                    scan.opaque.push(label_end..link_end);
+                }
+                true
+            }
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {
+                scan.elements.push(r.clone());
+                true
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => true,
             Event::Text(_) | Event::SoftBreak | Event::HardBreak | Event::FootnoteReference(_) => {
+                if let Some((label_end, _)) = &mut link {
+                    *label_end = (*label_end).max(r.end);
+                }
                 true
             }
             Event::Start(Tag::Paragraph) => {
@@ -157,8 +174,9 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
         }
     }
     scan.end_run();
+    scan.opaque.sort_by_key(|r| (r.start, r.end));
 
-    let mut replacements = Vec::new();
+    let mut replacements = standalone_display_blocks(source, options);
     for (range, lines) in &scan.blocks {
         let tex = lines
             .iter()
@@ -168,9 +186,13 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
             .join("\n");
         let rendered = format_math_multiline(&tex);
         if !rendered.is_empty() {
+            let mut content = fenced_math_block(&rendered);
+            if range.end < source.len() && !source[range.end..].starts_with(['\n', '\r']) {
+                content.push('\n');
+            }
             replacements.push(Replacement {
                 range: range.clone(),
-                content: fenced_math_block(&rendered),
+                content,
             });
         }
     }
@@ -223,6 +245,54 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
     }
     out.push_str(&source[last..]);
     Cow::Owned(out)
+}
+
+fn standalone_display_blocks(source: &str, options: Options) -> Vec<Replacement> {
+    if !source.contains("$$\n") && !source.contains("$$\r\n") && !source.contains("\\[") {
+        return Vec::new();
+    }
+    let code: Vec<_> = Parser::new_ext(source, options)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    let mut opener: Option<(usize, usize, &str)> = None;
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let candidate = code.partition_point(|range| range.end <= start);
+        if code
+            .get(candidate)
+            .is_some_and(|range| range.start < offset)
+        {
+            opener = None;
+            continue;
+        }
+        let delimiter = line.trim();
+        if let Some((block_start, body_start, closer)) = opener {
+            if delimiter == closer {
+                opener = None;
+                let rendered = format_math_multiline(&source[body_start..start]);
+                if !rendered.is_empty() {
+                    let mut content = fenced_math_block(&rendered);
+                    if offset < source.len() || line.ends_with('\n') {
+                        content.push('\n');
+                    }
+                    blocks.push(Replacement {
+                        range: block_start..offset,
+                        content,
+                    });
+                }
+            }
+        } else if matches!(line.trim_end(), "$$" | "\\[") {
+            let closer = if delimiter == "$$" { "$$" } else { "\\]" };
+            opener = Some((start, offset, closer));
+        }
+    }
+    blocks
 }
 
 fn display_block_lines(source: &str, range: Range<usize>) -> Option<Vec<Range<usize>>> {
@@ -502,13 +572,17 @@ fn format_math_depth(tex: &str, depth: usize) -> String {
                     "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "displaystyle"
                     | "textstyle" | "limits" | "nolimits" => {}
                     "quad" | "qquad" => push_space(&mut out),
-                    "frac" | "dfrac" | "tfrac" => {
+                    "frac" | "dfrac" | "tfrac" | "cfrac" => {
                         let num = read_group(tex, &mut i)
                             .map(|g| format_math_depth(g, depth + 1))
                             .unwrap_or_default();
                         let den = read_group(tex, &mut i)
                             .map(|g| format_math_depth(g, depth + 1))
                             .unwrap_or_default();
+                        let scripted = tex[i..].trim_start().starts_with(['^', '_']);
+                        if scripted {
+                            out.push('(');
+                        }
                         if needs_parens(&num) {
                             out.push('(');
                             out.push_str(&num);
@@ -523,6 +597,20 @@ fn format_math_depth(tex: &str, depth: usize) -> String {
                             out.push(')');
                         } else {
                             out.push_str(&den);
+                        }
+                        if scripted {
+                            out.push(')');
+                        }
+                    }
+                    "binom" | "dbinom" | "tbinom" => {
+                        if let Some(n) = read_group(tex, &mut i)
+                            && let Some(k) = read_group(tex, &mut i)
+                        {
+                            out.push_str("C(");
+                            out.push_str(&format_math_depth(n, depth + 1));
+                            out.push_str(", ");
+                            out.push_str(&format_math_depth(k, depth + 1));
+                            out.push(')');
                         }
                     }
                     "sqrt" => {
@@ -590,7 +678,7 @@ fn format_math_depth(tex: &str, depth: usize) -> String {
                         if let Some(sym) = latex_symbol(cmd) {
                             out.push_str(sym);
                         } else {
-                            out.push_str(cmd);
+                            out.push_str(&tex[start - 1..i]);
                         }
                     }
                 }
@@ -603,7 +691,19 @@ fn format_math_depth(tex: &str, depth: usize) -> String {
                     push_script(&mut out, &formatted, sup);
                 }
             }
-            b'{' | b'}' => {
+            b'{' => {
+                if let Some(group) = read_group(tex, &mut i) {
+                    let group = format_math_depth(group, depth + 1);
+                    if group.chars().count() > 1 && tex[i..].trim_start().starts_with(['^', '_']) {
+                        out.push('(');
+                        out.push_str(&group);
+                        out.push(')');
+                    } else {
+                        out.push_str(&group);
+                    }
+                }
+            }
+            b'}' => {
                 i += 1;
             }
             b' ' | b'\t' | b'\r' | b'\n' => {
@@ -931,6 +1031,22 @@ mod tests {
     #[test]
     fn rewrites_inline_and_display_math_cleanly() {
         assert_eq!(
+            rewrite("$$x$$\n##### Suite\n\nTexte."),
+            "```math\nx\n```\n##### Suite\n\nTexte."
+        );
+        assert_eq!(
+            rewrite("$$\na<b>c\n##### x\n$$\n##### Suite"),
+            "```math\na<b>c\n##### x\n```\n##### Suite"
+        );
+        assert_eq!(
+            rewrite("$\\frac{a}{b}^{2}+\\binom{n}{k}$"),
+            "`(a/b)²+C(n, k)`"
+        );
+        assert_eq!(
+            rewrite("See [$x^2$](https://example.test/$y$/z)."),
+            "See [`x²`](https://example.test/$y$/z)."
+        );
+        assert_eq!(
             rewrite("Energy $E = mc^2$ and $\\alpha + \\beta \\le \\gamma$."),
             "Energy `E = mc²` and `α + β ≤ γ`."
         );
@@ -963,6 +1079,7 @@ mod tests {
             "Escaped \\$x^2$ stays plain.",
             "Inline code `$x^2 + 1$` stays verbatim.",
             "```sh\necho $HOME $USER\n```",
+            "$$\n\n```bash\n$$\n```\n\n##### Suite",
         ] {
             assert_eq!(rewrite(sample), sample, "must not rewrite: {sample}");
         }

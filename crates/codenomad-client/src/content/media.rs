@@ -17,6 +17,12 @@ pub struct Picture {
     pub source: PictureSource,
 }
 
+impl Picture {
+    pub fn is_image(&self) -> bool {
+        is_image(&self.mime)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum PictureSource {
     Inline(Arc<str>),
@@ -50,7 +56,13 @@ impl PictureSource {
         {
             let expected = format!("data:{mime};base64");
             if header.eq_ignore_ascii_case(&expected) {
-                return Self::inline(mime, body);
+                return if is_image(mime) {
+                    Self::inline(mime, body)
+                } else if inline_fits(body) {
+                    Self::Inline(body.into())
+                } else {
+                    Self::Unavailable
+                };
             }
             return Self::Unavailable;
         }
@@ -110,6 +122,16 @@ impl PictureSource {
         }
         Ok(bytes)
     }
+
+    pub async fn download(&self) -> Result<Arc<Vec<u8>>> {
+        match self {
+            Self::Inline(encoded) if inline_fits(encoded) => {
+                Ok(Arc::new(STANDARD.decode(encoded.as_bytes())?))
+            }
+            Self::Http(url) => Ok(Arc::new(images::Images::new()?.download(url).await?)),
+            _ => Err("tool file source unavailable".into()),
+        }
+    }
 }
 
 impl std::fmt::Debug for PictureSource {
@@ -128,7 +150,7 @@ fn inline_fits(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_FILE_BYTES.div_ceil(3) * 4
 }
 
-pub(super) fn is_image(mime: &str) -> bool {
+pub fn is_image(mime: &str) -> bool {
     mime.len() <= 128
         && mime
             .get(..6)
@@ -158,32 +180,86 @@ fn raster_type(bytes: &[u8], claimed: &str) -> bool {
         || (matches!(kind, Ico) && claimed.eq_ignore_ascii_case("image/vnd.microsoft.icon"))
 }
 
+const MAX_NON_IMAGE_TOOL_FILES: usize = 64;
+const TOOL_FILE_SOURCE_BYTES: usize = 256 * 1024;
+
+struct ToolFiles {
+    count: usize,
+    uri_bytes: usize,
+}
+
+impl Default for ToolFiles {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            uri_bytes: TOOL_FILE_SOURCE_BYTES,
+        }
+    }
+}
+
+fn tool_file_item(
+    item: &Value,
+    message: &str,
+    part: usize,
+    index: usize,
+    bytes: &mut usize,
+    non_images: &mut ToolFiles,
+    require_file_type: bool,
+) -> Option<Picture> {
+    if require_file_type && item["type"] != "file" {
+        return None;
+    }
+    let uri = item["uri"].as_str().or_else(|| {
+        if require_file_type {
+            None
+        } else {
+            item["url"].as_str()
+        }
+    })?;
+    let mime = item["mime"]
+        .as_str()
+        .map(str::trim)
+        .filter(|mime| !mime.is_empty() && mime.len() <= 128)?;
+    let source = if is_image(mime) {
+        DeferredPicture::parse(uri, message, part, index)
+            .map(PictureSource::Deferred)
+            .unwrap_or_else(|| PictureSource::uri(mime, uri))
+            .fit(bytes)
+    } else {
+        if non_images.count >= MAX_NON_IMAGE_TOOL_FILES {
+            return None;
+        }
+        non_images.count += 1;
+        if uri.len() <= non_images.uri_bytes {
+            PictureSource::uri(mime, uri).fit(&mut non_images.uri_bytes)
+        } else {
+            PictureSource::Unavailable
+        }
+    };
+    Some(Picture {
+        name: item["name"]
+            .as_str()
+            .or_else(|| item["filename"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 512)
+            .map(str::to_owned),
+        mime: mime.into(),
+        source,
+    })
+}
+
 pub(super) fn tool_content_pictures(
     items: &[Value],
     message: &str,
     part: usize,
     bytes: &mut usize,
 ) -> Vec<Picture> {
+    let mut non_images = ToolFiles::default();
     items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let mime = item["mime"].as_str().filter(|mime| is_image(mime))?;
-            let uri = item["uri"].as_str().filter(|_| item["type"] == "file")?;
-            let source = DeferredPicture::parse(uri, message, part, index)
-                .map(PictureSource::Deferred)
-                .unwrap_or_else(|| PictureSource::uri(mime, uri))
-                .fit(bytes);
-            Some(Picture {
-                name: item["name"]
-                    .as_str()
-                    .or_else(|| item["filename"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.len() <= 512)
-                    .map(str::to_owned),
-                mime: mime.into(),
-                source,
-            })
+            tool_file_item(item, message, part, index, bytes, &mut non_images, true)
         })
         .collect()
 }
@@ -197,37 +273,34 @@ pub(super) fn tool_pictures(
     if state["status"] != "completed" {
         return Vec::new();
     }
-    let content_pictures = state["content"]
+    let mut pictures = state["content"]
         .as_array()
         .map(|items| tool_content_pictures(items, message, part, bytes))
         .unwrap_or_default();
-    if !content_pictures.is_empty() {
-        return content_pictures;
+    let has_images = pictures.iter().any(Picture::is_image);
+    let has_files = pictures
+        .iter()
+        .any(|picture| !picture.is_image() && picture.source != PictureSource::Unavailable);
+    if has_images && has_files {
+        return pictures;
     }
-    state["attachments"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let mime = item["mime"].as_str().filter(|mime| is_image(mime))?;
-            let uri = item["uri"].as_str().or_else(|| item["url"].as_str())?;
-            let source = DeferredPicture::parse(uri, message, part, index)
-                .map(PictureSource::Deferred)
-                .unwrap_or_else(|| PictureSource::uri(mime, uri))
-                .fit(bytes);
-            Some(Picture {
-                name: item["name"]
-                    .as_str()
-                    .or_else(|| item["filename"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.len() <= 512)
-                    .map(str::to_owned),
-                mime: mime.into(),
-                source,
-            })
-        })
-        .collect()
+    let mut non_images = ToolFiles::default();
+    pictures.extend(
+        state["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let mime = item["mime"].as_str()?.trim();
+                let image = is_image(mime);
+                if (image && has_images) || (!image && has_files) {
+                    return None;
+                }
+                tool_file_item(item, message, part, index, bytes, &mut non_images, false)
+            }),
+    );
+    pictures
 }
 
 #[cfg(test)]
@@ -310,4 +383,77 @@ fn tool_pictures_decodes_screenshot_deferred_and_read_png_and_attachments() {
     assert_eq!(attach_pics[0].name.as_deref(), Some("assets/preview.png"));
     assert_eq!(attach_pics[0].mime, "image/png");
     assert!(matches!(attach_pics[0].source, PictureSource::Inline(_)));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn tool_pictures_retains_non_image_files_from_content_and_attachments() {
+    use serde_json::json;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
+    let mixed = json!({
+        "status": "completed",
+        "content": [
+            {"type": "text", "text": "Generated files."},
+            {"type": "file", "name": "report.pdf", "mime": "application/pdf", "uri": "file:///tmp/report.pdf"},
+            {"type": "file", "name": "notes.txt", "mime": "text/plain", "uri": "https://example.invalid/notes.txt"},
+            {"type": "file", "name": "shot.png", "mime": "image/png", "uri": format!("data:image/png;base64,{png}")}
+        ]
+    });
+    let mut bytes = ROW_IMAGE_BYTES;
+    let items = tool_pictures(&mixed, "msg_1", 0, &mut bytes);
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].name.as_deref(), Some("report.pdf"));
+    assert_eq!(items[0].mime, "application/pdf");
+    assert!(!items[0].is_image());
+    assert_eq!(items[0].source, PictureSource::Unavailable);
+
+    let mut non_image_budget = ROW_IMAGE_BYTES;
+    let non_image_only = json!({
+        "status": "completed",
+        "content": [
+            {"type": "file", "name": "notes.txt", "mime": "text/plain", "uri": "data:text/plain;base64,bm90ZXM="}
+        ]
+    });
+    let non_img_items = tool_pictures(&non_image_only, "msg_1", 0, &mut non_image_budget);
+    assert_eq!(non_img_items.len(), 1);
+    assert_eq!(
+        non_img_items[0].source,
+        PictureSource::Inline("bm90ZXM=".into())
+    );
+    assert_eq!(
+        non_img_items[0].source.download().await.unwrap().as_slice(),
+        b"notes"
+    );
+    assert_eq!(
+        non_image_budget, ROW_IMAGE_BYTES,
+        "non-image files must not consume the shared image media byte budget"
+    );
+    let mut split = non_image_only;
+    split["attachments"] =
+        json!([{"mime":"image/png","url":format!("data:image/png;base64,{png}")}]);
+    let split_items = tool_pictures(&split, "msg_1", 0, &mut bytes);
+    assert_eq!(split_items.len(), 2);
+    assert!(matches!(split_items[1].source, PictureSource::Inline(_)));
+
+    assert_eq!(items[1].name.as_deref(), Some("notes.txt"));
+    assert_eq!(items[1].mime, "text/plain");
+    assert!(!items[1].is_image());
+    assert!(matches!(items[1].source, PictureSource::Http(_)));
+
+    assert_eq!(items[2].name.as_deref(), Some("shot.png"));
+    assert!(items[2].is_image());
+    assert!(matches!(items[2].source, PictureSource::Inline(_)));
+
+    let attach_only = json!({
+        "status": "completed",
+        "attachments": [
+            {"filename": "audio.mp3", "mime": "audio/mpeg", "url": "file:///tmp/audio.mp3"}
+        ]
+    });
+    let mut bytes = ROW_IMAGE_BYTES;
+    let attached = tool_pictures(&attach_only, "msg_1", 0, &mut bytes);
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].name.as_deref(), Some("audio.mp3"));
+    assert_eq!(attached[0].mime, "audio/mpeg");
+    assert!(!attached[0].is_image());
 }

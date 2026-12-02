@@ -2,7 +2,7 @@ use crate::{Length, Space, TextRole, Tokens, kit, layout::Layout, tokens};
 use rune::{El, Icon, ScrollSpec, TextStyle};
 pub use rune_kit::markdown::CodeFrame;
 use rune_kit::markdown::{Block, parse};
-use rune_kit::{Markdown, MarkdownStyle, syntax};
+use rune_kit::{MarkdownStyle, syntax};
 
 mod details;
 pub mod editor;
@@ -462,23 +462,17 @@ pub fn markdown<S: 'static>(
                 code_header.clone(),
                 image.clone(),
             );
-            Markdown::new(crate::markdown::file_markdown(text).into_owned())
-                .style(*markdown_style(dark))
-                .tasks_read_only()
-                .selectable(true)
-                .scroll_wide(true)
-                .code_wrap(move |index, source| wrap((section, index), source))
-                .code_frame(move |body, code| {
-                    rune::col()
-                        .w_full()
-                        .child(code_header(section, code))
-                        .child(body)
-                })
-                .quote_frame(crate::markdown::blockquote_frame(dark))
-                .on_link_tx(move |state, href, tx| open(state, href, tx))
-                .images(move |source| image(source))
-                .diagram_frame(move |diagram, _| diagram.label(diagram_label))
-                .build(&kit(dark))
+            let source = crate::markdown::file_markdown(text);
+            crate::markdown::render_document_markdown(
+                dark,
+                source.as_ref(),
+                *markdown_style(dark),
+                diagram_label,
+                open,
+                std::rc::Rc::new(move |index: usize, src: &str| wrap((section, index), src)),
+                std::rc::Rc::new(move |code: &CodeFrame<'_>| code_header(section, code)),
+                image,
+            )
         },
     )
 }

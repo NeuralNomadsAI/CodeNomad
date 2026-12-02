@@ -35,7 +35,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         return actions::prune_confirm_overlay(s);
     }
     if !palette_open(s) {
-        return None;
+        return actions::prune_scanning(s)
+            .then(|| theme::prune_scan_status(t("toolCall.renderer.action.planning")));
     }
     let palette = &s.command_palette;
     let scope = palette

@@ -77,6 +77,11 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
         .iter()
         .rev()
         .any(|row| row.id == message && row.completed);
+    let deleting = tool.part_index.is_some()
+        && message_actions::has_backend(s)
+        && s.transcript_display
+            .messages
+            .pruning_target(&message_actions::tool_target(message, &tool.id));
     let stamp = (
         Arc::as_ptr(tool) as usize,
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
@@ -87,6 +92,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
             reveal_actions,
             message_actions::has_backend(s),
             message_actions::can_delete_parts(s),
+            deleting,
             display.search_revealed(&key),
         ],
         display
@@ -574,6 +580,7 @@ fn render_body(
             );
         }
     }
+    let mut deleting = false;
     if !nested
         && tool.part_index.is_some()
         && message_actions::has_backend(s)
@@ -582,18 +589,30 @@ fn render_body(
             .any(|row| row.id == message && row.completed)
     {
         let target = message_actions::tool_target(message, &tool.id);
+        let delete_key = format!("delete-{key}");
+        let focus_key = delete_key.clone();
+        deleting = s.transcript_display.messages.pruning_target(&target);
         header_actions.push(
             transcript::delete_button(
-                t("messagePart.actions.delete"),
+                t(if deleting {
+                    "messagePart.actions.deleting"
+                } else {
+                    "messagePart.actions.delete"
+                }),
                 !message_actions::can_delete_parts(s),
+                deleting,
                 screen::action(&s.input_scope, move |s| {
-                    message_actions::delete_parts(s, vec![target.clone()]);
+                    message_actions::delete_parts_with_focus(
+                        s,
+                        Some(focus_key.clone()),
+                        vec![target.clone()],
+                    );
                 }),
             )
-            .key(format!("delete-{key}")),
+            .key(delete_key),
         );
     }
-    let reveal_actions = reveal_header_actions(s, key, touch);
+    let reveal_actions = reveal_header_actions(s, key, touch) || deleting;
     let header = tool_card::tool_header(
         format!("toggle-{key}"),
         format!("actions-{key}"),

@@ -736,7 +736,7 @@ fn code_controls(
     section: usize,
     code: &theme::CodeFrame<'_>,
 ) -> El {
-    let index = code.index;
+    let index = rune_theme_codenomad::markdown::code_block_index(code.index);
     let node_key = if section == 0 {
         index.to_string()
     } else {

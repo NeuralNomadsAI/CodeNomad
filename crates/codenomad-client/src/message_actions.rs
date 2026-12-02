@@ -127,6 +127,10 @@ pub struct PrunePartTarget {
 }
 
 impl PrunePreview {
+    pub fn message_id(&self) -> &str {
+        &self.message
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         (self.tools, self.indexes.len() - self.tools)
     }
