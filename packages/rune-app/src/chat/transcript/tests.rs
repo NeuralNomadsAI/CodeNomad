@@ -343,7 +343,7 @@ fn visibility_changes_keep_prose_and_explicit_card_disclosures() {
 }
 
 #[test]
-fn tr8_reasoning_only_assistant_renders_single_compact_line_without_speaker_header() {
+fn reasoning_only_assistant_renders_single_compact_line_without_speaker_header() {
     let mut s = crate::init();
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.record_message_created_if_absent("r-only", 1_764_408_720_000);
@@ -491,7 +491,7 @@ fn tr8_reasoning_only_assistant_renders_single_compact_line_without_speaker_head
 }
 
 #[test]
-fn tr9_fully_filtered_assistant_message_renders_no_orphan_header() {
+fn fully_filtered_assistant_message_renders_no_orphan_header() {
     let mut s = crate::init();
     crate::settings::fixture_transcript(
         &mut s,
@@ -582,7 +582,7 @@ fn tr9_fully_filtered_assistant_message_renders_no_orphan_header() {
 }
 
 #[test]
-fn tr11_message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and_touch() {
+fn message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and_touch() {
     let build_state = || {
         let mut s = crate::init();
         let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
@@ -739,7 +739,7 @@ fn tr11_message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and
 }
 
 #[test]
-fn tr25_system_and_synthetic_messages_respect_visibility_and_never_render_empty_assistant_header() {
+fn system_and_synthetic_messages_respect_visibility_and_never_render_empty_assistant_header() {
     let system_msg = crate::history::decode_message(&json!({
         "id": "m-sys",
         "type": "system",
@@ -885,7 +885,7 @@ fn tr25_system_and_synthetic_messages_respect_visibility_and_never_render_empty_
 }
 
 #[test]
-fn tr8_split_assistant_content_renders_headers_on_every_segment_and_hidden_controls_keep_groups() {
+fn split_assistant_content_renders_headers_on_every_segment_and_hidden_controls_keep_groups() {
     let split = crate::history::decode_message(&json!({
         "id": "m-split",
         "type": "assistant",

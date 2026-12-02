@@ -1,0 +1,394 @@
+use super::Step;
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
+use crate::{
+    Phase, State, agent,
+    backend::Backend,
+    chat, composer, git, settings,
+    transport::{self, Event},
+    workspace,
+};
+
+pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferences: bool) {
+    s.renew_scope();
+    s.conversation_client_id = Some(backend.client_id.clone());
+    s.conversation_stream_connected = false;
+    s.status_permissions.bind(&backend);
+    s.status_services.bind(&backend);
+    s.panel_scripts.bind(Some(&backend));
+    s.status_usage.bind(&backend);
+    s.transcript_display.children.bind(backend.clone());
+    s.transcript_display.usage_family.bind(backend.clone());
+    s.transcript_display.pictures.bind(backend.clone());
+    s.transcript_display.receipts.bind(backend.clone());
+    s.transcript_display.messages.bind(backend.clone());
+    s.transcript_display.queue.bind(backend.clone());
+    s.attachments.bind(backend.clone());
+    s.composer.picker.bind(backend.clone());
+    git::connected(s, &backend);
+    if affects_preferences {
+        settings::connected(s, &backend);
+    }
+    workspace::restore_files_mode(s);
+    if s.agent.is_none() {
+        let mut ui = agent::Ui::new(agent::start(backend.clone(), s.wake.clone()));
+        if let Some((drafts, reasons)) =
+            s.saved_form_drafts
+                .take(&backend.base, &backend.workspace, &backend.session)
+        {
+            ui.restore_saved_drafts(drafts, reasons);
+        }
+        s.agent = Some(ui);
+    }
+    if let Some(pending) = s.pending_mission_question.take()
+        && pending.0 == backend.client_id
+        && pending.1 == s.notifications.navigation_ticket()
+        && pending.2.session_id == backend.session
+        && let Some(agent) = &mut s.agent
+    {
+        agent.reveal_mission_question(pending.2);
+    }
+}
+
+pub(super) fn handle_agent_hint(s: &mut State, catalog: bool) {
+    if catalog {
+        if let Some(reader) = &mut s.reader {
+            reader.pending_placement = false;
+        }
+        if s.history_detached {
+            s.stream_offline = false;
+        }
+        if s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::provisional)
+            && !s.messages.is_empty()
+        {
+            crate::timeline::first_window_visible(s);
+        }
+        let newly_connected = !s.conversation_stream_connected;
+        s.conversation_stream_connected = true;
+        #[cfg(target_arch = "wasm32")]
+        platform::pairing::observe_conversation_authenticated(s, newly_connected);
+        if newly_connected && !s.loading_from_connected_workspace {
+            s.panel_scripts.revalidate();
+        }
+        s.transcript_display.messages.refresh();
+        s.status_permissions.online(true);
+        s.status_services.online(true);
+        workspace::mission_event(s, None);
+        s.transcript_display.receipts.reconnect();
+        s.transcript_display.pictures.retry_interrupted_in_view(
+            &s.transcript_display.tool_clock,
+            s.tool_diff_preferences.history_bounds.get(),
+        );
+        s.transcript_display.usage_family.refresh();
+        s.composer.picker.reconnect_commands(&s.reads, &s.wake);
+        s.composer.picker.mentions_changed(&s.reads, &s.wake);
+        git::online(s, true);
+    }
+    if catalog && let Some(files) = &mut s.files {
+        files.online(true);
+    }
+    if let Some(a) = s.agent.as_mut()
+        && !a.is_scope_missing()
+    {
+        if catalog {
+            a.stream_opened();
+        } else {
+            a.refresh(false);
+        }
+    }
+}
+
+pub(super) fn handle_observed_running(s: &mut State, running: bool, version: u64) {
+    if let Some(reader) = &mut s.reader {
+        reader.observed_running(running, version, s.phase.running());
+    }
+    if let Phase::StreamDisconnected { running: prev } = &mut s.phase {
+        if running
+            || s.reader
+                .as_ref()
+                .is_none_or(chat::reader::Reader::independent_status)
+        {
+            *prev = running;
+        }
+    } else if !s.phase.reconnecting()
+        && s.phase != Phase::Failed
+        && (running
+            || s.reader
+                .as_ref()
+                .is_none_or(chat::reader::Reader::independent_status))
+    {
+        s.phase = if running {
+            Phase::Streaming
+        } else {
+            Phase::Ready
+        };
+    }
+    if let Some(agent) = &mut s.agent {
+        agent.observe_running(running);
+    }
+}
+
+pub(super) fn handle_preferences(s: &mut State, owner: codenomad_client::settings::Owner) {
+    let newly_connected = !s.conversation_stream_connected;
+    s.conversation_stream_connected = true;
+    #[cfg(target_arch = "wasm32")]
+    if newly_connected {
+        platform::pairing::observe_conversation_authenticated(s, true);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = newly_connected;
+    settings::invalidate(s, owner);
+}
+
+pub(super) fn handle_reconnecting(s: &mut State, stream_lost: bool) {
+    s.panel_scripts.forget_pending();
+    s.loading_from_connected_workspace = false;
+    let keep_stream_authority = matches!(
+        s.phase,
+        Phase::Ready | Phase::Streaming | Phase::StreamDisconnected { .. }
+    );
+    s.stream_offline = true;
+    if stream_lost {
+        s.conversation_stream_connected = false;
+    }
+    workspace::suspend_mission_briefing(s);
+    s.transcript_display.messages.offline();
+    s.transcript_display.queue.offline();
+    s.transcript_display.tool_clock.pause();
+    s.status_permissions.online(false);
+    s.status_services.online(false);
+    if !stream_lost && !keep_stream_authority {
+        s.composer.picker.set_attachments_supported(false);
+    }
+    chat::reader::reconnecting(s, stream_lost);
+    #[cfg(target_arch = "wasm32")]
+    if stream_lost && !platform::pairing::required(s) {
+        platform::pairing::observe(s);
+    }
+    git::online(s, false);
+    if let Some(files) = &mut s.files {
+        files.online(false);
+    }
+    if !s.history_detached && s.phase != Phase::Failed {
+        s.phase = match &s.phase {
+            Phase::Ready => Phase::StreamDisconnected { running: false },
+            Phase::Streaming => Phase::StreamDisconnected { running: true },
+            Phase::StreamDisconnected { running } => {
+                Phase::StreamDisconnected { running: *running }
+            }
+            _ => Phase::Reconnecting,
+        };
+    }
+    s.attachments.offline();
+    if let Some(a) = s.agent.as_mut() {
+        a.online = false;
+        a.attention.disconnected();
+    }
+}
+
+pub(super) fn handle_history_invalidated(s: &mut State) {
+    chat::session_cache::invalidate_current(s);
+    if let Some((_, ws, ses)) = s
+        .transcript_display
+        .scope()
+        .map(|(b, w, s)| (b.to_owned(), w.to_owned(), s.to_owned()))
+    {
+        s.saved_form_drafts.remove_session(&ws, &ses);
+    }
+    s.loading_from_connected_workspace = false;
+    s.transcript_display.messages.invalidate_boundary();
+    chat::reader::cancel_page(s);
+    s.history_error = false;
+    s.transcript_display.receipts.clear();
+    s.transcript_display.children.clear();
+    s.transcript_display.tool_clock.reset();
+    s.transcript_display.pictures.clear();
+    if let Some(reader) = &mut s.reader {
+        reader.revoke_prefetch();
+    }
+    chat::reader::invalidate(s);
+    s.composer.picker.set_attachments_supported(false);
+    s.attachments.cancel();
+    s.composer.clear_optimistic(None);
+    s.transcript_display.queue.clear();
+    s.messages.clear();
+    s.history_detached = false;
+    s.can_older = false;
+    s.paging = false;
+    s.phase = Phase::Reconnecting;
+}
+
+pub(super) fn handle_workspace_missing(s: &mut State) {
+    s.stream_offline = true;
+    s.loading_from_connected_workspace = false;
+    s.conversation_stream_connected = false;
+    s.transcript_display.receipts.clear();
+    s.status_permissions.online(false);
+    s.status_services.online(false);
+    s.status_usage.disconnect();
+    if let Some(a) = s.agent.as_mut() {
+        a.mark_scope_missing();
+    }
+    s.transcript_display.children.clear();
+    s.transcript_display.tool_clock.reset();
+    s.transcript_display.pictures.clear();
+    s.transcript_display.queue.clear();
+    s.transcript_display.usage_family.close();
+    #[cfg(target_arch = "wasm32")]
+    {
+        s.phase = Phase::WorkspaceMissing;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        s.phase = Phase::Failed;
+    }
+}
+
+pub(super) fn handle_content_failed(s: &mut State) {
+    let mut show_outline = false;
+    if let Some(reader) = &mut s.reader {
+        reader.failed();
+        if reader.has_confirmed_fallback() {
+            (s.messages, s.can_older) = reader.expire_preview();
+            s.transcript_display
+                .reading_mut()
+                .note_content_layout_change();
+            crate::timeline::structure_changed(s);
+        }
+        show_outline = s.conversation_stream_connected && s.messages.is_empty();
+    }
+    if show_outline {
+        crate::timeline::first_window_visible(s);
+    }
+    chat::reader::fail_pending_page(s);
+    s.paging = false;
+    s.history_error = true;
+    if s.conversation_stream_connected
+        && (matches!(s.phase, Phase::Loading) || s.phase.reconnecting())
+        && let Some(agent) = &s.agent
+        && agent.online
+        && agent.known
+    {
+        let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
+        s.stream_offline = false;
+        s.loading_from_connected_workspace = false;
+        s.phase = if running.unwrap_or(agent.running) {
+            Phase::Streaming
+        } else {
+            Phase::Ready
+        };
+    }
+}
+
+pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
+    s.stream_offline = true;
+    s.loading_from_connected_workspace = false;
+    s.transcript_display.tool_clock.pause();
+    if matches!(&event, Event::AuthenticationRequired(..)) {
+        s.conversation_stream_connected = false;
+        s.session_snapshots.clear();
+        s.saved_form_drafts.clear();
+    }
+    s.transcript_display.receipts.clear();
+    s.transcript_display.children.clear();
+    s.transcript_display.pictures.clear();
+    s.transcript_display.usage_family.close();
+    #[cfg(target_arch = "wasm32")]
+    if !platform::pairing::required(s) {
+        platform::pairing::observe(s);
+    }
+    if let Event::AuthenticationRequired(auth) = event {
+        if !settings::conversation_authentication(s, auth) {
+            return Step::Skip;
+        }
+        // The transport emits exact refusals for undispatched commands before auth expires.
+        // Any attempt still pending has no receipt.
+        if s.composer.deferred_prompt_receipt.is_none() {
+            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+        }
+    }
+    s.composer.picker.set_attachments_supported(false);
+    s.status_permissions.online(false);
+    s.status_services.online(false);
+    s.status_usage.disconnect();
+    suspend_preserving_page_retry(s);
+    git::online(s, false);
+    if let Some(files) = &mut s.files {
+        files.online(false);
+    }
+    s.phase = Phase::Failed;
+    if let Some(a) = s.agent.as_mut() {
+        a.online = false;
+        a.attention.disconnected();
+    }
+    Step::Applied
+}
+
+pub(super) fn handle_incoming_closed(s: &mut State) -> bool {
+    if !s
+        .incoming
+        .as_ref()
+        .is_some_and(|receiver| receiver.is_closed() && receiver.is_empty())
+    {
+        return false;
+    }
+    let terminal_phase = matches!(s.phase, Phase::Failed) || {
+        #[cfg(target_arch = "wasm32")]
+        {
+            matches!(s.phase, Phase::WorkspaceMissing | Phase::RestoreFailed)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            false
+        }
+    };
+    let needs_transition = s.conversation_stream_connected
+        || !s.stream_offline
+        || s.composer.pending()
+        || !terminal_phase;
+    s.conversation_stream_connected = false;
+    if needs_transition {
+        s.stream_offline = true;
+        s.transcript_display.tool_clock.pause();
+        if s.composer.pending() && s.composer.deferred_prompt_receipt.is_none() {
+            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+        }
+        s.composer.picker.set_attachments_supported(false);
+        s.status_permissions.online(false);
+        s.status_usage.disconnect();
+        suspend_preserving_page_retry(s);
+        git::online(s, false);
+        if let Some(files) = &mut s.files {
+            files.online(false);
+        }
+        if let Some(a) = s.agent.as_mut() {
+            a.online = false;
+            a.attention.disconnected();
+        }
+        if !terminal_phase {
+            s.phase = Phase::Failed;
+        }
+        return true;
+    }
+    false
+}
+
+pub(super) fn suspend_preserving_page_retry(s: &mut State) {
+    let saved_retry = s.transcript_display.timeline.page_retry;
+    let saved_history_error = s.history_error;
+    let pending_edge = s
+        .transcript_display
+        .timeline
+        .paging
+        .as_ref()
+        .map(|(_, edge)| *edge);
+    chat::reader::suspend(s);
+    if let Some(edge) = pending_edge.or(saved_retry) {
+        s.transcript_display.timeline.page_retry = Some(edge);
+        s.history_error = true;
+    } else {
+        s.history_error = saved_history_error;
+    }
+}

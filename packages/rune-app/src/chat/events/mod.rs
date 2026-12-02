@@ -1,0 +1,610 @@
+mod connection;
+mod content;
+mod sync;
+mod workspace;
+
+use crate::{
+    Phase, State, chat, composer, settings,
+    transport::{self, Event},
+    workspace as app_workspace,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Step {
+    Applied,
+    Skip,
+    SkipChanged,
+}
+
+pub(crate) fn confirms_prompt(event: &Event, id: &str, role: &str) -> bool {
+    use codenomad_client::inbox::InboxDelta;
+    let matches_row = |row: &crate::Message| row.id == id && row.role == role;
+    match event {
+        Event::ShellObserved { id: observed } => role == "shell" && observed == id,
+        Event::Message(row) => matches_row(row),
+        Event::History(rows) => rows.iter().any(|row| matches_row(row)),
+        Event::Sync(page) | Event::ReaderSync { page, .. } => {
+            page.rows.iter().any(|row| matches_row(row))
+        }
+        Event::Inbox {
+            items,
+            authoritative: true,
+            fence,
+        } if role == "user" => {
+            fence.as_ref().is_none_or(|fence| fence.is_valid())
+                && items.iter().any(|item| item.id == id)
+        }
+        Event::InboxDelta(InboxDelta::Upsert(item)) if role == "user" => item.id == id,
+        Event::InboxDelta(
+            InboxDelta::Delivery { id: native, .. } | InboxDelta::Removed(native),
+        ) if role == "user" => native == id,
+        _ => false,
+    }
+}
+
+pub(super) fn defer_prompt_receipt(
+    s: &State,
+    attempted: &str,
+    outcome: &transport::PromptOutcome,
+) -> bool {
+    s.composer.pending_prompt_id() == Some(attempted)
+        && match outcome {
+            transport::PromptOutcome::Rejected => true,
+            transport::PromptOutcome::Confirmed(id) => id != attempted,
+            transport::PromptOutcome::Unconfirmed => false,
+        }
+}
+
+pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
+    let (changed, deleted) = drain_chat(s, limit, true, true, false, None);
+    if deleted {
+        app_workspace::note_session_deleted(s);
+    }
+    changed
+}
+
+pub(crate) fn poll_hidden_chat(
+    s: &mut State,
+    limit: usize,
+    active_has_stream: bool,
+) -> (bool, bool) {
+    drain_chat(s, limit, false, !active_has_stream, false, None)
+}
+
+pub(crate) fn poll_chat_for_window(
+    s: &mut State,
+    limit: usize,
+    defer_reader_sync: bool,
+    clock: f64,
+) -> bool {
+    let (changed, deleted) = drain_chat(s, limit, true, true, defer_reader_sync, Some(clock));
+    if deleted {
+        app_workspace::note_session_deleted(s);
+    }
+    changed
+}
+
+/// Applies all queued conversation events on the active tab during tab closure without discarding
+/// non-deletion updates if closure is deferred, returning whether `Event::SessionDeleted` arrived.
+pub(crate) fn drain_active_incoming_deleted(s: &mut State) -> bool {
+    let _ = chat::reader::settle_discarded_inbox(s);
+    drain_chat(s, 1024, true, true, false, None).1
+}
+
+/// Drains queued prompt confirmations and `Event::SessionDeleted` from the outgoing session's
+/// incoming and reader channels before leaving or rebinding that session, without starting new
+/// refreshes on the session being left.
+pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
+    let _ = chat::reader::settle_discarded_inbox(s);
+    let mut session_deleted = false;
+    let mut receipt = s.composer.deferred_prompt_receipt.take();
+    let shell_id = s
+        .composer
+        .outgoing_attempt()
+        .and_then(|(id, role)| (role == "shell").then_some(id))
+        .or_else(|| s.composer.restored_shell_receipt_id())
+        .map(str::to_owned);
+    let mut shell_seen = false;
+    for _ in 0..1024 {
+        let observation = s.incoming.as_ref().and_then(|r| r.try_recv().ok());
+        let event = observation.or_else(|| {
+            let history_bounds = s.tool_diff_preferences.history_bounds.get();
+            let reading = s.transcript_display.reading();
+            let cached_gap =
+                s.history_detached || s.reader.as_ref().is_some_and(chat::reader::Reader::has_gap);
+            s.reader.as_mut().and_then(|reader| {
+                reader.take_next(false, reading, history_bounds, cached_gap, None)
+            })
+        });
+        let Some(event) = event else { break };
+        let event = match event {
+            Event::ReaderNavigation {
+                page,
+                version,
+                fence,
+                preview: false,
+            } if fence.is_current() => Event::ReaderSync { page, version },
+            event => event,
+        };
+        shell_seen |= shell_id
+            .as_ref()
+            .is_some_and(|id| confirms_prompt(&event, id, "shell"));
+        match event {
+            Event::SessionDeleted => session_deleted = true,
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
+                s.panel_scripts.revalidate();
+            }
+            Event::Workspace(
+                event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
+                | codenomad_client::transport::WorkspaceEvent::SessionGoalChanged { .. }
+                | codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
+                    ..
+                }
+                | codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged {
+                    ..
+                }
+                | codenomad_client::transport::WorkspaceEvent::ServicesConfigChanged {
+                    ..
+                }),
+            ) => s.status_services.event(&event),
+            Event::InboxDelta(delta) => match &delta {
+                codenomad_client::inbox::InboxDelta::Upsert(item) => {
+                    composer::confirm_unconfirmed_id(s, &item.id);
+                }
+                codenomad_client::inbox::InboxDelta::Delivery { id, .. }
+                | codenomad_client::inbox::InboxDelta::Removed(id) => {
+                    composer::confirm_unconfirmed_id(s, id);
+                }
+            },
+            Event::Inbox {
+                items,
+                authoritative: true,
+                ..
+            } => {
+                for item in &items {
+                    composer::confirm_unconfirmed_id(s, &item.id);
+                }
+            }
+            Event::PromptAcknowledged { attempted, outcome } => {
+                if shell_id.as_ref() == Some(&attempted)
+                    || defer_prompt_receipt(s, &attempted, &outcome)
+                {
+                    receipt = Some((attempted, outcome));
+                } else {
+                    composer::acknowledge(s, &attempted, outcome);
+                }
+            }
+            Event::Message(m) => {
+                if m.role == "user" {
+                    composer::confirm_unconfirmed_id(s, &m.id);
+                }
+            }
+            Event::History(messages) => {
+                for m in &messages {
+                    if m.role == "user" {
+                        composer::confirm_unconfirmed_id(s, &m.id);
+                    }
+                }
+            }
+            Event::Sync(page) | Event::ReaderSync { page, .. } => {
+                for m in &page.rows {
+                    if m.role == "user" {
+                        composer::confirm_unconfirmed_id(s, &m.id);
+                    }
+                }
+            }
+            Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
+                for m in &page.rows {
+                    if m.role == "user" {
+                        composer::confirm_unconfirmed_id(s, &m.id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = chat::reader::settle_discarded_inbox(s);
+    if shell_seen && let Some(id) = shell_id {
+        composer::observe_shell(s, &id);
+    }
+    if let Some((attempted, outcome)) = receipt {
+        composer::acknowledge(s, &attempted, outcome);
+    }
+    session_deleted
+}
+
+fn drain_chat(
+    s: &mut State,
+    limit: usize,
+    visible: bool,
+    affects_preferences: bool,
+    defer_reader_sync: bool,
+    clock: Option<f64>,
+) -> (bool, bool) {
+    let mut changed = false;
+    if !crate::launcher::selection_pending(s) {
+        if let Some(reader) = &mut s.reader {
+            reader.resume_after_selection();
+        }
+        crate::timeline::resume_after_selection(s);
+    }
+    if let Some(active) = crate::workspace::active_session(s).map(str::to_owned) {
+        let mut descendants = std::collections::HashSet::new();
+        let mut queue = std::collections::VecDeque::from([active]);
+        while let Some(cursor) = queue.pop_front() {
+            if descendants.len() >= 256 {
+                break;
+            }
+            if let Some(l) = s.screen.launcher()
+                && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+            {
+                for child in conn.session_children(project, &cursor) {
+                    if descendants.insert(child.id.clone()) {
+                        queue.push_back(child.id);
+                    }
+                }
+            }
+            for child_id in crate::workspace::session_children_ids(s, &cursor) {
+                if descendants.insert(child_id.clone()) {
+                    queue.push_back(child_id);
+                }
+            }
+        }
+        if let Some(agent) = s.agent.as_mut() {
+            changed |= agent.sync_descendants(descendants);
+        }
+    }
+    let agent_changed = s.agent.as_mut().is_some_and(|a| a.poll());
+    changed |= agent_changed;
+    let mut session_deleted = false;
+    if agent_changed
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::independent_status)
+        && let Some(agent) = &s.agent
+        && agent.online
+        && agent.known
+        && s.phase != Phase::Failed
+    {
+        let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
+        s.phase = if running.unwrap_or(agent.running) {
+            Phase::Streaming
+        } else {
+            Phase::Ready
+        };
+    }
+    let mut drained = false;
+    for _ in 0..limit {
+        let observation = s.incoming.as_ref().and_then(|r| r.try_recv().ok());
+        let content_lane = observation.is_none();
+        let event = observation.or_else(|| {
+            let history_bounds = s.tool_diff_preferences.history_bounds.get();
+            let reading = s.transcript_display.reading();
+            let cached_gap =
+                s.history_detached || s.reader.as_ref().is_some_and(chat::reader::Reader::has_gap);
+            s.reader.as_mut().and_then(|reader| {
+                reader.take_next(
+                    defer_reader_sync,
+                    reading,
+                    history_bounds,
+                    cached_gap,
+                    clock,
+                )
+            })
+        });
+        let Some(event) = event else {
+            drained = !s
+                .reader
+                .as_ref()
+                .is_some_and(chat::reader::Reader::has_deferred_sync);
+            break;
+        };
+        let event = match event {
+            Event::ReaderNavigation {
+                page,
+                version,
+                fence,
+                preview,
+            } if fence.is_current() => {
+                if preview {
+                    if let Some(reader) = &mut s.reader {
+                        if reader.resuming_latest() && !s.messages.is_empty() {
+                            if reader.preview_latest(
+                                fence,
+                                s.transcript_display.reading(),
+                                (&mut s.messages, &mut s.can_older),
+                                page,
+                            ) {
+                                s.transcript_display
+                                    .reading_mut()
+                                    .note_content_layout_change();
+                                crate::timeline::structure_changed(s);
+                                s.revision += 1;
+                                changed = true;
+                            }
+                        } else if s.messages.is_empty() && reader.preview_initial(fence, &page) {
+                            s.can_older = page.older.is_some();
+                            s.messages = page.rows;
+                            crate::timeline::first_window_visible(s);
+                            s.revision += 1;
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+                Event::ReaderSync { page, version }
+            }
+            Event::ReaderNavigation { preview, fence, .. } => {
+                if !preview
+                    && fence.placement_current()
+                    && let Some(reader) = &mut s.reader
+                    && (reader.resuming_oldest() || reader.resuming_latest())
+                {
+                    reader.restart_resume();
+                }
+                continue;
+            }
+            event => event,
+        };
+        crate::timeline::observe(s, &event);
+        let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
+            if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
+        settings::connection_event(s, &event, affects_preferences);
+        let step = match event {
+            Event::Connected(backend) => {
+                connection::handle_connected(s, backend, affects_preferences);
+                Step::Applied
+            }
+            Event::AgentHint(catalog) => {
+                connection::handle_agent_hint(s, catalog);
+                Step::Applied
+            }
+            Event::UpstreamReady => {
+                if let Some(reader) = &mut s.reader {
+                    reader.stream_reconnected();
+                }
+                Step::Applied
+            }
+            Event::AgentControl(lane) => {
+                if let Some(a) = s.agent.as_mut() {
+                    match lane {
+                        codenomad_client::transport::AgentLane::Session => a.refresh_session(false),
+                        codenomad_client::transport::AgentLane::Permissions => {
+                            a.refresh_permissions()
+                        }
+                        codenomad_client::transport::AgentLane::Forms => a.refresh_forms(),
+                        codenomad_client::transport::AgentLane::ExternalRequests => {
+                            a.refresh_external_requests()
+                        }
+                    }
+                }
+                Step::Applied
+            }
+            Event::ExternalRequestResolved { form, id } => {
+                if let Some(a) = s.agent.as_mut() {
+                    a.resolve_external_request(form, &id);
+                }
+                Step::Applied
+            }
+            Event::SessionUsage(usage) => {
+                if let Some(agent) = &mut s.agent {
+                    agent.observe_usage(usage);
+                }
+                Step::Applied
+            }
+            Event::FamilyUsage(change) => {
+                if s.transcript_display.usage_family.event(change) {
+                    Step::Applied
+                } else {
+                    Step::Skip
+                }
+            }
+            Event::ObservedRunning { running, version } => {
+                connection::handle_observed_running(s, running, version);
+                Step::Applied
+            }
+            Event::ProviderUsageWatch(watch) => {
+                s.status_usage.watch(watch);
+                Step::Applied
+            }
+            Event::Workspace(event) => workspace::handle_workspace(s, event),
+            Event::Preferences(owner) => {
+                connection::handle_preferences(s, owner);
+                Step::Applied
+            }
+            Event::InitialWindowPreview {
+                rows,
+                can_older,
+                boundary,
+            } => {
+                if visible && sync::install_initial_preview(s, rows, can_older, boundary) {
+                    Step::SkipChanged
+                } else {
+                    Step::Skip
+                }
+            }
+            event @ (Event::Sync(_)
+            | Event::ReaderSync { .. }
+            | Event::GuardedReaderSync { .. }) => {
+                sync::handle_sync(s, event, visible, stale_activity, clock)
+            }
+            Event::Older(page) => {
+                chat::reader::install_page(s, page, None);
+                Step::Applied
+            }
+            Event::PageOffered {
+                page,
+                admit,
+                cancelled,
+            } => {
+                if let Some(edge) = chat::reader::admit_page(s, &cancelled, || admit.accept()) {
+                    chat::reader::install_page(s, page, Some(edge));
+                }
+                Step::Applied
+            }
+            Event::Reconnecting => {
+                connection::handle_reconnecting(s, false);
+                Step::Applied
+            }
+            Event::ConnectionLost => {
+                connection::handle_reconnecting(s, true);
+                Step::Applied
+            }
+            Event::PagingFailed => {
+                chat::reader::cancel_page(s);
+                s.paging = false;
+                s.history_error = true;
+                Step::Applied
+            }
+            Event::RevertChanged => {
+                sync::handle_revert_changed(s);
+                Step::Applied
+            }
+            Event::PageFailed(cancelled) => {
+                chat::reader::admit_page(s, &cancelled, || false);
+                Step::Applied
+            }
+            Event::Anchor {
+                ticket,
+                page,
+                admit,
+            } => {
+                crate::timeline::admit(s, ticket, page, admit);
+                Step::Applied
+            }
+            Event::AnchorFailed(ticket) => {
+                crate::timeline::failed(s, ticket);
+                Step::Applied
+            }
+            Event::ReaderNavigation { .. } => Step::Skip,
+            Event::HistoryInvalidated => {
+                connection::handle_history_invalidated(s);
+                Step::Applied
+            }
+            Event::SessionDeleted => {
+                session_deleted = true;
+                connection::handle_history_invalidated(s);
+                Step::Applied
+            }
+            Event::WorkspaceMissing => {
+                connection::handle_workspace_missing(s);
+                Step::Applied
+            }
+            Event::History(messages) => {
+                content::handle_history(s, messages);
+                Step::Applied
+            }
+            Event::Message(m) => {
+                content::handle_message(s, m);
+                Step::Applied
+            }
+            Event::Inbox {
+                items,
+                authoritative,
+                fence,
+            } => content::handle_inbox(s, items, authoritative, fence),
+            Event::InboxDelta(delta) => content::handle_inbox_delta(s, delta, visible),
+            Event::InboxFailed => {
+                s.transcript_display.queue.failed();
+                Step::Applied
+            }
+            Event::PromptAcknowledged { attempted, outcome } => {
+                content::handle_prompt_acknowledged(s, attempted, outcome);
+                Step::Applied
+            }
+            Event::ShellObserved { id } => {
+                composer::observe_shell(s, &id);
+                Step::Applied
+            }
+            Event::Text(id, event) => content::handle_text(s, id, event, visible),
+            Event::Reasoning(id, event) => content::handle_reasoning(s, id, event, visible),
+            Event::StepUsage(id, usage) => content::handle_step_usage(s, id, usage),
+            Event::Tool(id, tool) => content::handle_tool(s, id, tool, visible),
+            Event::Done => {
+                s.phase = Phase::Ready;
+                if visible {
+                    super::session_cache::remember(s);
+                }
+                Step::Applied
+            }
+            Event::Failed if content_lane => {
+                connection::handle_content_failed(s);
+                Step::Applied
+            }
+            event @ (Event::AuthenticationRequired(..) | Event::Failed) => {
+                connection::handle_auth_or_failed(s, event)
+            }
+        };
+        match step {
+            Step::Applied => {
+                s.revision += 1;
+                changed = true;
+            }
+            Step::SkipChanged => {
+                changed = true;
+            }
+            Step::Skip => {}
+        }
+    }
+    if drained && let Some((attempted, outcome)) = s.composer.deferred_prompt_receipt.take() {
+        composer::acknowledge(s, &attempted, outcome);
+        std::mem::take(&mut s.composer.restored);
+        app_workspace::capture(s);
+        s.revision += 1;
+        changed = true;
+    }
+    if connection::handle_incoming_closed(s) {
+        changed = true;
+    }
+    if let Some(reader) = &mut s.reader
+        && reader.provisional_expired()
+    {
+        (s.messages, s.can_older) = reader.expire_preview();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    if visible
+        && s.messages.is_empty()
+        && s.transcript_display.messages.backend().is_some()
+        && let Some(page) = s
+            .reader
+            .as_mut()
+            .and_then(chat::reader::Reader::take_prefetched)
+    {
+        // The broker and point read agree on placement. The live reader still owns activity,
+        // attachments and settlement until its fenced sync completes.
+        let (rows, can_older) = sync::initial_viewport(s, page.rows, page.older.is_some());
+        s.can_older = can_older;
+        s.messages = rows;
+        if s.conversation_stream_connected {
+            crate::timeline::first_window_visible(s);
+        }
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    if super::tools::children::Children::poll_and_promote(s)
+        | s.transcript_display.pictures.poll_in_view(
+            &s.reads,
+            &s.wake,
+            &s.transcript_display.tool_clock,
+            s.tool_diff_preferences.history_bounds.get(),
+        )
+        | super::receipts::Receipts::poll(s, visible)
+    {
+        s.revision += 1;
+        changed = true;
+    }
+    changed |= chat::reader::settle_discarded_inbox(s);
+    (
+        changed | super::usage::family::Totals::poll(s),
+        session_deleted,
+    )
+}
