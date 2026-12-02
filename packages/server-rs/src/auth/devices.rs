@@ -18,10 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -96,6 +97,7 @@ pub struct Devices {
     written: HashMap<Uuid, Instant>,
     failures: u32,
     reset: Instant,
+    persist_gate: Arc<tokio::sync::Mutex<()>>,
 }
 fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
     let mut b = [0; N];
@@ -117,7 +119,7 @@ pub fn direct_origin(origin: &str) -> bool {
 }
 /// The reference's `remote-control-devices.json` in the private data folder, shared with it: a device
 /// paired by either server is admitted, and revoked, by both. An earlier `devices/` copy moves there once.
-pub fn open(data: &Path, tls: Option<&tls::Listener>) -> Result<Lock<Devices>, Fail> {
+pub fn open(data: &Path, tls: Option<&tls::Listener>) -> Result<Arc<Lock<Devices>>, Fail> {
     let file = data.join("remote-control-devices.json");
     let earlier = data.join("devices").join("remote-control-devices.json");
     if !file.exists() && earlier.is_file() {
@@ -127,14 +129,14 @@ pub fn open(data: &Path, tls: Option<&tls::Listener>) -> Result<Lock<Devices>, F
         Some(tls) => (tls.origin.clone(), tls.direct_origins.clone(), tls.ingress),
         None => (String::new(), Vec::new(), false),
     };
-    Ok(Lock::new(Devices::open(file, origin, origins, ingress)?))
+    Ok(Arc::new(Lock::new(Devices::open(file, origin, origins, ingress)?)))
 }
 
 #[cfg(test)]
-pub(crate) fn open_for_test(data: &Path, origin: String, origins: Vec<String>) -> Lock<Devices> {
-    Lock::new(
+pub(crate) fn open_for_test(data: &Path, origin: String, origins: Vec<String>) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
         Devices::open_with_policy(data.join("remote-control-devices.json"), origin, origins, false, false).unwrap(),
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -143,15 +145,17 @@ pub(crate) fn open_for_test_with_policy(
     origin: String,
     origins: Vec<String>,
     disabled_by_admin: bool,
-) -> Lock<Devices> {
-    Lock::new(
+) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
         Devices::open_with_policy(data.join("remote-control-devices.json"), origin, origins, false, disabled_by_admin)
             .unwrap(),
-    )
+    ))
 }
 #[cfg(test)]
-pub(crate) fn open_ingress_for_test(data: &Path, origin: String) -> Lock<Devices> {
-    Lock::new(Devices::open(data.join("remote-control-devices.json"), origin.clone(), vec![origin], true).unwrap())
+pub(crate) fn open_ingress_for_test(data: &Path, origin: String) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
+        Devices::open(data.join("remote-control-devices.json"), origin.clone(), vec![origin], true).unwrap(),
+    ))
 }
 /// Expired pairings and sessions leave the registry within 250 ms.
 pub async fn sweep(app: Shared, stop: CancellationToken) {
@@ -195,34 +199,8 @@ impl Devices {
     pub fn starts_on_launch(&self) -> bool {
         self.doc.enabled == Some(true)
     }
-    pub fn set_starts_on_launch(&mut self, enabled: bool) -> Result<(), Fail> {
-        let _lock = self.lock_registry()?;
-        let disk = Self::read_disk(&self.file)?;
-        if !enabled && disk.is_none() && !self.persisted && !self.starts_on_launch() {
-            return Ok(());
-        }
-        let mut doc = disk.unwrap_or_else(|| self.doc.clone());
-        if !self.pending_revocations.is_empty() {
-            doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
-        }
-        if enabled && doc.enabled == Some(true) && self.persisted && self.pending_revocations.is_empty() {
-            self.doc = doc;
-            return Ok(());
-        }
-        doc.enabled = Some(enabled);
-        self.persist(&doc)?;
-        self.doc = doc;
-        self.persisted = true;
-        self.pending_revocations.clear();
-        self.revocation_locked = false;
-        Ok(())
-    }
-    /// The stable tunnel route, persisted on first use so hosts that never enable Remote Control write nothing.
-    pub fn route(&mut self) -> Result<String, Fail> {
-        if !self.persisted {
-            self.mutate_persisted(|_| {})?;
-        }
-        Ok(self.doc.route.clone())
+    pub fn is_persisted(&self) -> bool {
+        self.persisted && self.pending_revocations.is_empty()
     }
     pub fn paired_count(&self) -> usize {
         self.doc.devices.iter().filter(|d| d.live()).count()
@@ -313,6 +291,7 @@ impl Devices {
             written,
             failures: 0,
             reset,
+            persist_gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
     fn valid_doc(doc: &Document) -> bool {
@@ -348,31 +327,24 @@ impl Devices {
             Err(e) => Err(e.into()),
         }
     }
-    fn lock_registry(&self) -> Result<fs::File, Fail> {
-        if let Some(parent) = self.file.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
+    fn apply_persisted_doc(&mut self, mut doc: Document, flushed_revocations: &HashSet<Uuid>, mark_persisted: bool) {
+        if mark_persisted {
+            self.persisted = true;
+            if !flushed_revocations.is_empty() {
+                self.pending_revocations.retain(|id, _| !flushed_revocations.contains(id));
+            }
+            if self.pending_revocations.is_empty() {
+                self.revocation_locked = false;
+            }
         }
-        let lock_path = self.file.with_extension("json.lock");
-        let mut opts = fs::OpenOptions::new();
-        opts.create(true).read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        if !self.pending_revocations.is_empty() {
+            doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
         }
-        let lock_file = opts.open(lock_path)?;
-        lock_file.lock()?;
-        Ok(lock_file)
+        self.doc = doc;
     }
-    fn persist(&self, doc: &Document) -> Result<(), Fail> {
-        Ok(write_private(&self.file, format!("{}\n", serde_json::to_string_pretty(doc)?).as_bytes())?)
-    }
-    /// Serializes writes across backends and merges the latest on-disk device list before applying
-    /// a mutation, so one backend's flag update never resurrects a device revoked by another.
+    #[cfg(test)]
     fn mutate_persisted<R>(&mut self, update: impl FnOnce(&mut Document) -> R) -> Result<R, Fail> {
-        let _lock = self.lock_registry()?;
+        let _lock = lock_registry_file(&self.file)?;
         let mut doc = match Self::read_disk(&self.file)? {
             Some(disk) => disk,
             None => self.doc.clone(),
@@ -381,7 +353,7 @@ impl Devices {
             doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
         }
         let result = update(&mut doc);
-        self.persist(&doc)?;
+        persist_doc(&self.file, &doc)?;
         self.doc = doc;
         self.persisted = true;
         self.pending_revocations.clear();
@@ -414,12 +386,12 @@ impl Devices {
             self.drop_principal(id);
         }
     }
-    pub fn authenticate(
+    fn match_token(
         &mut self,
         token: &str,
         origin: Option<&str>,
         tunnel_active: bool,
-    ) -> Option<(Uuid, CancellationToken)> {
+    ) -> Option<(Uuid, bool, String, bool)> {
         if self.disabled_by_admin || self.revocation_locked || token.len() != 43 {
             return None;
         }
@@ -436,7 +408,25 @@ impl Devices {
         let is_tunnel = d.origin.is_none();
         let now = crate::now();
         d.last_seen_at = now.clone();
-        if self.written.get(&id).is_none_or(|t| t.elapsed() >= Duration::from_secs(600)) {
+        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        Some((id, is_tunnel, now, needs_persist))
+    }
+    fn principal_token(&mut self, id: Uuid, is_tunnel: bool) -> CancellationToken {
+        let entry = self.tokens.entry(id).or_insert_with(|| (is_tunnel, CancellationToken::new()));
+        if entry.1.is_cancelled() {
+            *entry = (is_tunnel, CancellationToken::new());
+        }
+        entry.1.clone()
+    }
+    #[cfg(test)]
+    pub fn authenticate(
+        &mut self,
+        token: &str,
+        origin: Option<&str>,
+        tunnel_active: bool,
+    ) -> Option<(Uuid, CancellationToken)> {
+        let (id, is_tunnel, now, needs_persist) = self.match_token(token, origin, tunnel_active)?;
+        if needs_persist {
             let still_present = self
                 .mutate_persisted(|doc| {
                     if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
@@ -453,11 +443,7 @@ impl Devices {
             }
             self.written.insert(id, Instant::now());
         }
-        let entry = self.tokens.entry(id).or_insert_with(|| (is_tunnel, CancellationToken::new()));
-        if entry.1.is_cancelled() {
-            *entry = (is_tunnel, CancellationToken::new());
-        }
-        Some((id, entry.1.clone()))
+        Some((id, self.principal_token(id, is_tunnel)))
     }
     pub fn is_server_device(&self, id: Uuid) -> bool {
         self.doc.devices.iter().any(|d| d.id == id && (d.server || d.name.starts_with("CodeNomad ·")))
@@ -477,14 +463,14 @@ impl Devices {
         }
         Ok(reply)
     }
-    fn exchange(
+    fn prepare_exchange(
         &mut self,
         code: &str,
         name: String,
         origin: Option<&str>,
         tunnel_active: bool,
         server: bool,
-    ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
+    ) -> Result<Option<(Device, Value, String)>, Fail> {
         if self.disabled_by_admin || self.revocation_locked {
             return Ok(None);
         }
@@ -515,6 +501,20 @@ impl Devices {
             server,
         };
         let public = d.public();
+        Ok(Some((d, public, token)))
+    }
+    #[cfg(test)]
+    fn exchange(
+        &mut self,
+        code: &str,
+        name: String,
+        origin: Option<&str>,
+        tunnel_active: bool,
+        server: bool,
+    ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
+        let Some((d, public, token)) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
+            return Ok(None);
+        };
         let evicted = self.mutate_persisted(|doc| {
             doc.devices.retain(Device::live);
             let evicted = if doc.devices.len() >= 32 {
@@ -542,6 +542,251 @@ impl Devices {
     }
 }
 
+fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let lock_path = file.with_extension("json.lock");
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let lock_file = opts.open(lock_path)?;
+    lock_file.lock()?;
+    Ok(lock_file)
+}
+
+fn persist_doc(file: &Path, doc: &Document) -> Result<(), Fail> {
+    Ok(write_private(file, format!("{}\n", serde_json::to_string_pretty(doc)?).as_bytes())?)
+}
+
+/// Serializes writes across backends and offloads the blocking file lock and disk I/O off Tokio
+/// workers inside a detached task holding an owned `persist_gate` guard so caller cancellation
+/// never releases the gate early or leaves memory out of sync with disk.
+async fn mutate_persisted_async<R, F>(devices: &Arc<Lock<Devices>>, update: F) -> Result<R, String>
+where
+    R: Send + 'static,
+    F: FnOnce(&mut Document) -> R + Send + 'static,
+{
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        let (file, fallback, pending_ids) = {
+            let d = devices.lock().unwrap();
+            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<(Document, R), String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
+                    Some(disk) => disk,
+                    None => fallback,
+                };
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                let result = update(&mut doc);
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok((doc, result))
+            })();
+            (io, res)
+        })
+        .await
+        .map_err(|e| format!("Device registry task failed: {e}"))?;
+        let (doc, result) = outcome?;
+        {
+            let mut d = devices.lock().unwrap();
+            d.apply_persisted_doc(doc, &pending_ids, true);
+        }
+        drop(io);
+        Ok(result)
+    })
+    .await
+    .map_err(|e| format!("Device registry task failed: {e}"))?
+}
+
+pub async fn set_starts_on_launch_async(devices: &Arc<Lock<Devices>>, enabled: bool) -> Result<(), String> {
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        let (file, fallback, persisted, starts_on_launch, pending_ids) = {
+            let d = devices.lock().unwrap();
+            (
+                d.file.clone(),
+                d.doc.clone(),
+                d.persisted,
+                d.starts_on_launch(),
+                d.pending_revocations.keys().copied().collect::<HashSet<_>>(),
+            )
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<Option<(Document, bool)>, String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let disk = Devices::read_disk(&file).map_err(|e| e.to_string())?;
+                if !enabled && disk.is_none() && !persisted && !starts_on_launch {
+                    return Ok(None);
+                }
+                let mut doc = disk.unwrap_or(fallback);
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                if enabled && doc.enabled == Some(true) && persisted && pending_for_task.is_empty() {
+                    return Ok(Some((doc, false)));
+                }
+                doc.enabled = Some(enabled);
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok(Some((doc, true)))
+            })();
+            (io, res)
+        })
+        .await
+        .map_err(|e| format!("Device registry task failed: {e}"))?;
+        let outcome = outcome?;
+        if let Some((doc, wrote)) = outcome {
+            let mut d = devices.lock().unwrap();
+            d.apply_persisted_doc(doc, &pending_ids, wrote);
+        }
+        drop(io);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Device registry task failed: {e}"))?
+}
+
+/// The stable tunnel route, persisted on first use so hosts that never enable Remote Control write nothing.
+pub async fn route_async(devices: &Arc<Lock<Devices>>) -> Result<String, String> {
+    {
+        let d = devices.lock().unwrap();
+        if d.persisted {
+            return Ok(d.doc.route.clone());
+        }
+    }
+    mutate_persisted_async(devices, |doc| doc.route.clone()).await
+}
+
+pub async fn authenticate_async(
+    devices: &Arc<Lock<Devices>>,
+    token: &str,
+    origin: Option<&str>,
+    tunnel_active: bool,
+) -> Option<(Uuid, CancellationToken)> {
+    let (id, is_tunnel, now) = {
+        let mut d = devices.lock().unwrap();
+        let (id, is_tunnel, now, needs_persist) = d.match_token(token, origin, tunnel_active)?;
+        if !needs_persist {
+            return Some((id, d.principal_token(id, is_tunnel)));
+        }
+        (id, is_tunnel, now)
+    };
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        // Re-check `written` under `persist_gate` to collapse concurrent 600 s touch bursts into one write.
+        let (file, fallback, pending_ids) = {
+            let mut d = devices.lock().unwrap();
+            if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(|x| x.id == id && x.live()) {
+                d.drop_principal(id);
+                return None;
+            }
+            if d.written.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+                return Some((id, d.principal_token(id, is_tunnel)));
+            }
+            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<(Document, bool), String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
+                    Some(disk) => disk,
+                    None => fallback,
+                };
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                let still_present = if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
+                    entry.last_seen_at = now;
+                    true
+                } else {
+                    false
+                };
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok((doc, still_present))
+            })();
+            (io, res)
+        })
+        .await
+        .ok()?;
+        let (doc, still_present) = outcome.ok()?;
+        let mut d = devices.lock().unwrap();
+        d.apply_persisted_doc(doc, &pending_ids, true);
+        drop(io);
+        if !still_present
+            || d.disabled_by_admin
+            || d.revocation_locked
+            || !d.doc.devices.iter().any(|x| x.id == id && x.live())
+        {
+            d.drop_principal(id);
+            return None;
+        }
+        d.written.insert(id, Instant::now());
+        Some((id, d.principal_token(id, is_tunnel)))
+    })
+    .await
+    .ok()?
+}
+
+async fn exchange_async(
+    app: &Shared,
+    devices: &Arc<Lock<Devices>>,
+    code: &str,
+    name: String,
+    origin: Option<&str>,
+    tunnel_active: bool,
+    server: bool,
+) -> Result<Option<(Value, String)>, String> {
+    let prepared = {
+        let mut d = devices.lock().unwrap();
+        d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
+    };
+    let Some((device, public, token)) = prepared else {
+        return Ok(None);
+    };
+    let app = app.clone();
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let evicted = mutate_persisted_async(&devices, move |doc| {
+            doc.devices.retain(Device::live);
+            let evicted = if doc.devices.len() >= 32 {
+                doc.devices.sort_by(|a, b| a.last_seen_at.cmp(&b.last_seen_at));
+                Some(doc.devices.remove(0).id)
+            } else {
+                None
+            };
+            doc.devices.push(device);
+            evicted
+        })
+        .await?;
+        if let Some(id) = evicted {
+            devices.lock().unwrap().drop_principal(id);
+            app.previews.revoke_device(id);
+        }
+        Ok(Some((public, token)))
+    })
+    .await
+    .map_err(|e| format!("Device pairing task failed: {e}"))?
+}
+
 pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
         return crate::error(Status::BAD_REQUEST, "Invalid previews setting").into_response();
@@ -549,19 +794,22 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
         return crate::error(Status::BAD_REQUEST, "Invalid previews setting").into_response();
     };
-    let Some(devices) = &app.devices else { return crate::unavailable() };
-    {
-        let mut d = devices.lock().unwrap();
-        if d.mutate_persisted(|doc| {
+    let Some(devices) = app.devices.clone() else { return crate::unavailable() };
+    let app_task = app.clone();
+    let saved = tokio::spawn(async move {
+        mutate_persisted_async(&devices, move |doc| {
             doc.previews = (!enabled).then_some(false);
         })
-        .is_err()
-        {
-            return crate::error(Status::SERVICE_UNAVAILABLE, "Preview policy could not be saved").into_response();
+        .await?;
+        if !enabled {
+            app_task.previews.revoke_devices();
         }
-    }
-    if !enabled {
-        app.previews.revoke_devices();
+        Ok::<(), String>(())
+    })
+    .await
+    .is_ok_and(|res| res.is_ok());
+    if !saved {
+        return crate::error(Status::SERVICE_UNAVAILABLE, "Preview policy could not be saved").into_response();
     }
     Json(app.remote_control.status(&app, true)).into_response()
 }
@@ -625,9 +873,9 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
     let Ok(id) = Uuid::parse_str(&raw_id) else {
         return reply(Status::BAD_REQUEST, "Invalid device id");
     };
-    let Some(d) = &app.devices else { return crate::unavailable() };
-    let persisted = {
-        let mut d = d.lock().unwrap();
+    let Some(devices) = app.devices.clone() else { return crate::unavailable() };
+    {
+        let mut d = devices.lock().unwrap();
         let mut doc = d.doc.clone();
         let removed = doc.devices.iter().find(|x| x.id == id).cloned();
         doc.devices.retain(|x| x.id != id);
@@ -641,24 +889,32 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         }
         // Refuse the old token immediately even if durable revocation fails.
         d.doc = doc;
-        if d.mutate_persisted(|disk| {
+    }
+    // Cut off any live remote preview streams owned by this device immediately before disk I/O.
+    app.previews.revoke_device(id);
+    let app_task = app.clone();
+    let persisted = tokio::spawn(async move {
+        let ok = mutate_persisted_async(&devices, move |disk| {
             disk.devices.retain(|x| x.id != id);
         })
-        .is_err()
-        {
-            d.revocation_locked = true;
-            // Drain all active principals rather than leaving cancelled tokens in the map.
-            d.drop_all_principals();
-            false
-        } else {
-            true
+        .await
+        .is_ok();
+        if !ok {
+            {
+                let mut d = devices.lock().unwrap();
+                d.revocation_locked = true;
+                // Drain all active principals rather than leaving cancelled tokens in the map.
+                d.drop_all_principals();
+            }
+            app_task.previews.revoke_devices();
         }
-    };
+        ok
+    })
+    .await
+    .unwrap_or(false);
     if !persisted {
-        app.previews.revoke_devices();
         return reply(Status::SERVICE_UNAVAILABLE, "Revocation persistence unavailable");
     }
-    app.previews.revoke_device(id);
     Status::NO_CONTENT.into_response()
 }
 pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<Channel>, req: Request) -> Response {
@@ -680,17 +936,22 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
         && hostname.is_some()
         && value.as_object().is_some_and(|o| o.len() == 2);
     let tunnel_active = app.remote_control.is_tunnel_active();
-    let d = app.devices.as_ref().unwrap();
-    let mut d = d.lock().unwrap();
+    let devices = app.devices.as_ref().unwrap();
     let code = code.filter(|_| !invalid_json && (!server || valid_server));
     if let Some(code) = code {
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
-        match d.exchange(code, name, (!channel.ingress).then_some(&channel.origin), tunnel_active, server) {
-            Ok(Some((device, token, evicted))) => {
-                drop(d);
-                if let Some(id) = evicted {
-                    app.previews.revoke_device(id);
-                }
+        match exchange_async(
+            &app,
+            devices,
+            code,
+            name,
+            (!channel.ingress).then_some(&channel.origin),
+            tunnel_active,
+            server,
+        )
+        .await
+        {
+            Ok(Some((device, token))) => {
                 let no_store = (header::CACHE_CONTROL, "no-store".to_owned());
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
@@ -702,9 +963,8 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
             _ => {}
         }
     }
-    let mut failure = if (server || !channel.ingress)
-        && let Some(seconds) = d.failure()
-    {
+    let rate_limit = if server || !channel.ingress { devices.lock().unwrap().failure() } else { None };
+    let mut failure = if let Some(seconds) = rate_limit {
         (
             Status::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, seconds.to_string())],
@@ -942,6 +1202,134 @@ mod tests {
         let exchanged = exchange(State(app.clone()), Extension(channel), req).await;
         assert_eq!(exchanged.status(), Status::OK);
         assert_eq!(app.previews.logout_epoch(oldest_id), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn device_registry_lock_does_not_block_reactor_and_preserves_concurrent_revocation() {
+        let dir = crate::shared::test_dir("devices-nonblocking");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let (file, device_id, token) = {
+            let mut d = devices.lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("concurrent-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, token, _) =
+                d.exchange("concurrent-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            let id = Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap();
+            (d.file.clone(), id, token)
+        };
+
+        // Hold the OS registry lock while launching an async persistence mutation on a
+        // current_thread Tokio runtime: if lock_registry_file ran inline, this would deadlock.
+        let held = lock_registry_file(&file).unwrap();
+        let persist_task = {
+            let devices = devices.clone();
+            tokio::spawn(async move { set_starts_on_launch_async(&devices, true).await })
+        };
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!persist_task.is_finished(), "persistence must wait on spawn_blocking while OS lock is held");
+
+        // Record an in-memory pending revocation while `persist_task` is blocked on the OS lock;
+        // committing `persist_task` must never resurrect the revoked device or drop its pending mark.
+        {
+            let mut d = devices.lock().unwrap();
+            d.doc.devices.retain(|x| x.id != device_id);
+            d.drop_principal(device_id);
+            d.pending_revocations.insert(device_id, json!({"id": device_id, "revocationPending": true}));
+        }
+
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), persist_task).await.unwrap().unwrap().unwrap();
+
+        {
+            let d = devices.lock().unwrap();
+            assert!(d.starts_on_launch());
+            assert!(!d.is_paired(device_id, Some(&origin)), "revoked device must not be resurrected");
+            assert!(d.pending_revocations.contains_key(&device_id), "pending revocation must survive");
+        }
+        assert!(authenticate_async(&devices, &token, Some(&origin), false).await.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn revoke_immediately_revokes_previews_and_cancelled_set_previews_commits_side_effects() {
+        let dir = crate::shared::test_dir("devices-cancel-safe");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native,
+            PathBuf::new(),
+            Some(devices.clone()),
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let (file, device_id) = {
+            let mut d = devices.lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("cancel-revoke-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, _, _) =
+                d.exchange("cancel-revoke-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            (d.file.clone(), Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap())
+        };
+
+        // 1. `revoke` cuts off device previews immediately before awaiting disk persistence.
+        let held = lock_registry_file(&file).unwrap();
+        let revoke_task = tokio::spawn(revoke(State(app.clone()), RoutePath(device_id.to_string())));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!revoke_task.is_finished(), "revoke must wait on disk persistence while OS lock is held");
+        assert_eq!(app.previews.logout_epoch(device_id), 1, "preview revocation must not wait for disk I/O");
+        drop(held);
+        let resp = tokio::time::timeout(Duration::from_secs(5), revoke_task).await.unwrap().unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+
+        // 2. Dropping `set_previews(false)` mid-I/O keeps `persist_gate` held until blocking I/O
+        //    finishes and still commits `previews: false` to memory.
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let held = lock_registry_file(&file).unwrap();
+        let previews_task = tokio::spawn(set_previews(State(app.clone()), Bytes::from_static(br#"{"enabled":false}"#)));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(gate.try_lock().is_err(), "detached persistence task must hold persist_gate");
+        previews_task.abort();
+        let _ = previews_task.await;
+        assert!(gate.try_lock().is_err(), "cancelling HTTP handler must not release persist_gate mid-I/O");
+        drop(held);
+        let _settled = tokio::time::timeout(Duration::from_secs(5), gate.lock()).await.unwrap();
+        assert!(!devices.lock().unwrap().previews_allowed(), "memory must reflect persisted previews=false");
 
         let _ = fs::remove_dir_all(&dir);
     }

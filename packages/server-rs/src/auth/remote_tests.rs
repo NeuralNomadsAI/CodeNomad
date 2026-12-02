@@ -292,7 +292,7 @@ fn per_request_channel(
 fn build_app(
     dir: &std::path::Path,
     native: opencode::Native,
-    devices: crate::shared::panic_guard::Lock<devices::Devices>,
+    devices: Arc<crate::shared::panic_guard::Lock<devices::Devices>>,
 ) -> Shared {
     let auth = auth::Auth::new(auth::Settings {
         username: "codenomad".into(),

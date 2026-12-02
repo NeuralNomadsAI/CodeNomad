@@ -2,17 +2,17 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Weak},
 };
 
-use crate::{Error, opencode::upstream_error};
+use crate::{Error, opencode::upstream_error, shared::panic_guard::Lock};
 
 type Sessions = HashMap<PathBuf, Weak<tokio::sync::RwLock<()>>>;
 type Receipts = HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>;
-static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Mutex::default);
-static RECEIPTS: LazyLock<Mutex<Receipts>> = LazyLock::new(Mutex::default);
+static SESSIONS: LazyLock<Lock<Sessions>> = LazyLock::new(Lock::default);
+static RECEIPTS: LazyLock<Lock<Receipts>> = LazyLock::new(Lock::default);
 
-fn lock<T: Default>(locks: &Mutex<HashMap<PathBuf, Weak<T>>>, path: &Path) -> Arc<T> {
+fn lock<T: Default>(locks: &Lock<HashMap<PathBuf, Weak<T>>>, path: &Path) -> Arc<T> {
     let mut locks = locks.lock().unwrap();
     if let Some(lock) = locks.get(path).and_then(Weak::upgrade) {
         return lock;

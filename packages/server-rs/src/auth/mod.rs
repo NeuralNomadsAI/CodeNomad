@@ -10,6 +10,7 @@ pub mod remote;
 pub mod tls;
 pub mod tls_admission;
 
+use crate::shared::panic_guard::Lock;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -24,7 +25,6 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -136,7 +136,7 @@ struct SessionState {
     password_writing: bool,
 }
 
-struct PasswordWriteGuard<'a>(&'a Mutex<SessionState>);
+struct PasswordWriteGuard<'a>(&'a Lock<SessionState>);
 impl Drop for PasswordWriteGuard<'_> {
     fn drop(&mut self) {
         self.0.lock().unwrap().password_writing = false;
@@ -146,12 +146,12 @@ impl Drop for PasswordWriteGuard<'_> {
 pub struct Auth {
     settings: Settings,
     /// `None`: bootstrap only, until a password is set.
-    credentials: Mutex<CredentialStore>,
-    token: Mutex<Option<(String, Instant)>>,
+    credentials: Lock<CredentialStore>,
+    token: Lock<Option<(String, Instant)>>,
     /// The single principal of `--dangerously-skip-auth`.
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
-    sessions: Mutex<SessionState>,
+    sessions: Lock<SessionState>,
     login_budget: tokio::sync::Semaphore,
     password_change: tokio::sync::Mutex<()>,
 }
@@ -196,10 +196,10 @@ impl Auth {
         };
         Ok(Self {
             settings,
-            credentials: Mutex::new(CredentialStore { version: 0, current: credentials }),
-            token: Mutex::new(token),
+            credentials: Lock::new(CredentialStore { version: 0, current: credentials }),
+            token: Lock::new(token),
             open: Principal(CancellationToken::new()),
-            sessions: Mutex::default(),
+            sessions: Lock::default(),
             login_budget: tokio::sync::Semaphore::new(4),
             password_change: Default::default(),
         })

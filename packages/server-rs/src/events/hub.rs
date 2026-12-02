@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
@@ -12,6 +12,8 @@ use std::{
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+use crate::shared::panic_guard::Lock;
 
 /// Backlog one subscriber may hold, and all subscribers together.
 const SUBSCRIBER_BYTES: usize = 4 << 20;
@@ -108,7 +110,7 @@ struct Queue {
 
 #[derive(Default)]
 pub struct Sub {
-    queue: Mutex<Queue>,
+    queue: Lock<Queue>,
     pub ready: Notify,
     reference_files: bool,
 }
@@ -122,10 +124,10 @@ pub enum Next {
 
 #[derive(Default)]
 pub struct Hub {
-    subs: Mutex<Vec<Arc<Sub>>>,
+    subs: Lock<Vec<Arc<Sub>>>,
     /// Latest `instance.eventStatus` per workspace, replayed to new subscribers and
     /// closing a resync, as the TS bus does.
-    statuses: Mutex<HashMap<String, (u64, Arc<Frame>)>>,
+    statuses: Lock<HashMap<String, (u64, Arc<Frame>)>>,
     retained: AtomicUsize,
     pub shutdown: CancellationToken,
 }

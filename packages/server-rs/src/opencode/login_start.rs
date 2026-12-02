@@ -42,10 +42,10 @@ impl From<Failure> for Error {
 }
 
 async fn selection(app: &crate::App) -> String {
-    if let Some(binary) = super::launch::custom_binary(&app.settings) {
+    if let Some(binary) = super::launch::custom_binary(&app.settings).await {
         return binary;
     }
-    super::launch::resolve(&super::install::plan::resolve_default().await.0)
+    super::launch::resolve(&super::install::plan::resolve_default().await.0).await
 }
 
 fn executable(selected: &str) -> Result<Launch, Failure> {

@@ -5,19 +5,15 @@ use super::{
 use crate::{
     App, Error, Shared, Workspace, files,
     opencode::{self, Endpoint},
+    shared::panic_guard::Lock,
     worktrees::{self, fence},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Default)]
 pub(crate) struct RefreshQueue {
-    pending: Mutex<HashMap<String, Option<Value>>>,
+    pending: Lock<HashMap<String, Option<Value>>>,
 }
 
 static JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);

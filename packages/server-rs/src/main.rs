@@ -148,11 +148,13 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
     let positional = launch.binary.to_string_lossy();
     let binary = if !positional.is_empty() {
-        opencode::launch::resolve(&positional)
-    } else if let Some(configured) = launch.serve.then(|| opencode::launch::custom_binary(&settings)).flatten() {
+        opencode::launch::resolve(&positional).await
+    } else if launch.serve
+        && let Some(configured) = opencode::launch::custom_binary(&settings).await
+    {
         configured
     } else {
-        opencode::launch::resolve(&opencode::install::plan::resolve_default().await.0)
+        opencode::launch::resolve(&opencode::install::plan::resolve_default().await.0).await
     };
     let native = opencode::Native::connect(&binary)?;
     if !positional.is_empty() {

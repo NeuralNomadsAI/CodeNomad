@@ -1,11 +1,11 @@
 //! Session placement capture, directory identity verification, and plugin readiness checks.
-use crate::{App, Error, Shared, error};
+use crate::{App, Error, Shared, error, shared::panic_guard::Lock};
 use axum::http::StatusCode as Status;
 use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::Duration,
@@ -14,7 +14,7 @@ use std::{
 type Capture = tokio::sync::OnceCell<Result<Placement, Error>>;
 
 #[derive(Default)]
-pub struct PlacementFlights(Mutex<HashMap<(String, String), Weak<Capture>>>);
+pub struct PlacementFlights(Lock<HashMap<(String, String), Weak<Capture>>>);
 
 impl PlacementFlights {
     pub(super) fn flight(&self, id: &str, session: &str) -> Arc<Capture> {

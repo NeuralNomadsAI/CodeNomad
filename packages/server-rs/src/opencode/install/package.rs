@@ -200,7 +200,7 @@ pub fn safe_relative(name: &str) -> Option<String> {
 }
 
 /// `postinstall.mjs` of `@opencode/cli`: the platform packages to try, in order.
-pub fn candidates(dependencies: &serde_json::Map<String, Value>) -> Result<Vec<String>, String> {
+pub async fn candidates(dependencies: &serde_json::Map<String, Value>) -> Result<Vec<String>, String> {
     let platform = if cfg!(windows) {
         "windows"
     } else if cfg!(target_os = "macos") {
@@ -221,7 +221,8 @@ pub fn candidates(dependencies: &serde_json::Map<String, Value>) -> Result<Vec<S
     let base = base.ok_or_else(|| format!("OpenCode does not provide a binary for {platform}-{arch}"))?;
     let baseline = arch == "x64" && !avx2();
     let v = |s: &str| format!("{base}{s}");
-    let mut names = match (platform, arch, musl()) {
+    let is_musl = if platform == "linux" { musl().await } else { false };
+    let mut names = match (platform, arch, is_musl) {
         ("linux", "x64", true) if baseline => vec![v("-baseline-musl"), v("-musl"), v("-baseline"), v("")],
         ("linux", "x64", true) => vec![v("-musl"), v("-baseline-musl"), v(""), v("-baseline")],
         ("linux", _, true) => vec![v("-musl"), v("")],
@@ -247,19 +248,19 @@ fn avx2() -> bool {
     false
 }
 
-fn musl() -> bool {
+async fn musl() -> bool {
     if !cfg!(target_os = "linux") {
         return false;
     }
-    if Path::new("/etc/alpine-release").exists() {
+    if tokio::fs::try_exists("/etc/alpine-release").await.unwrap_or(false) {
         return true;
     }
-    let output = std::process::Command::new("ldd").arg("--version").output();
-    output.is_ok_and(|o| {
-        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
-            .to_lowercase()
-            .contains("musl")
-    })
+    let mut cmd = tokio::process::Command::new("ldd");
+    cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await;
+    matches!(output, Ok(Ok(o)) if format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+        .to_lowercase()
+        .contains("musl"))
 }
 
 #[cfg(test)]
@@ -275,8 +276,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn platform_candidates_follow_the_postinstall_order() {
+    #[tokio::test]
+    async fn platform_candidates_follow_the_postinstall_order() {
         let names = [
             "windows-x64",
             "windows-x64-baseline",
@@ -292,7 +293,7 @@ mod tests {
             "darwin-arm64",
         ];
         let deps = names.iter().map(|n| (format!("@opencode/cli-{n}"), Value::from("1.0.0"))).collect();
-        let list = candidates(&deps).unwrap();
+        let list = candidates(&deps).await.unwrap();
         assert!(!list.is_empty() && list.iter().all(|n| deps.contains_key(n)));
         if cfg!(all(windows, target_arch = "x86_64"))
             && std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|p| !p.starts_with("ARM"))
@@ -304,7 +305,12 @@ mod tests {
             };
             assert_eq!(list, expected);
         }
-        assert!(candidates(&serde_json::Map::new()).unwrap_err().starts_with("OpenCode does not provide a binary for"));
+        assert!(
+            candidates(&serde_json::Map::new())
+                .await
+                .unwrap_err()
+                .starts_with("OpenCode does not provide a binary for")
+        );
     }
 
     fn tar_entry(out: &mut Vec<u8>, name: &str, kind: u8, body: &[u8]) {

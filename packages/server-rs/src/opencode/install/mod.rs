@@ -293,7 +293,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
         return Err(Error::failed("Installed OpenCode version verification failed"));
     }
     if !bench::skip_user_path() {
-        layout::register_path(&prefix.commands())?;
+        layout::register_path(&prefix.commands()).await?;
     }
     Ok(installed(prefix))
 }
@@ -351,7 +351,7 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
     let dependencies = manifest["optionalDependencies"].as_object().cloned().unwrap_or_default();
     let source = if cfg!(windows) { "bin/opencode.exe" } else { "bin/opencode" };
     let mut tried = Vec::new();
-    for name in package::candidates(&dependencies)? {
+    for name in package::candidates(&dependencies).await? {
         let Some(pinned) = dependencies[&name].as_str().filter(|v| package::exact(v)) else { continue };
         let short = name
             .strip_prefix("@opencode/")
@@ -458,7 +458,8 @@ pub async fn upgrade(app: &Shared, replace_legacy: Option<LegacyConsent>) -> Res
         _ => latest.clone(),
     };
     install_with_options(&target, current_plan.legacy.is_some().then_some(replace_legacy.as_ref()).flatten()).await?;
-    let installed = probe(&launch::resolve(&plan::resolve_default().await.0)).await.ok().flatten().unwrap_or_default();
+    let installed =
+        probe(&launch::resolve(&plan::resolve_default().await.0).await).await.ok().flatten().unwrap_or_default();
     if admission::below_minimum(&installed) || !package::exact(&installed) || newer(&target, &installed) {
         return Err(Error::new(
             "upgrade_verification_failed",

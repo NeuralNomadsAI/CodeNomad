@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::{Mutex, Weak};
+use crate::shared::panic_guard::Lock;
+use std::sync::Weak;
 
 const MAX_LOCATIONS: usize = 32;
 const MAX_PAGE: usize = 1024;
@@ -13,7 +14,7 @@ struct Connection {
 }
 
 fn connection(endpoint: &Arc<Endpoint>, unsupported: bool) -> (uuid::Uuid, bool) {
-    static LAST: Mutex<Option<Connection>> = Mutex::new(None);
+    static LAST: Lock<Option<Connection>> = Lock::new(None);
     let mut last = LAST.lock().unwrap();
     let endpoint = Arc::downgrade(endpoint);
     if last.as_ref().is_none_or(|last| !last.endpoint.ptr_eq(&endpoint)) {

@@ -13,17 +13,31 @@ use futures_util::FutureExt;
 use std::{
     convert::Infallible,
     panic::AssertUnwindSafe,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 #[derive(Default)]
 pub struct Lock<T>(Mutex<T>);
 impl<T> Lock<T> {
-    pub fn new(value: T) -> Self {
+    pub const fn new(value: T) -> Self {
         Self(Mutex::new(value))
     }
     pub fn lock(&self) -> Result<MutexGuard<'_, T>, Infallible> {
         Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[derive(Default)]
+pub struct Rw<T>(RwLock<T>);
+impl<T> Rw<T> {
+    pub const fn new(value: T) -> Self {
+        Self(RwLock::new(value))
+    }
+    pub fn read(&self) -> Result<RwLockReadGuard<'_, T>, Infallible> {
+        Ok(self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+    pub fn write(&self) -> Result<RwLockWriteGuard<'_, T>, Infallible> {
+        Ok(self.0.write().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -75,5 +89,21 @@ mod tests {
         let next = client.get(format!("{base}/count")).send().await.unwrap();
         assert_eq!(next.status(), 200);
         assert_eq!(next.text().await.unwrap(), "1");
+    }
+
+    #[test]
+    fn rw_recovers_after_writer_panic() {
+        let state = Arc::new(Rw::new(41u32));
+        let poisoned = state.clone();
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoned.write().unwrap();
+            *guard = 42;
+            panic!("expected test panic while holding write lock");
+        })
+        .join();
+        assert!(state.0.is_poisoned());
+        assert_eq!(*state.read().unwrap(), 42);
+        *state.write().unwrap() = 43;
+        assert_eq!(*state.read().unwrap(), 43);
     }
 }
