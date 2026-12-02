@@ -28,6 +28,13 @@ type Listing = std::result::Result<Vec<Package>, ()>;
 type SolidListing = std::result::Result<Vec<SolidExtension>, ()>;
 type Mutation = Result<(), &'static str>;
 const RETRY_DELAY_SECS: f64 = 4.0;
+const MAX_RETRY_DELAY_SECS: f64 = 60.0;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct FailedLoad {
+    pub(super) digest: String,
+    pub(super) retry_once: bool,
+}
 
 async fn retry_read<T, F>(read: impl Fn() -> F) -> crate::history::Result<T>
 where
@@ -66,6 +73,7 @@ pub(crate) struct Host {
     list_demanded: bool,
     listing: Option<Receiver<crate::history::Result<Vec<Package>>>>,
     list_retry_at: Option<f64>,
+    list_retry_failures: u32,
     list_failed: bool,
     cataloguing: Option<Receiver<Listing>>,
     changing: Option<(After, Receiver<Mutation>)>,
@@ -73,9 +81,11 @@ pub(crate) struct Host {
     solid_read: Option<(bool, Receiver<SolidListing>)>,
     import: import::Import,
     #[cfg(not(target_arch = "wasm32"))]
-    loading: HashMap<String, (String, Receiver<runtime::Modules>)>,
+    list_generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
-    failed_loads: HashMap<String, String>,
+    loading: HashMap<String, (String, u64, Receiver<runtime::Modules>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    failed_loads: HashMap<String, FailedLoad>,
     #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -188,7 +198,14 @@ impl Host {
     pub(crate) fn revalidate(&mut self) {
         self.listed = false;
         self.list_retry_at = None;
+        self.list_retry_failures = 0;
         self.invalidate_solid();
+    }
+
+    fn next_list_retry_delay(&mut self) -> f64 {
+        let shift = self.list_retry_failures.min(4);
+        self.list_retry_failures = self.list_retry_failures.saturating_add(1);
+        (RETRY_DELAY_SECS * f64::from(1u32 << shift)).min(MAX_RETRY_DELAY_SECS)
     }
 
     fn invalidate_solid(&mut self) {
@@ -262,6 +279,9 @@ impl Host {
             return;
         }
         self.error = None;
+        self.list_retry_failures = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.failed_loads.clear();
         self.invalidate_solid();
         self.list(wake);
         self.read_catalogue(wake);

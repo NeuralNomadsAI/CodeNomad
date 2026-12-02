@@ -31,6 +31,8 @@ use rune_theme_codenomad::{
 use std::{rc::Rc, time::Duration as StdDuration};
 
 const INVENTORY_RETRY_BACKOFF: StdDuration = StdDuration::from_secs(5);
+const INVENTORY_RETRY_MAX_BACKOFF: StdDuration = StdDuration::from_secs(300);
+const PASSIVE_INVENTORY_RETRY_CAP: u32 = 5;
 
 const CREATE_INPUT_KEY: &str = "worktree-create-input";
 const CREATE_FOCUS: &str = "worktree-create-input/value/input";
@@ -83,6 +85,7 @@ pub(crate) struct Host {
     inventory: Option<Worktrees>,
     inventory_attempted: bool,
     inventory_retry_at: Option<RuntimeInstant>,
+    inventory_retry_failures: u32,
     inventory_read: Option<(Backend, Receiver<Result<Worktrees, bool>>)>,
     create: Option<Box<CreateDialog>>,
     delete: Option<Box<DeleteDialog>>,
@@ -100,9 +103,28 @@ impl Host {
         self.inventory = None;
         self.inventory_attempted = false;
         self.inventory_retry_at = None;
+        self.inventory_retry_failures = 0;
         self.inventory_read = None;
         self.create = None;
         self.delete = None;
+    }
+
+    fn inventory_retry_delay(failures: u32) -> StdDuration {
+        let secs = INVENTORY_RETRY_BACKOFF
+            .as_secs()
+            .saturating_mul(1u64 << failures.min(6));
+        StdDuration::from_secs(secs).min(INVENTORY_RETRY_MAX_BACKOFF)
+    }
+
+    fn schedule_inventory_retry(&mut self) {
+        let delay = Self::inventory_retry_delay(self.inventory_retry_failures);
+        self.inventory_retry_failures = self.inventory_retry_failures.saturating_add(1);
+        let dialog_open = self.create.is_some() || self.delete.is_some();
+        if dialog_open || self.inventory_retry_failures < PASSIVE_INVENTORY_RETRY_CAP {
+            self.inventory_retry_at = Some(RuntimeInstant::now() + delay);
+        } else {
+            self.inventory_retry_at = None;
+        }
     }
 
     fn removable_trees(&self) -> Vec<&Worktree> {
@@ -134,6 +156,7 @@ pub(crate) fn on_worktrees_changed(s: &mut State, workspace_id: &str) {
     }
     s.shell.worktree_dialogs.inventory_attempted = false;
     s.shell.worktree_dialogs.inventory_retry_at = None;
+    s.shell.worktree_dialogs.inventory_retry_failures = 0;
     if s.git.owner.is_some() || s.shell.worktree_dialogs.inventory.is_some() {
         start_inventory_read(s, backend, true);
     }
@@ -301,6 +324,8 @@ fn refresh_after_mutation(s: &mut State, workspace_id: &str) {
             workspace_id: workspace_id.to_owned(),
         },
     );
+    s.shell.worktree_dialogs.inventory_retry_at = None;
+    s.shell.worktree_dialogs.inventory_retry_failures = 0;
     if let Some((backend, _, _)) = active_scope(s) {
         start_inventory_read(s, backend, true);
     }
@@ -321,6 +346,8 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
     let scope = s.input_scope.clone();
     let mut input = TextEdit::new("");
     input.focused = true;
+    s.shell.worktree_dialogs.inventory_retry_at = None;
+    s.shell.worktree_dialogs.inventory_retry_failures = 0;
     start_inventory_read(s, backend.clone(), true);
     s.shell.worktree_dialogs.create = Some(Box::new(CreateDialog {
         scope,
@@ -363,6 +390,8 @@ pub(crate) fn open_delete(
     }
     let scope = s.input_scope.clone();
     let can_force = can_force_delete(&backend);
+    s.shell.worktree_dialogs.inventory_retry_at = None;
+    s.shell.worktree_dialogs.inventory_retry_failures = 0;
     start_inventory_read(s, backend.clone(), true);
     s.shell.worktree_dialogs.delete = Some(Box::new(DeleteDialog {
         scope,
@@ -590,6 +619,7 @@ pub(crate) fn observe_git_inventory(s: &mut State, tx: &mut Tx) {
         host.inventory = Some(inventory);
         host.inventory_attempted = true;
         host.inventory_retry_at = None;
+        host.inventory_retry_failures = 0;
         // A reply from the parallel dialog read must not restore a checkout this inventory lost.
         host.inventory_read = None;
         revoke_missing_delete_target(s, tx);
@@ -631,6 +661,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    let dialog_open =
+        s.shell.worktree_dialogs.create.is_some() || s.shell.worktree_dialogs.delete.is_some();
+    if !dialog_open
+        && s.shell.worktree_dialogs.inventory_retry_failures >= PASSIVE_INVENTORY_RETRY_CAP
+    {
+        s.shell.worktree_dialogs.inventory_retry_at = None;
+    }
+
     let should_retry_inventory = s
         .shell
         .worktree_dialogs
@@ -654,6 +692,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Ok(worktrees)) => {
                 let updated = s.shell.worktree_dialogs.inventory.as_ref() != Some(&worktrees);
                 s.shell.worktree_dialogs.inventory_retry_at = None;
+                s.shell.worktree_dialogs.inventory_retry_failures = 0;
                 s.shell.worktree_dialogs.inventory = Some(worktrees);
                 crate::git::fence_older_worktree_read(s, &backend);
                 changed |= updated | revoke_missing_delete_target(s, tx);
@@ -662,16 +701,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if unauthorized {
                     handle_unauthorized(s, &backend);
                 } else {
-                    s.shell.worktree_dialogs.inventory_retry_at =
-                        Some(RuntimeInstant::now() + INVENTORY_RETRY_BACKOFF);
+                    s.shell.worktree_dialogs.schedule_inventory_retry();
                 }
             }
             Err(TryRecvError::Empty) => {
                 s.shell.worktree_dialogs.inventory_read = Some((backend, rx));
             }
             Err(TryRecvError::Closed) => {
-                s.shell.worktree_dialogs.inventory_retry_at =
-                    Some(RuntimeInstant::now() + INVENTORY_RETRY_BACKOFF);
+                s.shell.worktree_dialogs.schedule_inventory_retry();
             }
         }
     }
@@ -1639,5 +1676,83 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(can_delete(&rt.state));
+    }
+
+    #[test]
+    fn inventory_retry_backs_off_exponentially_and_caps_passive_retries() {
+        // Exponential backoff: 5s -> 10s -> 20s -> 40s -> 80s -> 160s -> 300s (capped).
+        assert_eq!(Host::inventory_retry_delay(0), Duration::from_secs(5));
+        assert_eq!(Host::inventory_retry_delay(1), Duration::from_secs(10));
+        assert_eq!(Host::inventory_retry_delay(2), Duration::from_secs(20));
+        assert_eq!(Host::inventory_retry_delay(3), Duration::from_secs(40));
+        assert_eq!(Host::inventory_retry_delay(4), Duration::from_secs(80));
+        assert_eq!(Host::inventory_retry_delay(5), Duration::from_secs(160));
+        assert_eq!(Host::inventory_retry_delay(6), Duration::from_secs(300));
+        assert_eq!(Host::inventory_retry_delay(10), Duration::from_secs(300));
+
+        // Passive background retries stop after PASSIVE_INVENTORY_RETRY_CAP consecutive failures.
+        let mut host = Host::default();
+        for expected in 1..PASSIVE_INVENTORY_RETRY_CAP {
+            host.schedule_inventory_retry();
+            assert_eq!(host.inventory_retry_failures, expected);
+            assert!(
+                host.inventory_retry_at.is_some(),
+                "failure {expected} should still schedule a passive retry"
+            );
+        }
+        host.schedule_inventory_retry();
+        assert_eq!(host.inventory_retry_failures, PASSIVE_INVENTORY_RETRY_CAP);
+        assert!(
+            host.inventory_retry_at.is_none(),
+            "passive retries must stop at the failure cap when no dialog is open"
+        );
+
+        // Scope reset clears the failure counter.
+        host.reset_scope(None);
+        assert_eq!(host.inventory_retry_failures, 0);
+        assert!(host.inventory_retry_at.is_none());
+
+        // Real poll loop: Ok(Ok(_)) resets failures; passive failures stop at cap;
+        // worktrees-changed event resets failures again.
+        let (base, _seen, _handle) = mock_router(|_| ("500 Internal Server Error", "{}".into()), 8);
+        let mut s = ready_state_with_server(&base, sample_trees());
+        let (backend, project, _) = active_scope(&s).unwrap();
+        let mut tx = Tx::default();
+        poll(&mut s, &mut tx);
+        s.shell.worktree_dialogs.inventory_read = None;
+
+        for expected in 1..=PASSIVE_INVENTORY_RETRY_CAP {
+            let (tx_res, rx_res) = bounded(1);
+            tx_res.try_send(Err(false)).unwrap();
+            s.shell.worktree_dialogs.inventory_read = Some((backend.clone(), rx_res));
+            poll(&mut s, &mut tx);
+            assert_eq!(s.shell.worktree_dialogs.inventory_retry_failures, expected);
+            if expected < PASSIVE_INVENTORY_RETRY_CAP {
+                assert!(s.shell.worktree_dialogs.inventory_retry_at.is_some());
+            } else {
+                assert!(s.shell.worktree_dialogs.inventory_retry_at.is_none());
+            }
+        }
+
+        // Worktrees-changed resets backoff and starts a fresh read.
+        on_worktrees_changed(&mut s, &project.id);
+        assert_eq!(s.shell.worktree_dialogs.inventory_retry_failures, 0);
+        assert!(s.shell.worktree_dialogs.inventory_retry_at.is_none());
+
+        // Ok(Ok(_)) resets backoff counter.
+        s.shell.worktree_dialogs.inventory_retry_failures = 3;
+        let (tx_ok, rx_ok) = bounded(1);
+        tx_ok
+            .try_send(Ok(Worktrees {
+                repository: Repository::Git,
+                trees: sample_trees(),
+                default_directory: None,
+                non_removable: Default::default(),
+            }))
+            .unwrap();
+        s.shell.worktree_dialogs.inventory_read = Some((backend, rx_ok));
+        poll(&mut s, &mut tx);
+        assert_eq!(s.shell.worktree_dialogs.inventory_retry_failures, 0);
+        assert!(s.shell.worktree_dialogs.inventory_retry_at.is_none());
     }
 }

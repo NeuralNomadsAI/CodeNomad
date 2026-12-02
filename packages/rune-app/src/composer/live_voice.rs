@@ -2,7 +2,7 @@
 //! plus Classic Conversation Mode composer controls, matching `use-live-voice-conversation.ts`,
 //! `live-voice-session.ts`, `live-voice-agent.ts`, and `live-voice-conversation-window.tsx`.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
 };
 
@@ -43,6 +43,35 @@ use crate::{
 
 const MAX_TRANSCRIPT_ROWS: usize = 96;
 const MAX_ROW_CHARS: usize = 4096;
+const MAX_INTERRUPTED_RESPONSES: usize = 256;
+
+#[derive(Default)]
+struct InterruptedResponses {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl InterruptedResponses {
+    fn insert(&mut self, id: String) {
+        if self.set.insert(id.clone()) {
+            self.order.push_back(id);
+            while self.order.len() > MAX_INTERRUPTED_RESPONSES {
+                if let Some(evicted) = self.order.pop_front() {
+                    self.set.remove(&evicted);
+                }
+            }
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.set.len()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveActivity {
@@ -170,7 +199,7 @@ struct ActiveRuntime {
     silence_gemini_reply: bool,
     gemini_thinking: bool,
     activity: LiveActivity,
-    interrupted_responses: HashSet<String>,
+    interrupted_responses: InterruptedResponses,
     seen_calls: HashMap<String, bool>,
 }
 
@@ -703,7 +732,7 @@ fn start_live_inner(
         silence_gemini_reply: false,
         gemini_thinking: false,
         activity: LiveActivity::Listening,
-        interrupted_responses: HashSet::new(),
+        interrupted_responses: InterruptedResponses::default(),
         seen_calls: HashMap::new(),
     });
 }
@@ -745,7 +774,7 @@ pub(crate) fn start_live_with_test_socket(
         silence_gemini_reply: false,
         gemini_thinking: false,
         activity: LiveActivity::Listening,
-        interrupted_responses: HashSet::new(),
+        interrupted_responses: InterruptedResponses::default(),
         seen_calls: HashMap::new(),
     });
 }
@@ -1526,4 +1555,33 @@ pub(crate) fn view(s: &State) -> Option<El> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_responses_is_capped_with_fifo_eviction() {
+        let mut interrupted = InterruptedResponses::default();
+        for i in 0..MAX_INTERRUPTED_RESPONSES {
+            interrupted.insert(format!("resp-{i}"));
+        }
+        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
+
+        // Re-inserting an already-tracked response id does not evict anything.
+        interrupted.insert("resp-0".into());
+        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
+        assert!(interrupted.contains("resp-0"));
+
+        // Inserting beyond 256 evicts the oldest entries in FIFO order.
+        interrupted.insert("resp-new-1".into());
+        interrupted.insert("resp-new-2".into());
+        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
+        assert!(!interrupted.contains("resp-0"));
+        assert!(!interrupted.contains("resp-1"));
+        assert!(interrupted.contains("resp-2"));
+        assert!(interrupted.contains("resp-new-1"));
+        assert!(interrupted.contains("resp-new-2"));
+    }
 }

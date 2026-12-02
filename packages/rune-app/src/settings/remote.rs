@@ -20,6 +20,10 @@ mod tests;
 
 const CONNECTING_POLL_DELAY: Duration = Duration::from_secs(3);
 
+fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
+    CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum ErrorText {
     Key(&'static str),
@@ -61,6 +65,7 @@ pub(super) struct Remote {
     detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
     pending_refresh: bool,
     recheck: Option<(Sender<()>, Receiver<()>)>,
+    consecutive_poll_errors: u32,
     error: Option<ErrorText>,
     mutation_error: Option<(MutationOutcome, ErrorText)>,
     explicit_refresh: bool,
@@ -338,6 +343,7 @@ impl Remote {
             self.detach_active_mutation();
             self.flight = None;
             self.recheck = None;
+            self.consecutive_poll_errors = 0;
             self.snapshot_verified = false;
             self.devices_verified = false;
             if let Some((_, devices)) = &mut self.snapshot {
@@ -414,6 +420,7 @@ impl Remote {
                 self.snapshot_verified = false;
                 self.devices_verified = false;
                 self.needs_read = true;
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 self.error = Some(ErrorText::Key("remoteControl.state.error"));
                 self.sync_connecting_poll(wake);
                 return true;
@@ -436,11 +443,13 @@ impl Remote {
                     self.snapshot_verified = false;
                     self.devices_verified = false;
                     self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
                     self.sync_connecting_poll(wake);
                     return true;
                 }
+                self.consecutive_poll_errors = 0;
                 if let Some(Mutation::Revoke(id, stored)) = self.unconfirmed.as_mut()
                     && let Some(err) = revoke_err
                 {
@@ -557,6 +566,7 @@ impl Remote {
                 self.snapshot_verified = false;
                 self.devices_verified = false;
                 self.needs_read = true;
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 if !current_flight {
                     self.unconfirmed = None;
                     self.clear_pairing();
@@ -582,9 +592,11 @@ impl Remote {
                     self.snapshot_verified = false;
                     self.devices_verified = false;
                     self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
                 } else if let Some(backend) = backend {
+                    self.consecutive_poll_errors = 0;
                     // A Stop in another window may have invalidated the Start receipt.
                     self.start_pairing = Some(started);
                     self.start(prefs, backend, wake, Action::Refresh { explicit: false });
@@ -592,6 +604,7 @@ impl Remote {
             }
             Reply::Started(Err(err)) => {
                 self.unconfirmed = Some(Mutation::Start);
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 let err_text = if current_flight {
                     ErrorText::from_remote(err, "remoteControl.state.error")
                 } else {
@@ -618,9 +631,11 @@ impl Remote {
                     self.snapshot_verified = false;
                     self.devices_verified = false;
                     self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
                 } else {
+                    self.consecutive_poll_errors = 0;
                     self.needs_read = false;
                     self.snapshot_verified = true;
                     self.error = None;
@@ -643,6 +658,7 @@ impl Remote {
                 }
             }
             Reply::Status(Err(err)) => {
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 let err_text = if current_flight {
                     ErrorText::from_remote(err, "remoteControl.state.error")
                 } else {
@@ -671,9 +687,11 @@ impl Remote {
                     self.snapshot_verified = false;
                     self.devices_verified = false;
                     self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
                 } else {
+                    self.consecutive_poll_errors = 0;
                     self.needs_read = false;
                     self.snapshot_verified = true;
                     self.error = None;
@@ -681,6 +699,7 @@ impl Remote {
                 }
             }
             Reply::Pairing(Err(err)) => {
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 let err_text = if current_flight {
                     ErrorText::from_remote(err, "remoteControl.state.error")
                 } else {
@@ -735,6 +754,7 @@ impl Remote {
                 .is_some_and(|(status, _)| status.state.is_connecting());
         if !connecting {
             self.recheck = None;
+            self.consecutive_poll_errors = 0;
             return;
         }
         if self.recheck.is_some() || self.flight.is_some() {
@@ -743,9 +763,10 @@ impl Remote {
         let (cancel, cancelled) = bounded(1);
         let (out, ready) = bounded(1);
         self.recheck = Some((cancel, ready));
+        let delay = connecting_poll_delay(self.consecutive_poll_errors);
         let wake = wake.clone();
         platform::spawn(async move {
-            if platform::reads::cancellable(&cancelled, platform::sleep(CONNECTING_POLL_DELAY))
+            if platform::reads::cancellable(&cancelled, platform::sleep(delay))
                 .await
                 .is_some()
                 && out.send(()).await.is_ok()
@@ -815,6 +836,9 @@ impl Remote {
             return;
         }
         self.recheck = None;
+        if matches!(action, Action::Refresh { explicit: true } | Action::Start) {
+            self.consecutive_poll_errors = 0;
+        }
         if !is_refresh {
             self.mutation_error = None;
             self.error = None;

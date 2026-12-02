@@ -13,6 +13,8 @@ use std::{collections::HashMap, rc::Rc};
 #[cfg(test)]
 mod tests;
 
+const CAPACITY: usize = 64;
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct Key(MissionKey, String, RecoveryTarget);
 
@@ -29,6 +31,7 @@ impl Key {
 #[derive(Default)]
 pub(crate) struct Recovery {
     attempts: HashMap<Key, Attempt>,
+    clock: u64,
 }
 
 struct Attempt {
@@ -37,6 +40,7 @@ struct Attempt {
     was_failed: bool,
     outcome: Option<RecoveryOutcome>,
     flight: Option<Receiver<RecoveryOutcome>>,
+    touched: u64,
 }
 
 impl Attempt {
@@ -175,13 +179,14 @@ impl Panel {
             return;
         }
         let (send, receive) = bounded(1);
-        let attempt = recovery.attempts.entry(key).or_insert(Attempt {
-            mission: mission.clone(),
+        let Some(attempt) = recovery.prepare_slot(
+            key,
+            mission.clone(),
             revision,
-            was_failed: header.root.status == Status::Failed,
-            outcome: None,
-            flight: None,
-        });
+            header.root.status == Status::Failed,
+        ) else {
+            return;
+        };
         if attempt.outcome != Some(RecoveryOutcome::Unconfirmed) {
             attempt.mission = mission.clone();
             attempt.revision = revision;
@@ -202,6 +207,56 @@ impl Panel {
 }
 
 impl Recovery {
+    fn evictable_victim(&self) -> Option<Key> {
+        self.attempts
+            .iter()
+            .filter(|(_, attempt)| attempt.flight.is_none())
+            .min_by_key(|(_, attempt)| attempt.touched)
+            .map(|(key, _)| key.clone())
+    }
+
+    fn evict_one(&mut self) -> bool {
+        let Some(victim) = self.evictable_victim() else {
+            return false;
+        };
+        self.attempts.remove(&victim);
+        true
+    }
+
+    fn at_capacity(&self, key: &Key) -> bool {
+        !self.attempts.contains_key(key)
+            && self.attempts.len() >= CAPACITY
+            && self.evictable_victim().is_none()
+    }
+
+    fn prepare_slot(
+        &mut self,
+        key: Key,
+        mission: LifecycleTarget,
+        revision: u64,
+        was_failed: bool,
+    ) -> Option<&mut Attempt> {
+        if !self.attempts.contains_key(&key) {
+            while self.attempts.len() >= CAPACITY {
+                if !self.evict_one() {
+                    return None;
+                }
+            }
+        }
+        self.clock = self.clock.wrapping_add(1);
+        let touched = self.clock;
+        let attempt = self.attempts.entry(key).or_insert(Attempt {
+            mission,
+            revision,
+            was_failed,
+            outcome: None,
+            flight: None,
+            touched,
+        });
+        attempt.touched = touched;
+        Some(attempt)
+    }
+
     pub(crate) fn poll(&mut self, current: Option<&Source>) -> (bool, bool) {
         let mut finished = false;
         let mut refresh = false;
@@ -244,7 +299,8 @@ pub(crate) fn controls(
     };
     let target = panel.recovery_target(header);
     let revision = header.root.revision;
-    let attempt = recovery.attempts.get(&Key::new(&source, header, &target));
+    let key = Key::new(&source, header, &target);
+    let attempt = recovery.attempts.get(&key);
     let feedback = attempt.and_then(|attempt| attempt.message(revision));
     if panel.recovery_eligible(header, &target)
         && !owner.unresolved(&source, header)
@@ -264,6 +320,7 @@ pub(crate) fn controls(
             }),
             help: feedback.map(|(key, _)| t(key)),
             disabled: !panel.recovery_ready(&source, header, owner)
+                || recovery.at_capacity(&key)
                 || attempt
                     .is_some_and(|attempt| attempt.blocks(header, &header.lifecycle_target())),
             focusable_when_disabled: true,
