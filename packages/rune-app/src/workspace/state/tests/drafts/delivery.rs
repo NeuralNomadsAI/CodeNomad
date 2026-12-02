@@ -112,18 +112,11 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
 #[test]
 fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
     use rune::clipboard::{ClipboardContent, ClipboardImage};
-    // Noise does not compress, so this valid PNG exceeds the attachment limit.
-    let (w, h) = (1300u32, 1100u32);
-    let mut seed = 0x2545_f491_4f6c_dd1du64;
-    let rgba: Vec<u8> = (0..w * h * 4)
-        .map(|_| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed as u8
-        })
-        .collect();
-    let image = ClipboardImage::from_rgba(w, h, &rgba).unwrap();
+    let mut png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    png.resize(crate::composer::draft::MAX_FILE + 1, 0);
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
     assert!(image.png().len() > crate::composer::draft::MAX_FILE);
     let long = "line\n".repeat(8);
     // (draft before, selected, caption, resulting draft)
@@ -218,7 +211,10 @@ fn a_pasted_image_and_caption_do_not_hold_an_earlier_notice() {
     let mut rt = runtime(s);
     rt.update(|_, tx| tx.focus("composer", false));
     rt.frame(0.0);
-    let image = ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+    let png = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
     let clipboard = rune::clipboard::memory();
     clipboard.set_content(ClipboardContent::from("caption").with_image(image));
     rt.use_clipboard(&clipboard);
@@ -245,7 +241,10 @@ fn a_pasted_image_alone_clears_an_earlier_notice() {
     let mut rt = runtime(s);
     rt.update(|_, tx| tx.focus("composer", false));
     rt.frame(0.0);
-    let image = ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+    let png = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
     let clipboard = rune::clipboard::memory();
     clipboard.set_content(ClipboardContent::default().with_image(image));
     rt.use_clipboard(&clipboard);

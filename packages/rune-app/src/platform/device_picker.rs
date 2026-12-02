@@ -55,7 +55,7 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
     if image.png().len() > MAX_FILE {
         s.composer
             .device
-            .raise(device::notice(name, Error::TooLarge));
+            .set_notice(device::notice(name, Error::TooLarge));
     } else {
         device::enqueue(
             s,
@@ -98,7 +98,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
                     Err(_) => s
                         .composer
                         .device
-                        .raise(t("promptInput.attachFiles.errorTitle").into()),
+                        .set_notice(t("promptInput.attachFiles.errorTitle").into()),
                 }
             },
         );
@@ -112,7 +112,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
                 s.composer.device.choosing = false;
                 s.composer
                     .device
-                    .raise(t("promptInput.attachFiles.errorTitle").into());
+                    .set_notice(t("promptInput.attachFiles.errorTitle").into());
             }
         }
     }

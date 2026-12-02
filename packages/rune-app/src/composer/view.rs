@@ -7,7 +7,9 @@ use super::{
     picker::{Item, item_key},
     send,
 };
-use crate::{Phase, State, platform, screen, strings::t};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform;
+use crate::{Phase, State, screen, strings::t};
 use codenomad_client::files::EntryKind;
 use rune::{El, Key, KeyEvent, Tx, col};
 use rune_theme_codenomad::{

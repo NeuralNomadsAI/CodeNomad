@@ -54,7 +54,7 @@ impl Device {
         self.keep_notice = None;
     }
 
-    pub fn raise(&mut self, notice: String) {
+    pub fn set_notice(&mut self, notice: String) {
         self.notice = Some(notice);
         self.keep_notice = None;
         self.raised = self.raised.wrapping_add(1);
@@ -117,7 +117,7 @@ pub fn enqueue(s: &mut State, offers: impl IntoIterator<Item = Offer>) {
     }
     for offer in offers {
         if queue.queued.len() >= MAX_FILES {
-            queue.raise(notice(&offer.name, Error::Limit));
+            queue.set_notice(notice(&offer.name, Error::Limit));
             break;
         }
         queue.queued.push_back(offer);
@@ -183,7 +183,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             Err(error) => Some(error),
         };
         if let Some(error) = error {
-            s.composer.device.raise(notice(&offer.name, error));
+            s.composer.device.set_notice(notice(&offer.name, error));
         }
         changed = true;
     }
@@ -193,7 +193,9 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             || s.composer.draft.active_count(&s.draft) >= MAX_PARTS
             || total >= MAX_TOTAL
         {
-            s.composer.device.raise(notice(&offer.name, Error::Limit));
+            s.composer
+                .device
+                .set_notice(notice(&offer.name, Error::Limit));
             s.composer.device.queued.clear();
             return true;
         }
