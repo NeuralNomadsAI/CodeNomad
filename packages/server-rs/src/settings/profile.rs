@@ -1,5 +1,5 @@
 //! Lexical desktop profile identity shared with the TypeScript host and native Mission proofs.
-use std::{env, path::Path};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
@@ -12,13 +12,20 @@ pub struct Scope {
 }
 
 pub fn scope(config: &Path) -> Option<Scope> {
-    let channel = env::var("CODENOMAD_UPDATE_CHANNEL").unwrap_or_default();
-    let default = if env::var("CODENOMAD_DEV").as_deref() == Ok("1") { "dev" } else { "stable" };
-    let expected = env::var("CODENOMAD_PROFILE_CONFIG_IDENTITY");
-    if matches!(expected, Err(env::VarError::NotUnicode(_))) {
-        return None;
+    #[cfg(test)]
+    {
+        profile_scope(Style::host(), config.to_str()?, "", "stable", None)
     }
-    profile_scope(Style::host(), config.to_str()?, &channel, default, expected.ok().as_deref())
+    #[cfg(not(test))]
+    {
+        let channel = std::env::var("CODENOMAD_UPDATE_CHANNEL").unwrap_or_default();
+        let default = if std::env::var("CODENOMAD_DEV").as_deref() == Ok("1") { "dev" } else { "stable" };
+        let expected = std::env::var("CODENOMAD_PROFILE_CONFIG_IDENTITY");
+        if matches!(expected, Err(std::env::VarError::NotUnicode(_))) {
+            return None;
+        }
+        profile_scope(Style::host(), config.to_str()?, &channel, default, expected.ok().as_deref())
+    }
 }
 
 #[cfg(test)]
