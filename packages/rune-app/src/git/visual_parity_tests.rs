@@ -341,7 +341,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .iter()
             .find(|el| el.key.as_deref() == Some("git-commit-box"))
             .expect("git-commit-box");
-        // BA38: single-file selection in each section renders the full-width stage/unstage
+        // Single-file selection in each section renders the full-width stage/unstage
         // action bar (`Stage file · <path>` / `Unstage file · <path>`) matching Solid FilesPanel.tsx,
         // without trailing discard buttons.
         for bulk_key in ["git-bulk-staged", "git-bulk-unstaged"] {
@@ -349,7 +349,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                 elements
                     .iter()
                     .any(|el| el.key.as_deref() == Some(bulk_key)),
-                "BA38: single-row selection must render {bulk_key} in dark={dark}"
+                "single-row selection must render {bulk_key} in dark={dark}"
             );
         }
         for absent_key in [
@@ -361,7 +361,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                 elements
                     .iter()
                     .all(|el| el.key.as_deref() != Some(absent_key)),
-                "FG11: must not render {absent_key} in dark={dark}"
+                "must not render {absent_key} in dark={dark}"
             );
         }
 
@@ -383,16 +383,16 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .expect("missing git-bulk-unstaged for multi-selection");
         assert!(
             (bulk.rect[2] - expected_inner_w).abs() <= 2.0,
-            "FG11: git-bulk-unstaged must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
+            "git-bulk-unstaged must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
             bulk.rect[2]
         );
         assert!(
             bulk.fill.a == 0.0,
-            "BA70: git-bulk-unstaged must render without dark framed background in dark={dark}"
+            "git-bulk-unstaged must render without dark framed background in dark={dark}"
         );
         assert_eq!(
             bulk.border_color, None,
-            "BA70: git-bulk-unstaged must render without border frame in dark={dark}"
+            "git-bulk-unstaged must render without border frame in dark={dark}"
         );
         assert!(
             elements.iter().all(|el| {
@@ -401,7 +401,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                     Some("git-bulk-discard-staged" | "git-bulk-discard-unstaged")
                 )
             }),
-            "FG11: bulk bar has no trailing discard button"
+            "bulk bar has no trailing discard button"
         );
         let secondary_ink = kit(dark).c.text_muted;
         let accent_ink = kit(dark).c.text_accent;
@@ -411,7 +411,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                     && el.text_color == Some(secondary_ink)
                     && el.text_color != Some(accent_ink)
             }),
-            "FG12: multi-selection bulk verb must use secondary muted ink in dark={dark}"
+            "multi-selection bulk verb must use secondary muted ink in dark={dark}"
         );
 
         let tree = rt.accessibility_json();
@@ -902,7 +902,7 @@ fn worktree_picker_handles_150_worktrees_single_border_and_history_subject_size(
                 head: Some("deadbeef12345678".into()),
                 commits: vec![Commit {
                     id: "deadbeef12345678".into(),
-                    subject: "feat(files): real bench FI1-FI3 and GI2 parity".into(),
+                    subject: "feat(files): worktree picker and commit list layout".into(),
                     author: "Developer".into(),
                     date: "2026-11-28T23:00:00Z".into(),
                     refs: "HEAD -> dev".into(),
@@ -951,7 +951,9 @@ fn worktree_picker_handles_150_worktrees_single_border_and_history_subject_size(
     );
     let subject = elements
         .iter()
-        .find(|el| el.text.as_deref() == Some("feat(files): real bench FI1-FI3 and GI2 parity"))
+        .find(|el| {
+            el.text.as_deref() == Some("feat(files): worktree picker and commit list layout")
+        })
         .expect("commit subject");
     assert!(
         subject.rect[3] >= 17.5 && subject.rect[3] <= 38.0,
@@ -1040,7 +1042,7 @@ fn commit_row_without_refs_matches_solid_56px_height() {
     // Solid: 8px top + 8px bottom + 1px border + 18px subject + 4px gap + 16.5px meta = 55.5px (~56px).
     assert!(
         (plain.rect[3] - 55.5).abs() <= 1.0,
-        "FG14: single-line commit row without refs must be ~56px (55.5px), got {}",
+        "single-line commit row without refs must be ~56px (55.5px), got {}",
         plain.rect[3]
     );
     // With refs: adds 16.5px refs line + 4px gap = 76.0px.

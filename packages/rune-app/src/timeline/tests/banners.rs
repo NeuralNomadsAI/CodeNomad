@@ -523,7 +523,7 @@ fn banners_keep_history_mounted(reduced_motion: bool) {
     );
     assert!(
         (offset_after_unlocked_banner - offset_before_unlocked_banner).abs() <= 0.5,
-        "BA20 full-height rail beside the session stack must stay stable when outline_error banner appears above history: before={offset_before_unlocked_banner}, after={offset_after_unlocked_banner}"
+        "full-height rail beside the session stack must stay stable when outline_error banner appears above history: before={offset_before_unlocked_banner}, after={offset_after_unlocked_banner}"
     );
     let outline_bottom_snap = assert_bottom_snapshot(&rt, "outline_error at bottom");
     assert!(

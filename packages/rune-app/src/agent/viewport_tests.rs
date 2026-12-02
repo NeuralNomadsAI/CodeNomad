@@ -266,10 +266,10 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
     }
 }
 
-fn audit_settlement_during_edit(permission: bool) {
+fn settlement_during_edit(permission: bool) {
     let mut initial = state();
     let ui = initial.agent.as_mut().unwrap();
-    ui.selected = "audit_pending".into();
+    ui.selected = "settled_pending".into();
     let key;
     if permission {
         ui.permissions.push(Permission {
@@ -283,7 +283,7 @@ fn audit_settlement_during_edit(permission: bool) {
             supported: true,
         });
         ui.reasons.insert(ui.selected.clone(), TextEdit::new(""));
-        key = "reason-audit_pending";
+        key = "reason-settled_pending";
     } else {
         ui.forms.push(Form {
             tool: None,
@@ -344,12 +344,12 @@ fn audit_settlement_during_edit(permission: bool) {
     rt.frame(0.02);
 }
 #[test]
-fn audit_permission_settled_while_reason_focused() {
-    audit_settlement_during_edit(true);
+fn permission_settled_while_reason_focused() {
+    settlement_during_edit(true);
 }
 #[test]
-fn audit_question_settled_while_answer_focused() {
-    audit_settlement_during_edit(false);
+fn question_settled_while_answer_focused() {
+    settlement_during_edit(false);
 }
 #[test]
 fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_id() {
@@ -2440,7 +2440,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     // Mount the control-error row above the permission so it wraps at 160px and unwraps at 600px
     // across all locales (including English, which fits on one line at 220px).
     ui.error = true;
-    // 360 + 13 px for the 49 px project tab strip (BA98) keeps the same short session-stack height.
+    // 360 + 13 px for the 49 px project tab strip keeps the same short session-stack height.
     let mut rt = Runtime::new(s, view, (160.0, 373.0), Env::new(false, 1.0));
     settle(&mut rt);
     let error_narrow = element_rect(&rt, "agent-error-row");
@@ -3222,7 +3222,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
     let assert_rail_geometry = |rail: [f32; 4], history: [f32; 4], label: &str| {
         assert!(
             rail[1] <= history[1] + 1.0 && rail[1] + rail[3] >= history[1] + history[3] - 1.0,
-            "{label}: BA20 full-height rail {rail:?} must span history {history:?} down beside composer"
+            "{label}: full-height rail {rail:?} must span history {history:?} down beside composer"
         );
         assert!(
             (rail[2] - RAIL_WIDTH).abs() <= 0.5,

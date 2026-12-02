@@ -69,7 +69,7 @@ fn spawn_outline_server(session_id: &str, entry_id: &str) -> (String, std::threa
 }
 
 #[test]
-fn ba1_rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
+fn rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
     let mut s = crate::init();
     s.messages = vec![user("m-1"), assistant("m-2"), user("m-3")];
     let mut rt = Runtime::new(s, view, (1280.0, 720.0), Env::new(false, 1.0));
@@ -79,7 +79,7 @@ fn ba1_rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
     settle(&mut rt);
     assert!(
         rt.find("timeline").is_some(),
-        "BA1: initial 3-message session must mount timeline rail without manual width seeding"
+        "initial 3-message session must mount timeline rail without manual width seeding"
     );
 
     // Simulate a fast session switch: Display::bind resets timeline, followed immediately
@@ -102,21 +102,21 @@ fn ba1_rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
 
     assert!(
         rt.state.transcript_display.timeline.width >= 420.0,
-        "BA1: width must converge after bind + Event::Connected + renew_scope, got {}",
+        "width must converge after bind + Event::Connected + renew_scope, got {}",
         rt.state.transcript_display.timeline.width
     );
     assert!(
         rt.find("timeline").is_some(),
-        "BA1: timeline rail must mount after session switch even when conversation-history rect is unchanged"
+        "timeline rail must mount after session switch even when conversation-history rect is unchanged"
     );
     assert!(
         rt.state.transcript_display.timeline.markers.len() >= 3,
-        "BA1: resident messages must project immediately without waiting for ReaderSync"
+        "resident messages must project immediately without waiting for ReaderSync"
     );
 }
 
 #[test]
-fn ba1_outline_scan_completes_while_background_and_preview_reads_are_saturated() {
+fn outline_scan_completes_while_background_and_preview_reads_are_saturated() {
     let (base, server) = spawn_outline_server("ses-big", "hist-1");
     let backend = backend_for(&base, "ses-big");
 
@@ -185,12 +185,12 @@ fn ba1_outline_scan_completes_while_background_and_preview_reads_are_saturated()
             .markers
             .iter()
             .any(|m| m.message == "hist-1"),
-        "BA1: active outline scan must complete even when both background and preview read permits are held"
+        "active outline scan must complete even when both background and preview read permits are held"
     );
 }
 
 #[test]
-fn ba1_non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_retry() {
+fn non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_retry() {
     let mut s = crate::init();
     s.messages = vec![user("row-0")];
     owner(&mut s).width = 900.0;
@@ -232,11 +232,11 @@ fn ba1_non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_re
 
     assert!(
         rt.state.transcript_display.timeline.projection_error,
-        "BA1: non-UnplacedWindow projection failure must surface projection_error"
+        "non-UnplacedWindow projection failure must surface projection_error"
     );
     assert!(
         rt.find("timeline-outline-retry").is_some(),
-        "BA1: retry notice must render when outline projection fails"
+        "retry notice must render when outline projection fails"
     );
     assert!(
         rt.find("timeline").is_some()
@@ -247,7 +247,7 @@ fn ba1_non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_re
                 .markers
                 .iter()
                 .any(|m| m.message == "row-0"),
-        "BA1: resident markers must still render as fallback when outline projection fails"
+        "resident markers must still render as fallback when outline projection fails"
     );
 
     // When projection recovers to Ok (e.g. valid outline replaces bad one), retry notice clears.
@@ -260,12 +260,12 @@ fn ba1_non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_re
     assert!(
         !rt.state.transcript_display.timeline.projection_error
             && rt.find("timeline-outline-retry").is_none(),
-        "BA1: projection_error and retry notice must clear once projection succeeds again"
+        "projection_error and retry notice must clear once projection succeeds again"
     );
 }
 
 #[test]
-fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
+fn scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
     let mut s = crate::init();
     s.messages = (0..12).map(|i| user(&format!("m-{i}"))).collect();
     s.can_older = true;
@@ -276,15 +276,15 @@ fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
     // 1. Default (`scrollControlsInTimelineCorner: false`): floating button shown, corner absent.
     assert!(
         !crate::timeline::uses_scroll_corner(&rt.state),
-        "BA4: corner mode must be off by default"
+        "corner mode must be off by default"
     );
     assert!(
         rt.find("oldest").is_some(),
-        "BA4: floating scroll-to-first button must render when scrollControlsInTimelineCorner is false"
+        "floating scroll-to-first button must render when scrollControlsInTimelineCorner is false"
     );
     assert!(
         rt.find("composer-scroll-corner").is_none(),
-        "BA4: composer scroll corner must not render when scrollControlsInTimelineCorner is false"
+        "composer scroll corner must not render when scrollControlsInTimelineCorner is false"
     );
 
     // 2. Enabled (`scrollControlsInTimelineCorner: true`) with visible timeline rail:
@@ -298,15 +298,15 @@ fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
     settle(&mut rt);
     assert!(
         crate::timeline::uses_scroll_corner(&rt.state),
-        "BA4: corner mode must activate when setting is true and timeline rail is shown"
+        "corner mode must activate when setting is true and timeline rail is shown"
     );
     assert!(
         rt.find("oldest").is_none() && rt.find("latest").is_none(),
-        "BA4: floating scroll controls must hide when scrollControlsInTimelineCorner is true and rail is shown"
+        "floating scroll controls must hide when scrollControlsInTimelineCorner is true and rail is shown"
     );
     assert!(
         rt.find("composer-scroll-first").is_some() && rt.find("composer-scroll-latest").is_some(),
-        "BA4: composer scroll corner must mount when scrollControlsInTimelineCorner is true and rail is shown"
+        "composer scroll corner must mount when scrollControlsInTimelineCorner is true and rail is shown"
     );
 
     // 3. When `showMessageTimeline: false` hides the rail, corner hides and floating fallback returns.
@@ -319,20 +319,20 @@ fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
     settle(&mut rt);
     assert!(
         !crate::timeline::uses_scroll_corner(&rt.state),
-        "BA4: corner mode must fall back when timeline rail is disabled"
+        "corner mode must fall back when timeline rail is disabled"
     );
     assert!(
         rt.find("composer-scroll-corner").is_none(),
-        "BA4: composer scroll corner must hide when timeline rail is disabled"
+        "composer scroll corner must hide when timeline rail is disabled"
     );
     assert!(
         rt.find("oldest").is_some(),
-        "BA4: floating scroll control must return when timeline rail is disabled"
+        "floating scroll control must return when timeline rail is disabled"
     );
 }
 
 #[test]
-fn ba20_ba23_rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
+fn rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
     let rect_of = |rt: &Runtime<State>, key: &str| {
         rt.elements()
             .into_iter()
@@ -358,17 +358,17 @@ fn ba20_ba23_rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
     let controls_r = rect_of(&rt, "transcript-scroll-controls");
     assert!(
         rail_r[0] >= composer_r[0] + composer_r[2] - 1.0,
-        "BA20: timeline rail must sit beside the composer, not above it: rail={rail_r:?}, composer={composer_r:?}"
+        "timeline rail must sit beside the composer, not above it: rail={rail_r:?}, composer={composer_r:?}"
     );
     assert!(
         (rail_r[1] + rail_r[3] - (footer_r[1] + footer_r[3])).abs() <= 2.0,
-        "BA20: timeline rail must extend to the bottom of the composer footer: rail={rail_r:?}, footer={footer_r:?}"
+        "timeline rail must extend to the bottom of the composer footer: rail={rail_r:?}, footer={footer_r:?}"
     );
     let lane_center = history_r[0] + history_r[2] * 0.5;
     let controls_center = controls_r[0] + controls_r[2] * 0.5;
     assert!(
         (controls_center - lane_center).abs() <= 4.0,
-        "BA23: floating scroll controls must be horizontally centered in transcript lane: controls={controls_r:?}, history={history_r:?}"
+        "floating scroll controls must be horizontally centered in transcript lane: controls={controls_r:?}, history={history_r:?}"
     );
 
     // 2. Enabled (`scrollControlsInTimelineCorner: true`):
@@ -386,22 +386,22 @@ fn ba20_ba23_rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
     let footer_r = rect_of(&rt, "composer-footer");
     assert!(
         rt.find("transcript-scroll-controls").is_none(),
-        "BA23: floating scroll controls must not duplicate corner controls"
+        "floating scroll controls must not duplicate corner controls"
     );
     assert!(
         corner_r[0] >= footer_r[0] + footer_r[2] - 1.0,
-        "BA23: scroll corner must sit outside composer-footer at the foot of the rail: corner={corner_r:?}, footer={footer_r:?}"
+        "scroll corner must sit outside composer-footer at the foot of the rail: corner={corner_r:?}, footer={footer_r:?}"
     );
     assert!(
         (corner_r[0] - rail_r[0]).abs() <= 1.0 && (corner_r[2] - rail_r[2]).abs() <= 1.0,
-        "BA23: scroll corner must align horizontally with the timeline rail column: corner={corner_r:?}, rail={rail_r:?}"
+        "scroll corner must align horizontally with the timeline rail column: corner={corner_r:?}, rail={rail_r:?}"
     );
     assert!(
         (rail_r[1] + rail_r[3] - corner_r[1]).abs() <= 1.5,
-        "BA20/BA23: timeline rail must meet the top of scroll corner directly: rail={rail_r:?}, corner={corner_r:?}"
+        "timeline rail must meet the top of scroll corner directly: rail={rail_r:?}, corner={corner_r:?}"
     );
     assert!(
         (corner_r[1] + corner_r[3] - (footer_r[1] + footer_r[3])).abs() <= 2.0,
-        "BA23: scroll corner bottom must align with composer footer bottom: corner={corner_r:?}, footer={footer_r:?}"
+        "scroll corner bottom must align with composer footer bottom: corner={corner_r:?}, footer={footer_r:?}"
     );
 }
