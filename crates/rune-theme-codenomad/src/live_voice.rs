@@ -688,7 +688,7 @@ pub fn consent_dialog<S: 'static>(
                 .border(1.0, t.color("border-base"))
                 .on_press(|_: &mut S| {})
                 .on_key_preview(move |s: &mut S, event, tx| {
-                    if event.key == Key::Escape && event.mods == Mods::default() {
+                    if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
                         if !tx.key_repeat() {
                             panel_escape(s, tx);
                         }

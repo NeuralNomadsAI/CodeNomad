@@ -624,10 +624,11 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
     let (mut s, _rx) = ready_state();
     let _mic = mock_capture(true, None);
     let (_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
+    let backend = s.composer.picker.backend().unwrap().clone();
     s.composer.voice.mode = speech::Mode::Conversation;
     s.composer
         .live_voice
-        .fixture_engine(VoiceConversationEngine::OpenAiRealtime);
+        .fixture_engine_for_backend(&backend, VoiceConversationEngine::OpenAiRealtime);
 
     let mut rt = Runtime::new(s, crate::view, (480.0, 260.0), Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
@@ -704,10 +705,11 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     let _mic = mock_capture(true, None);
     let _pb = mock_playback(true);
     let (_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
+    let orig = s.composer.picker.backend().unwrap().clone();
     s.composer.voice.mode = speech::Mode::Conversation;
     s.composer
         .live_voice
-        .fixture_engine(VoiceConversationEngine::OpenAiRealtime);
+        .fixture_engine_for_backend(&orig, VoiceConversationEngine::OpenAiRealtime);
     live_voice::toggle_conversation(&mut s);
     assert_eq!(
         s.composer.live_voice.phase(),
@@ -719,11 +721,10 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     rt.frame(0.02);
 
     // 1. Session change dismisses pending consent so stale confirmation cannot persist consent.
-    rt.update(|s, _| {
-        let mut next = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        next.workspace = "ws_1".into();
-        next.session = "ses_2".into();
-        s.composer.picker.bind(next);
+    let mut next = orig.clone();
+    next.session = "ses_2".into();
+    rt.update(move |s, _| {
+        s.composer.picker.bind(next.clone());
     });
     rt.frame(0.02);
     assert_eq!(
@@ -733,11 +734,8 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     );
 
     // 2. Switching from Conversation to Dictation dismisses consent dialog.
-    rt.update(|s, _| {
-        let mut orig = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        orig.workspace = "ws_1".into();
-        orig.session = "ses_1".into();
-        s.composer.picker.bind(orig);
+    rt.update(move |s, _| {
+        s.composer.picker.bind(orig.clone());
         live_voice::toggle_conversation(s);
     });
     rt.frame(0.02);

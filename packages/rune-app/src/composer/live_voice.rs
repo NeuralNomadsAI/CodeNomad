@@ -248,6 +248,17 @@ impl LiveVoice {
         self.engine_flight = None;
     }
 
+    #[cfg(test)]
+    pub(crate) fn fixture_engine_for_backend(
+        &mut self,
+        backend: &crate::backend::Backend,
+        engine: VoiceConversationEngine,
+    ) {
+        self.engine_backend_key = Some((backend.base.clone(), backend.client_id.clone()));
+        self.engine_epoch = crate::settings::voice_engine_change_epoch();
+        self.fixture_engine(engine);
+    }
+
     pub(crate) fn dismiss(&mut self) -> bool {
         let had = self.phase != LivePhase::Closed
             || self.runtime.is_some()
