@@ -1,0 +1,438 @@
+use super::Panel;
+use crate::missions::{
+    TaskSeen,
+    child_activity::{self, TaskFact},
+    observation::RowActivity,
+    task_seen::Acknowledgement,
+};
+use codenomad_client::missions::{
+    ActorState, MissionQuestion, RequestIdentity, RunState, Status, Summary, TaskMark, TaskStatus,
+};
+use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+pub(super) const MAX_ROW_ACTIVITY_PROBES: usize = 8;
+pub(super) const MAX_CONCURRENT_ROW_ACTIVITY_PROBES: usize = 1;
+pub(super) const ROW_ACTIVITY_INTERVAL: f64 = 5.0;
+
+#[derive(Default)]
+pub(super) struct RowObservation {
+    pub(super) display: RowActivity,
+    pub(super) flag_questions: Vec<MissionQuestion>,
+    pub(super) task_questions: Vec<MissionQuestion>,
+    pub(super) family_sessions: Option<HashSet<String>>,
+    // Marks are captured at the summary revision; native activity changes independently.
+    pub(super) marks: Option<Arc<child_activity::Marks>>,
+    pub(super) detail_marks: Option<child_activity::Marks>,
+    pub(super) actors: Option<HashMap<String, ActorState>>,
+    pub(super) native: child_activity::native::Evidence,
+    pub(super) activity_attempted: bool,
+    pub(super) flag_attempted: bool,
+    pub(super) flag_observed: bool,
+    pub(super) flag_only: bool,
+    pub(super) marks_only: bool,
+}
+
+impl RowObservation {
+    pub(super) fn remove_settled_child_marks(
+        &mut self,
+        pending: impl Fn(&RequestIdentity) -> bool,
+    ) {
+        let questions = self.task_questions.iter().chain(&self.native.questions);
+        let waiting: HashSet<_> = questions
+            .clone()
+            .filter(|q| pending(&q.request))
+            .filter_map(|q| q.coordinator_child.as_deref())
+            .collect();
+        let settled: HashSet<_> = questions
+            .filter(|q| !pending(&q.request))
+            .filter_map(|q| q.coordinator_child.as_deref())
+            .collect();
+        self.native.states.retain(|key, state| {
+            !matches!(state, ActorState::Form | ActorState::Permission)
+                || self.native.links.get(key).is_none_or(|id| {
+                    !settled.contains(id.as_str()) || waiting.contains(id.as_str())
+                })
+        });
+    }
+}
+
+pub(super) fn flag_probe_wanted(row: &Summary) -> bool {
+    row.status == Status::Active
+        && !matches!(
+            row.run_state,
+            Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+        )
+}
+
+pub(super) fn task_marks_wanted(row: &Summary, seen: Option<u64>) -> bool {
+    row.task_count != Some(0)
+        && (matches!(row.status, Status::Active | Status::Failed)
+            || seen.is_some_and(|seen| row.updated_at > seen as f64))
+}
+
+pub(super) fn row_probe_targets<'a>(
+    rows: &'a [Summary],
+    selected: Option<&'a str>,
+    seen: &'a TaskSeen,
+) -> impl Iterator<Item = (&'a Summary, bool, bool)> {
+    let mut flags = 0;
+    rows.iter().filter_map(move |row| {
+        let selected = selected == Some(row.id.as_str());
+        let flag = !selected && flag_probe_wanted(row) && flags < MAX_ROW_ACTIVITY_PROBES;
+        flags += usize::from(flag);
+        let marks = task_marks_wanted(row, seen.through(&row.id));
+        (flag || marks).then_some((row, flag, marks))
+    })
+}
+
+#[derive(Default)]
+pub(super) struct RowInvalidation {
+    sessions: HashSet<String>,
+    all: bool,
+}
+
+impl RowInvalidation {
+    pub(super) fn add(&mut self, session: Option<&str>) {
+        if self.all {
+            return;
+        }
+        if let Some(session) = session.filter(|_| self.sessions.len() < 32) {
+            self.sessions.insert(session.into());
+        } else {
+            self.all = true;
+            self.sessions.clear();
+        }
+    }
+
+    pub(super) fn affects(&self, observation: &RowObservation) -> bool {
+        self.all
+            || observation
+                .family_sessions
+                .as_ref()
+                .is_none_or(|family| !family.is_disjoint(&self.sessions))
+    }
+}
+
+impl Panel {
+    pub(in crate::missions) fn question_task_links(
+        &self,
+        mission: &str,
+        revision: u64,
+    ) -> Option<&HashMap<String, String>> {
+        let (seen_revision, _, row) = self.row_activities.get(mission)?;
+        (*seen_revision == revision).then_some(&row.native.links)
+    }
+
+    pub(in crate::missions) fn cached_task_questions(
+        &self,
+        mission: &str,
+        revision: u64,
+    ) -> impl Iterator<Item = &MissionQuestion> {
+        self.row_activities
+            .get(mission)
+            .filter(move |(seen, epoch, _)| {
+                *seen == revision
+                    && *epoch == self.row_activity_epoch
+                    && !self.row_activity_dirty.contains_key(mission)
+            })
+            .into_iter()
+            .flat_map(|(_, _, row)| row.task_questions.iter().chain(&row.native.questions))
+    }
+
+    pub(in crate::missions) fn closed_row_questions(
+        &self,
+        mission: &str,
+    ) -> impl Iterator<Item = &RequestIdentity> {
+        self.row_activities
+            .get(mission)
+            .filter(move |(revision, epoch, _)| {
+                *epoch == self.row_activity_epoch
+                    && self
+                        .summaries
+                        .iter()
+                        .any(|row| row.id == mission && row.revision == *revision)
+                    && !self.row_activity_dirty.contains_key(mission)
+            })
+            .into_iter()
+            .flat_map(|(_, _, row)| &row.flag_questions)
+            .map(|q| &q.request)
+            .filter(|request| self.observation.request_pending(request))
+    }
+
+    pub(in crate::missions) fn closed_row_question(
+        &self,
+        mission: &str,
+    ) -> Option<RequestIdentity> {
+        self.closed_row_questions(mission).next().cloned()
+    }
+
+    pub(crate) fn settle_question(&mut self, request: &RequestIdentity) {
+        self.observation.settle_request(request);
+        for (_, _, row) in self.row_activities.values_mut() {
+            row.remove_settled_child_marks(|request| self.observation.request_pending(request));
+        }
+    }
+
+    pub(crate) fn activity_changed(&mut self, now: f64, session: Option<&str>) {
+        if self.visible {
+            if self.selected.is_some() {
+                self.observation.invalidate(now);
+            }
+            for (row, flag, marks) in
+                row_probe_targets(&self.summaries, self.selected.as_deref(), &self.task_seen)
+            {
+                let can_change = marks
+                    && self
+                        .row_activities
+                        .get(&row.id)
+                        .filter(|(rev, _, _)| *rev == row.revision)
+                        .and_then(|(_, _, entry)| entry.marks.as_deref())
+                        .is_none_or(|marks| marks.tasks.iter().any(TaskMark::live));
+                if !(flag || can_change) {
+                    continue;
+                }
+                let family = self
+                    .row_activities
+                    .get(&row.id)
+                    .filter(|(revision, epoch, _)| {
+                        *revision == row.revision
+                            && *epoch == self.row_activity_epoch
+                            && !self.row_activity_flights.contains_key(&row.id)
+                            && !self.row_chevron_flights.contains_key(&row.id)
+                            && !self.row_activity_dirty.contains_key(&row.id)
+                    })
+                    .and_then(|(_, _, observation)| observation.family_sessions.as_ref());
+                if session
+                    .zip(family)
+                    .is_none_or(|(session, family)| family.contains(session))
+                {
+                    self.row_activity_dirty
+                        .entry(row.id.clone())
+                        .or_default()
+                        .add(session);
+                }
+            }
+            if !self.row_activity_dirty.is_empty() {
+                let due = self.row_activity_settled.map_or(now + 1.5, |last| {
+                    (now + 1.5).max(last + ROW_ACTIVITY_INTERVAL)
+                });
+                self.row_activity_due = Some(
+                    self.row_activity_due
+                        .map_or(due, |previous| previous.min(due)),
+                );
+            }
+            (self.wake)();
+        } else if self.reader.is_open()
+            && self.reader.target().and_then(|t| t.mission_id()).is_some()
+        {
+            self.observation.invalidate(now);
+            (self.wake)();
+        }
+    }
+
+    pub(in crate::missions) fn row_activity(&self, item: &Summary) -> Option<RowActivity> {
+        if self.selected.as_deref() == Some(item.id.as_str())
+            && let Some(live) = self.observation.row_activity(&item.coordinator_session_id)
+        {
+            return Some(live);
+        }
+        self.row_activities
+            .get(&item.id)
+            .map(|(_, _, activity)| RowActivity {
+                has_permission: self.closed_row_question(&item.id).is_some(),
+                ..activity.display
+            })
+    }
+
+    pub(in crate::missions) fn child_activity(&self, item: &Summary) -> Option<SessionBadgeKind> {
+        let row = self
+            .row_activities
+            .get(&item.id)
+            .filter(|(rev, _, _)| *rev == item.revision)
+            .map(|(_, _, row)| row);
+        let selected = self.selected.as_deref() == Some(item.id.as_str());
+        let actors = row.and_then(|row| row.actors.as_ref());
+        let live = (selected && self.observation.has_current_page())
+            .then(|| self.observation.actor_states());
+        let native = row.map(|row| &row.native.states);
+        let seen = |task: TaskFact<'_>| self.task_seen.seen(&item.id, task.id, task.updated_at);
+        let detail = selected
+            .then_some(self.detail.snapshot.as_ref())
+            .flatten()
+            .filter(|snap| {
+                snap.header.root.id == item.id && snap.header.root.revision >= item.revision
+            });
+        let marks = row
+            .into_iter()
+            .flat_map(|row| [row.marks.as_deref(), row.detail_marks.as_ref()])
+            .flatten();
+        if let Some(revision) = marks.clone().map(|marks| marks.revision).max()
+            && detail.is_none_or(|snap| snap.header.root.revision <= revision)
+        {
+            let current = marks.filter(|marks| marks.revision == revision);
+            let detail = detail.filter(|snap| snap.header.root.revision == revision);
+            let partial = current.clone().all(|marks| marks.partial)
+                && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
+            return child_activity::activity(
+                current
+                    .clone()
+                    .flat_map(|marks| marks.tasks.iter().map(TaskFact::from))
+                    .chain(
+                        detail
+                            .into_iter()
+                            .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+                    ),
+                partial,
+                &item.coordinator_session_id,
+                actors,
+                live.as_deref(),
+                native,
+                &self.cached_session_activity,
+                seen,
+            );
+        }
+        let partial = task_marks_wanted(item, self.task_seen.through(&item.id))
+            && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
+        child_activity::activity(
+            detail
+                .into_iter()
+                .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+            partial,
+            &item.coordinator_session_id,
+            actors,
+            live.as_deref(),
+            native,
+            &self.cached_session_activity,
+            seen,
+        )
+    }
+
+    pub(in crate::missions) fn unseen_children_through(&self, item: &Summary) -> Option<u64> {
+        let marks = self
+            .row_activities
+            .get(&item.id)
+            .filter(|(revision, _, _)| *revision == item.revision)
+            .and_then(|(_, _, row)| row.marks.as_deref());
+        let detail = self.detail.snapshot.as_ref().filter(|snap| {
+            snap.header.root.id == item.id && snap.header.root.revision == item.revision
+        });
+        let mut tasks = marks
+            .into_iter()
+            .flat_map(|marks| marks.tasks.iter().map(TaskFact::from))
+            .chain(
+                detail
+                    .into_iter()
+                    .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+            );
+        tasks
+            .any(|task| {
+                task.status == TaskStatus::Completed
+                    && !self.task_seen.seen(&item.id, task.id, task.updated_at)
+            })
+            .then_some(
+                marks.map_or(item.updated_at, |marks| marks.through.max(item.updated_at)) as u64,
+            )
+    }
+
+    pub(in crate::missions) fn mark_children_read(&mut self, mission: &str, through: u64) {
+        if self.summaries.iter().any(|row| row.id == mission) {
+            self.record_task_seen(Acknowledgement::Through {
+                mission: mission.into(),
+                at: through,
+            });
+        }
+    }
+
+    pub(super) fn record_task_seen(&mut self, acknowledgement: Acknowledgement) {
+        let before = self.task_seen.clone();
+        if self.task_seen.apply(&acknowledgement) {
+            self.task_seen_changes.push(acknowledgement);
+            self.reopen_unseen_tail(Some(&before));
+        }
+    }
+
+    pub(crate) fn sync_task_seen(
+        &mut self,
+        shared: &mut TaskSeen,
+        writes: &mut Vec<Acknowledgement>,
+    ) -> bool {
+        shared.restore_baseline(&self.task_seen);
+        for acknowledgement in self.task_seen_changes.drain(..) {
+            shared.apply(&acknowledgement);
+            writes.push(acknowledgement);
+        }
+        if self.task_seen == *shared {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.task_seen, shared.clone());
+        self.reopen_unseen_tail(Some(&before));
+        true
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn seed_solid_task_seen_scope(&mut self, scope: String) {
+        self.solid_task_seen_scope = Some(scope);
+    }
+
+    pub(crate) fn session_activity(&mut self, states: HashMap<String, ActorState>) -> bool {
+        if self.cached_session_activity == states {
+            return false;
+        }
+        self.cached_session_activity = states;
+        true
+    }
+
+    pub(super) fn reopen_unseen_tail(&mut self, before: Option<&TaskSeen>) {
+        let mut reread = before.is_some_and(|before| self.task_seen.lost_watermark(before));
+        for (mission, (_, epoch, row)) in &mut self.row_activities {
+            if row.marks.as_ref().is_some_and(|marks| {
+                marks.needs_more(&self.task_seen, mission)
+                    && (!self.row_activity_deferred.contains_key(mission)
+                        || before.is_some_and(|before| !marks.needs_more(before, mission)))
+            }) {
+                *epoch = 0;
+                self.row_activity_deferred.remove(mission);
+                reread = true;
+            }
+        }
+        if reread && self.visible {
+            self.row_activity_due = Some(self.now);
+            (self.wake)();
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::missions) fn fixture_row_activity(
+        &mut self,
+        id: &str,
+        revision: u64,
+        activity: RowActivity,
+    ) {
+        self.row_activities.insert(
+            id.to_owned(),
+            (
+                revision,
+                self.row_activity_epoch,
+                RowObservation {
+                    display: activity,
+                    ..RowObservation::default()
+                },
+            ),
+        );
+    }
+
+    pub(super) fn cancel_row_activities(&mut self) {
+        self.row_activity_due = None;
+        for (_, (_, cancel)) in self
+            .row_activity_flights
+            .drain()
+            .chain(self.row_chevron_flights.drain())
+        {
+            cancel.cancel();
+        }
+    }
+}

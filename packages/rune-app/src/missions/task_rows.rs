@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn ba92_task_rows_have_no_per_row_controls_or_role_chips_and_select_on_click() {
+    fn task_rows_have_no_per_row_controls_or_role_chips_and_select_on_click() {
         struct Harness {
             rows: Rc<TaskRows>,
             selected: Option<(String, String)>,
@@ -551,11 +551,11 @@ mod tests {
         assert!(rt.find("mission-task-preview-tsk-1").is_none());
         assert!(
             !a11y.contains("Business analyst") && !a11y.contains("Developer"),
-            "BA92: task rows must not render role chips: {a11y}"
+            "task rows must not render role chips: {a11y}"
         );
         assert!(
             !elements.iter().any(|el| el.role == "status"),
-            "BA92: task rows must not render inline status pills"
+            "task rows must not render inline status pills"
         );
         assert!(rt.find("mission-task-rail-tsk-1").is_some());
         assert!(rt.find("mission-task-rail-tsk-2").is_some());
@@ -578,7 +578,7 @@ mod tests {
         assert!(row1.fill.a > 0.0, "selected task row must highlight");
         assert!(
             (row1.rect[3] - 37.0).abs() <= 0.5,
-            "BA92: task row height must match 37px session/mission row: {:?}",
+            "task row height must match 37px session/mission row: {:?}",
             row1.rect
         );
     }

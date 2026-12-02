@@ -1,0 +1,257 @@
+use super::{Completion, Kind, Lane, Panel, Read};
+use crate::{
+    missions::{
+        detail::{CancelToken, read_window},
+        task_seen::Acknowledgement,
+    },
+    platform,
+};
+use codenomad_client::missions::{DirectoryPage, DirectoryRows, Status, Window};
+
+impl Panel {
+    pub(in crate::missions) fn more(&mut self, kind: Kind) {
+        let lane = &self.lanes[kind as usize];
+        if let Some(read) = lane.failed {
+            self.start(kind, read);
+        } else if self.has_more(kind) {
+            self.start(kind, Read::More);
+        }
+    }
+
+    pub(in crate::missions) fn busy(&self, kind: Kind) -> bool {
+        self.lanes[kind as usize].active.is_some()
+    }
+
+    pub(in crate::missions) fn failed(&self, kind: Kind) -> bool {
+        self.lanes[kind as usize].failed.is_some()
+    }
+
+    pub(in crate::missions) fn loaded(&self, kind: Kind) -> bool {
+        self.lanes[kind as usize].window.is_some()
+    }
+
+    pub(in crate::missions) fn has_more(&self, kind: Kind) -> bool {
+        self.lanes[kind as usize]
+            .window
+            .as_ref()
+            .is_some_and(|w| w.end < w.total)
+    }
+
+    pub(in crate::missions) fn covered(&self, kind: Kind) -> bool {
+        self.loaded(kind) && !self.has_more(kind) && !self.failed(kind) && !self.busy(kind)
+    }
+
+    pub(super) fn start(&mut self, kind: Kind, read: Read) {
+        if !self.visible || self.busy(kind) {
+            return;
+        }
+        let lane = &mut self.lanes[kind as usize];
+        let (offset, order) = match (read, &lane.window) {
+            (Read::Refresh, _) => (0, None),
+            (Read::More, Some(window)) if window.end < window.total => {
+                (window.end, Some(window.order.as_str()))
+            }
+            _ => return,
+        };
+        let project = self.project.as_deref();
+        let opened = match kind {
+            Kind::Summaries => {
+                self.backend
+                    .mission_summaries(project, offset, order, lane.window.is_none())
+            }
+            Kind::Cleanups => self.backend.mission_cleanups(project, offset, order),
+        };
+        let Ok(opened) = opened else {
+            lane.failed = Some(read);
+            return;
+        };
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        let (cancel, signal) = CancelToken::new();
+        lane.active = Some((serial, cancel));
+        let reads = self.reads.clone();
+        let out = self.out.clone();
+        let wake = self.wake.clone();
+        #[cfg(not(test))]
+        let solid_scope = self
+            .solid_task_seen_scope
+            .clone()
+            .filter(|_| kind == Kind::Summaries);
+        platform::spawn(async move {
+            let Some(page) = read_window(opened, &reads, &signal).await else {
+                return;
+            };
+            #[cfg(not(test))]
+            let solid_seen = match (solid_scope, &page) {
+                (Some(scope), Ok(page)) if !signal.is_cancelled() => {
+                    Some(crate::missions::task_seen::SolidSeen::load(&scope, page).await)
+                }
+                _ => None,
+            };
+            if !signal.is_cancelled()
+                && out
+                    .send(Completion {
+                        kind,
+                        read,
+                        serial,
+                        page,
+                        #[cfg(not(test))]
+                        solid_seen,
+                    })
+                    .await
+                    .is_ok()
+            {
+                wake();
+            }
+        });
+    }
+
+    pub(super) fn accept(
+        &mut self,
+        kind: Kind,
+        read: Read,
+        page: DirectoryPage,
+        #[cfg(not(test))] solid_seen: Option<crate::missions::task_seen::SolidSeen>,
+    ) -> bool {
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|project| project != &page.project_id)
+        {
+            return false;
+        }
+        let lane = &mut self.lanes[kind as usize];
+        if read == Read::More
+            && lane.window.as_ref().is_none_or(|w| {
+                page.window.order != w.order
+                    || page.window.offset != w.end
+                    || page.window.total != w.total
+            })
+        {
+            return false;
+        }
+        if read == Read::Refresh
+            && lane.window.as_ref().is_some_and(|w| {
+                w.order == page.window.order
+                    && w.total == page.window.total
+                    && w.end > page.window.end
+            })
+        {
+            return true;
+        }
+        match (kind, page.rows) {
+            (Kind::Summaries, DirectoryRows::Summaries(rows)) => {
+                if !merge(&mut self.summaries, lane, read, &page.window, rows, |row| {
+                    (row.id.clone(), None)
+                }) {
+                    return false;
+                }
+                if (!self.seen_initialized && read == Read::Refresh) || read == Read::More {
+                    if read == Read::Refresh {
+                        self.seen_initialized = true;
+                    }
+                    for row in &self.summaries {
+                        if row.status == Status::Completed {
+                            self.seen_completed.insert(row.id.clone());
+                        }
+                    }
+                }
+                if self.task_seen.through.is_none() && read == Read::Refresh {
+                    let baseline = self
+                        .summaries
+                        .iter()
+                        .map(|row| row.updated_at)
+                        .fold(0.0, f64::max);
+                    #[cfg(not(test))]
+                    let baseline = solid_seen
+                        .as_ref()
+                        .and_then(|solid| solid.baseline)
+                        .map_or(baseline, |solid| solid as f64);
+                    self.record_task_seen(Acknowledgement::Seed(baseline));
+                }
+                #[cfg(not(test))]
+                if let Some(imported) = solid_seen {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.solid_task_seen_scope = None;
+                    }
+                    self.record_task_seen(Acknowledgement::ImportSolid(std::sync::Arc::new(
+                        imported,
+                    )));
+                }
+                // A page that does not cover the directory cannot prove a selection is gone.
+                if page.window.end == page.window.total {
+                    if self
+                        .selected
+                        .as_ref()
+                        .is_some_and(|id| !self.summaries.iter().any(|row| &row.id == id))
+                    {
+                        self.briefs.close_selected();
+                        self.selected = None;
+                        self.selected_task = None;
+                        self.reader.follow_selection(None);
+                    }
+                    self.expanded_missions
+                        .retain(|id| self.summaries.iter().any(|row| &row.id == id));
+                }
+                if self.visible && self.row_activity_due.is_none() {
+                    self.row_activity_due = Some(self.now + 0.25);
+                    (self.wake)();
+                }
+            }
+            (Kind::Cleanups, DirectoryRows::Cleanups(rows)) => {
+                if rows.iter().any(|row| {
+                    self.cleanups.iter().any(|old| {
+                        old.mission_id == row.mission_id
+                            && old.deletion_id == row.deletion_id
+                            && (old.request_id != row.request_id
+                                || old.expected_revision != row.expected_revision
+                                || old.delete_managed_sessions != row.delete_managed_sessions)
+                    })
+                }) || !merge(&mut self.cleanups, lane, read, &page.window, rows, |row| {
+                    (row.mission_id.clone(), Some(row.deletion_id.clone()))
+                }) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|id| id != &page.project_id)
+        {
+            self.one_time.reset_followed_scope();
+            self.briefs.close();
+        }
+        self.project = Some(page.project_id);
+        self.lanes[kind as usize].window = Some(page.window);
+        true
+    }
+}
+
+fn merge<T>(
+    display: &mut Vec<T>,
+    lane: &mut Lane,
+    read: Read,
+    window: &Window,
+    rows: Vec<T>,
+    key: impl Fn(&T) -> (String, Option<String>),
+) -> bool {
+    if read == Read::Refresh {
+        lane.seen.clear();
+    } else if rows.iter().any(|row| lane.seen.contains(&key(row))) {
+        return false;
+    }
+    // Current-order rows are a prefix; keep the previous snapshot's unvisited rows after it.
+    let previous = std::mem::take(display);
+    let prefix = lane.seen.len();
+    lane.seen.extend(rows.iter().map(&key));
+    let mut previous = previous.into_iter();
+    display.extend(previous.by_ref().take(prefix));
+    display.extend(rows);
+    if window.end != window.total {
+        display.extend(previous.filter(|row| !lane.seen.contains(&key(row))));
+    }
+    true
+}
