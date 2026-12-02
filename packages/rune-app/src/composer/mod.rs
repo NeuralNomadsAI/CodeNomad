@@ -35,6 +35,8 @@ mod shortcuts;
 mod shortcuts_tests;
 pub(crate) mod slash_builtin;
 pub(crate) mod speech;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod speech_tests;
 mod tokens;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod typing_perf_tests;

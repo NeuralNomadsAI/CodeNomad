@@ -61,6 +61,7 @@ impl CloneState {
         self.repository_url = TextEdit::new("");
         self.destination_path = TextEdit::new("");
         self.clone_parent = None;
+        self.last_clone_parent = None;
         self.destination_edited = false;
         self.cleanup = false;
         self.error = None;
@@ -245,8 +246,15 @@ fn suggested_clone_parent(s: &State) -> Option<String> {
     if let Some(parent) = l.clone.clone_parent.as_ref().filter(|p| !p.is_empty()) {
         return Some(parent.clone());
     }
-    if let Some(last) = l.clone.last_clone_parent.as_ref().filter(|p| !p.is_empty()) {
-        return Some(last.clone());
+    if let Some(last) = l
+        .clone
+        .last_clone_parent
+        .as_ref()
+        .filter(|p| !p.is_empty())
+        .cloned()
+        .or_else(|| crate::settings::last_clone_parent(s))
+    {
+        return Some(last);
     }
     let recent = default_recent_path(s)?;
     let parent = parent_directory(&recent);
@@ -570,15 +578,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match result {
             Ok(path) => {
                 let parent = parent_directory(&path);
+                let parent_trimmed = parent.trim().to_owned();
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.open = false;
                     l.clone.browsing_destination = false;
                     l.clone.browsing_scope = None;
                     l.clone.return_focus = None;
                     l.clone.reset_form();
-                    if !parent.is_empty() {
-                        l.clone.last_clone_parent = Some(parent);
+                    if !parent_trimmed.is_empty() {
+                        l.clone.last_clone_parent = Some(parent_trimmed.clone());
                     }
+                }
+                if !parent_trimmed.is_empty() {
+                    crate::settings::set_last_clone_parent(s, &parent_trimmed);
                 }
                 launcher::choose_project(s, &path, tx);
             }
@@ -803,6 +815,273 @@ mod tests {
         assert_eq!(
             suggest_clone_destination(None, "https://github.com/org/demo.git"),
             ""
+        );
+    }
+
+    fn launcher_test_state() -> State {
+        let mut s = crate::init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(launcher::Launcher::fixture()));
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        s
+    }
+
+    #[test]
+    fn clone_loads_persisted_last_clone_parent_from_ui_state_with_expected_precedence() {
+        let mut s = launcher_test_state();
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "lastCloneParent": "/srv/persisted-clones",
+                "recentFolders": [
+                    { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
+                ]
+            }),
+        );
+        assert_eq!(
+            suggested_clone_parent(&s).as_deref(),
+            Some("/srv/persisted-clones")
+        );
+
+        // Typing a repository URL uses persisted lastCloneParent over recentFolders.
+        set_repository_url_for_test(&mut s, "https://github.com/org/demo.git");
+        assert_eq!(
+            s.screen.launcher().unwrap().clone.destination_path.text,
+            "/srv/persisted-clones/demo"
+        );
+
+        // Explicitly browsing a clone parent takes precedence over persisted lastCloneParent.
+        choose_clone_parent(&mut s, "/tmp/chosen".to_owned());
+        assert_eq!(suggested_clone_parent(&s).as_deref(), Some("/tmp/chosen"));
+        assert_eq!(
+            s.screen.launcher().unwrap().clone.destination_path.text,
+            "/tmp/chosen/demo"
+        );
+
+        // Connection reset clears in-memory clone parent state so another server starts clean.
+        s.screen
+            .launcher_mut()
+            .unwrap()
+            .clone
+            .reset_for_connection_change();
+        assert!(
+            s.screen
+                .launcher()
+                .unwrap()
+                .clone
+                .last_clone_parent
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn successful_clone_patches_last_clone_parent_to_ui_state_and_survives_restart() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::{Arc, Mutex},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let ui_state = Arc::new(Mutex::new(serde_json::json!({
+            "lastCloneParent": "/srv/initial-parent",
+            "recentFolders": []
+        })));
+        let patches: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let ui_srv = ui_state.clone();
+        let patches_srv = patches.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        let addr = listener.local_addr().unwrap();
+        let _server = thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let ui_srv = ui_srv.clone();
+                let patches_srv = patches_srv.clone();
+                thread::spawn(move || {
+                    let mut stream = stream;
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let mut header_end = None;
+                    let mut content_len = 0usize;
+                    loop {
+                        let Ok(n) = stream.read(&mut chunk) else {
+                            break;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if header_end.is_none()
+                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
+                            let headers = String::from_utf8_lossy(&buf[..pos]);
+                            for line in headers.lines() {
+                                if let Some((k, v)) = line.split_once(':')
+                                    && k.trim().eq_ignore_ascii_case("content-length")
+                                {
+                                    content_len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                        if let Some(end) = header_end
+                            && buf.len() >= end + content_len
+                        {
+                            break;
+                        }
+                    }
+                    let Some(end) = header_end else {
+                        return;
+                    };
+                    let req_line = String::from_utf8_lossy(&buf[..end])
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .to_owned();
+                    let body_bytes = &buf[end..buf.len().min(end + content_len)];
+                    let (status, payload) = if req_line.starts_with("GET /api/meta") {
+                        (
+                            "200 OK",
+                            r#"{"serverId":"srv-clone-persist","apiContract":1,"capabilities":["workspaces","workspace-clone"]}"#.to_owned(),
+                        )
+                    } else if req_line.starts_with("GET /api/storage/state/ui") {
+                        ("200 OK", ui_srv.lock().unwrap().to_string())
+                    } else if req_line.starts_with("PATCH /api/storage/state/ui") {
+                        let patch: serde_json::Value =
+                            serde_json::from_slice(body_bytes).unwrap_or(serde_json::Value::Null);
+                        patches_srv.lock().unwrap().push(patch.clone());
+                        let mut current = ui_srv.lock().unwrap();
+                        if let (Some(dst), Some(src)) = (current.as_object_mut(), patch.as_object())
+                        {
+                            for (k, v) in src {
+                                dst.insert(k.clone(), v.clone());
+                            }
+                        }
+                        ("200 OK", current.to_string())
+                    } else if req_line.starts_with("GET /api/storage/config/") {
+                        ("200 OK", "{}".to_owned())
+                    } else if req_line.starts_with("POST /api/workspaces/clone") {
+                        let parsed: serde_json::Value =
+                            serde_json::from_slice(body_bytes).unwrap_or(serde_json::Value::Null);
+                        let path = parsed["destinationPath"]
+                            .as_str()
+                            .unwrap_or("/srv/new-parent/demo");
+                        (
+                            "201 Created",
+                            serde_json::json!({ "path": path }).to_string(),
+                        )
+                    } else {
+                        ("200 OK", "[]".to_owned())
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                });
+            }
+        });
+
+        let attest_backend = |addr| {
+            let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            let attest = backend.clone();
+            let (done_tx, done_rx) = bounded(1);
+            crate::platform::spawn(async move {
+                let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Ok(ok) = done_rx.try_recv() {
+                    assert!(ok, "attest_server failed");
+                    break;
+                }
+                assert!(Instant::now() < deadline, "attest_server timeout");
+                thread::sleep(Duration::from_millis(5));
+            }
+            backend
+        };
+        let backend = attest_backend(addr);
+
+        // First run: loads initial `lastCloneParent` from `/api/storage/state/ui`.
+        let mut s = launcher_test_state();
+        s.screen.launcher_mut().unwrap().connection = Some(backend.clone());
+        crate::settings::connected(&mut s, &backend);
+        let mut rt =
+            rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+        rt.poll = Some(crate::poll);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.frame(0.02);
+            if crate::settings::last_clone_parent(&rt.state).as_deref()
+                == Some("/srv/initial-parent")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            suggested_clone_parent(&rt.state).as_deref(),
+            Some("/srv/initial-parent")
+        );
+
+        // Clone into a new parent directory -> patches `/api/storage/state/ui` with `lastCloneParent`.
+        rt.update(|s, tx| {
+            assert!(open(s, tx));
+            if let Some(l) = s.screen.launcher_mut() {
+                l.clone.repository_url = TextEdit::new("https://github.com/org/demo.git");
+                l.clone.destination_path = TextEdit::new("/srv/new-parent/demo");
+                l.clone.destination_edited = true;
+            }
+            submit(s, tx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.frame(0.02);
+            if patches.lock().unwrap().iter().any(|p| {
+                p.get("lastCloneParent").and_then(serde_json::Value::as_str)
+                    == Some("/srv/new-parent")
+            }) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            patches.lock().unwrap().iter().any(|p| {
+                p.get("lastCloneParent").and_then(serde_json::Value::as_str)
+                    == Some("/srv/new-parent")
+            }),
+            "successful clone must PATCH /api/storage/state/ui with lastCloneParent: {:?}",
+            patches.lock().unwrap()
+        );
+
+        // Simulate restart with a fresh State connecting to the same server:
+        // the new `lastCloneParent` is loaded back from `/api/storage/state/ui`.
+        drop(rt);
+        let backend2 = attest_backend(addr);
+        let mut restarted = launcher_test_state();
+        restarted.screen.launcher_mut().unwrap().connection = Some(backend2.clone());
+        crate::settings::connected(&mut restarted, &backend2);
+        let mut rt2 = rune::Runtime::new(
+            restarted,
+            crate::view,
+            (1280.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt2.poll = Some(crate::poll);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt2.frame(0.02);
+            if suggested_clone_parent(&rt2.state).as_deref() == Some("/srv/new-parent") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            suggested_clone_parent(&rt2.state).as_deref(),
+            Some("/srv/new-parent")
         );
     }
 }

@@ -174,6 +174,17 @@ pub(crate) fn recent_folders(s: &crate::State) -> Vec<(String, Option<u64>, Opti
     s.settings.shared.borrow().recent_folders()
 }
 
+pub(crate) fn last_clone_parent(s: &crate::State) -> Option<String> {
+    s.settings.shared.borrow().last_clone_parent()
+}
+
+pub(crate) fn set_last_clone_parent(s: &mut crate::State, folder_path: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .set_last_clone_parent(folder_path);
+}
+
 pub(crate) fn decode_recent_folders(
     rows: Vec<serde_json::Value>,
 ) -> Vec<(String, Option<u64>, Option<String>)> {

@@ -171,6 +171,32 @@ impl Preferences {
         crate::settings::decode_recent_folders(self.recent_folders_raw().unwrap_or_default())
     }
 
+    pub(in crate::settings) fn last_clone_parent(&self) -> Option<String> {
+        if let Some(pending) = self.state.requested_last_clone_parent() {
+            let trimmed = pending.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+        self.saved(Owner::State)?
+            .get("lastCloneParent")?
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub(in crate::settings) fn set_last_clone_parent(&mut self, folder_path: &str) {
+        let trimmed = folder_path.trim();
+        if trimmed.is_empty() || self.authentication_required {
+            return;
+        }
+        if self.last_clone_parent().as_deref() == Some(trimmed) {
+            return;
+        }
+        self.state.stage_last_clone_parent(trimmed.to_owned());
+    }
+
     pub(in crate::settings) fn model_thinking_selection(
         &self,
         provider_id: &str,

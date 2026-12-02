@@ -97,3 +97,151 @@ fn loaded_child_cards_replace_the_legacy_summary() {
     let tree = rt.accessibility_json().to_string();
     assert!(!tree.contains("actual.txt") && !tree.contains("Legacy summary only"));
 }
+
+#[test]
+fn task_card_surfaces_agent_and_model_metadata_chips() {
+    use crate::{Phase, history, init};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let msg_both = history::decode_message(&json!({
+        "id": "m-both",
+        "type": "assistant",
+        "time": { "completed": 1 },
+        "content": [{
+            "type": "tool",
+            "id": "call-both",
+            "name": "task",
+            "state": {
+                "status": "completed",
+                "input": {
+                    "subagent_type": "researcher",
+                    "description": "Investigate parity",
+                    "prompt": "Check metadata chip"
+                },
+                "metadata": {
+                    "model": { "providerID": "anthropic", "modelID": "claude-sonnet-4" }
+                }
+            }
+        }]
+    }))
+    .unwrap();
+
+    let msg_agent_only = history::decode_message(&json!({
+        "id": "m-agent",
+        "type": "assistant",
+        "time": { "completed": 2 },
+        "content": [{
+            "type": "tool",
+            "id": "call-agent",
+            "name": "subagent",
+            "state": {
+                "status": "completed",
+                "input": {
+                    "agent": "explorer",
+                    "prompt": "Inspect tree"
+                }
+            }
+        }]
+    }))
+    .unwrap();
+
+    let msg_model_only = history::decode_message(&json!({
+        "id": "m-model",
+        "type": "assistant",
+        "time": { "completed": 3 },
+        "content": [{
+            "type": "tool",
+            "id": "call-model",
+            "name": "task",
+            "state": {
+                "status": "running",
+                "input": {},
+                "metadata": {
+                    "model": { "providerID": "openai", "modelID": "gpt-5" }
+                }
+            }
+        }]
+    }))
+    .unwrap();
+
+    let mut state = init();
+    state.phase = Phase::Ready;
+    crate::settings::fixture_transcript(
+        &mut state,
+        json!({
+            "toolCallExpansionDefaults": { "tools": { "task": "expanded", "subagent": "expanded" } }
+        }),
+    );
+    state.messages = vec![
+        msg_both.into(),
+        msg_agent_only.into(),
+        msg_model_only.into(),
+    ];
+
+    let mut rt = Runtime::new(state, crate::view, (960.0, 900.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Agent: researcher • Model: anthropic/claude-sonnet-4"),
+        "expected combined agent+model metadata chip in tree: {tree}"
+    );
+    assert!(
+        tree.contains("Agent: explorer"),
+        "expected agent-only metadata chip in tree: {tree}"
+    );
+    assert!(
+        tree.contains("Model: openai/gpt-5"),
+        "expected model-only metadata chip even without prompt/output in tree: {tree}"
+    );
+}
+
+#[test]
+fn header_meta_formats_all_agent_and_model_variants() {
+    use crate::{content::Part, history};
+    use serde_json::json;
+
+    let make = |input, metadata| {
+        let msg = history::decode_message(&json!({
+            "id": "m",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [{
+                "type": "tool",
+                "id": "t",
+                "name": "task",
+                "state": {
+                    "status": "completed",
+                    "input": input,
+                    "metadata": metadata
+                }
+            }]
+        }))
+        .unwrap();
+        match &msg.parts[0] {
+            Part::Tool(tool) => std::sync::Arc::clone(tool),
+            _ => panic!("expected tool part"),
+        }
+    };
+
+    assert_eq!(super::header_meta(&make(json!({}), json!({}))), None);
+    assert_eq!(
+        super::header_meta(&make(
+            json!({ "agent": "general", "model": "google/gemini-2.5-pro" }),
+            json!({})
+        ))
+        .as_deref(),
+        Some("Agent: general • Model: google/gemini-2.5-pro")
+    );
+    assert_eq!(
+        super::header_meta(&make(json!({}), json!({ "model": { "modelID": "o3" } }))).as_deref(),
+        Some("Model: o3")
+    );
+    assert_eq!(
+        super::header_meta(&make(
+            json!({ "subagent_type": "   " }),
+            json!({ "model": { "providerID": "  ", "modelID": "" } })
+        )),
+        None
+    );
+}

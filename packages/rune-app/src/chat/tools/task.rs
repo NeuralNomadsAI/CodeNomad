@@ -17,17 +17,78 @@ use super::{
     children::{Children, CopyKey, ReportCopyKey, STEP_LIMIT},
     string,
 };
-use crate::{State, screen, strings::t};
+use crate::{
+    State, screen,
+    strings::{locale, t},
+};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, catalogue,
     layout::{self, DrawnRect, Layout},
     timeline::search::Query,
+    tool_card,
 };
 use std::{rc::Rc, sync::Arc};
 
 pub(super) const PANE_LIMIT: usize = 20_000;
 pub(super) const MAX_DEPTH: usize = 12;
+
+fn bounded_meta_label(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.chars().take(250).collect())
+}
+
+fn agent_label(tool: &Tool) -> Option<String> {
+    let raw = string(&tool.input, &["subagent_type", "agent"]);
+    let raw = if raw.trim().is_empty() {
+        string(&tool.metadata, &["subagent_type", "agent"])
+    } else {
+        raw
+    };
+    bounded_meta_label(raw)
+}
+
+fn model_label_from(value: &serde_json::Value) -> Option<String> {
+    if let Some(raw) = value.as_str() {
+        return bounded_meta_label(raw);
+    }
+    if value.is_object() {
+        let provider = bounded_meta_label(string(value, &["providerID", "providerId"]));
+        let model = bounded_meta_label(string(value, &["modelID", "modelId", "id"]));
+        return match (provider, model) {
+            (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+            (Some(provider), None) => Some(provider),
+            (None, Some(model)) => Some(model),
+            (None, None) => None,
+        };
+    }
+    None
+}
+
+fn model_label(tool: &Tool) -> Option<String> {
+    model_label_from(&tool.metadata["model"]).or_else(|| model_label_from(&tool.input["model"]))
+}
+
+pub(super) fn header_meta(tool: &Tool) -> Option<String> {
+    let agent = agent_label(tool);
+    let model = model_label(tool);
+    let loc = locale();
+    let formatted = match (agent.as_deref(), model.as_deref()) {
+        (Some(agent), Some(model)) => catalogue::format(
+            loc,
+            "toolCall.task.meta.agentModel",
+            &[("agent", agent), ("model", model)],
+        ),
+        (Some(agent), None) => {
+            catalogue::format(loc, "toolCall.task.meta.agent", &[("agent", agent)])
+        }
+        (None, Some(model)) => {
+            catalogue::format(loc, "toolCall.task.meta.model", &[("model", model)])
+        }
+        (None, None) => return None,
+    };
+    Some(formatted.chars().take(250).collect())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn body(
@@ -44,6 +105,7 @@ pub(super) fn body(
     touch: bool,
 ) -> Option<El> {
     let prompt = string(&tool.input, &["prompt"]);
+    let header_meta = header_meta(tool);
     let parent = parent_child(message);
     let child_id = (ancestors.len() < MAX_DEPTH)
         .then(|| watched_child(tool))
@@ -93,6 +155,7 @@ pub(super) fn body(
         && output.trim().is_empty()
         && !output_truncated
         && child_id.is_none()
+        && header_meta.is_none()
     {
         return None;
     }
@@ -124,6 +187,7 @@ pub(super) fn body(
                 )
         });
     let mut result = col().full_width().separate(Space::Sm);
+    let mut showed_meta = false;
     for (section, label, value, truncated, conversation, section_query) in [
         (
             "prompt",
@@ -169,7 +233,11 @@ pub(super) fn body(
                 .and_then(|k| s.transcript_display.children.loaded_report(k));
             let shown_value = expanded_full.unwrap_or(value);
             let pane_limit = PANE_LIMIT;
-            result = result.child(text(t(label)).text_role(TextRole::Label));
+            result = result.child(tool_card::task_section_header(
+                t(label),
+                header_meta.as_deref(),
+            ));
+            showed_meta = true;
             if !shown_value.trim().is_empty() {
                 let pane_key = format!("{key}-task-{section}");
                 let clip_key = format!("{pane_key}-pane");
@@ -227,6 +295,9 @@ pub(super) fn body(
                 }
             }
         }
+    }
+    if !showed_meta && let Some(meta) = header_meta.as_deref() {
+        result = result.child(tool_card::task_meta_chip(meta));
     }
     if child_load_error && let Some(cid) = child_id {
         let retry_parent = parent.map(str::to_owned);

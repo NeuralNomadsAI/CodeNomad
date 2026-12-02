@@ -488,6 +488,30 @@ impl Document {
         self.stage_value(Choice::ModelFavoritesOnly, ChoiceValue::Bool(enabled));
     }
 
+    pub(super) fn stage_last_clone_parent(&mut self, path: String) {
+        self.stage_value(Choice::LastCloneParent, ChoiceValue::OwnedText(path));
+    }
+
+    pub(super) fn requested_last_clone_parent(&self) -> Option<&str> {
+        if !self.choice_failed(Choice::LastCloneParent)
+            && let Some(ChoiceValue::OwnedText(path)) =
+                self.write.requested.get(&Choice::LastCloneParent)
+        {
+            return Some(path.as_str());
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::OwnedText(path)) = sent.get(&Choice::LastCloneParent)
+            {
+                return Some(path.as_str());
+            }
+        }
+        None
+    }
+
     pub(super) fn requested_model_favorites_only(&self) -> Option<bool> {
         if !self.choice_failed(Choice::ModelFavoritesOnly)
             && let Some(ChoiceValue::Bool(enabled)) =
@@ -713,6 +737,7 @@ impl Document {
                 | Choice::ModelFavorites
                 | Choice::ModelFavoritesOnly
                 | Choice::ModelRecents
+                | Choice::LastCloneParent
         ) {
             self.write.failed.remove(&choice);
         }
@@ -851,7 +876,8 @@ impl Document {
             | ChoiceValue::OpenCodeBinaries(_)
             | ChoiceValue::ThinkingSelections(_)
             | ChoiceValue::ModelList(_)
-            | ChoiceValue::Bool(_) => None,
+            | ChoiceValue::Bool(_)
+            | ChoiceValue::OwnedText(_) => None,
         }
     }
 
