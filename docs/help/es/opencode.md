@@ -59,7 +59,7 @@ Usa **Recargar la configuración de OpenCode**, en **Solución de problemas** cu
 ## Entorno de sesión {#session-environment}
 
 1. Abre **Configuración → Avanzado** y expande **Variables de entorno**.
-2. Añade, edita o elimina valores. Los nombres guardados son de solo lectura. En Rune, selecciona una variable, edita su valor y elige **Guardar**.
+2. Añade sustituciones, o selecciona una variable guardada para editar su valor y elige **Guardar**, o elimínala. Los nombres guardados son de solo lectura.
 3. Envía el siguiente mensaje, comando personalizado o solicitud shell de sesión a través de CodeNomad para aplicar el entorno actual a esa conversación.
 
 Es un ajuste del perfil de configuración. Abrir/leer una conversación o guardar ajustes no altera una sesión nativa. Retirar un valor sobrescrito restaura el valor heredado del equipo de ejecución, o lo elimina si allí no existe.

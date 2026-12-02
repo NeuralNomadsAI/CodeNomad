@@ -17,7 +17,7 @@
 
 Genişletilmiş klasörler mod değişikliklerinden etkilenmez. Görünür Çalışma alanı klasörleri, arka uç ana bilgisayarında oluşturulan, düzenlenen, yeniden adlandırılan veya silinen dosyaları kendiliğinden algılar; sürekli etkinlik sırasında bu en fazla beş saniyede bir olur. Daraltılmış klasörler ve diğer çalışma ağaçları yalnızca onları gösterdiğinizde yeniden okunur.
 
-Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının açılmasını desteklediği durumlarda **Varsayılan uygulamayla aç**, **Klasörde göster**, **Dosya yöneticisinde aç** ve **Burada terminal aç** gibi dosya yöneticisi/düzenleyici/terminal eylemleri bulunur. Alan sınırlı olduğunda eylemler **{name} için daha fazla eylem** öğesine taşınabilir; dosya veya klasör adı `{name}`'nin yerine geçer. Uzak bir tarayıcı, sunucu yolunun yerel aygıt yolu olduğunu varsayamaz; bkz. [Uzaktan Kontrol](remote-control.md).
+Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının açılmasını desteklediği durumlarda **Varsayılan uygulamayla aç**, **Klasörde göster**, **Dosya yöneticisinde aç** ve **Burada terminal aç** gibi dosya yöneticisi/düzenleyici/terminal eylemleri bulunur. Alan sınırlı olduğunda eylemler **{name} için daha fazla eylem** öğesine taşınabilir; dosya veya klasör adı `{name}`'nin yerine geçer. Uzak bir tarayıcı, sunucu yolunun yerel aygıt yolu olduğunu varsayamaz; bkz. [Uzaktan Kontrol](remote-control.md). Android'de aygıt dosyası eklemek ve ekleri veya tanılama raporlarını kaydetmek yerel Android sistem dosya seçicisini (Storage Access Framework) açar.
 
 Workspace `.mmd` dosyaları diyagram olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı önizlemek için **Diyagramı göster** kullanın; Kaydet açık bir işlem olarak kalır. Aynı [Mermaid biçimleri ve sınırları](conversations.md#mermaid) geçerlidir.
 
@@ -44,7 +44,7 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 
 ## Salt okunur ve sınırlı önizlemeler {#preview-limits}
 
-Rune'un Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır.
+İşlenmiş Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır.
 
 1. Göz eylemiyle bir görüntüyü, ikili dosyayı veya geçmiş değişikliği açın.
 2. Bir fark için, gerektiği şekilde **Bölünmüş görünüme geç** / **Birleşik görünüme geç**, sözcük kaydırma ve değişmemiş bölge kontrollerini kullanın.

@@ -41,7 +41,7 @@ Esto **no es conmutación durante una solicitud en curso**. No reintenta solicit
 
 1. Elige **Gestionar modelos** junto a un proveedor de modelos.
 2. Busca por nombre/ID y cambia la visibilidad; **Mostrar todos** y **Ocultar todos** afectan a la lista del selector de ese proveedor. Arrastra sobre las casillas para cambiar varios modelos a la vez.
-3. En el selector **Modelo** de una conversación, usa **Agregar a favoritos** o **Quitar de favoritos**; **Mostrar todos los modelos** sale del filtrado de solo favoritos.
+3. En el selector **Modelo** de una conversación, busca por nombre de modelo, nombre de proveedor o `provider_id/model_id`, y usa **Agregar a favoritos** o **Quitar de favoritos**; **Mostrar todos los modelos** sale del filtrado de solo favoritos. Mientras haya una búsqueda activa, el interruptor de solo favoritos permanece desactivado (borra la búsqueda para cambiarlo) y el modelo actual sigue visible.
 4. Usa **Razonamiento** en el editor para las variantes que ofrezca el modelo seleccionado.
 
 La visibilidad y los favoritos organizan los selectores de CodeNomad; no desinstalan modelos, eliminan credenciales ni impiden que otros clientes OpenCode los usen. Razonamiento selecciona una variante del modelo para envíos posteriores, no la visibilidad del razonamiento ya presente en la transcripción. Restaura modelos ocultos con **Gestionar modelos → Mostrar todos**.

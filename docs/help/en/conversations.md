@@ -1,6 +1,6 @@
 # Conversations
 
-Messages render Markdown, code, diffs and supported tool-result images. Multi-file patches show per-file changes up to the display limit; copying the tool output includes all files. **Message content** changes visibility without deleting stored parts; [History](history.md#operation-reference) distinguishes display controls from cleanup.
+Messages render Markdown, Unicode LaTeX math, code, diffs and supported tool-result images. Inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX math render as readable Unicode typography while leaving currency amounts, shell variables and code untouched. Multi-file patches show per-file changes up to the display limit; copying the tool output includes all files. **Message content** changes visibility without deleting stored parts; [History](history.md#operation-reference) distinguishes display controls from cleanup.
 
 Reasoning and tool headers show how long each step took, counting live while it runs; durations under one second are not shown. When **Tokens** is shown in **Message content** (the **Everything** preset shows it), each agent message ends with one token and cost line after its final text. That line adds up the message and the messages holding the tools and reasoning that its **Remove tools and reasoning from this response** action covers, within the loaded transcript; expand it for reasoning and cache counts.
 
@@ -43,15 +43,15 @@ Open **Search sessions…** and choose **Archived sessions** or **All sessions**
 2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use.
 3. Send the next prompt and check the response's agent/model metadata when diagnosing a result.
 
-A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. The selectors' tooltips show their shortcuts.
+A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. Subagent profiles are marked with a **subagent** badge in the agent selector and the `@` picker. The selectors' tooltips show their shortcuts.
 
 These are execution choices for subsequent sends, not edits to earlier responses. Reading an old timeline passage does not replace the composer's current choices with historical metadata. Model visibility, favorites and provider connections are managed in [Providers](providers.md).
 
 ## Drafts and attachments {#drafts-attachments}
 
-With startup restoration enabled, Rune desktop restores files and pasted images in saved drafts, within the attachment limits.
+With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
 
-In Rune, hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
+Hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
 
 1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.
 2. Choose **Attach file…** in the composer's **More actions** menu, or drop or paste, for files from this device; or type `@` to select project files, agents or skills.
@@ -83,7 +83,7 @@ Drafts are client-side working state, not shared native messages. Startup restor
 ## Commands and Shell mode {#commands-shell}
 
 1. Type `/` and select a discovered custom command, then supply its arguments.
-2. For a direct shell command, type `!` at the start of an empty composer to enter **Shell mode**.
+2. For a direct shell command, type `!` at the start of an empty composer — or while reading the conversation with an empty composer — to focus it and enter **Shell mode**.
 3. Send the command. The command and its output appear in the conversation like an agent shell call. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
 
 Only known slash-command names take the custom-command route; unknown `/text` is an ordinary prompt. File/image attachments are not sent through that command route and remain available for a later prompt; pasted text used in arguments is resolved into the arguments.
@@ -111,7 +111,7 @@ At rest, an ordinary send uses the normal immediate route regardless of that swi
 
 This is one separate model request using the session context. It does not run a tool loop, take actions or append its question/answer to the conversation. File/image attachments stay in the composer; pasted text used in the question is included as text.
 
-Closing cancels the pending side request without interrupting the main session. Leaving the active conversation clears this ephemeral window; copy anything you need first.
+The side-question window floats as a non-modal overlay over the conversation without shifting the composer; press **Escape** to close it, and send `/btw` again to reopen the last answer without another model request. Closing cancels a pending side request without interrupting the main session. Leaving the active conversation clears this ephemeral window; copy anything you need first.
 
 ## Keep working toward a goal with /goal {#goal}
 
@@ -131,7 +131,7 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 
 ## Fork, undo and recover a failed run {#fork-errors}
 
-In Rune, undo fills an empty composer with the original text. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+Undo fills an empty composer with the original text. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
 1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** and **Redo Last Message** for the staged undo. Undo is disabled without an undoable user message; Redo is disabled without a staged undo.
@@ -141,4 +141,4 @@ Forking copies conversation context through the selected point; it does not crea
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 
-In Rune, disconnecting from the event stream keeps sending available for the open conversation. A rejected send leaves the draft intact with the error; an unconfirmed prompt stays held until its receipt arrives or history reconciles, an unconfirmed slash command stays held until its receipt arrives, and reconnecting never dispatches either again.
+Disconnecting from the event stream keeps sending available for the open conversation. A rejected send leaves the draft intact with the error; an unconfirmed prompt stays held until its receipt arrives or history reconciles, an unconfirmed slash command stays held until its receipt arrives, and reconnecting never dispatches either again.

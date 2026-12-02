@@ -15,15 +15,15 @@ Browsing catalogue metadata does not download or execute the author's panel code
 3. Verify the publisher and, where available, compare the digest through a trusted channel.
 4. Only if you trust the code, select **I trust this package and its author**, then **Install disabled**.
 
-Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are ZIPs containing only `manifest.json` and self-contained `panel.html`; invalid or unsupported packages are rejected.
+Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are Luau ZIPs containing `manifest.json`, `init.luau` and any companion `.luau` modules; invalid or unsupported packages are rejected.
 
 Installation needs no OpenCode restart and never grants activation automatically.
 
-## Luau extensions in Rune {#rune}
+## Luau packages and HTML migration {#rune}
 
-In Rune, choose **Install from ZIP…** and select a Luau package with `manifest.json` and `init.luau`. Review its permissions and acknowledge trust before choosing **Install disabled**. Local ZIPs work without the online catalogue.
+Panel extensions run natively as Luau packages (`manifest.json` and `init.luau`, plus optional `.luau` modules) in the desktop and mobile apps. Local ZIPs work without the online catalogue: choose **Install from ZIP…**, review permissions, acknowledge trust and choose **Install disabled**. You can install a Luau extension from a browser and activate it in the desktop or mobile app.
 
-If a Solid extension on this server profile has a counterpart in the Rune catalogue, choose **Install Luau version…** and review it. **No Luau version** appears when the catalogue has no counterpart. Solid extensions, settings and notes stay in place. You can install from the browser and activate the script in the native Rune app.
+If this server profile holds an HTML (`panel.html`) extension and a Luau counterpart is listed in the catalogue, choose **Install Luau version…** and review it. **No Luau version** appears when the catalogue has no counterpart. Existing HTML extensions, saved settings and notes stay untouched.
 
 ## Activate and understand the scope {#activate-scope}
 
@@ -32,7 +32,7 @@ If a Solid extension on this server profile has a counterpart in the Rune catalo
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
 
-The extension store is `panel-extensions/` beside the selected CodeNomad configuration. Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
+Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`, plus `panel-extensions/` for migrated data). Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
 
 **Reset** in customization only restores built-in layout and does not enable, disable or uninstall extensions.
 
@@ -72,7 +72,7 @@ Work items come from the project folder's `upstream` remote, else `origin`. Code
 
 A linked branch is one CodeNomad created for an item: `issue-N` from the current commit, or `pr-N` at the pull request's head fetched from the same remote, forks included. Git keeps the link with the branch and drops it when the branch is deleted; a branch of the same name that CodeNomad did not create is never reused. An extension can only ask: CodeNomad shows its own dialog naming the item, then creates the branch and the worktree if needed and moves the displayed conversation and its subagent conversations there. A `pr-N` branch has no upstream; push with your usual Git command.
 
-Author code runs in a restricted iframe, not in the trusted application renderer. It receives no native/OpenCode bridge, credential access, general RPC, forms, popups or downloads; network APIs and external resources are restricted. Extensions are UI addons, not [OpenCode plugins](integrations.md).
+Author code runs in a sandboxed Luau runtime, not with unrestricted application privileges. Scripts reach CodeNomad only through the methods exposed by their approved manifest permissions on `@codenomad`, with no direct filesystem, network, credential or OpenCode bridge access. Extensions are UI addons, not [OpenCode plugins](integrations.md).
 
 The sandbox is not process/CPU isolation or a promise that approved code is harmless. A hostile extension can disrupt its renderer. Install only trusted authors, do not provide secrets, and disable/remove an addon if it behaves unexpectedly.
 

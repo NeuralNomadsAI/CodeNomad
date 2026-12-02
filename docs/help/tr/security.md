@@ -29,7 +29,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## Tarayıcı oturumları ve iptali {#sessions}
 
-Tauri veya Electron yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
+Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
 
 Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` çerezi (veya yapılandırılan adla çerez) oluşturur. Çerezler `HttpOnly`, `SameSite=Lax` özelliklerine sahiptir, `/` kapsamındadır ve HTTPS üzerinden verildiğinde `Secure` olarak işaretlenir. Çerez, tarayıcı yeniden başlatılsa da yedi gün saklanır; arka ucun yeniden başlatılması bellekteki oturumları geçersiz kılar. Başarısız değişiklik işlemlerini yeniden göndermek yerine istendiğinde aynı sayfada yeniden kimlik doğrulayın.
 

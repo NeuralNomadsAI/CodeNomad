@@ -25,7 +25,7 @@ L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et fer
 Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
 Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.
 
-Dans Rune, choisissez **Ouvrir SideCar**, puis sélectionnez un SideCar en cours d’exécution pour l’ouvrir dans un nouvel onglet.
+Choisissez **Ouvrir SideCar**, puis sélectionnez un SideCar en cours d’exécution pour l’ouvrir dans un nouvel onglet.
 
 ## Fermer un onglet de projet {#close-stop}
 
@@ -75,6 +75,8 @@ La suppression est refusée si une conversation est active ou si le dossier est 
 1. Ouvrez une conversation parente et utilisez le sélecteur de worktree de sa zone de saisie. Sur les dispositions étroites, il se réduit à une flèche.
 2. Sélectionnez un worktree découvert existant ou choisissez **+ Créer un worktree**.
 3. Pour une création, saisissez **Nom** et choisissez **Créer et utiliser le worktree**.
+
+Chaque ligne de worktree propose aussi **Copier le chemin** et, pour les projets locaux dans l’application de bureau, **Ouvrir dans le gestionnaire de fichiers**.
 
 Quand le projet est un dossier situé dans un dépôt, seuls les worktrees qui contiennent ce dossier sont proposés. Pour créer un worktree depuis un tel dossier, Git doit le suivre. Un nouveau nom de branche part du HEAD de la copie sélectionnée. Un nom de branche existant utilise sa révision actuelle ; Git peut refuser une branche déjà extraite ailleurs. Les worktrees utilisent l’emplacement par défaut `.codenomad/worktrees`. Les modifications non validées restent dans la copie d’origine ; la création ne les copie pas dans le nouveau worktree.
 

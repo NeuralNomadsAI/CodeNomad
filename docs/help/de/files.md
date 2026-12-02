@@ -17,7 +17,7 @@ Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale �
 
 Aufgeklappte Ordner bleiben bei Moduswechseln erhalten. Sichtbare Arbeitsbereichsordner übernehmen auf dem Backend-Host erstellte, bearbeitete, umbenannte oder gelöschte Dateien von selbst, bei andauernder Aktivität höchstens alle fünf Sekunden; eingeklappte Ordner und andere Worktrees werden erst erneut gelesen, wenn Sie sie anzeigen.
 
-Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md).
+Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md). Unter Android öffnen das Anhängen von Gerätedateien sowie das Speichern von Anhängen oder Diagnosen die native Android-Systemdateiauswahl (Storage Access Framework).
 
 Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen** bearbeiten Sie den Text, mit **Diagramm anzeigen** sehen Sie den aktuellen Entwurf; Speichern bleibt ausdrücklich erforderlich. Es gelten dieselben [Mermaid-Formate und Grenzen](conversations.md#mermaid).
 
@@ -44,7 +44,7 @@ Beim Aktualisieren der Datei oder Ändern der Ansichtsgröße bleibt die erste s
 
 ## Schreibgeschützte und begrenzte Vorschauen {#preview-limits}
 
-Wählen Sie in Runes Markdown-Vorschau die Überschrift eines Detailabschnitts, um ihn auf- oder zuzuklappen. Details sind standardmäßig eingeklappt, sofern die Datei sie nicht mit `open` kennzeichnet.
+Wählen Sie in der gerenderten Markdown-Vorschau die Überschrift eines Detailabschnitts, um ihn auf- oder zuzuklappen. Details sind standardmäßig eingeklappt, sofern die Datei sie nicht mit `open` kennzeichnet.
 
 1. Öffnen Sie ein Bild, eine Binärdatei oder historische Änderung mit der Augenaktion.
 2. Verwenden Sie bei Diffs nach Bedarf **Zur geteilten Ansicht wechseln** / **Zur einheitlichen Ansicht wechseln**, Zeilenumbruch und die Steuerung unveränderter Bereiche.

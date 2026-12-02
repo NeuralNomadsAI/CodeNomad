@@ -29,20 +29,16 @@
 
 ## 从源码构建 {#build-from-source}
 
-使用 `.node-version` 固定的 Node.js 版本、npm、Git 和兼容 OpenCode CLI。在开发检出目录运行：
+使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.node-version` 固定的 Node.js 版本（用于打包和帮助脚本）。在 x86_64 桌面主机和 Linux 上需安装用于 AVIF 汇编的 `nasm`；Linux 还需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` 启动 Electron 开发宿主。使用 Tauri 时，先安装其[平台构建前提条件](https://v2.tauri.app/start/prerequisites/)，包括 Rust 工具链，然后运行：
-
-```sh
-npm run dev:tauri
-```
+如需构建浏览器 WebAssembly 包，请添加 `wasm32-unknown-unknown` 目标（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`），安装 `Cargo.lock` 中固定的 `wasm-bindgen-cli` 版本，使用 `--profile wasm-dist` 构建，再通过 `node scripts/rune/bundle-web.mjs` 打包。如需构建 Android 版，请添加 `aarch64-linux-android`，配置 Android SDK/NDK，使用 `--features android` 构建 `android` 库示例，再通过 `node scripts/rune/bundle-android.mjs` 打包 APK。
 
 原生打包需要相应目标工具；优先在目标操作系统构建。
 
@@ -50,27 +46,29 @@ npm run dev:tauri
 
 | 命令，在仓库根目录运行 | 用途 |
 | --- | --- |
-| `npm run build` | 构建 Electron 应用资源。 |
-| `npm run build:tauri` | 使用原生前提条件构建 Tauri 应用。 |
-| `npm run build:ui` | 构建浏览器界面。 |
-| `npm run build --workspace @neuralnomads/codenomad` | 构建独立服务器和随附资源。 |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | 打包 Electron Debian 发行包。 |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | 打包 Linux Tauri AppImage。 |
-| `npm run typecheck` | 检查根目录配置的 TypeScript 工作区。 |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | 构建桌面客户端（`codenomad-rune`）。 |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | 构建独立 Rust 服务器（`codenomad-rs`）。 |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | 构建用于浏览器和移动端访问的 WebAssembly 客户端。 |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | 构建 Android arm64 应用库（由 `scripts/rune/bundle-android.mjs` 打包）。 |
+| `cargo test --locked --workspace` | 运行 Rust 客户端与共享 crate 测试。 |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | 运行 Rust 服务器测试。 |
+| `cargo fmt --all -- --check` | 检查 Rust 工作区代码格式（服务器使用 `--manifest-path packages/server-rs/Cargo.toml`）。 |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | 运行 Clippy 正确性与可疑代码检查。 |
+| `cargo run --locked -p rune-style-policy` | 验证主题令牌与样式策略合规性。 |
 | `npm run test:help` | 验证所有公共帮助语言和链接。 |
 | `npm run build:help` | 将独立公共帮助构建到 `dist/help`。 |
 
-帮助构建不需要运行 CodeNomad 或 OpenCode 服务。打包详情参阅 [BUILD.md](../../../BUILD.md)，范围验证和 PR 约定参阅 [CONTRIBUTING.md](../../../CONTRIBUTING.md)；请使用目标软件包实际存在的脚本。
+帮助构建不需要运行 CodeNomad 或 OpenCode 服务。打包详情参阅 [BUILD.md](../../../BUILD.md)，范围验证和 PR 约定参阅 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
 
 ## 软件包分工与贡献 {#contribute}
 
-| 软件包 | 职责 |
+| 软件包 / crate | 职责 |
 | --- | --- |
-| `packages/server` | 工作区/API/Git 控件、OpenCode 连接、认证、事件和语音。 |
-| `packages/ui` | SolidJS 工作区、控件、本地化和浏览器帮助入口。 |
-| `packages/electron-app` | Electron 窗口、原生集成和打包。 |
-| `packages/tauri-app` | Tauri 窗口、平台集成和打包。 |
-| `packages/remote-tunnel` | 后端 OpenTunnel 传输运行时。 |
+| `packages/rune-app`（`codenomad-rune-app`） | 原生桌面、WebAssembly 与 Android 客户端工作区、控件和平台适配器。 |
+| `packages/server-rs`（`codenomad-rs`） | Rust 服务器：工作区/API/Git 控件、OpenCode 连接、认证、远程控制、事件和语音。 |
+| `crates/rune-theme-codenomad` | 主题令牌、共享界面组件、Markdown/数学公式渲染和十语种文案目录。 |
+| `crates/codenomad-*` | 客户端协议（`codenomad-client`）、Luau 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |
+| `crates/rune-style-policy` | 构建期主题与样式策略检查器。 |
 
 1. 实现重叠工作之前，先在相关问题中讨论范围。
 2. 从 `dev` 创建分支，保持更改集中。
