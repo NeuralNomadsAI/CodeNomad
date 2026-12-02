@@ -261,6 +261,10 @@ fn setup_status_keeps_restart_decisions_separate_from_update_lookup() {
     }
 }
 
+fn preferences_watch_backoff(consecutive_failures: u32) -> Duration {
+    Duration::from_millis(250 * (1u64 << consecutive_failures.min(5)))
+}
+
 /// Host preferences subscription with an optional workspace filter for Mission events.
 pub struct PreferencesWatch {
     _cancel: crate::Sender<()>,
@@ -295,6 +299,7 @@ impl PreferencesWatch {
         let client_id = backend.client_id.clone();
         let run = async move {
             let mut disconnected = false;
+            let mut consecutive_failures: u32 = 0;
             for epoch in 1u64.. {
                 if cancel.is_closed() {
                     break;
@@ -328,11 +333,13 @@ impl PreferencesWatch {
                                     wake();
                                 }
                             }
+                            let delay = preferences_watch_backoff(consecutive_failures);
+                            consecutive_failures = consecutive_failures.saturating_add(1);
                             futures_lite::future::or(
                                 async {
                                     let _ = cancel.recv().await;
                                 },
-                                runtime::sleep(Duration::from_millis(250 * (1 << epoch.min(5)))),
+                                runtime::sleep(delay),
                             )
                             .await;
                             continue;
@@ -434,6 +441,7 @@ impl PreferencesWatch {
                 }
                 if opened {
                     disconnected = false;
+                    consecutive_failures = 0;
                 }
                 if result
                     .as_ref()
@@ -448,11 +456,13 @@ impl PreferencesWatch {
                         wake();
                     }
                 }
+                let delay = preferences_watch_backoff(consecutive_failures);
+                consecutive_failures = consecutive_failures.saturating_add(1);
                 futures_lite::future::or(
                     async {
                         let _ = cancel.recv().await;
                     },
-                    runtime::sleep(Duration::from_millis(250 * (1 << epoch.min(5)))),
+                    runtime::sleep(delay),
                 )
                 .await;
             }
@@ -527,5 +537,75 @@ impl PreferencesWatch {
 
     pub fn stop(self) -> crate::Receiver<()> {
         self.closed
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preferences_watch_backoff_progression_and_reset_after_opened() {
+    assert_eq!(preferences_watch_backoff(0), Duration::from_millis(250));
+    assert_eq!(preferences_watch_backoff(1), Duration::from_millis(500));
+    assert_eq!(preferences_watch_backoff(2), Duration::from_secs(1));
+    assert_eq!(preferences_watch_backoff(3), Duration::from_secs(2));
+    assert_eq!(preferences_watch_backoff(4), Duration::from_secs(4));
+    assert_eq!(preferences_watch_backoff(5), Duration::from_secs(8));
+    assert_eq!(preferences_watch_backoff(9), Duration::from_secs(8));
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = format!("http://{}/", listener.local_addr().unwrap());
+                let opens = Arc::new(AtomicUsize::new(0));
+                let (done_tx, done_rx) = crate::bounded::<()>(1);
+                let opens_srv = opens.clone();
+                let server = tokio::spawn(async move {
+                    while let Ok((mut sock, _)) = listener.accept().await {
+                        let mut buf = [0u8; 4096];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        if req.starts_with("GET /api/events?") {
+                            let count = opens_srv.fetch_add(1, SeqCst) + 1;
+                            let _ = sock
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                                )
+                                .await;
+                            let _ = sock.flush().await;
+                            if count >= 6 {
+                                let _ = done_tx.try_send(());
+                                // Keep open until watch stops.
+                                let _ = sock.read(&mut buf).await;
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                        }
+                    }
+                });
+
+                let backend = Backend::unauthenticated(&addr).unwrap();
+                let (watch, task) = PreferencesWatch::task(backend, None, Arc::new(|| {}));
+                let runner = tokio::spawn(task);
+                // Without resetting backoff after `Input::Opened`, 6 opens take >15s.
+                // With reset to 250ms, 5 reconnects take ~1.25s.
+                tokio::time::timeout(Duration::from_secs(4), done_rx.recv())
+                    .await
+                    .expect("PreferencesWatch must reset backoff to 250ms after Input::Opened")
+                    .unwrap();
+                let closed = watch.stop();
+                let _ = tokio::time::timeout(Duration::from_secs(2), closed.recv()).await;
+                runner.abort();
+                server.abort();
+            });
     }
 }

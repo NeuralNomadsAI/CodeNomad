@@ -1,7 +1,7 @@
 use codenomad_client::panel_scripts::transient_inventory_error;
 use rune::Tx;
 
-use super::{After, Catalogue, RETRY_DELAY_SECS, import, settled};
+use super::{After, Catalogue, import, settled};
 use crate::State;
 
 /// Follows the window's backend and session, settles what was asked and runs the panels.
@@ -48,13 +48,23 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if host.listed {
             host.list_failed = !matches!(listed, Some(Ok(_)));
             if matches!(&listed, Some(Err(error)) if transient_inventory_error(error)) {
-                host.list_retry_at = Some(now + RETRY_DELAY_SECS);
+                let delay = host.next_list_retry_delay();
+                host.list_retry_at = Some(now + delay);
             }
             if let Some(Ok(packages)) = listed {
                 host.list_retry_at = None;
+                host.list_retry_failures = 0;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    host.failed_loads.clear();
+                    host.list_generation = host.list_generation.wrapping_add(1);
+                    host.failed_loads.retain(|id, failed| {
+                        !failed.retry_once
+                            && packages.iter().any(|package| {
+                                package.enabled
+                                    && &package.id == id
+                                    && package.digest == failed.digest
+                            })
+                    });
                     host.panels.retain(|id, running| {
                         packages.iter().any(|package| {
                             package.enabled && &package.id == id && package.digest == running.digest
@@ -99,6 +109,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
             Some(After::CloseRemoval) if done.is_ok() => host.removal = None,
             _ => {}
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if done.is_ok() {
+            host.failed_loads.clear();
         }
         host.revalidate();
         host.list(&wake);

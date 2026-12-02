@@ -315,7 +315,10 @@ pub(super) fn poll_panels(
             package.enabled
                 && !host.panels.contains_key(&package.id)
                 && !host.loading.contains_key(&package.id)
-                && host.failed_loads.get(&package.id).map(String::as_str)
+                && host
+                    .failed_loads
+                    .get(&package.id)
+                    .map(|failed| failed.digest.as_str())
                     != Some(package.digest.as_str())
         })
         .cloned()
@@ -336,20 +339,22 @@ pub(super) fn poll_panels(
                 .await;
             wake();
         });
-        host.loading.insert(package.id, (package.digest, receive));
+        host.loading
+            .insert(package.id, (package.digest, host.list_generation, receive));
     }
-    let arrived: Vec<(String, String, Modules)> = host
+    let arrived: Vec<(String, String, u64, Modules)> = host
         .loading
         .iter()
-        .filter_map(|(id, (digest, receive))| {
+        .filter_map(|(id, (digest, generation, receive))| {
             Some((
                 id.clone(),
                 digest.clone(),
+                *generation,
                 settled(receive)?.unwrap_or(Err(())),
             ))
         })
         .collect();
-    for (id, digest, modules) in arrived {
+    for (id, digest, generation, modules) in arrived {
         host.loading.remove(&id);
         let package = host
             .packages
@@ -362,7 +367,9 @@ pub(super) fn poll_panels(
                 changed = true;
             }
             (Some(_), Err(())) => {
-                host.failed_loads.insert(id, digest);
+                let retry_once = generation != host.list_generation;
+                host.failed_loads
+                    .insert(id, super::FailedLoad { digest, retry_once });
                 // A source refusal can race an enable/disable, even at the same digest.
                 let due = *host.list_retry_at.get_or_insert(now + RETRY_DELAY_SECS);
                 if host.list_demanded {

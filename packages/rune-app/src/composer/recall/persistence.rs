@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 type AgentModelMap = BTreeMap<String, (String, String)>;
 type ReadPayload = (Vec<String>, AgentModelMap);
 
+const MAX_CACHED_PROJECTS: usize = 128;
+
 enum Job {
     Read(Backend, Project),
     Append(Backend, Project, String),
@@ -76,8 +78,9 @@ pub(super) struct Storage {
     pipe: Option<(Sender<Job>, Receiver<(Project, Option<ReadPayload>)>)>,
     last_binding: Option<(Project, Backend)>,
     loading: Vec<Project>,
-    loaded: Vec<Project>,
+    loaded: VecDeque<Project>,
     agent_models: HashMap<Project, AgentModelMap>,
+    agent_models_order: VecDeque<Project>,
     pending_receipts: VecDeque<(String, Backend, Project, String)>,
     model_picks: Vec<ModelPick>,
 }
@@ -128,6 +131,52 @@ impl Storage {
         });
         out.try_send(job).is_ok()
     }
+
+    fn mark_loaded(&mut self, project: Project) {
+        if let Some(pos) = self.loaded.iter().position(|p| p == &project) {
+            self.loaded.remove(pos);
+        }
+        while self.loaded.len() >= MAX_CACHED_PROJECTS {
+            if let Some(evicted) = self.loaded.pop_front() {
+                self.agent_models.remove(&evicted);
+                self.agent_models_order.retain(|p| p != &evicted);
+            }
+        }
+        self.loaded.push_back(project);
+    }
+
+    fn touch_loaded(&mut self, project: &Project) -> bool {
+        if let Some(pos) = self.loaded.iter().position(|p| p == project) {
+            if let Some(entry) = self.loaded.remove(pos) {
+                self.loaded.push_back(entry);
+            }
+            if let Some(pos) = self.agent_models_order.iter().position(|p| p == project)
+                && let Some(entry) = self.agent_models_order.remove(pos)
+            {
+                self.agent_models_order.push_back(entry);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn agent_models_slot(&mut self, project: Project) -> &mut AgentModelMap {
+        if let Some(pos) = self.agent_models_order.iter().position(|p| p == &project) {
+            self.agent_models_order.remove(pos);
+        } else {
+            while self.agent_models.len() >= MAX_CACHED_PROJECTS {
+                if let Some(evicted) = self.agent_models_order.pop_front() {
+                    self.agent_models.remove(&evicted);
+                    self.loaded.retain(|p| p != &evicted);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.agent_models_order.push_back(project.clone());
+        self.agent_models.entry(project).or_default()
+    }
 }
 
 fn connect(s: &mut State) {
@@ -140,7 +189,7 @@ fn connect(s: &mut State) {
     let storage = &mut s.prompt_history.persistence;
     if backend.session_directory.is_some()
         && !storage.loading.contains(&project)
-        && !storage.loaded.contains(&project)
+        && !storage.touch_loaded(&project)
         && !storage.last_binding.as_ref().is_some_and(|(p, b)| {
             *p == project
                 && b.session_directory == backend.session_directory
@@ -231,9 +280,7 @@ fn set_agent_model_selection(s: &mut State, pick: &ModelPick, agent_id: String) 
     let entry = s
         .prompt_history
         .persistence
-        .agent_models
-        .entry(pick.project.clone())
-        .or_default();
+        .agent_models_slot(pick.project.clone());
     if entry.get(&agent_id) == Some(&next) {
         return;
     }
@@ -398,9 +445,7 @@ pub(crate) fn fixture_agent_model_selection(
     if let Some((project, _, _)) = scope(s) {
         s.prompt_history
             .persistence
-            .agent_models
-            .entry(project)
-            .or_default()
+            .agent_models_slot(project)
             .insert(
                 agent_id.to_owned(),
                 (provider_id.to_owned(), model_id.to_owned()),
@@ -431,12 +476,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
         let Some((texts, agent_models)) = payload else {
             continue;
         };
-        history.persistence.loaded.push(project.clone());
-        let slot = history
-            .persistence
-            .agent_models
-            .entry(project.clone())
-            .or_default();
+        history.persistence.mark_loaded(project.clone());
+        let slot = history.persistence.agent_models_slot(project.clone());
         for (agent, model) in agent_models {
             slot.entry(agent).or_insert(model);
         }
@@ -588,5 +629,63 @@ mod tests {
             super::super::restore(s);
             assert_eq!(s.draft.text, "retained draft");
         });
+    }
+
+    #[test]
+    fn loaded_deduplicates_and_caps_projects_with_lru_eviction() {
+        let mut storage = Storage::default();
+        let project = |i: usize| Project::Direct("http://127.0.0.1:9/".into(), format!("/ws-{i}"));
+
+        // Deduplicates repeated marks for the same project without growing `loaded`.
+        storage.mark_loaded(project(0));
+        storage.mark_loaded(project(0));
+        assert_eq!(storage.loaded.len(), 1);
+
+        // Fill up to MAX_CACHED_PROJECTS (128) projects with agent models.
+        for i in 0..MAX_CACHED_PROJECTS {
+            let p = project(i);
+            storage.mark_loaded(p.clone());
+            storage
+                .agent_models_slot(p)
+                .insert("build".into(), ("prov".into(), format!("model-{i}")));
+        }
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
+        assert_eq!(storage.agent_models.len(), MAX_CACHED_PROJECTS);
+
+        // Touching project(0) via `touch_loaded` alone protects its order in both `loaded`
+        // and `agent_models_order`, making project(1) the least recently used.
+        assert!(storage.touch_loaded(&project(0)));
+
+        // Adding project(128) via `agent_models_slot` evicts LRU project(1) from both
+        // `agent_models` and `loaded` while retaining touched project(0).
+        let newest = project(MAX_CACHED_PROJECTS);
+        storage
+            .agent_models_slot(newest.clone())
+            .insert("build".into(), ("prov".into(), "model-newest".into()));
+        assert_eq!(storage.agent_models.len(), MAX_CACHED_PROJECTS);
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS - 1);
+        assert!(!storage.loaded.contains(&project(1)));
+        assert!(!storage.agent_models.contains_key(&project(1)));
+        assert!(!storage.touch_loaded(&project(1)));
+        assert!(storage.loaded.contains(&project(0)));
+        assert!(storage.agent_models.contains_key(&project(0)));
+        assert!(storage.agent_models.contains_key(&newest));
+
+        // Marking `newest` loaded fills the freed slot, and adding one more project via
+        // `mark_loaded` evicts the next LRU project(2) from both `loaded` and `agent_models`.
+        storage.mark_loaded(newest.clone());
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
+        assert!(storage.loaded.contains(&newest));
+        assert!(storage.loaded.contains(&project(2)));
+        assert!(storage.agent_models.contains_key(&project(2)));
+
+        let next = project(MAX_CACHED_PROJECTS + 1);
+        storage.mark_loaded(next.clone());
+        assert_eq!(storage.loaded.len(), MAX_CACHED_PROJECTS);
+        assert!(!storage.loaded.contains(&project(2)));
+        assert!(!storage.agent_models.contains_key(&project(2)));
+        assert!(storage.loaded.contains(&project(0)));
+        assert!(storage.agent_models.contains_key(&project(0)));
+        assert!(storage.loaded.contains(&next));
     }
 }

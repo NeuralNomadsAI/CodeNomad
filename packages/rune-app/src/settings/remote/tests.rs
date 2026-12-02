@@ -1250,3 +1250,87 @@ fn pairing_card_renders_scannable_qr_image_in_both_themes() {
         }
     });
 }
+
+#[test]
+fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
+    assert_eq!(connecting_poll_delay(0), Duration::from_secs(3));
+    assert_eq!(connecting_poll_delay(1), Duration::from_secs(6));
+    assert_eq!(connecting_poll_delay(2), Duration::from_secs(12));
+    assert_eq!(connecting_poll_delay(3), Duration::from_secs(24));
+    assert_eq!(connecting_poll_delay(4), Duration::from_secs(48));
+    assert_eq!(connecting_poll_delay(9), Duration::from_secs(48));
+
+    platform::block_on(async {
+        let server = MockServer::start(|_, path, _| {
+            if path == "/api/meta" {
+                (
+                    200,
+                    "OK",
+                    json!({"serverId": "srv-backoff", "apiContract": 1}).to_string(),
+                )
+            } else {
+                (500, "Internal Server Error", "{}".into())
+            }
+        })
+        .await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        backend.attest_server().await.unwrap();
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(backend.clone());
+        let wake: Waker = Arc::new(|| {});
+
+        let mut remote = Remote::default();
+        remote.owner = Some(backend.client_id.clone());
+        remote.owner_server = backend.client.server_identity().map(str::to_owned);
+        remote.owner_drop_gen = Some(backend.client.drop_generation());
+        remote.owner_stream_drop_epoch = Some(backend.client.stream_drop_epoch());
+        remote.owner_auth_gen = prefs
+            .authority_handle()
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let connecting_status = Status {
+            enabled: true,
+            starts_on_launch: true,
+            state: TunnelState::Connecting,
+            manageable: true,
+            disabled_by_administrator: false,
+            previews: false,
+            remote_url: None,
+            error: None,
+            paired_devices: 0,
+            tunnel_pairing_id: None,
+            server_id: Some("srv-backoff".into()),
+            direct_origins: Vec::new(),
+        };
+        remote.snapshot = Some((connecting_status.clone(), Some(Vec::new())));
+        let stamp = Remote::current_stamp(&prefs, &backend);
+
+        for expected in 1..=5 {
+            let (tx, rx) = bounded(1);
+            tx.try_send(Reply::Snapshot(Err(remote::Error::Transport), None))
+                .unwrap();
+            remote.flight = Some((stamp.clone(), None, rx));
+            assert!(remote.poll(&prefs, &wake));
+            assert_eq!(remote.consecutive_poll_errors, expected);
+            assert!(remote.recheck.is_some());
+            remote.recheck = None;
+        }
+
+        // Verified Ok resets consecutive_poll_errors back to 0.
+        let (tx, rx) = bounded(1);
+        tx.try_send(Reply::Snapshot(
+            Ok(SnapshotRead {
+                status: connecting_status,
+                devices: Some(Vec::new()),
+                devices_error: None,
+                verified: true,
+            }),
+            None,
+        ))
+        .unwrap();
+        remote.flight = Some((stamp, None, rx));
+        assert!(remote.poll(&prefs, &wake));
+        assert_eq!(remote.consecutive_poll_errors, 0);
+        assert!(remote.recheck.is_some());
+        remote.close();
+    });
+}

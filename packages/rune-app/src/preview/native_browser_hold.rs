@@ -13,6 +13,19 @@ use codenomad_client::{
 use crate::{State, backend::Backend, platform};
 
 const RENEW: Duration = Duration::from_secs(15);
+const SERVE_RETRY_BASE: Duration = Duration::from_millis(500);
+const SERVE_RETRY_MAX: Duration = Duration::from_secs(32);
+
+fn hold_retry_delay(renew: Duration, consecutive_errors: u32) -> Duration {
+    let factor = 1u32 << consecutive_errors.saturating_sub(1).min(2);
+    renew.saturating_mul(factor)
+}
+
+fn serve_retry_delay(consecutive_errors: u32) -> Duration {
+    SERVE_RETRY_BASE
+        .saturating_mul(1u32 << consecutive_errors.min(6))
+        .min(SERVE_RETRY_MAX)
+}
 
 #[derive(Default)]
 pub(crate) struct ViewHold(Option<Active>);
@@ -79,9 +92,11 @@ impl ViewHold {
 }
 
 async fn serve(backend: &Backend, id: &str, stopped: Receiver<()>) {
+    let mut consecutive_errors: u32 = 0;
     while !stopped.is_closed() {
         match next_native_browser_request(backend, id).await {
             Ok(Some(command)) if !stopped.is_closed() => {
+                consecutive_errors = 0;
                 if let Some(request) = command["id"].as_str() {
                     let result =
                         super::native_browser_bridge::from_relay(&command, stopped.clone()).await;
@@ -90,8 +105,16 @@ async fn serve(backend: &Backend, id: &str, stopped: Receiver<()>) {
                     }
                 }
             }
-            Ok(_) => {}
-            Err(_) => platform::sleep(Duration::from_millis(500)).await,
+            Ok(_) => {
+                consecutive_errors = 0;
+            }
+            Err(_) => {
+                let delay = serve_retry_delay(consecutive_errors);
+                consecutive_errors = consecutive_errors.saturating_add(1);
+                if tokio::time::timeout(delay, stopped.recv()).await.is_ok() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -100,10 +123,14 @@ async fn maintain(backend: &Backend, id: &str, stopped: Receiver<()>, renew: Dur
     if stopped.is_closed() {
         return;
     }
-    let mut next = tokio::time::Instant::now();
+    let mut consecutive_errors: u32 = 0;
     loop {
-        let _ = hold_native_browser(backend, id).await;
-        next += renew;
+        if hold_native_browser(backend, id).await.is_ok() {
+            consecutive_errors = 0;
+        } else {
+            consecutive_errors = consecutive_errors.saturating_add(1);
+        }
+        let next = tokio::time::Instant::now() + hold_retry_delay(renew, consecutive_errors);
         // Finish a sent PUT before DELETE so a slow renewal cannot resurrect a retired view.
         if stopped.is_closed() || tokio::time::timeout_at(next, stopped.recv()).await.is_ok() {
             let _ = release_native_browser(backend, id).await;
@@ -333,5 +360,54 @@ mod tests {
             rx.recv_blocking().unwrap().0,
             put.replacen("PUT ", "DELETE ", 1)
         );
+    }
+
+    #[test]
+    fn hold_and_serve_back_off_and_cancel_promptly() {
+        assert_eq!(hold_retry_delay(RENEW, 0), Duration::from_secs(15));
+        assert_eq!(hold_retry_delay(RENEW, 1), Duration::from_secs(15));
+        assert_eq!(hold_retry_delay(RENEW, 2), Duration::from_secs(30));
+        assert_eq!(hold_retry_delay(RENEW, 3), Duration::from_secs(60));
+        assert_eq!(hold_retry_delay(RENEW, 8), Duration::from_secs(60));
+
+        assert_eq!(serve_retry_delay(0), Duration::from_millis(500));
+        assert_eq!(serve_retry_delay(1), Duration::from_secs(1));
+        assert_eq!(serve_retry_delay(2), Duration::from_secs(2));
+        assert_eq!(serve_retry_delay(3), Duration::from_secs(4));
+        assert_eq!(serve_retry_delay(4), Duration::from_secs(8));
+        assert_eq!(serve_retry_delay(5), Duration::from_secs(16));
+        assert_eq!(serve_retry_delay(6), Duration::from_secs(32));
+        assert_eq!(serve_retry_delay(10), Duration::from_secs(32));
+
+        platform::block_on(async {
+            // `serve` exits immediately when `stopped` closes during its error backoff sleep.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend = target(&shown(&format!(
+                "http://{}/",
+                listener.local_addr().unwrap()
+            )))
+            .unwrap();
+            let (tx, rx) = bounded(1);
+            let id = random_uuid_v4().unwrap();
+            let serve_backend = backend.clone();
+            let serve_id = id.clone();
+            let task = tokio::spawn(async move { serve(&serve_backend, &serve_id, rx).await });
+            // Reply with 500 so `serve` enters its 500ms backoff sleep.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = socket.read(&mut buf).await;
+            socket
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let started = tokio::time::Instant::now();
+            tx.close();
+            tokio::time::timeout(Duration::from_millis(250), task)
+                .await
+                .expect("serve must not wait for backoff sleep on shutdown")
+                .unwrap();
+            assert!(started.elapsed() < Duration::from_millis(250));
+        });
     }
 }

@@ -534,3 +534,368 @@ fn same_project_conversation_switch_reuses_listing_while_project_change_and_refr
         http.quiet().await;
     });
 }
+
+#[test]
+fn failed_source_does_not_loop_on_unchanged_digest_and_list_errors_back_off() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = ready(&http);
+        let mut now = 10.0;
+        let step = |s: &mut State, t: f64| {
+            let mut tx = Tx::default();
+            poll(s, t, &mut tx);
+        };
+
+        // Transient list errors back off 4s -> 8s -> 16s -> 32s -> 60s -> 60s, then reset on Ok.
+        step(&mut s, now);
+        for expected_delay in [4.0, 8.0, 16.0, 32.0, 60.0, 60.0] {
+            // `retry_read` retries transient errors once after 250ms before settling.
+            let first = http.accept().await;
+            assert!(first.header.starts_with("GET /api/panel-scripts "));
+            first.reply(503, json!({})).await;
+            let second = http.accept().await;
+            assert!(second.header.starts_with("GET /api/panel-scripts "));
+            let pending = s.panel_scripts.listing.as_ref().unwrap().clone();
+            second.reply(503, json!({})).await;
+            wait(async {
+                while pending.is_empty() && !pending.is_closed() {
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            })
+            .await;
+            step(&mut s, now);
+            assert_eq!(s.panel_scripts.list_retry_at, Some(now + expected_delay));
+            now += expected_delay;
+            step(&mut s, now);
+        }
+
+        // A clean Ok resets the list backoff back to 0 and loads the enabled package.
+        let pkg = |digest: &str| {
+            json!([{
+                "manifest": {"id": "test.broken", "name": "Broken", "version": "1.0", "permissions": []},
+                "digest": digest,
+                "enabled": true
+            }])
+        };
+        reply_to_listing(&mut s, http.accept().await, 200, pkg("v1")).await;
+        assert_eq!(s.panel_scripts.list_retry_failures, 0);
+        assert!(s.panel_scripts.list_retry_at.is_none());
+
+        // Source load fails with no intervening listing change.
+        let src = http.accept().await;
+        assert!(
+            src.header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.list_retry_at.is_none() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+
+        // Confirmation list returns the same (id, digest): failed_loads retains it and stays quiet.
+        let retry_at = s.panel_scripts.list_retry_at.unwrap();
+        now = retry_at;
+        step(&mut s, now);
+        reply_to_listing(&mut s, http.accept().await, 200, pkg("v1")).await;
+        assert!(s.panel_scripts.list_retry_at.is_none());
+        assert!(s.panel_scripts.failed_loads.contains_key("test.broken"));
+        for offset in 1..=5 {
+            step(&mut s, now + f64::from(offset) * 10.0);
+        }
+        http.quiet().await;
+
+        // Changing the digest clears the failed entry and retries sources once.
+        s.panel_scripts.revalidate();
+        step(&mut s, now + 60.0);
+        reply_to_listing(&mut s, http.accept().await, 200, pkg("v2")).await;
+        assert!(!s.panel_scripts.failed_loads.contains_key("test.broken"));
+        let next_src = http.accept().await;
+        assert!(
+            next_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        assert!(next_src.header.contains("digest=v2"));
+        next_src.reply(500, json!({})).await;
+    });
+}
+
+async fn reply_to_listing_at(
+    s: &mut State,
+    request: HttpRequest,
+    status: u16,
+    rows: serde_json::Value,
+    now: f64,
+) {
+    assert!(request.header.starts_with("GET /api/panel-scripts "));
+    let pending = s.panel_scripts.listing.as_ref().unwrap().clone();
+    request.reply(status, rows).await;
+    wait(async {
+        while pending.is_empty() && !pending.is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    })
+    .await;
+    let mut tx = Tx::default();
+    crate::chat::events::poll_chat(s, 64);
+    crate::workspace::poll(s, now, &mut tx);
+    poll(s, now, &mut tx);
+}
+
+#[test]
+fn in_flight_source_failure_after_refresh_or_mutation_retries_after_new_listing() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = ready(&http);
+        let now = 10.0;
+        let step = |s: &mut State, t: f64| {
+            let mut tx = Tx::default();
+            poll(s, t, &mut tx);
+        };
+        let pkg = json!([{
+            "manifest": {"id": "test.broken", "name": "Broken", "version": "1.0", "permissions": []},
+            "digest": "v1",
+            "enabled": true
+        }]);
+
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        let stale_src = http.accept().await;
+        assert!(
+            stale_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+
+        // Explicit refresh while sources are still in flight: failing the pre-refresh source
+        // before the refresh listing settles marks `retry_once` and retries once the listing lands.
+        s.panel_scripts.refresh(&s.wake);
+        let mut refresh_list = None;
+        for _ in 0..2 {
+            let request = http.accept().await;
+            if request.header.starts_with("GET /api/panel-scripts ") {
+                refresh_list = Some(request);
+            } else {
+                assert!(
+                    request
+                        .header
+                        .starts_with("GET /api/panel-scripts/catalog ")
+                );
+                request.reply(200, json!([])).await;
+            }
+        }
+        stale_src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.loading.contains_key("test.broken") {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| failed.retry_once)
+        );
+        reply_to_listing_at(&mut s, refresh_list.unwrap(), 200, pkg.clone(), now).await;
+        assert!(!s.panel_scripts.failed_loads.contains_key("test.broken"));
+        wait(async {
+            while s.panel_scripts.cataloguing.is_some() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        let after_refresh_src = http.accept().await;
+        assert!(
+            after_refresh_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+
+        // Completed mutation (`done.is_ok()`) while sources are in flight: failing the pre-mutation
+        // source before the post-mutation listing settles also marks `retry_once` and retries.
+        let target = s.panel_scripts.installed()[0].clone();
+        s.panel_scripts.set_enabled(&target, true, &s.wake);
+        let mutate = http.accept().await;
+        assert!(
+            mutate
+                .header
+                .starts_with("PATCH /api/panel-scripts/test.broken ")
+        );
+        mutate.reply(200, json!({"ok": true})).await;
+        wait(async {
+            while s.panel_scripts.changing.is_some() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        let post_mutation_list = http.accept().await;
+        assert!(
+            post_mutation_list
+                .header
+                .starts_with("GET /api/panel-scripts ")
+        );
+        after_refresh_src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.loading.contains_key("test.broken") {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| failed.retry_once)
+        );
+        reply_to_listing_at(&mut s, post_mutation_list, 200, pkg, now).await;
+        assert!(!s.panel_scripts.failed_loads.contains_key("test.broken"));
+        let after_mutation_src = http.accept().await;
+        assert!(
+            after_mutation_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        after_mutation_src.reply(500, json!({})).await;
+    });
+}
+
+#[test]
+fn revalidate_retries_failed_source_once_on_unchanged_digest_then_stays_quiet() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = ready(&http);
+        let (events, incoming) = bounded(4);
+        s.incoming = Some(incoming);
+        let mut now = 10.0;
+        let step = |s: &mut State, t: f64| {
+            let mut tx = Tx::default();
+            crate::chat::events::poll_chat(s, 64);
+            crate::workspace::poll(s, t, &mut tx);
+            poll(s, t, &mut tx);
+        };
+        let pkg = json!([{
+            "manifest": {"id": "test.broken", "name": "Broken", "version": "1.0", "permissions": []},
+            "digest": "v1",
+            "enabled": true
+        }]);
+
+        // Initial load fails and settles into `failed_loads` after the 4s confirmation listing.
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        let src = http.accept().await;
+        assert!(
+            src.header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.list_retry_at.is_none() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        now = s.panel_scripts.list_retry_at.unwrap();
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        assert!(s.panel_scripts.list_retry_at.is_none());
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| !failed.retry_once)
+        );
+        http.quiet().await;
+
+        // `PanelScriptsChanged` revalidates: marks `retry_once` without premature refetch,
+        // retries once after the listing returns the same digest, and stays quiet after the
+        // subsequent 4s confirmation listing if it fails again.
+        events
+            .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+            .unwrap();
+        step(&mut s, now);
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| failed.retry_once)
+        );
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        assert!(!s.panel_scripts.failed_loads.contains_key("test.broken"));
+        let retry_src = http.accept().await;
+        assert!(
+            retry_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        retry_src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.list_retry_at.is_none() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        now = s.panel_scripts.list_retry_at.unwrap();
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        assert!(s.panel_scripts.list_retry_at.is_none());
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| !failed.retry_once)
+        );
+        for offset in 1..=5 {
+            step(&mut s, now + f64::from(offset) * 10.0);
+        }
+        http.quiet().await;
+
+        // Stream reconnect revalidates via the same path and retries once on unchanged digest,
+        // then stays quiet again after the 4s confirmation listing if it still fails.
+        now += 60.0;
+        events.try_send(Event::ConnectionLost).unwrap();
+        step(&mut s, now);
+        events.try_send(Event::AgentHint(true)).unwrap();
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg.clone(), now).await;
+        assert!(!s.panel_scripts.failed_loads.contains_key("test.broken"));
+        let reconnect_src = http.accept().await;
+        assert!(
+            reconnect_src
+                .header
+                .starts_with("GET /api/panel-scripts/test.broken/sources?")
+        );
+        reconnect_src.reply(500, json!({})).await;
+        wait(async {
+            while s.panel_scripts.list_retry_at.is_none() {
+                step(&mut s, now);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        now = s.panel_scripts.list_retry_at.unwrap();
+        step(&mut s, now);
+        reply_to_listing_at(&mut s, http.accept().await, 200, pkg, now).await;
+        assert!(s.panel_scripts.list_retry_at.is_none());
+        assert!(
+            s.panel_scripts
+                .failed_loads
+                .get("test.broken")
+                .is_some_and(|failed| !failed.retry_once)
+        );
+        for offset in 1..=5 {
+            step(&mut s, now + f64::from(offset) * 10.0);
+        }
+        http.quiet().await;
+    });
+}

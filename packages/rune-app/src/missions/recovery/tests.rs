@@ -201,3 +201,57 @@ fn recovery_posts_the_exact_target_and_retries_the_same_reopened_native_identity
         );
     });
 }
+
+#[test]
+fn recovery_attempts_stay_bounded_at_capacity_evicting_oldest_settled() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await });
+        http.accept()
+            .await
+            .reply(200, json!({"serverId":"srv","apiContract":1}))
+            .await;
+        assert_eq!(attest.await.unwrap().unwrap(), "srv");
+
+        let mut recovery = Recovery::default();
+        let hdr = header("active", 1);
+        let mission = hdr.lifecycle_target();
+        let source = Source::new("tab", &http.backend, &hdr).unwrap();
+        let key_for =
+            |i: usize| Key::new(&source, &hdr, &RecoveryTarget::Report(format!("task-{i}")));
+
+        // Fill to CAPACITY with settled entries (flight: None).
+        for i in 0..CAPACITY {
+            let slot = recovery
+                .prepare_slot(key_for(i), mission.clone(), 1, false)
+                .expect("slot available");
+            slot.outcome = Some(RecoveryOutcome::Admitted(1));
+        }
+        assert_eq!(recovery.attempts.len(), CAPACITY);
+
+        // Inserting one more evicts the oldest settled entry (task-0).
+        recovery
+            .prepare_slot(key_for(CAPACITY), mission.clone(), 1, false)
+            .expect("oldest settled should be evicted");
+        assert_eq!(recovery.attempts.len(), CAPACITY);
+        assert!(!recovery.attempts.contains_key(&key_for(0)));
+        assert!(recovery.attempts.contains_key(&key_for(1)));
+        assert!(recovery.attempts.contains_key(&key_for(CAPACITY)));
+
+        // Active flights are never evicted: if all slots have active flights, new inserts refuse.
+        let mut held_senders = Vec::new();
+        for attempt in recovery.attempts.values_mut() {
+            let (tx, rx) = bounded(1);
+            attempt.flight = Some(rx);
+            held_senders.push(tx);
+        }
+        assert!(recovery.at_capacity(&key_for(CAPACITY + 1)));
+        assert!(
+            recovery
+                .prepare_slot(key_for(CAPACITY + 1), mission, 1, false)
+                .is_none()
+        );
+        assert_eq!(recovery.attempts.len(), CAPACITY);
+    });
+}
