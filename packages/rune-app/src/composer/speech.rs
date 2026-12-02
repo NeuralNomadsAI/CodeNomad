@@ -85,6 +85,8 @@ pub(crate) struct Voice {
     capabilities_epoch: u64,
     state: CapState,
     read: Option<PendingCap>,
+    /// Settings changed the capabilities: re-read them while the current ones stay usable.
+    refresh: bool,
     dictation: DictationState,
     error_key: Option<&'static str>,
 }
@@ -96,7 +98,13 @@ impl Voice {
         self.capabilities_epoch = 0;
         self.state = CapState::Idle;
         self.read = None;
+        self.refresh = false;
         self.error_key = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capabilities_read_pending(&self) -> bool {
+        self.read.is_some()
     }
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
@@ -407,15 +415,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = backend_identity(s);
     let epoch = crate::settings::voice_capabilities_change_epoch();
-    if s.composer.voice.backend_key != current || s.composer.voice.capabilities_epoch != epoch {
-        if s.composer.voice.backend_key != current {
-            let _ = s.composer.voice.cancel_dictation();
-        }
+    if s.composer.voice.backend_key != current {
+        let _ = s.composer.voice.cancel_dictation();
         s.composer.voice.backend_key = current.clone();
         s.composer.voice.capabilities_epoch = epoch;
         s.composer.voice.read = None;
+        s.composer.voice.refresh = false;
         s.composer.voice.state = CapState::Idle;
         s.composer.voice.error_key = None;
+        changed = true;
+    } else if s.composer.voice.capabilities_epoch != epoch {
+        // Keep the current capabilities until the re-read answers, so replies finishing
+        // meanwhile are still spoken; a re-read for an unrelated server changes nothing.
+        s.composer.voice.capabilities_epoch = epoch;
+        s.composer.voice.read = None;
+        s.composer.voice.refresh = true;
         changed = true;
     }
 
@@ -437,7 +451,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    if matches!(s.composer.voice.state, CapState::Idle)
+    if (s.composer.voice.refresh || matches!(s.composer.voice.state, CapState::Idle))
         && s.composer.voice.read.is_none()
         && let Some(key) = current
         && let Some(backend) = s.composer.picker.backend().cloned()
@@ -445,7 +459,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         platform::speech::invalidate_dictation_route_cache(Some(s.wake.clone()));
         let (cancel, cancelled) = bounded(1);
         let (done, replies) = bounded(1);
-        s.composer.voice.state = CapState::Loading;
+        s.composer.voice.refresh = false;
+        if matches!(s.composer.voice.state, CapState::Idle) {
+            s.composer.voice.state = CapState::Loading;
+        }
         s.composer.voice.read = Some(PendingCap {
             key,
             _cancel: cancel,

@@ -176,7 +176,7 @@ fn hint(
                 &k,
                 k.elevate(content, &k.elevation.floating),
                 key,
-                if kind == HintKind::Summary && key == "status-goal-hint" {
+                if kind == HintKind::Summary && key == super::goal::SUMMARY_KEY {
                     Placement::BottomStart
                 } else {
                     Placement::Top

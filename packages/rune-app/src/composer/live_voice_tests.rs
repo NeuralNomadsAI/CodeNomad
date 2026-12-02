@@ -732,6 +732,16 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
     for _ in 0..4 {
         rt.frame(0.02);
     }
+    let body_after = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("live-voice-consent-body"))
+        .expect("consent disclosure scroll region");
+    assert!(
+        body_after.scrolled[1] > 0.0,
+        "PageDown must scroll the consent disclosure itself: {:?}",
+        body_after.scrolled
+    );
     let chat_row_y_after = rt.presented("bg_3").map(|p| p.0[1]);
     assert_eq!(
         chat_row_y_after, chat_row_y_before,
@@ -848,8 +858,12 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
     crate::settings::bump_voice_capabilities_change_epoch();
     rt.frame(0.02);
     assert!(
-        speech::loaded_capabilities(&rt.state).is_none(),
-        "bumping voice capabilities epoch must invalidate stale composer capabilities in the same session"
+        rt.state.composer.voice.capabilities_read_pending(),
+        "bumping voice capabilities epoch must re-read composer capabilities in the same session"
+    );
+    assert!(
+        speech::loaded_capabilities(&rt.state).is_some(),
+        "the current capabilities stay usable until the re-read answers, so queued speech is not lost"
     );
 }
 
