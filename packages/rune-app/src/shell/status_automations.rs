@@ -30,19 +30,23 @@ const TOOLTIP_OUTPUT_LIMIT: usize = 240;
 const DUE_REFRESH_GRACE_MS: f64 = 1_500.0;
 const DUE_REFRESH_RETRY_MS: f64 = 5_000.0;
 const DUE_REFRESH_MAX_ATTEMPTS: u8 = 3;
+const SHELL_EXIT_SETTLE_MS: f64 = 1_500.0;
 
-type ReadFlight = (Sender<()>, Receiver<ListOutcome>);
+type ReadFlight = (Sender<()>, Receiver<ListOutcome>, Option<String>);
 
 pub(crate) struct AutomationsPanel {
     backend: Option<Backend>,
     online: bool,
     visible: bool,
     dirty: bool,
+    loaded: bool,
     unsupported: bool,
     was_running: bool,
     due_refresh_watermark_ms: Option<f64>,
     due_refresh_attempts: u8,
     due_refresh_next_wall_ms: Option<f64>,
+    shell_exit_pending: Option<String>,
+    shell_settle_at_ms: Option<f64>,
     read: Option<ReadFlight>,
     mutations: Vec<(String, Action, Receiver<MutationOutcome>)>,
     pub(crate) items: Vec<SessionAutomation>,
@@ -59,11 +63,14 @@ impl Default for AutomationsPanel {
             online: false,
             visible: false,
             dirty: false,
+            loaded: false,
             unsupported: false,
             was_running: false,
             due_refresh_watermark_ms: None,
             due_refresh_attempts: 0,
             due_refresh_next_wall_ms: None,
+            shell_exit_pending: None,
+            shell_settle_at_ms: None,
             read: None,
             mutations: Vec::new(),
             items: Vec::new(),
@@ -123,12 +130,18 @@ impl AutomationsPanel {
             .is_some_and(|prev| prev.same_session_scope(next))
     }
 
+    pub(crate) fn workspace_id(&self) -> Option<&str> {
+        self.backend.as_ref().map(|b| b.workspace.as_str())
+    }
+
     pub(crate) fn online(&mut self, online: bool) {
         if self.online != online {
             self.online = online;
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.shell_exit_pending = None;
+                self.shell_settle_at_ms = None;
             }
         }
     }
@@ -157,6 +170,8 @@ impl AutomationsPanel {
                 self.detail_id = None;
                 self.confirm_delete_id = None;
                 self.read = None;
+                self.shell_exit_pending = None;
+                self.shell_settle_at_ms = None;
             }
         }
     }
@@ -164,8 +179,30 @@ impl AutomationsPanel {
     pub(crate) fn invalidate(&mut self) {
         if self.backend.is_some() {
             self.unsupported = false;
+            self.shell_exit_pending = None;
+            self.shell_settle_at_ms = None;
             self.dirty = true;
         }
+    }
+
+    /// Refreshes active or pending-result shell automations on `shell.exited`,
+    /// coalescing rapid bursts into any armed 1.5 s settle follow-up.
+    pub(crate) fn note_shell_exited(&mut self) {
+        if !self.visible || !self.online || self.unsupported || !self.loaded {
+            return;
+        }
+        let Some(before) = shell_automation_signature(&self.items) else {
+            return;
+        };
+        if self.shell_settle_at_ms.is_some()
+            || self.shell_exit_pending.is_some()
+            || self.read.as_ref().is_some_and(|(_, _, sig)| sig.is_some())
+        {
+            return;
+        }
+        self.due_refresh_attempts = 0;
+        self.shell_exit_pending = Some(before);
+        self.dirty = true;
     }
 
     pub(crate) fn confirm_open(&self) -> bool {
@@ -212,6 +249,23 @@ impl AutomationsPanel {
         wake: &rune::Waker,
         tx: &mut Tx,
     ) -> bool {
+        self.poll_at(
+            platform::storage::unix_millis() as f64,
+            running,
+            reads,
+            wake,
+            tx,
+        )
+    }
+
+    pub(crate) fn poll_at(
+        &mut self,
+        wall_ms: f64,
+        running: bool,
+        reads: &crate::platform::reads::Reads,
+        wake: &rune::Waker,
+        tx: &mut Tx,
+    ) -> bool {
         let mut changed = false;
 
         if self.was_running && !running && self.backend.is_some() {
@@ -219,14 +273,15 @@ impl AutomationsPanel {
         }
         self.was_running = running;
 
-        if let Some((_, rx)) = &self.read
+        if let Some((_, rx, _)) = &self.read
             && let Ok(outcome) = rx.try_recv()
         {
-            self.read = None;
+            let flight_shell_sig = self.read.take().and_then(|(_, _, sig)| sig);
             match outcome {
                 ListOutcome::Ok(items) => {
                     let prev_earliest = earliest_active_due(&self.items);
                     self.items = items;
+                    self.loaded = true;
                     let next_earliest = earliest_active_due(&self.items);
                     if prev_earliest != next_earliest {
                         self.due_refresh_watermark_ms = None;
@@ -234,6 +289,15 @@ impl AutomationsPanel {
                         self.due_refresh_next_wall_ms = None;
                     }
                     self.unsupported = false;
+                    if let Some(before) = flight_shell_sig {
+                        if shell_automation_signature(&self.items).as_deref()
+                            == Some(before.as_str())
+                        {
+                            self.shell_settle_at_ms = Some(wall_ms + SHELL_EXIT_SETTLE_MS);
+                        } else {
+                            self.shell_settle_at_ms = None;
+                        }
+                    }
                     if let Some(detail) = &self.detail_id
                         && !self.items.iter().any(|item| &item.id == detail)
                     {
@@ -247,10 +311,13 @@ impl AutomationsPanel {
                 }
                 ListOutcome::Unsupported => {
                     self.unsupported = true;
+                    self.loaded = false;
                     self.items.clear();
                     self.due_refresh_watermark_ms = None;
                     self.due_refresh_attempts = 0;
                     self.due_refresh_next_wall_ms = None;
+                    self.shell_exit_pending = None;
+                    self.shell_settle_at_ms = None;
                 }
                 ListOutcome::Unavailable => {}
             }
@@ -310,7 +377,10 @@ impl AutomationsPanel {
         }
 
         if self.visible && self.online && !self.unsupported && self.read.is_none() && !self.dirty {
-            self.schedule_due_refresh(platform::storage::unix_millis() as f64, tx);
+            self.schedule_shell_settle_refresh(wall_ms, tx);
+            if !self.dirty {
+                self.schedule_due_refresh(wall_ms, tx);
+            }
         }
 
         if self.visible
@@ -321,6 +391,7 @@ impl AutomationsPanel {
             && let Some(backend) = self.backend.clone()
         {
             self.dirty = false;
+            let flight_shell_sig = self.shell_exit_pending.take();
             let (cancel_tx, cancel_rx) = bounded(1);
             let (out_tx, rx) = bounded(1);
             let gate = reads.clone();
@@ -344,11 +415,24 @@ impl AutomationsPanel {
                     wake();
                 }
             });
-            self.read = Some((cancel_tx, rx));
+            self.read = Some((cancel_tx, rx, flight_shell_sig));
             changed = true;
         }
 
         changed
+    }
+
+    fn schedule_shell_settle_refresh(&mut self, wall_ms: f64, tx: &mut Tx) {
+        let Some(target_ms) = self.shell_settle_at_ms else {
+            return;
+        };
+        if wall_ms >= target_ms {
+            self.shell_settle_at_ms = None;
+            self.dirty = true;
+        } else {
+            let wait_ms = (target_ms - wall_ms).clamp(50.0, SHELL_EXIT_SETTLE_MS);
+            tx.wake_after(std::time::Duration::from_millis(wait_ms.ceil() as u64));
+        }
     }
 
     fn schedule_due_refresh(&mut self, wall_ms: f64, tx: &mut Tx) {
@@ -379,6 +463,32 @@ impl AutomationsPanel {
             tx.wake_after(std::time::Duration::from_millis(wait_ms.ceil() as u64));
         }
     }
+}
+
+fn shell_automation_signature(items: &[SessionAutomation]) -> Option<String> {
+    let mut parts = Vec::new();
+    for item in items {
+        if !matches!(item.action, AutomationAction::Shell { .. }) {
+            continue;
+        }
+        let relevant = item.status == AutomationStatus::Active
+            || (item.status == AutomationStatus::Done
+                && item.last_output.is_none()
+                && item.last_outcome.is_none());
+        if !relevant {
+            continue;
+        }
+        parts.push(format!(
+            "{}\0{:?}\0{}\0{}\0{:?}\0{}",
+            item.id,
+            item.status,
+            item.run_count,
+            item.updated_at,
+            item.last_outcome,
+            item.last_output.as_deref().unwrap_or("")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 fn earliest_active_due(items: &[SessionAutomation]) -> Option<f64> {
@@ -970,5 +1080,167 @@ mod tests {
             Some("automation-delete-aut_1"),
             "dismissing delete confirmation must restore focus to triggering delete button"
         );
+    }
+
+    fn sample_shell(
+        id: &str,
+        status: AutomationStatus,
+        last_outcome: Option<AutomationOutcome>,
+        last_output: Option<&str>,
+    ) -> SessionAutomation {
+        SessionAutomation {
+            id: id.into(),
+            name: "Shell".into(),
+            status,
+            trigger: AutomationTrigger::Every {
+                every: "5 minutes".into(),
+                tz: None,
+            },
+            tz: "UTC".into(),
+            action: AutomationAction::Shell {
+                command: "npm test".into(),
+            },
+            run_count: 1,
+            next_due_at: None,
+            last_run_at: None,
+            last_outcome,
+            last_output: last_output.map(str::to_owned),
+            expires: None,
+            state_json: None,
+            created_at: 1000.0,
+            updated_at: 1000.0,
+        }
+    }
+
+    #[test]
+    fn shell_exited_filters_relevant_automations_and_coalesces_settle_bursts() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session = "ses_shell".into();
+
+            let mut panel = AutomationsPanel::default();
+            panel.online(true);
+            panel.show(true);
+            panel.bind(&backend);
+            panel.dirty = false;
+            panel.loaded = true;
+
+            // Paused and already-finished shell automations are ignored.
+            panel.items = vec![
+                sample_shell("aut_paused", AutomationStatus::Paused, None, None),
+                sample_shell(
+                    "aut_done",
+                    AutomationStatus::Done,
+                    Some(AutomationOutcome::Fired),
+                    Some("ok"),
+                ),
+            ];
+            panel.note_shell_exited();
+            assert!(
+                !panel.dirty,
+                "paused or completed shell automations with output must not refresh"
+            );
+
+            // Pending-result done shell automation (no outcome/output yet) DOES refresh.
+            panel.items = vec![sample_shell(
+                "aut_pending",
+                AutomationStatus::Done,
+                None,
+                None,
+            )];
+            panel.note_shell_exited();
+            assert!(
+                panel.dirty,
+                "done shell automation with pending result must refresh on shell.exited"
+            );
+
+            // Active shell automation: immediate refresh + 1.5s coalesced settle timer.
+            let active_row = sample_shell("aut_active", AutomationStatus::Active, None, None);
+            let active_json = serde_json::json!({
+                "status": "ok",
+                "automations": [{
+                    "id": "aut_active",
+                    "name": "Shell",
+                    "status": "active",
+                    "trigger": { "type": "every", "every": "5 minutes" },
+                    "tz": "UTC",
+                    "action": { "type": "shell", "command": "npm test" },
+                    "runCount": 1,
+                    "createdAt": 1000.0,
+                    "updatedAt": 1000.0
+                }]
+            });
+            let server = tokio::spawn({
+                let body = active_json.clone();
+                async move {
+                    // 1. Immediate refresh on first shell.exited.
+                    let r1 = http.accept().await;
+                    assert!(r1.header.contains("/sessions/ses_shell/automations"));
+                    r1.reply(200, body.clone()).await;
+                    // 2. Single coalesced follow-up after 1.5s settle delay.
+                    let r2 = http.accept().await;
+                    assert!(r2.header.contains("/sessions/ses_shell/automations"));
+                    r2.reply(200, body).await;
+                }
+            });
+
+            panel.dirty = false;
+            panel.shell_exit_pending = None;
+            panel.shell_settle_at_ms = None;
+            panel.items = vec![active_row];
+            let reads = crate::platform::reads::Reads::default();
+            let wake: rune::Waker = std::sync::Arc::new(|| {});
+            let mut tx = Tx::default();
+
+            panel.note_shell_exited();
+            assert!(panel.dirty);
+            panel.poll_at(10_000.0, false, &reads, &wake, &mut tx);
+            assert!(panel.read.is_some());
+
+            // Rapid burst while immediate refresh is in flight coalesces cleanly.
+            panel.note_shell_exited();
+            assert!(!panel.dirty);
+
+            // Wait for immediate read to complete with unchanged signature -> arms 1.5s settle timer.
+            for _ in 0..50 {
+                if panel.poll_at(10_050.0, false, &reads, &wake, &mut tx) && panel.read.is_none() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(panel.read.is_none());
+            assert_eq!(panel.shell_settle_at_ms, Some(11_550.0));
+
+            // Second shell.exited while settle timer is armed must NOT trigger an immediate read.
+            panel.note_shell_exited();
+            assert!(!panel.dirty);
+            panel.poll_at(11_000.0, false, &reads, &wake, &mut tx);
+            assert!(
+                panel.read.is_none(),
+                "before 1.5s settle deadline, no read starts"
+            );
+
+            // At +1.5s, fires the single coalesced follow-up read.
+            panel.poll_at(11_550.0, false, &reads, &wake, &mut tx);
+            assert!(
+                panel.read.is_some(),
+                "single coalesced follow-up fires at +1.5s"
+            );
+            assert!(panel.shell_settle_at_ms.is_none());
+
+            for _ in 0..50 {
+                if panel.poll_at(11_600.0, false, &reads, &wake, &mut tx) && panel.read.is_none() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(panel.read.is_none());
+            assert!(
+                panel.shell_settle_at_ms.is_none(),
+                "follow-up does not arm an unbounded chain"
+            );
+            server.await.unwrap();
+        });
     }
 }

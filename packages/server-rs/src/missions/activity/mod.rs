@@ -3,6 +3,7 @@
 //! `missions/mission-panel-observation.ts`, called by `server/routes/missions.ts`).
 //! The native plugin returns persisted context; this backend observes the
 //! declared actors natively and pages the result with the panel transport.
+pub(crate) mod cache;
 mod context;
 mod family;
 pub(super) mod native;
@@ -91,6 +92,10 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
         Ok(opened) => opened,
         Err(refused) => return refused,
     };
+    let foreign = || {
+        reads::forget_plugin_project(&opened.endpoint, &opened.dir);
+        self::foreign()
+    };
     let source = if request.activity { "activity" } else { "marks" };
     let expected_passage = match passage.as_ref() {
         Some(value) => {
@@ -116,9 +121,19 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             call["cursor"] = serde_json::from_str(&c.stringify()).unwrap();
         }
         let Ok(output) = rpc(&app, &opened.endpoint, &opened.dir, &call, passage.as_ref()).await else {
-            return reads::unavailable(Status::OK, "plugin-unavailable");
+            reads::forget_plugin_project(&opened.endpoint, &opened.dir);
+            let reason = if opened.from_cache
+                && reads::active_plugin(&app, &opened.endpoint, &opened.dir).await == Err("plugin-failed")
+            {
+                "plugin-failed"
+            } else {
+                "plugin-unavailable"
+            };
+            return reads::unavailable(Status::OK, reason);
         };
-        let Some(result) = output.get("output") else { return foreign() };
+        let Some(result) = output.get("output") else {
+            return foreign();
+        };
         if !context::page_result(result) || result.stringify().len() > PAGE_BYTES {
             return foreign();
         }
@@ -252,7 +267,14 @@ async fn observe_panel(app: Shared, id: String, input: Value, passage: Option<Va
             && app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &opened.endpoint))
             && app.inner.lock().unwrap().generation == generation
     };
-    let observer = Observer::new(&app, &workspace, Instant::now() + OBSERVATION, &current);
+    let observer = Observer::new(
+        &app,
+        &workspace,
+        opened.endpoint.clone(),
+        cache::global(),
+        Instant::now() + OBSERVATION,
+        &current,
+    );
     let activity = project::project(&observer, &opened.project, &missions).await;
     if !current() {
         return refusal("observation-unavailable");

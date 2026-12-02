@@ -191,6 +191,11 @@ impl Services {
                 self.plugins.invalidate(None);
                 self.mcp.invalidate();
             }
+            WorkspaceEvent::ShellExited { workspace_id }
+                if self.automations.workspace_id() == Some(workspace_id.as_str()) =>
+            {
+                self.automations.note_shell_exited();
+            }
             WorkspaceEvent::NativeStreamStatus { connected, .. } => {
                 if *connected {
                     self.mcp.require_revalidation();

@@ -18,7 +18,8 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.status_services.invalidate_plugins(directory.as_deref());
         }
         event @ (WorkspaceEvent::IntegrationsChanged { .. }
-        | WorkspaceEvent::IntegrationCatalogChanged { .. }) => {
+        | WorkspaceEvent::IntegrationCatalogChanged { .. }
+        | WorkspaceEvent::ShellExited { .. }) => {
             s.status_services.event(&event);
         }
         event @ WorkspaceEvent::SessionGoalChanged { .. } => {
