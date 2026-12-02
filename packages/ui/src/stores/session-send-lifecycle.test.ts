@@ -7,6 +7,7 @@ import { addInstance, removeInstance } from "./instances.ts"
 import { messageStoreBus } from "./message-v2/bus.ts"
 import { isConversationModeEnabled, toggleConversationMode } from "./conversation-speech.ts"
 import { sendMessage } from "./session-actions.ts"
+import { HeldSendCancelled, cancelHeldSend, heldSendDelivery, setHeldSendQueued } from "./held-sends.ts"
 import { handleNativeSessionEvent, handleSessionError } from "./session-events.ts"
 import { clearInstanceDeletedSessionAuthority, sessions, setSessions } from "./session-state.ts"
 import { partHasRenderableText } from "../types/message.ts"
@@ -160,6 +161,42 @@ describe("optimistic send lifecycle", () => {
       }
     })
   }
+
+  it("cancels or queues a send while CodeNomad still holds it", async () => {
+    const instanceId = "send-held"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const requests: { id: string; delivery?: string; resume?: boolean }[] = []
+    const cleanup = setup(instanceId, sessionId, async input => {
+      requests.push(input)
+      return { id: input.id }
+    }, { put: async () => instructions, remove: async () => instructions })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const first = sendMessage(instanceId, sessionId, "first")
+      const second = sendMessage(instanceId, sessionId, "second")
+      const [firstId, secondId] = store.getSessionMessageIds(sessionId)
+      assert.equal(heldSendDelivery(instanceId, secondId), "steer")
+
+      // The second send waits behind the first: cancelling it settles at once.
+      cancelHeldSend(instanceId, secondId)
+      await assert.rejects(second, HeldSendCancelled)
+      assert.equal(store.getMessage(secondId), undefined)
+
+      // The first is held in its context writes: queueing it changes what OpenCode receives.
+      setHeldSendQueued(instanceId, firstId, true)
+      release()
+      await first
+      assert.deepEqual(requests.map(({ id, delivery, resume }) => ({ id, delivery, resume })),
+        [{ id: firstId, delivery: "queue", resume: false }])
+      assert.equal(store.getMessage(firstId), undefined, "OpenCode's inbox item replaces the optimistic row")
+      assert.equal(heldSendDelivery(instanceId, firstId), undefined)
+    } finally {
+      release()
+      cleanup()
+    }
+  })
 
   it("sends the message when voice instruction sync fails", async () => {
     const instanceId = "send-voice-failure"

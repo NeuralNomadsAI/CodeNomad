@@ -31,6 +31,7 @@ import { serializeSessionAction } from "./session-action-queue"
 import { beginGesture } from "./session-surface"
 import { activeSessionId } from "./session-selection-state"
 import { capturePromptAcknowledgement } from "./session-prompt-ack"
+import { HeldSendCancelled, holdSend, releaseSend, untilCancelled } from "./held-sends"
 
 const log = getLogger("actions")
 const technicalPartUpdates = new Map<string, { signal: AbortSignal; running: Promise<void> }>()
@@ -387,10 +388,13 @@ async function sendMessage(
     ...(options.restoredPayload ? { metadata: { ...options.restoredPayload.metadata, displayText: prompt } } : {}),
   }
 
+  const hold = holdSend(instanceId, messageId)
   try {
-    return await admitSessionAction(instanceId, sessionId, async (signal, dispatched) => {
+    return await untilCancelled(admitSessionAction(instanceId, sessionId, async (signal, dispatched) => {
+      // Until dispatch the user can still cancel this send from its row.
+      const heldSignal = AbortSignal.any([signal, hold.controller.signal])
       const assertCurrent = () => {
-        signal.throwIfAborted()
+        heldSignal.throwIfAborted()
         if (!operation.current()) throw new Error("Session action view changed")
       }
       // Preparation can establish the view predicate (for example, load the latest message window).
@@ -402,24 +406,31 @@ async function sendMessage(
       if (!currentInstance?.client) throw new Error("Instance not ready")
       if (!currentSession) throw new Error("Session not found")
       const client = getRootClient(instanceId)
-      await syncSessionInstructions(client, instanceId, sessionId, signal, operation.current)
+      await syncSessionInstructions(client, instanceId, sessionId, heldSignal, operation.current)
       assertCurrent()
       if (resolveDelivery) {
         delivery = resolveDelivery()
       }
-      if (resolveDelivery || options.prepareAdmission) reconcileSend()
+      if (hold.queue) delivery = "queue"
+      if (resolveDelivery || options.prepareAdmission || hold.queue) reconcileSend()
       if (delivery !== "queue" && !options.preserveNativeProfile) {
-        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal })
+        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal: heldSignal })
         assertCurrent()
         if (currentSession.model.providerId && currentSession.model.modelId) {
-          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal })
+          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal: heldSignal })
         }
       }
       assertCurrent()
+      // A queue choice made during the profile writes still applies: nothing awaits from here to dispatch.
+      if (hold.queue && delivery !== "queue") {
+        delivery = "queue"
+        reconcileSend()
+      }
       const input = { sessionID: sessionId, ...requestBody, ...(delivery ? { delivery } : {}),
         ...(delivery === "queue" ? { resume: false } : {}) }
       log.info("session.prompt", { instanceId, sessionId, requestBody: input })
       const onAccepted = delivery !== "queue" ? capturePromptAcknowledgement(instanceId, sessionId) : undefined
+      releaseSend(instanceId, messageId)
       dispatched()
       const result = await client.session.prompt(input, { signal })
       const confirmedId = result?.id || messageId
@@ -428,11 +439,17 @@ async function sendMessage(
       if (projected && confirmedId !== messageId) store.replaceMessageId({ oldId: messageId, newId: confirmedId })
       if (projected) store.acceptSend(confirmedId)
       return confirmedId
-    })
+    }), hold.controller.signal)
   } catch (error) {
+    if (error instanceof HeldSendCancelled) {
+      if (projected) store.removeMessage(messageId, sessionId)
+      throw error
+    }
     if (!operation.signal.aborted && projected) store.failSend(messageId)
     log.error("Failed to send prompt", error)
     throw error
+  } finally {
+    releaseSend(instanceId, messageId)
   }
 }
 

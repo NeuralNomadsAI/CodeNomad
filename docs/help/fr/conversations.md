@@ -90,7 +90,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 1. Dans **Paramètres → Général**, activez **Mettre les prompts envoyés en file d’attente** pour mettre en file les suivis envoyés pendant que la session travaille ; laissez-le désactivé (par défaut) pour orienter la tâche en cours.
 2. Pendant que la session travaille, envoyez un suivi avec ce comportement. Pour l’autre comportement, choisissez **Mettre le message en file d'attente** ou **Injecter maintenant** dans le menu **Plus d'actions** de la zone de saisie, ou utilisez le raccourci d’envoi alternatif (par défaut **Alt+Enter** sous Windows et Linux, **Cmd+Shift+Return** sous macOS ; voir [Raccourcis](shortcuts.md)).
-3. Dans la file de prompts, utilisez **Injecter maintenant**, **Remettre en file**, **Modifier le prompt en attente** ou **Retirer le prompt en attente** tant que l’entrée est encore en attente.
+3. Dans la file de prompts, utilisez **Copier**, **Injecter maintenant**, **Remettre en file**, **Modifier le prompt en attente** ou **Retirer le prompt en attente** tant que l’entrée est encore en attente. Un prompt que CodeNomad n’a pas encore transmis à OpenCode propose les mêmes actions, sauf la modification.
 
 | Livraison | Effet |
 | --- | --- |

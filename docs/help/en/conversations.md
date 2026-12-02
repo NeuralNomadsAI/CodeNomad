@@ -90,7 +90,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 1. In **Settings → General**, turn on **Queue sent prompts** to queue follow-ups sent while the session is busy; leave it off (the default) to steer the running task.
 2. While the session is busy, send a follow-up using that behavior. For the other behavior, choose **Queue message** or **Steer now** in the composer's **More actions** menu, or use the alternate-send shortcut (default **Alt+Enter** on Windows and Linux, **Cmd+Shift+Return** on macOS; see [Shortcuts](shortcuts.md)).
-3. In the prompt queue, use **Steer now**, **Move to queue**, **Edit queued prompt** or **Remove queued prompt** while the entry is still pending.
+3. In the prompt queue, use **Copy**, **Steer now**, **Move to queue**, **Edit queued prompt** or **Remove queued prompt** while the entry is still pending. A prompt CodeNomad has not yet handed to OpenCode offers the same actions except editing.
 
 | Delivery | Effect |
 | --- | --- |
