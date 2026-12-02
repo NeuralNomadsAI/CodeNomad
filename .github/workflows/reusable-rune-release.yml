@@ -197,48 +197,58 @@ jobs:
             echo "Invalid control character in input ref" >&2
             exit 1
           fi
-          if [[ "$CHANNEL" == stable && "$HAS_UPDATER_KEYS" != true ]]; then
-            echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
+          if [[ -n "$WINDOWS_SIGNING_POLICY" && "$WINDOWS_SIGNING_POLICY" != test-signing && "$WINDOWS_SIGNING_POLICY" != release-signing ]]; then
+            echo "Unknown SignPath signing policy: ${WINDOWS_SIGNING_POLICY}" >&2
             exit 1
-          fi
-          if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
-            echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
-            exit 1
-          fi
-          if [[ -n "$WINDOWS_SIGNING_POLICY" ]]; then
-            if [[ "$WINDOWS_SIGNING_POLICY" != test-signing && "$WINDOWS_SIGNING_POLICY" != release-signing ]]; then
-              echo "Unknown SignPath signing policy: ${WINDOWS_SIGNING_POLICY}" >&2
-              exit 1
-            fi
-            if [[ "$HAS_SIGNPATH_TOKEN" != true ]]; then
-              echo "SignPath signing (${WINDOWS_SIGNING_POLICY}) was requested but SIGNPATH_API_TOKEN is not configured" >&2
-              exit 1
-            fi
           fi
 
           ANDROID_RELEASE=false
-          if [[ "$INCLUDE_ANDROID" == true ]]; then
-            if [[ "$HAS_ANDROID_KEYSTORE_ANY" == true && "$HAS_ANDROID_KEYSTORE_ALL" != true ]]; then
-              echo "Partial Android signing configuration: set all four of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD (or leave all four unset on alpha)" >&2
+          UPDATER_PUBKEY_SHA256="none"
+          validate_live_signing_credentials() {
+            if [[ "$CHANNEL" == stable && "$HAS_UPDATER_KEYS" != true ]]; then
+              echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
               exit 1
             fi
-            if [[ "$CHANNEL" == stable && "$HAS_ANDROID_KEYSTORE_ALL" != true ]]; then
-              echo "Stable Rune releases with Android enabled require all four ANDROID_KEYSTORE_* / ANDROID_KEY_* secrets" >&2
+            if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
+              echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
               exit 1
             fi
-            if [[ "$HAS_ANDROID_KEYSTORE_ALL" == true ]]; then
-              ANDROID_RELEASE=true
+            if [[ -n "$WINDOWS_SIGNING_POLICY" && "$HAS_SIGNPATH_TOKEN" != true ]]; then
+              echo "SignPath signing (${WINDOWS_SIGNING_POLICY}) was requested but SIGNPATH_API_TOKEN is not configured" >&2
+              exit 1
             fi
-          fi
 
-          if [[ -n "$TAURI_UPDATER_PUBKEY" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            UPDATER_PUBKEY_SHA256=$(TRIMMED_PUBKEY="$TRIMMED_PUBKEY" python3 - <<'PY'
+            ANDROID_RELEASE=false
+            if [[ "$INCLUDE_ANDROID" == true ]]; then
+              if [[ "$HAS_ANDROID_KEYSTORE_ANY" == true && "$HAS_ANDROID_KEYSTORE_ALL" != true ]]; then
+                echo "Partial Android signing configuration: set all four of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD (or leave all four unset on alpha)" >&2
+                exit 1
+              fi
+              if [[ "$CHANNEL" == stable && "$HAS_ANDROID_KEYSTORE_ALL" != true ]]; then
+                echo "Stable Rune releases with Android enabled require all four ANDROID_KEYSTORE_* / ANDROID_KEY_* secrets" >&2
+                exit 1
+              fi
+              if [[ "$HAS_ANDROID_KEYSTORE_ALL" == true ]]; then
+                ANDROID_RELEASE=true
+              fi
+            fi
+
+            if [[ -n "$TAURI_UPDATER_PUBKEY" ]]; then
+              TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+              TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+              UPDATER_PUBKEY_SHA256=$(TRIMMED_PUBKEY="$TRIMMED_PUBKEY" python3 - <<'PY'
           import base64, hashlib, os, sys
 
+          # Exact Unicode White_Space code points matched by Rust char::is_whitespace / str::trim.
+          RUST_WHITESPACE = (
+              "\u0009\u000a\u000b\u000c\u000d\u0020"
+              "\u0085\u00a0\u1680"
+              "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+              "\u2028\u2029\u202f\u205f\u3000"
+          )
+
           trimmed = os.environ.get("TRIMMED_PUBKEY", "")
-          if not trimmed or any(ch.isspace() for ch in trimmed):
+          if not trimmed or any(ch.isspace() or ch in RUST_WHITESPACE for ch in trimmed):
               sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n")
               sys.exit(1)
           try:
@@ -258,7 +268,7 @@ jobs:
           if len(lines) != 2 or not lines[0].startswith("untrusted comment:"):
               sys.stderr.write("TAURI_UPDATER_PUBKEY must decode to a 2-line minisign public key\n")
               sys.exit(1)
-          inner = lines[1].strip()
+          inner = lines[1].strip(RUST_WHITESPACE)
           try:
               packet = base64.b64decode(inner.encode("ascii"), validate=True)
           except Exception:
@@ -273,13 +283,14 @@ jobs:
           print(hashlib.sha256(trimmed.encode("ascii")).hexdigest())
           PY
           )
-            if [[ ! "$UPDATER_PUBKEY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "Failed to compute canonical TAURI_UPDATER_PUBKEY fingerprint" >&2
-              exit 1
+              if [[ ! "$UPDATER_PUBKEY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "Failed to compute canonical TAURI_UPDATER_PUBKEY fingerprint" >&2
+                exit 1
+              fi
+            else
+              UPDATER_PUBKEY_SHA256="none"
             fi
-          else
-            UPDATER_PUBKEY_SHA256="none"
-          fi
+          }
 
           check_published_tag_binding() {
             local tag="$1" expected_sha="$2" encoded_tag body_file status curl_rc=0 exact obj_type obj_sha hops=0
@@ -444,12 +455,24 @@ jobs:
                 echo "Restored Rune release plan input_ref '${PLAN_INPUT_REF}' does not match '${INPUT_REF}'" >&2
                 exit 1
               fi
-              if [[ "$PLAN_ANDROID_RELEASE" != "$ANDROID_RELEASE" ]]; then
-                echo "Restored Rune release plan android_release '${PLAN_ANDROID_RELEASE}' does not match current configuration '${ANDROID_RELEASE}'. Start a new workflow dispatch pinned to ${SHA} to change Android signing mode." >&2
+              if [[ "$PLAN_ANDROID_RELEASE" != true && "$PLAN_ANDROID_RELEASE" != false ]]; then
+                echo "Invalid android_release flag in restored Rune release plan: '${PLAN_ANDROID_RELEASE}'" >&2
                 exit 1
               fi
-              if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != "$UPDATER_PUBKEY_SHA256" ]]; then
-                echo "Restored Rune release plan updater_pubkey_sha256 '${PLAN_UPDATER_PUBKEY_SHA256}' does not match current TAURI_UPDATER_PUBKEY '${UPDATER_PUBKEY_SHA256}'. Start a new workflow dispatch pinned to ${SHA}." >&2
+              if [[ "$INCLUDE_ANDROID" != true && "$PLAN_ANDROID_RELEASE" != false ]]; then
+                echo "Restored Rune release plan android_release '${PLAN_ANDROID_RELEASE}' conflicts with include_android=false" >&2
+                exit 1
+              fi
+              if [[ "$CHANNEL" == stable && "$INCLUDE_ANDROID" == true && "$PLAN_ANDROID_RELEASE" != true ]]; then
+                echo "Restored stable Rune release plan with Android enabled requires android_release=true" >&2
+                exit 1
+              fi
+              if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != none && ! "$PLAN_UPDATER_PUBKEY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "Invalid updater_pubkey_sha256 in restored Rune release plan: '${PLAN_UPDATER_PUBKEY_SHA256}'" >&2
+                exit 1
+              fi
+              if [[ "$CHANNEL" == stable && "$PLAN_UPDATER_PUBKEY_SHA256" == none ]]; then
+                echo "Restored stable Rune release plan requires a pinned updater_pubkey_sha256" >&2
                 exit 1
               fi
               if [[ "$INPUT_REF" =~ ^[0-9a-fA-F]{40}$ && "$SHA" != "${INPUT_REF,,}" ]]; then
@@ -521,13 +544,13 @@ jobs:
                   "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
                 )
                 if [[ "$INCLUDE_ANDROID" == true ]]; then
-                  if [[ "$ANDROID_RELEASE" == true ]]; then
+                  if [[ "$PLAN_ANDROID_RELEASE" == true ]]; then
                     EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}.apk")
                   else
                     EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}-debug.apk")
                   fi
                 fi
-                if [[ "$HAS_UPDATER_KEYS" == true ]]; then
+                if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != none ]]; then
                   EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
                 fi
                 EXPECTED_NAMES_JSON=$(printf '%s\n' "${EXPECTED_NAMES[@]}" | jq -R . | jq -s 'sort')
@@ -535,8 +558,20 @@ jobs:
                   echo "Published release ${PUB_RELEASE_ID} asset names do not match expected channel assets" >&2
                   exit 1
                 fi
+                ANDROID_RELEASE="$PLAN_ANDROID_RELEASE"
+                UPDATER_PUBKEY_SHA256="$PLAN_UPDATER_PUBKEY_SHA256"
                 ALREADY_PUBLISHED=true
                 echo "Verified already-promoted release ${PUB_RELEASE_ID} (${TAG}) from run ${GITHUB_RUN_ID}; skipping rebuild and re-signing."
+              else
+                validate_live_signing_credentials
+                if [[ "$PLAN_ANDROID_RELEASE" != "$ANDROID_RELEASE" ]]; then
+                  echo "Restored Rune release plan android_release '${PLAN_ANDROID_RELEASE}' does not match current configuration '${ANDROID_RELEASE}'. Start a new workflow dispatch pinned to ${SHA} to change Android signing mode." >&2
+                  exit 1
+                fi
+                if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != "$UPDATER_PUBKEY_SHA256" ]]; then
+                  echo "Restored Rune release plan updater_pubkey_sha256 '${PLAN_UPDATER_PUBKEY_SHA256}' does not match current TAURI_UPDATER_PUBKEY '${UPDATER_PUBKEY_SHA256}'. Start a new workflow dispatch pinned to ${SHA}." >&2
+                  exit 1
+                fi
               fi
 
               printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
@@ -560,6 +595,8 @@ jobs:
               exit 1
             fi
           fi
+
+          validate_live_signing_credentials
 
           case "$CHANNEL" in
             stable) SHA="$GITHUB_SHA" ;;
@@ -3006,12 +3043,6 @@ jobs:
       HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
-      - name: Setup Node
-        if: ${{ env.HAS_UPDATER_KEYS == 'true' }}
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: "24.22.3"
-
       - name: Verify release state, tag binding, and channel invariants
         id: release-state
         shell: bash
@@ -3023,28 +3054,12 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
-            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
-            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
-          else
-            ACTUAL_PUBKEY_SHA256="none"
-          fi
-          if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
-            echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
+          if [[ "$EXPECTED_UPDATER_PUBKEY_SHA256" != none && ! "$EXPECTED_UPDATER_PUBKEY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid expected updater_pubkey_sha256: '${EXPECTED_UPDATER_PUBKEY_SHA256}'" >&2
             exit 1
           fi
-          if [[ "$CHANNEL" == stable && "$HAS_UPDATER_KEYS" != true ]]; then
-            echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
-            exit 1
-          fi
-          if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
-            echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
+          if [[ "$CHANNEL" == stable && "$EXPECTED_UPDATER_PUBKEY_SHA256" == none ]]; then
+            echo "Stable Rune releases require a pinned updater_pubkey_sha256 in the release plan" >&2
             exit 1
           fi
           if [[ "$INCLUDE_ANDROID" == true && "$ANDROID_ENABLED" != true ]]; then
@@ -3142,6 +3157,30 @@ jobs:
           ' <<< "$RELEASE" >/dev/null
           IS_DRAFT=$(jq -r '.draft' <<< "$RELEASE")
           if [[ "$IS_DRAFT" == true ]]; then
+            if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+              TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
+              TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
+              if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+                echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+                exit 1
+              fi
+              export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+              ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
+            else
+              ACTUAL_PUBKEY_SHA256="none"
+            fi
+            if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
+              echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
+              exit 1
+            fi
+            if [[ "$CHANNEL" == stable && "$HAS_UPDATER_KEYS" != true ]]; then
+              echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
+              exit 1
+            fi
+            if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
+              echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
+              exit 1
+            fi
             check_tag_binding false
             echo "already_published=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -3183,7 +3222,7 @@ jobs:
             fi
             EXPECTED_NAMES+=("$APK_NAME")
           fi
-          if [[ "$HAS_UPDATER_KEYS" == true ]]; then
+          if [[ "$EXPECTED_UPDATER_PUBKEY_SHA256" != none ]]; then
             EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
           fi
           EXPECTED_NAMES_JSON=$(printf '%s\n' "${EXPECTED_NAMES[@]}" | jq -R . | jq -s 'sort')
@@ -3195,6 +3234,12 @@ jobs:
           fi
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "24.22.3"
 
       - name: Download and verify immutable release artifacts
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
