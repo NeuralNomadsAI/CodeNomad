@@ -25,7 +25,7 @@ Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet,
 Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
 Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.
 
-Wählen Sie in Rune **SideCar öffnen** und dann einen laufenden SideCar, um ihn in einem neuen Tab zu öffnen.
+Wählen Sie **SideCar öffnen** und dann einen laufenden SideCar, um ihn in einem neuen Tab zu öffnen.
 
 ## Projekt-Tab schließen {#close-stop}
 
@@ -75,6 +75,8 @@ Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in 
 1. Öffnen Sie eine übergeordnete Unterhaltung und verwenden Sie deren Worktree-Auswahl im Eingabefeld. In schmalen Layouts besteht sie nur aus einem Pfeil.
 2. Wählen Sie einen vorhandenen gefundenen Worktree oder **+ Worktree erstellen**.
 3. Geben Sie zum Erstellen **Name** ein und wählen Sie **Worktree erstellen und verwenden**.
+
+Jede Worktree-Zeile bietet außerdem **Pfad kopieren** und bei lokalen Projekten in der Desktop-App **Im Dateimanager öffnen**.
 
 Ist das Projekt ein Ordner innerhalb eines Repositorys, werden nur Worktrees aufgeführt, die diesen Ordner enthalten. Um aus einem solchen Ordner einen Worktree zu erstellen, muss Git ihn verfolgen. Ein neuer Branch-Name beginnt am HEAD des ausgewählten Checkouts. Ein vorhandener Branch-Name verwendet dessen aktuelle Revision; Git kann einen bereits anderswo ausgecheckten Branch verweigern. Worktrees verwenden standardmäßig `.codenomad/worktrees`. Nicht committete Änderungen bleiben im ursprünglichen Checkout; die Erstellung kopiert sie nicht in den neuen Worktree.
 

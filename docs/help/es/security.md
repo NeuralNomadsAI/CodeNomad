@@ -29,7 +29,7 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 ## Sesiones de navegador y revocación {#sessions}
 
-Si Tauri o Electron inició el servidor local sin contraseña, la aplicación renueva la sesión caducada sin cerrar la ventana. Los borradores se conservan y las acciones fallidas no se repiten. Cerrar o revocar la sesión impide renovarla.
+Si la aplicación de escritorio inició el servidor local sin contraseña, la aplicación renueva la sesión caducada sin cerrar la ventana. Los borradores se conservan y las acciones fallidas no se repiten. Cerrar o revocar la sesión impide renovarla.
 
 El inicio de sesión directo crea una sesión opaca en memoria del backend y una cookie `codenomad_session` (o el nombre de cookie configurado). Las cookies son `HttpOnly`, `SameSite=Lax`, tienen ámbito `/` y se marcan `Secure` al emitirse por HTTPS. La cookie se conserva siete días aunque se reinicie el navegador; reiniciar el backend invalida las sesiones en memoria. Vuelve a autenticarte sin abandonar la vista cuando se solicite, en lugar de reenviar modificaciones fallidas.
 

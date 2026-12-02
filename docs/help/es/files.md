@@ -17,7 +17,7 @@ La pestaña **Archivos** del panel derecho combina exploración de copias de tra
 
 Las carpetas expandidas sobreviven a los cambios de modo. Las carpetas visibles de Espacio de trabajo detectan por sí solas los archivos creados, editados, renombrados o eliminados en el equipo del backend, como máximo una vez cada cinco segundos durante una actividad continua; las carpetas contraídas y los demás worktrees solo se vuelven a leer cuando los muestras.
 
-Las acciones de fila incluyen **Copiar ruta** y, cuando el cliente permite abrir rutas del backend, acciones de administrador de archivos/editor/terminal como **Abrir con la aplicación predeterminada**, **Mostrar en la carpeta**, **Abrir en el explorador de archivos** y **Abrir terminal aquí**. Las acciones pueden trasladarse a **Más acciones para {name}** cuando el espacio es limitado; el nombre del archivo o carpeta reemplaza `{name}`. Un navegador remoto no puede suponer que una ruta del servidor es local al dispositivo; consulta [Control remoto](remote-control.md).
+Las acciones de fila incluyen **Copiar ruta** y, cuando el cliente permite abrir rutas del backend, acciones de administrador de archivos/editor/terminal como **Abrir con la aplicación predeterminada**, **Mostrar en la carpeta**, **Abrir en el explorador de archivos** y **Abrir terminal aquí**. Las acciones pueden trasladarse a **Más acciones para {name}** cuando el espacio es limitado; el nombre del archivo o carpeta reemplaza `{name}`. Un navegador remoto no puede suponer que una ruta del servidor es local al dispositivo; consulta [Control remoto](remote-control.md). En Android, adjuntar archivos del dispositivo y guardar adjuntos o diagnósticos abren el selector de archivos nativo del sistema (Storage Access Framework).
 
 Los archivos `.mmd` del Workspace se abren como diagramas. Usa **Mostrar código fuente** para editar y **Mostrar diagrama** para previsualizar el borrador actual; Guardar sigue siendo explícito. Se aplican los mismos [formatos y límites de Mermaid](conversations.md#mermaid).
 
@@ -44,7 +44,7 @@ Al actualizar el archivo o cambiar el tamaño del lector, la primera línea de c
 
 ## Vistas previas de solo lectura y acotadas {#preview-limits}
 
-En la vista previa Markdown de Rune, selecciona el encabezado de una sección de detalles para expandirla o contraerla. Los detalles aparecen contraídos salvo que el archivo los marque con `open`.
+En la vista previa Markdown renderizada, selecciona el encabezado de una sección de detalles para expandirla o contraerla. Los detalles aparecen contraídos salvo que el archivo los marque con `open`.
 
 1. Abre una imagen, un archivo binario o un cambio histórico con la acción del ojo.
 2. Para una diferencia, usa **Cambiar a vista dividida** / **Cambiar a vista unificada**, ajuste de línea y controles de regiones sin cambios según necesites.

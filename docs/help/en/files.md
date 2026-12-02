@@ -17,7 +17,7 @@ The **Files** right-panel tab combines checkout browsing, local changes and comm
 
 Expanded folders survive mode changes. Visible Workspace folders pick up files created, edited, renamed or deleted on the backend host by themselves, at most once every five seconds during continuous activity; collapsed folders and other worktrees are reread only when you show them.
 
-Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md).
+Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md). On Android, attaching device files and saving attachments or diagnostics open Android's native system file picker (Storage Access Framework).
 
 Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show diagram** to preview the current draft; Save remains explicit. The same [Mermaid formats and limits](conversations.md#mermaid) apply.
 
@@ -44,7 +44,7 @@ The first visible source line stays in view when the file refreshes or the reade
 
 ## Read-only and bounded previews {#preview-limits}
 
-In Rune's rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
+In the rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
 
 1. Open an image, binary file or historical change with the eye action.
 2. For a diff, use **Switch to split view** / **Switch to unified view**, word wrap and unchanged-region controls as needed.

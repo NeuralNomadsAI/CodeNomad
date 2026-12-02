@@ -26,7 +26,7 @@ Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangı
 `+`'ye uzun basın veya sağ tıklayın; Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
 Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.
 
-Rune'da **SideCar aç** seçeneğini, ardından yeni sekmede açmak istediğiniz çalışan SideCar'ı seçin.
+**SideCar aç** seçeneğini, ardından yeni sekmede açmak istediğiniz çalışan SideCar'ı seçin.
 
 ## Bir projeyi kapatın {#close-stop}
 
@@ -76,6 +76,8 @@ Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At i
 1. Bir üst konuşma açıp ileti düzenleyicisindeki çalışma ağacı seçicisini kullanın. Dar yerleşimlerde bu kontrol yalnızca bir ok gösterir.
 2. Mevcut keşfedilen bir çalışma ağacını seçin veya **+ Worktree oluştur** öğesini seçin.
 3. Oluşturmak için **Ad** girin ve **Worktree oluştur ve kullan** öğesini seçin.
+
+Her worktree satırı ayrıca **Yolu kopyala** ve masaüstü uygulamasındaki yerel projeler için **Dosya yöneticisinde aç** eylemlerini sunar.
 
 Proje bir depo içindeki klasörse yalnızca o klasörü içeren çalışma ağaçları listelenir. Böyle bir klasörden çalışma ağacı oluşturmak için Git'in onu izlemesi gerekir. Yeni dal adı seçili çalışma kopyasının HEAD revizyonundan başlar. Mevcut dal adı o dalın güncel revizyonunu kullanır; Git başka yerde kullanıma alınmış dalı reddedebilir. Çalışma ağaçları varsayılan `.codenomad/worktrees` konumunu kullanır. Commit edilmemiş değişiklikler özgün çalışma kopyasında kalır; oluşturma bunları yeni çalışma ağacına kopyalamaz.
 

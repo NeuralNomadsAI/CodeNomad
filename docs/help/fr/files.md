@@ -17,7 +17,7 @@ L’onglet **Fichiers** du panneau droit réunit la navigation dans les copies d
 
 Les dossiers développés le restent lors des changements de mode. Les dossiers visibles du Workspace reflètent d’eux-mêmes les fichiers créés, modifiés, renommés ou supprimés sur l’hôte du backend, au plus une fois toutes les cinq secondes pendant une activité continue ; les dossiers repliés et les autres worktrees ne sont relus que lorsque vous les affichez.
 
-Les actions de ligne incluent **Copier le chemin** et, lorsque le client peut ouvrir les chemins du backend, des actions de gestionnaire de fichiers/éditeur/terminal comme **Ouvrir avec l'application par défaut**, **Afficher dans le dossier**, **Ouvrir dans le gestionnaire de fichiers** et **Ouvrir un terminal ici**. Les actions peuvent passer dans **Plus d'actions pour {name}** si l’espace manque ; le nom du fichier ou dossier remplace `{name}`. Un navigateur distant ne peut pas supposer qu’un chemin serveur est local à l’appareil ; voir [Contrôle à distance](remote-control.md).
+Les actions de ligne incluent **Copier le chemin** et, lorsque le client peut ouvrir les chemins du backend, des actions de gestionnaire de fichiers/éditeur/terminal comme **Ouvrir avec l'application par défaut**, **Afficher dans le dossier**, **Ouvrir dans le gestionnaire de fichiers** et **Ouvrir un terminal ici**. Les actions peuvent passer dans **Plus d'actions pour {name}** si l’espace manque ; le nom du fichier ou dossier remplace `{name}`. Un navigateur distant ne peut pas supposer qu’un chemin serveur est local à l’appareil ; voir [Contrôle à distance](remote-control.md). Sur Android, joindre des fichiers de l’appareil et enregistrer des pièces jointes ou des diagnostics ouvrent le sélecteur de fichiers système natif (Storage Access Framework).
 
 Les fichiers `.mmd` du Workspace s’ouvrent en diagramme. **Afficher la source** permet de modifier le texte et **Afficher le diagramme** prévisualise le brouillon ; l’enregistrement reste explicite. Les mêmes [formats et limites Mermaid](conversations.md#mermaid) s’appliquent.
 
@@ -44,7 +44,7 @@ La première ligne source visible reste à l’écran lors de l’actualisation 
 
 ## Aperçus bornés et en lecture seule {#preview-limits}
 
-Dans l’aperçu Markdown de Rune, sélectionnez le titre d’une section de détails pour la déplier ou la replier. Les détails sont repliés par défaut, sauf si le fichier indique `open`.
+Dans l’aperçu Markdown rendu, sélectionnez le titre d’une section de détails pour la déplier ou la replier. Les détails sont repliés par défaut, sauf si le fichier indique `open`.
 
 1. Ouvrez une image, un fichier binaire ou un changement historique avec l’œil.
 2. Pour un diff, utilisez **Passer à la vue côte à côte** / **Passer à la vue unifiée**, le retour à la ligne et les commandes des régions inchangées au besoin.

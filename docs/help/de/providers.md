@@ -41,7 +41,7 @@ Dies ist **kein Failover während der Ausführung**. Es wiederholt weder fehlges
 
 1. Wählen Sie **Modelle verwalten** neben einem Modellanbieter.
 2. Suchen Sie nach Name/ID und ändern Sie die Sichtbarkeit; **Alle anzeigen** und **Alle ausblenden** betreffen dessen Auswahlliste. Ziehen Sie über die Kontrollkästchen, um mehrere Modelle auf einmal zu ändern.
-3. Verwenden Sie in der **Modell**-Auswahl einer Unterhaltung **Zu Favoriten hinzufügen** oder **Aus Favoriten entfernen**; **Alle Modelle anzeigen** verlässt den Nur-Favoriten-Filter.
+3. Suchen Sie in der **Modell**-Auswahl einer Unterhaltung nach Modellnamen, Anbieternamen oder `provider_id/model_id` und verwenden Sie **Zu Favoriten hinzufügen** oder **Aus Favoriten entfernen**; **Alle Modelle anzeigen** verlässt den Nur-Favoriten-Filter. Solange eine Suchanfrage eingegeben ist, bleibt der Nur-Favoriten-Schalter deaktiviert (leeren Sie die Suche zum Umschalten) und das aktuelle Modell bleibt sichtbar.
 4. Verwenden Sie **Denken** im Eingabefeld für die Varianten des ausgewählten Modells.
 
 Sichtbarkeit und Favoriten ordnen CodeNomads Auswahlfelder; sie deinstallieren keine Modelle, entfernen keine Zugangsdaten und hindern andere OpenCode-Clients nicht an deren Nutzung. Denken wählt eine Modellvariante für spätere Eingaben, nicht die Sichtbarkeit bereits vorhandener Denkprozesse im Verlauf. Stellen Sie ausgeblendete Modelle über **Modelle verwalten → Alle anzeigen** wieder her.

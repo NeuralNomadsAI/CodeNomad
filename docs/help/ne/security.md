@@ -29,7 +29,7 @@ bootstrap host कै loopback listener बाट मात्र स्वी�
 
 ## browser session र revocation {#sessions}
 
-Tauri वा Electron ले स्थानीय सर्भर पासवर्डबिना सुरु गरेको भए एपले म्याद सकिएको सेसन त्यहीँ नवीकरण गर्छ। मस्यौदा खुलै रहन्छन् र असफल कार्य दोहोरिँदैनन्। साइन आउट गरेपछि वा सेसन रद्द गरेपछि नवीकरण हुँदैन।
+डेस्कटप एपले स्थानीय सर्भर पासवर्डबिना सुरु गरेको भए एपले म्याद सकिएको सेसन त्यहीँ नवीकरण गर्छ। मस्यौदा खुलै रहन्छन् र असफल कार्य दोहोरिँदैनन्। साइन आउट गरेपछि वा सेसन रद्द गरेपछि नवीकरण हुँदैन।
 
 direct sign-in ले opaque in-memory backend session र `codenomad_session` cookie (वा configured नाम) बनाउँछ। cookie `HttpOnly`, `SameSite=Lax`, `/` दायराका र HTTPS बाट जारी हुँदा `Secure` हुन्छन्। ब्राउजर फेरि खोल्दा पनि cookie सात दिनसम्म रहन्छ; backend restart ले in-memory session अमान्य गर्छ। माग्दा असफल परिवर्तन फेरि पठाउनुको सट्टा त्यहीं reauthenticate गर्नुहोस्।
 
