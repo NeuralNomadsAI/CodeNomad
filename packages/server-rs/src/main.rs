@@ -269,12 +269,21 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     }
     let done = shutdown.clone();
     let local_state = state.clone();
+    let rc_state = state.clone();
+    let rc_shutdown = shutdown.clone();
+    let remote_control_shutdown = tokio::spawn(async move {
+        rc_shutdown.cancelled().await;
+        rc_state.remote_control.shutdown(&rc_state).await;
+    });
     let served = shared::serve_local(listener, local, done, move || {
         // Event streams end, as `closeSseClients` does, so the drain can finish.
         local_state.events.shutdown.cancel();
+        // Fail pending native-parent calls immediately so local/automation handlers don't block shutdown.
+        host::native_parent::close();
     })
     .await;
     shutdown.cancel();
+    host::native_parent::close();
     browser_holds.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
@@ -286,7 +295,9 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
                 None => Ok(()),
             }
         },
-        state.remote_control.shutdown(&state),
+        async {
+            let _ = remote_control_shutdown.await;
+        },
         async {
             match bridge {
                 Some(task) => matches!(task.await, Ok(Ok(()))),

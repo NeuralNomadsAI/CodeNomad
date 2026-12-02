@@ -1,7 +1,7 @@
 //! Explicit mutations (`git add`, `restore --staged`, `rm --cached`, `commit`)
 //! use the host's Git configuration (global/system filters such as Git LFS,
 //! hooks, and signing), matching `packages/server/src/workspaces/git-mutations.ts`.
-use std::{io, path::Path, process::Stdio};
+use std::{io, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -9,6 +9,18 @@ use tokio::{
 
 use super::{Output, conflict, missing_git};
 use crate::Error;
+
+const USER_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+
+struct KillOnDrop(Option<crate::shared::process_group::Group>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.take() {
+            group.kill();
+        }
+    }
+}
 
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
@@ -56,39 +68,70 @@ pub(super) fn literal_command(dir: &Path, args: &[&str]) -> Command {
     command
 }
 
-pub(super) async fn execute(mut command: Command) -> Result<Output, Error> {
-    let mut child = command.spawn().map_err(|err| {
-        if err.kind() == io::ErrorKind::NotFound { missing_git() } else { conflict("Git could not start") }
-    })?;
-    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    // Hooks, signing, and clean filters (e.g. Git LFS) may legitimately take time.
-    // Drain output without letting verbosity kill Git or hold the pool used by reads.
-    let (bytes, err, status) = tokio::try_join!(drain(out, 64 * 1024), drain(err, 32 * 1024), child.wait())
-        .map_err(|_| conflict("Git outcome unavailable"))?;
-    Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
+pub(super) async fn execute(command: Command) -> Result<Output, Error> {
+    execute_inner(command, None, USER_COMMAND_TIMEOUT).await
 }
 
-pub(super) async fn execute_with_stdin(mut command: Command, input: Vec<u8>) -> Result<Output, Error> {
-    command.stdin(Stdio::piped());
+pub(super) async fn execute_with_stdin(command: Command, input: Vec<u8>) -> Result<Output, Error> {
+    execute_inner(command, Some(input), USER_COMMAND_TIMEOUT).await
+}
+
+async fn execute_inner(mut command: Command, input: Option<Vec<u8>>, timeout: Duration) -> Result<Output, Error> {
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    crate::shared::process_group::prepare(&mut command);
     let mut child = command.spawn().map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound { missing_git() } else { conflict("Git could not start") }
     })?;
-    let mut stdin = child.stdin.take().unwrap();
+    let Some(group) = crate::shared::process_group::Group::adopt(&mut child) else {
+        return Err(conflict("Git could not start"));
+    };
+    let mut group_guard = KillOnDrop(Some(group));
+    let stdin = input.map(|bytes| (child.stdin.take().unwrap(), bytes));
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    // Hooks, signing, and clean filters (e.g. Git LFS) may legitimately take time.
+    // Drain output without letting verbosity kill Git or hold the pool used by reads,
+    // while bounding total duration and killing the full process group on timeout or drop.
     let write_stdin = async move {
-        let result = stdin.write_all(&input).await;
-        let _ = stdin.shutdown().await;
-        match result {
-            Ok(()) => Ok(()),
-            // Git may exit early with a non-zero status and close stdin before reading everything.
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            Err(e) => Err(e),
+        if let Some((mut pipe, bytes)) = stdin {
+            let result = pipe.write_all(&bytes).await;
+            let _ = pipe.shutdown().await;
+            match result {
+                Ok(()) => Ok(()),
+                // Git may exit early with a non-zero status and close stdin before reading everything.
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                Err(e) => Err(e),
+            }
+        } else {
+            Ok(())
         }
     };
-    let ((), bytes, err, status) =
+    let finished = tokio::time::timeout(timeout, async {
         tokio::try_join!(write_stdin, drain(out, 64 * 1024), drain(err, 32 * 1024), child.wait())
-            .map_err(|_| conflict("Git outcome unavailable"))?;
-    Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
+    })
+    .await;
+    match finished {
+        Ok(Ok(((), bytes, err, status))) => {
+            group_guard.0 = None;
+            Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
+        }
+        Ok(Err(_)) => {
+            // Kill the whole family before reaping the leader so POSIX PGID stays unique.
+            if let Some(group) = group_guard.0.take() {
+                group.kill();
+            }
+            let _ = child.kill().await;
+            Err(conflict("Git outcome unavailable"))
+        }
+        Err(_) => {
+            if let Some(group) = group_guard.0.take() {
+                group.kill();
+            }
+            let _ = child.kill().await;
+            Err(conflict("Git operation timed out"))
+        }
+    }
 }
 
 pub(super) async fn run(dir: &Path, args: &[&str]) -> Result<Output, Error> {

@@ -19,6 +19,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
@@ -32,6 +33,16 @@ use crate::{
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+struct KillOnDrop(Option<crate::shared::process_group::Group>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.take() {
+            group.kill();
+        }
+    }
+}
 
 struct CloneRequest {
     repository_url: String,
@@ -84,9 +95,11 @@ pub async fn clone(
     let cleanup = input.cleanup;
     let scope = app.scope.clone();
     let unrestricted = app.unrestricted;
-    let cloned = tokio::spawn(async move { execute_clone(repo_url, destination, cleanup, scope, unrestricted).await })
-        .await
-        .map_err(|_| internal("Clone task failed unexpectedly"))??;
+    let shutdown = app.events.shutdown.clone();
+    let cloned =
+        tokio::spawn(async move { execute_clone(repo_url, destination, cleanup, scope, unrestricted, shutdown).await })
+            .await
+            .map_err(|_| internal("Clone task failed unexpectedly"))??;
 
     Ok((Status::CREATED, Json(json!({ "path": cloned.to_string_lossy() }))).into_response())
 }
@@ -371,7 +384,11 @@ async fn execute_clone(
     cleanup: bool,
     scope: PathBuf,
     unrestricted: bool,
+    shutdown: CancellationToken,
 ) -> Result<PathBuf, Error> {
+    if shutdown.is_cancelled() {
+        return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
+    }
     let dest_for_prep = destination.clone();
     let scope_for_prep = scope.clone();
     let destination_exists = tokio::task::spawn_blocking(move || {
@@ -381,9 +398,9 @@ async fn execute_clone(
     .map_err(|_| internal("Failed to prepare clone destination"))??;
 
     if destination_exists && cleanup {
-        replace_destination_after_successful_clone(&repository_url, &destination).await?;
+        replace_destination_after_successful_clone(&repository_url, &destination, &shutdown).await?;
     } else {
-        run_git_clone(&repository_url, &destination).await?;
+        run_git_clone(&repository_url, &destination, &shutdown).await?;
     }
 
     Ok(destination)
@@ -455,9 +472,13 @@ fn create_sibling_unique_path(destination: &Path, label: &str) -> Result<PathBuf
     Ok(parent.join(format!("{base}.{label}-{}", Uuid::new_v4().simple())))
 }
 
-async fn replace_destination_after_successful_clone(repository_url: &str, destination: &Path) -> Result<(), Error> {
+async fn replace_destination_after_successful_clone(
+    repository_url: &str,
+    destination: &Path,
+    shutdown: &CancellationToken,
+) -> Result<(), Error> {
     let temp_clone = create_sibling_unique_path(destination, "clone")?;
-    let clone_res = run_git_clone(repository_url, &temp_clone).await;
+    let clone_res = run_git_clone(repository_url, &temp_clone, shutdown).await;
     if let Err(err) = clone_res {
         let cleanup_temp = temp_clone.clone();
         let _ = tokio::task::spawn_blocking(move || remove_tree(&cleanup_temp)).await;
@@ -549,7 +570,10 @@ fn clear_readonly_recursive(path: &Path) {
     }
 }
 
-async fn run_git_clone(repository_url: &str, destination: &Path) -> Result<(), Error> {
+async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &CancellationToken) -> Result<(), Error> {
+    if shutdown.is_cancelled() {
+        return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
+    }
     let parent = destination.parent().ok_or_else(|| bad("Destination path cannot be a filesystem root"))?;
     let mut cmd = Command::new("git");
     cmd.current_dir(parent)
@@ -587,15 +611,41 @@ async fn run_git_clone(repository_url: &str, destination: &Path) -> Result<(), E
         cmd.env_remove(key);
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0");
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    crate::shared::process_group::prepare(&mut cmd);
 
     let mut child = cmd.spawn().map_err(|e| internal(format!("Failed to start git clone: {e}")))?;
+    let Some(group) = crate::shared::process_group::Group::adopt(&mut child) else {
+        return Err(internal("Failed to start git clone"));
+    };
+    let mut group_guard = KillOnDrop(Some(group));
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
-    let (_, stderr_bytes, status) =
-        tokio::try_join!(drain_capped(out, MAX_OUTPUT_BYTES), drain_capped(err, MAX_OUTPUT_BYTES), child.wait(),)
-            .map_err(|e| internal(format!("Failed to wait for git clone: {e}")))?;
+    let outcome = tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => None,
+        res = async {
+            tokio::try_join!(drain_capped(out, MAX_OUTPUT_BYTES), drain_capped(err, MAX_OUTPUT_BYTES), child.wait())
+        } => Some(res),
+    };
+    let Some(res) = outcome else {
+        // Kill the entire process group (git + ssh / git-remote-https) before reaping the leader.
+        if let Some(group) = group_guard.0.take() {
+            group.kill();
+        }
+        let _ = child.kill().await;
+        return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
+    };
+    let (_, stderr_bytes, status) = match res {
+        Ok(done) => done,
+        Err(e) => {
+            if let Some(group) = group_guard.0.take() {
+                group.kill();
+            }
+            let _ = child.kill().await;
+            return Err(internal(format!("Failed to wait for git clone: {e}")));
+        }
+    };
+    group_guard.0 = None;
 
     if status.success() {
         return Ok(());

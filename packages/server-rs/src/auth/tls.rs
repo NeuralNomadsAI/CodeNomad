@@ -22,6 +22,7 @@ pub type Failure = Box<dyn std::error::Error>;
 /// Handshake, then request headers, must arrive within these.
 pub const HANDSHAKE: Duration = Duration::from_secs(5);
 pub const IDLE: Duration = Duration::from_secs(10);
+const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Listener {
     pub socket: TcpListener,
     pub acceptor: tokio_rustls::TlsAcceptor,
@@ -323,8 +324,15 @@ impl Listener {
                 continue;
             };
             tasks.spawn(async move {
+                struct CancelOnDrop(CancellationToken);
+                impl Drop for CancelOnDrop {
+                    fn drop(&mut self) {
+                        self.0.cancel();
+                    }
+                }
                 let _ticket = ticket;
                 let lifetime = channel.socket.clone();
+                let _lifetime_guard = CancelOnDrop(lifetime.clone());
                 let io = tokio::select! {
                     _ = lifetime.cancelled() => return,
                     _ = stop.cancelled() => return,
@@ -355,10 +363,12 @@ impl Listener {
                         }
                     }
                 }
-                lifetime.cancel();
             });
         }
         drop(socket);
+        let _ =
+            tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, async { while tasks.join_next().await.is_some() {} }).await;
+        tasks.abort_all();
         while tasks.join_next().await.is_some() {}
         Ok(())
     }

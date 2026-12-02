@@ -136,6 +136,7 @@ pub(crate) async fn open_opentunnel(
     routes.insert(req.route, route);
 
     let tunnel = client.connect(PROFILE, routes).map_err(|err| err.to_string())?;
+    let events = tunnel.subscribe();
     let ready = tunnel.ready();
     let ready_outcome = tokio::select! {
         biased;
@@ -147,7 +148,32 @@ pub(crate) async fn open_opentunnel(
         let _ = tunnel.close().await;
         return Err(err);
     }
-    Ok(Arc::new(OpentunnelSession::spawn(hostname, url, tunnel)) as Arc<dyn TunnelSession>)
+    Ok(Arc::new(OpentunnelSession::spawn(hostname, url, tunnel, events)) as Arc<dyn TunnelSession>)
+}
+
+async fn wait_for_stop(
+    events: &mut tokio::sync::broadcast::Receiver<opentunnel::Event>,
+    status: impl Fn() -> (State, Option<String>),
+) -> Option<String> {
+    let (state, last_error) = status();
+    if state == State::Stopped {
+        return last_error;
+    }
+    loop {
+        match events.recv().await {
+            Ok(opentunnel::Event::Stopped { error }) => return error,
+            Ok(_) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                let (state, last_error) = status();
+                if state == State::Stopped {
+                    return last_error;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return status().1;
+            }
+        }
+    }
 }
 
 struct OpentunnelSession {
@@ -160,9 +186,13 @@ struct OpentunnelSession {
 }
 
 impl OpentunnelSession {
-    fn spawn(hostname: String, url: String, mut tunnel: opentunnel::Tunnel) -> Self {
+    fn spawn(
+        hostname: String,
+        url: String,
+        mut tunnel: opentunnel::Tunnel,
+        mut events: tokio::sync::broadcast::Receiver<opentunnel::Event>,
+    ) -> Self {
         let status = tunnel.status_watch();
-        let mut events = tunnel.subscribe();
         let (closed_tx, closed_rx) = oneshot::channel();
         let (close_tx, mut close_rx) = oneshot::channel();
         let (done_tx, done_rx) = watch::channel(false);
@@ -171,23 +201,10 @@ impl OpentunnelSession {
             // `select!`: `wait()` takes the supervisor JoinHandle on first poll, which
             // would leave `tunnel.close()` unable to await bridge teardown.
             let autonomous = tokio::select! {
-                reason = async {
-                    loop {
-                        match events.recv().await {
-                            Ok(opentunnel::Event::Stopped { error }) => break Some(error),
-                            Ok(_) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                let snap = tunnel.status();
-                                if snap.state == State::Stopped {
-                                    break Some(snap.last_error);
-                                }
-                            }
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                break Some(tunnel.status().last_error);
-                            }
-                        }
-                    }
-                } => reason,
+                reason = wait_for_stop(&mut events, || {
+                    let snap = tunnel.status();
+                    (snap.state, snap.last_error)
+                }) => Some(reason),
                 _ = &mut close_rx => None,
             };
             if let Some(event_err) = autonomous {
@@ -234,5 +251,32 @@ impl TunnelSession for OpentunnelSession {
         Box::pin(async move {
             let _ = done.wait_for(|&finished| finished).await;
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wait_for_stop_returns_immediately_when_already_stopped() {
+        let (_tx, mut rx) = tokio::sync::broadcast::channel::<opentunnel::Event>(4);
+        let reason = tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_stop(&mut rx, || (State::Stopped, Some("fast fatal exit".to_owned()))),
+        )
+        .await
+        .expect("already-stopped tunnel must not block waiting for broadcast events");
+        assert_eq!(reason.as_deref(), Some("fast fatal exit"));
+    }
+
+    #[tokio::test]
+    async fn wait_for_stop_receives_stopped_event() {
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<opentunnel::Event>(4);
+        let _ = tx.send(opentunnel::Event::Stopped { error: Some("relay dropped".to_owned()) });
+        let reason = tokio::time::timeout(Duration::from_secs(1), wait_for_stop(&mut rx, || (State::Connected, None)))
+            .await
+            .expect("stopped event should resolve promptly");
+        assert_eq!(reason.as_deref(), Some("relay dropped"));
     }
 }
