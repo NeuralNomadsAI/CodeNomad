@@ -1,0 +1,208 @@
+//! Prompt dispatch gate, scoped instruction directory, and linked-worktree inventory tests.
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use axum::{
+    extract::State,
+    http::{Method, StatusCode as Status, header},
+    response::IntoResponse,
+};
+use serde_json::{Value, json};
+
+use super::{Harness, enc};
+use crate::opencode::proxy::{self, dispatch, prepare};
+
+#[tokio::test]
+async fn scoped_instructions_and_busy_follow_ups_use_the_same_owned_directory() {
+    use base64::Engine;
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-owned-directory").await;
+    std::fs::write(
+        &h.app.settings.location.config,
+        "server: {memoryEnabled: true, environmentVariables: {CNOMAD_FIXTURE_TEXT: '0123'}}\nui:\n  settings:\n    newConversationPermissions: autonomous\n    modelVisibility: {fixture: {hiddenModelIds: [first, second]}}\n    note: |-\n      One line\n      Another line\n",
+    )
+    .unwrap();
+    for (session, directory) in [("ses_shell_sub", &h.root_sub), ("ses_shell_linked", &h.linked)] {
+        h.clear_calls();
+        let spelling = if cfg!(windows) {
+            let dir = directory.to_str().unwrap();
+            PathBuf::from(format!("{}{}", dir[..1].to_ascii_lowercase(), dir[1..].replace('\\', "/")))
+        } else {
+            PathBuf::from(format!("{}/", directory.display()))
+        };
+        let instruction =
+            format!("/api/experimental/session/{session}/instructions/entries/codenomad.session-placement");
+        let query = format!("directory={}", enc(&spelling));
+        let bad_query = format!("directory={}", enc(&h.root));
+        for (selector, bound) in [(&bad_query, &spelling), (&query, &h.root)] {
+            let mut request = h.post_req(
+                &instruction,
+                Some(selector),
+                Some("application/json"),
+                Some(br#"{"value":"fixture"}"#.to_vec()),
+                None,
+            );
+            *request.method_mut() = Method::PUT;
+            request.headers_mut().insert("x-codenomad-session-directory", enc(bound).parse().unwrap());
+            let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+            assert_eq!(response.status(), Status::FORBIDDEN);
+        }
+        let mut request = h.post_req(
+            &instruction,
+            Some(&query),
+            Some("application/json"),
+            Some(br#"{"value":"fixture"}"#.to_vec()),
+            None,
+        );
+        *request.method_mut() = Method::PUT;
+        request.headers_mut().insert("x-codenomad-session-directory", enc(&spelling).parse().unwrap());
+        let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+        assert_eq!(response.status(), Status::NO_CONTENT);
+        assert_eq!(h.calls().len(), 1);
+        let mut upstream = reqwest::Url::parse("http://127.0.0.1/").unwrap();
+        upstream.set_query(h.calls()[0].query.as_deref());
+        assert_eq!(upstream.query_pairs().find(|(key, _)| key == "directory").unwrap().1, directory.to_str().unwrap());
+
+        let path = format!("/api/session/{session}/prompt");
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 354_952]);
+        let text = "one\ntwo\nthree\nfour 🦀";
+        for (delivery, image) in [("steer", false), ("steer", true), ("queue", false), ("queue", true)] {
+            let mut payload = json!({"id":format!("msg_fixture_{delivery}_{image}"),"text":text,"delivery":delivery});
+            if delivery == "queue" {
+                payload["resume"] = json!(false);
+            }
+            if image {
+                payload["files"] = json!([{"name":"clipboard.png","uri":format!("data:image/png;base64,{data}")}]);
+            }
+            h.clear_calls();
+            let bytes = payload.to_string().into_bytes();
+            let length = bytes.len();
+            let mut request = h.post_req(&path, Some(&query), Some("application/json"), Some(bytes), None);
+            request.headers_mut().insert(header::CONTENT_LENGTH, length.into());
+            request.headers_mut().insert("x-codenomad-session-directory", enc(&spelling).parse().unwrap());
+            let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+            assert_eq!(response.status(), Status::OK, "{delivery}");
+            let calls = h.calls();
+            assert_eq!(calls.len(), 2);
+            assert!(calls[0].path.ends_with("/environment"));
+            let env: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(env["variables"]["CNOMAD_FIXTURE_TEXT"], "0123");
+            assert_eq!(calls[1].path, path);
+            assert_eq!(serde_json::from_slice::<Value>(&calls[1].body).unwrap(), payload);
+        }
+    }
+}
+
+#[tokio::test]
+async fn connect_error_after_prompt_dispatch_gate_is_unmarked() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-dispatch-connect-error").await;
+    let path = "/api/session/ses_shell_owned/prompt";
+    let request = h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hello"}"#.to_vec()), None);
+    let prepare::PreparedRelay::Dispatch(mut ctx) =
+        Box::pin(prepare::prepare_relay(h.app.clone(), request, true)).await.unwrap()
+    else {
+        panic!("prompt preflight did not reach dispatch");
+    };
+    // Keep the preflight daemon live but fail the input's connection at the send boundary.
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    ctx.upstream = reqwest::Client::builder().no_proxy().build().unwrap().post(format!("http://{address}{path}"));
+    let response = Box::pin(dispatch::dispatch_upstream(*ctx)).await.into_response();
+    assert_eq!(response.status(), Status::BAD_GATEWAY);
+    assert!(!response.headers().contains_key("x-codenomad-before-dispatch"));
+}
+
+#[tokio::test]
+async fn forwarded_prompt_errors_cannot_claim_pre_dispatch() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-native-error").await;
+    let path = "/api/session/ses_shell_owned/prompt";
+    for status in [Status::BAD_REQUEST, Status::from_u16(499).unwrap(), Status::BAD_GATEWAY] {
+        h.clear_calls();
+        *h.native.upstream_error.lock().unwrap() = Some((status, json!({"error":"opencode_unavailable_before_send"})));
+        let response = proxy::relay(
+            State(h.app.clone()),
+            h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hello"}"#.to_vec()), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), status);
+        assert!(!response.headers().contains_key("x-codenomad-before-dispatch"));
+        assert_eq!(h.calls().iter().filter(|call| call.path == path).count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn linked_prompt_uses_registrations_and_reports_inventory_outage_before_dispatch() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-registered-inventory").await;
+    let query = format!("directory={}", enc(&h.linked));
+    let relay = || {
+        proxy::relay(
+            State(h.app.clone()),
+            h.post_req(
+                "/api/session/ses_shell_linked/prompt",
+                Some(&query),
+                Some("application/json"),
+                Some(br#"{"text":"hello"}"#.to_vec()),
+                Some(&h.linked),
+            ),
+        )
+    };
+    let response = relay().await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    drop(response);
+    assert_eq!(h.calls().len(), 2, "environment PUT followed by prompt POST");
+    h.clear_calls();
+
+    crate::worktrees::linked::invalidate(&h.app);
+    *h.native.worktree_status.lock().unwrap() = Status::SERVICE_UNAVAILABLE;
+    let response = relay().await.unwrap();
+    assert_eq!(response.status(), Status::BAD_GATEWAY);
+    assert_eq!(response.headers().get("x-codenomad-before-dispatch").unwrap(), "1");
+    let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"], "opencode_unavailable_before_send");
+    assert!(h.calls().is_empty(), "inventory failure must precede environment or prompt dispatch");
+    assert_eq!(h.native.worktree_refreshes.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn prompt_targets_lose_authority_if_its_referenced_worktree_is_unregistered_while_sending() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let _git = crate::git::test_git_serial().await;
+    for selector in [false, true] {
+        let h = Harness::new("prompt-worktree-revocation").await;
+        let file = h.linked.join("attachment.txt");
+        std::fs::write(&file, "fixture").unwrap();
+        let mut input = json!({"text":"test"});
+        if !selector {
+            input["files"] = json!([{"uri": reqwest::Url::from_file_path(file).unwrap().as_str()}]);
+        }
+        let query = selector.then(|| format!("directory={}", enc(&h.linked)));
+        let request = h.post_req(
+            "/api/session/ses_shell_owned/prompt",
+            query.as_deref(),
+            Some("application/json"),
+            Some(serde_json::to_vec(&input).unwrap()),
+            None,
+        );
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *h.native.stall_route.lock().unwrap() =
+            Some(("/api/session/ses_shell_owned/environment".into(), entered.clone(), release.clone()));
+        let app = h.app.clone();
+        let pending = tokio::spawn(async move { proxy::relay(State(app), request).await });
+        tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+        h.native.linked_registered.store(false, Relaxed);
+        let workspace = h.app.workspace(&h.ws_id.to_string()).unwrap();
+        crate::worktrees::linked::http_read(&h.app, &workspace, crate::worktrees::linked::ReadMode::Fresh)
+            .await
+            .unwrap();
+        release.notify_one();
+        let response = pending.await.unwrap().unwrap();
+        assert_eq!(response.status(), Status::BAD_GATEWAY, "selector={selector}");
+        assert_eq!(response.headers().get("x-codenomad-before-dispatch").unwrap(), "1");
+        assert_eq!(h.calls().len(), 1, "only environment synchronization was dispatched");
+    }
+}
