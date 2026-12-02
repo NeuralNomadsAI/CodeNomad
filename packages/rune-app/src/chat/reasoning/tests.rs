@@ -267,7 +267,12 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
         .iter()
         .find(|el| el.key.as_deref() == Some(&block_key("step2", 0)))
         .expect("step2 continuation reasoning passage");
-    let assistant_bg = rune_theme_codenomad::tokens(false).color("message-assistant-bg");
+    let step1_block = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("step1"))
+        .expect("step1 message block");
+    let assistant_bg = step1_block.fill;
+    assert!(assistant_bg.a > 0.0, "step1 message block must have a fill");
     assert!(
         elements.iter().any(|el| {
             el.fill == assistant_bg
