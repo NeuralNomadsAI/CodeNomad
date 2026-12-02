@@ -20,7 +20,7 @@ import { getMessageDurationMs, getMessageStartedAt } from "../lib/message-timing
 import SpeechActionButton from "./speech-action-button"
 import { getUserMessageMenuState, isMessageTextStreaming, shouldShowGeneratingPlaceholder } from "../stores/message-v2/message-status"
 import { deleteMessageTechnicalParts } from "../stores/session-actions"
-import { cancelHeldSend, heldSendDelivery, setHeldSendQueued } from "../stores/held-sends"
+import { cancelHeldSend, chooseHeldSendDelivery, heldSendDelivery } from "../stores/held-sends"
 import { assistantAgentMeta } from "../lib/assistant-meta"
 import { showAlertDialog, showConfirmDialog } from "../stores/alerts"
 import type { TechnicalCleanupPart } from "../lib/message-part-grouping"
@@ -149,12 +149,15 @@ export default function MessageItem(props: MessageItemProps) {
   // session, but their values do not, so downstream action-menu item arrays
   // (keyed by reference in <For>) are not rebuilt while nothing changed.
   const canUseHistoryActions = createMemo(() => !isUser() || userMenuState() === "history")
+  // Value-stable: other rows' held sends do not rebuild this row's actions.
+  const heldDelivery = createMemo(() => isUser() && !props.pendingPrompt ? heldSendDelivery(props.instanceId, props.record.id) : undefined)
   // OpenCode inbox items and sends CodeNomad still holds before dispatch share one set of queue actions.
   const queueActions = createMemo(() => {
     const pending = props.pendingPrompt
     if (pending) {
       return {
         delivery: pending.delivery,
+        held: false,
         busy: props.pendingPromptBusy,
         toggle: () => props.onPendingPromptDeliveryChange?.(pending),
         edit: () => props.onPendingPromptEdit?.(pending),
@@ -163,12 +166,13 @@ export default function MessageItem(props: MessageItemProps) {
     }
     const instanceId = props.instanceId
     const messageId = props.record.id
-    const delivery = isUser() ? heldSendDelivery(instanceId, messageId) : undefined
+    const delivery = heldDelivery()
     if (!delivery) return undefined
     return {
       delivery,
+      held: true,
       busy: false,
-      toggle: () => setHeldSendQueued(instanceId, messageId, delivery !== "queue"),
+      toggle: () => chooseHeldSendDelivery(instanceId, messageId, delivery === "queue" ? "steer" : "queue"),
       edit: undefined,
       remove: () => cancelHeldSend(instanceId, messageId),
     }
@@ -493,6 +497,8 @@ export default function MessageItem(props: MessageItemProps) {
           ? <Play class="w-3.5 h-3.5" aria-hidden="true" />
           : <Undo class="w-3.5 h-3.5" aria-hidden="true" />,
         onSelect: queue.toggle,
+        // A held send can dispatch while the menu closes: act at selection.
+        selectBeforeClose: queue.held,
       })
       if (queue.edit) {
         items.push({
@@ -509,6 +515,7 @@ export default function MessageItem(props: MessageItemProps) {
         disabled: queue.busy,
         icon: <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />,
         onSelect: queue.remove,
+        selectBeforeClose: queue.held,
       })
     } else if (includePrimaryActions && canUseHistoryActions()) {
       if (canSpeakMessage()) {

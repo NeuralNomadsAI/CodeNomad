@@ -40,12 +40,16 @@ function admitSessionAction<T>(
   instanceId: string,
   sessionId: string,
   action: (signal: AbortSignal, dispatched: () => void) => Promise<T>,
-  options?: { optimisticGeneration?: boolean },
+  options?: { optimisticGeneration?: boolean; cancelled?: AbortSignal },
 ): Promise<T> {
   return serializeSessionAction(instanceId, sessionId, async (signal) => {
+    // A send cancelled before dispatch never starts, or rolls its admission back at once.
+    options?.cancelled?.throwIfAborted()
     const admission = options?.optimisticGeneration === false
       ? undefined
       : beginSessionGenerationAdmission(instanceId, sessionId)
+    const rollback = () => admission?.rollback()
+    options?.cancelled?.addEventListener("abort", rollback, { once: true })
     let dispatched = false
     try {
       const result = await action(signal, () => { dispatched = true })
@@ -55,6 +59,8 @@ function admitSessionAction<T>(
       if (signal.aborted && dispatched) admission?.complete()
       else admission?.rollback()
       throw error
+    } finally {
+      options?.cancelled?.removeEventListener("abort", rollback)
     }
   })
 }
@@ -364,10 +370,11 @@ async function sendMessage(
       store.trimSessionMessages(sessionId, MESSAGE_WINDOW_PAGE_SIZE)
     }
   }
+  // Show every held send so its row can queue, steer or remove it. Old rows stay
+  // until dispatch commits to steering, which reconciles the row with the final delivery.
   if (!options.prepareAdmission) {
-    if (!resolveDelivery) reconcileSend()
-    // Show the draft's immediate echo without dropping an old row until admission commits to steering.
-    else if (options.pendingDelivery === "steer") projectSend()
+    if (!resolveDelivery && delivery !== "queue") reconcileSend()
+    else projectSend()
   }
 
   withSession(instanceId, sessionId, () => {
@@ -388,13 +395,15 @@ async function sendMessage(
     ...(options.restoredPayload ? { metadata: { ...options.restoredPayload.metadata, displayText: prompt } } : {}),
   }
 
-  const hold = holdSend(instanceId, messageId)
+  const hold = holdSend(instanceId, messageId, options.pendingDelivery ?? (delivery === "queue" ? "queue" : "steer"))
   try {
     return await untilCancelled(admitSessionAction(instanceId, sessionId, async (signal, dispatched) => {
-      // Until dispatch the user can still cancel this send from its row.
-      const heldSignal = AbortSignal.any([signal, hold.controller.signal])
+      // Until dispatch the user can still cancel this send from its row. Native
+      // writes keep the queue's signal: a cancelled send lets an in-flight write
+      // settle before the next action, so writes stay ordered.
       const assertCurrent = () => {
-        heldSignal.throwIfAborted()
+        signal.throwIfAborted()
+        hold.controller.signal.throwIfAborted()
         if (!operation.current()) throw new Error("Session action view changed")
       }
       // Preparation can establish the view predicate (for example, load the latest message window).
@@ -406,25 +415,23 @@ async function sendMessage(
       if (!currentInstance?.client) throw new Error("Instance not ready")
       if (!currentSession) throw new Error("Session not found")
       const client = getRootClient(instanceId)
-      await syncSessionInstructions(client, instanceId, sessionId, heldSignal, operation.current)
+      await syncSessionInstructions(client, instanceId, sessionId, signal, operation.current)
       assertCurrent()
-      if (resolveDelivery) {
-        delivery = resolveDelivery()
-      }
-      if (hold.queue) delivery = "queue"
-      if (resolveDelivery || options.prepareAdmission || hold.queue) reconcileSend()
-      if (delivery !== "queue" && !options.preserveNativeProfile) {
-        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal: heldSignal })
+      if (resolveDelivery) delivery = resolveDelivery()
+      // A delivery chosen on the row wins, including one chosen during the profile
+      // writes: nothing awaits between the last pass and dispatch.
+      let profiled = Boolean(options.preserveNativeProfile)
+      for (;;) {
+        if (hold.chosen) delivery = hold.delivery
+        reconcileSend()
+        if (delivery === "queue" || profiled) break
+        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal })
         assertCurrent()
         if (currentSession.model.providerId && currentSession.model.modelId) {
-          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal: heldSignal })
+          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal })
         }
-      }
-      assertCurrent()
-      // A queue choice made during the profile writes still applies: nothing awaits from here to dispatch.
-      if (hold.queue && delivery !== "queue") {
-        delivery = "queue"
-        reconcileSend()
+        assertCurrent()
+        profiled = true
       }
       const input = { sessionID: sessionId, ...requestBody, ...(delivery ? { delivery } : {}),
         ...(delivery === "queue" ? { resume: false } : {}) }
@@ -439,7 +446,7 @@ async function sendMessage(
       if (projected && confirmedId !== messageId) store.replaceMessageId({ oldId: messageId, newId: confirmedId })
       if (projected) store.acceptSend(confirmedId)
       return confirmedId
-    }), hold.controller.signal)
+    }, { cancelled: hold.controller.signal }), hold.controller.signal)
   } catch (error) {
     if (error instanceof HeldSendCancelled) {
       if (projected) store.removeMessage(messageId, sessionId)

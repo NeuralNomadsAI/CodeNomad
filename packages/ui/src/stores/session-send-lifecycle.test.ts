@@ -7,7 +7,7 @@ import { addInstance, removeInstance } from "./instances.ts"
 import { messageStoreBus } from "./message-v2/bus.ts"
 import { isConversationModeEnabled, toggleConversationMode } from "./conversation-speech.ts"
 import { sendMessage } from "./session-actions.ts"
-import { HeldSendCancelled, cancelHeldSend, heldSendDelivery, setHeldSendQueued } from "./held-sends.ts"
+import { HeldSendCancelled, cancelHeldSend, chooseHeldSendDelivery, heldSendDelivery } from "./held-sends.ts"
 import { handleNativeSessionEvent, handleSessionError } from "./session-events.ts"
 import { clearInstanceDeletedSessionAuthority, sessions, setSessions } from "./session-state.ts"
 import { partHasRenderableText } from "../types/message.ts"
@@ -184,14 +184,72 @@ describe("optimistic send lifecycle", () => {
       await assert.rejects(second, HeldSendCancelled)
       assert.equal(store.getMessage(secondId), undefined)
 
+      // The end of an earlier turn does not fail a prompt that has not reached it.
+      store.failPendingSends(sessionId)
+      assert.equal(store.getMessage(firstId)?.status, "sending")
+
       // The first is held in its context writes: queueing it changes what OpenCode receives.
-      setHeldSendQueued(instanceId, firstId, true)
+      chooseHeldSendDelivery(instanceId, firstId, "queue")
       release()
       await first
       assert.deepEqual(requests.map(({ id, delivery, resume }) => ({ id, delivery, resume })),
         [{ id: firstId, delivery: "queue", resume: false }])
       assert.equal(store.getMessage(firstId), undefined, "OpenCode's inbox item replaces the optimistic row")
       assert.equal(heldSendDelivery(instanceId, firstId), undefined)
+    } finally {
+      release()
+      cleanup()
+    }
+  })
+
+  it("keeps a cancelled send's in-flight context write ahead of the next send", async () => {
+    const instanceId = "send-held-order"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const prompted: string[] = []
+    const cleanup = setup(instanceId, sessionId, async input => {
+      prompted.push(input.text)
+      return { id: input.id }
+    }, { put: async () => instructions, remove: async () => instructions })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const first = sendMessage(instanceId, sessionId, "first")
+      const [firstId] = store.getSessionMessageIds(sessionId)
+      cancelHeldSend(instanceId, firstId)
+      await assert.rejects(first, HeldSendCancelled)
+      const second = sendMessage(instanceId, sessionId, "second")
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.deepEqual(prompted, [], "the next send waits for the cancelled send's write")
+      release()
+      await second
+      assert.deepEqual(prompted, ["second"])
+    } finally {
+      release()
+      cleanup()
+    }
+  })
+
+  it("shows a held queued send and lets a steer chosen on its row win over admission", async () => {
+    const instanceId = "send-held-choice"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const requests: { delivery?: string }[] = []
+    const cleanup = setup(instanceId, sessionId, async input => {
+      requests.push(input)
+      return { id: input.id }
+    }, { put: async () => instructions, remove: async () => instructions })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const sending = sendMessage(instanceId, sessionId, "queued", [], { pendingDelivery: "queue", delivery: () => "queue" })
+      const [messageId] = store.getSessionMessageIds(sessionId)
+      assert.equal(heldSendDelivery(instanceId, messageId), "queue")
+      chooseHeldSendDelivery(instanceId, messageId, "steer")
+      release()
+      await sending
+      assert.equal(requests[0]?.delivery, "steer")
+      assert.equal(store.getMessage(messageId)?.status, "sent")
     } finally {
       release()
       cleanup()

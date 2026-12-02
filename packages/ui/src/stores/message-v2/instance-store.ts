@@ -18,6 +18,7 @@ import { estimateRetainedBytesIncrementally } from "../../lib/retained-size"
 import { clearInstanceMessageRenderCaches, clearSessionMessageRenderCache, peekSessionMessageRenderCache } from "../../lib/message-render-cache"
 import type { MessageWindowState } from "./message-window"
 import { shouldSkipPendingRequestUpsert } from "./pending-request-dedupe"
+import { isSendHeld } from "../held-sends"
 import type {
   InstanceMessageState,
   LatestTodoSnapshot,
@@ -1474,7 +1475,8 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
 
   function failPendingSends(sessionId: string) {
     for (const messageId of Array.from(pendingSendIds)) {
-      if (state.messages[messageId]?.sessionId === sessionId) failSend(messageId)
+      // A send CodeNomad still holds has not reached the turn that ended.
+      if (state.messages[messageId]?.sessionId === sessionId && !isSendHeld(instanceId, messageId)) failSend(messageId)
     }
   }
 

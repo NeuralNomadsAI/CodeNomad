@@ -1,13 +1,17 @@
 import { createSignal } from "solid-js"
 
+type Delivery = "queue" | "steer"
+
 /**
  * Sends CodeNomad still holds before handing them to OpenCode: admission waits
- * behind earlier actions of the same session. Until dispatch the user can queue
- * or cancel them; afterwards OpenCode's inbox owns them.
+ * behind earlier actions of the same session. Until dispatch the user can queue,
+ * steer or cancel them; afterwards OpenCode's inbox owns them.
  */
 interface HeldSend {
   controller: AbortController
-  queue: boolean
+  delivery: Delivery
+  /** The user chose `delivery` on the row: it wins over the composer's admission choice. */
+  chosen: boolean
 }
 
 export class HeldSendCancelled extends Error {
@@ -22,8 +26,8 @@ const [revision, setRevision] = createSignal(0)
 const keyOf = (instanceId: string, messageId: string) => `${instanceId}\n${messageId}`
 const changed = () => setRevision((value) => value + 1)
 
-export function holdSend(instanceId: string, messageId: string): Readonly<HeldSend> {
-  const send = { controller: new AbortController(), queue: false }
+export function holdSend(instanceId: string, messageId: string, delivery: Delivery): Readonly<HeldSend> {
+  const send = { controller: new AbortController(), delivery, chosen: false }
   held.set(keyOf(instanceId, messageId), send)
   changed()
   return send
@@ -33,17 +37,23 @@ export function releaseSend(instanceId: string, messageId: string): void {
   if (held.delete(keyOf(instanceId, messageId))) changed()
 }
 
-/** Reactive: the held send's chosen delivery, or undefined once dispatched or settled. */
-export function heldSendDelivery(instanceId: string, messageId: string): "queue" | "steer" | undefined {
-  revision()
-  const send = held.get(keyOf(instanceId, messageId))
-  return send ? (send.queue ? "queue" : "steer") : undefined
+/** Untracked: whether the send has not been dispatched yet. */
+export function isSendHeld(instanceId: string, messageId: string): boolean {
+  return held.has(keyOf(instanceId, messageId))
 }
 
-export function setHeldSendQueued(instanceId: string, messageId: string, queue: boolean): void {
+/** Reactive: the held send's delivery, or undefined once dispatched or settled. */
+export function heldSendDelivery(instanceId: string, messageId: string): Delivery | undefined {
+  revision()
+  return held.get(keyOf(instanceId, messageId))?.delivery
+}
+
+export function chooseHeldSendDelivery(instanceId: string, messageId: string, delivery: Delivery): void {
   const send = held.get(keyOf(instanceId, messageId))
-  if (!send || send.queue === queue) return
-  send.queue = queue
+  if (!send) return
+  send.chosen = true
+  if (send.delivery === delivery) return
+  send.delivery = delivery
   changed()
 }
 
