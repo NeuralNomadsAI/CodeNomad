@@ -2276,6 +2276,7 @@
   "sessionPreview.comment.mode": "Comment mode",
   "sessionPreview.comment.prompt": "Describe what should change for the selected element.",
   "sessionPreview.comment.title": "Add preview comment",
+  "sessionPreview.detach": "Floating window",
   "sessionPreview.forward": "Forward",
   "sessionPreview.open.button": "Open web preview",
   "sessionPreview.open.cancel": "Cancel",

@@ -31,7 +31,7 @@ fn same_target(a: &Backend, b: &Backend) -> bool {
 }
 
 impl ViewHold {
-    fn sync(&mut self, desired: Option<Backend>) {
+    pub(super) fn sync(&mut self, desired: Option<Backend>) {
         if self
             .0
             .as_ref()
@@ -144,9 +144,26 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
     Some(bound.clone())
 }
 
+/// A binding captured earlier (the floating preview's session), while the window's local
+/// connection that produced it is still current.
+pub(crate) fn held(s: &State, captured: &Backend) -> Option<Backend> {
+    if s.stream_offline || s.phase.reconnecting() || s.phase == crate::Phase::Failed {
+        return None;
+    }
+    let launcher = s.screen.launcher()?;
+    let backend = launcher.connection.as_ref()?;
+    (launcher.local_connection()
+        && !launcher.authentication_required
+        && is_loopback_http_url(&backend.base)
+        && captured.client.same_connection(&backend.client)
+        && captured.base == backend.base)
+        .then(|| captured.clone())
+}
+
 pub(crate) fn sync(s: &mut State) {
     let desired = target(s);
     s.preview.native_browser_hold.sync(desired);
+    super::detached::sync_hold(s);
 }
 
 #[cfg(test)]

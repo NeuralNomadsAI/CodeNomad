@@ -37,6 +37,19 @@ use windows_core::{Interface, PCWSTR, PWSTR};
 
 const LOCALE_ALLOW_NEUTRAL_NAMES: u32 = 0x0800_0000;
 
+pub(crate) fn set_window_owner(window: isize, owner: isize) -> Result<(), WebViewError> {
+    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
+    if window == 0 || owner == 0 || window == owner {
+        return Err(WebViewError::InvalidWindowHandle);
+    }
+    // SAFETY: both values are live top-level HWNDs from Rune's window handles; GWLP_HWNDPARENT
+    // on a top-level window sets its owner, which Windows keeps above and minimizes with it.
+    unsafe {
+        SetWindowLongPtrW(HWND(window as *mut c_void), GWLP_HWNDPARENT, owner);
+    }
+    Ok(())
+}
+
 /// Exact Chromium arguments passed by Tauri's vendored `wry-0.57.1` for `browser/shared-v1` views
 /// (default args + default `autoplay = true`). Matching these prevents WebView2 `0x8007139F` when
 /// Tauri and Rune share the same `user_data_folder` simultaneously.

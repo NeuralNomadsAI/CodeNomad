@@ -1,0 +1,513 @@
+//! A session's Web preview in its own window owned by the main window. It stays bound to its
+//! session (and remains that session's browser-automation target) while the main window shows
+//! any conversation; closing the window closes the preview.
+//!
+//! One window serves the whole run (`keep_running`): docking the preview back hides it, so
+//! `on_close` only reports the person closing it.
+use super::{
+    MAIN_WINDOW_ID, PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key,
+    cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
+    start_proxy_preview, take_entry_proxy_token,
+};
+use crate::{
+    State, backend::Backend, components::window_close_button::scoped_close_button, strings::t,
+};
+use codenomad_client::previews;
+use rune::{Cx, El, TextEdit, Tx, WindowHandle};
+use rune_theme_codenomad::{layout, web_preview as theme};
+
+const WINDOW_KEY: &str = "session-web-preview";
+const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
+const MIN_SIZE: (f32, f32) = (480.0, 360.0);
+
+pub(crate) struct Detached {
+    pub(super) session_id: String,
+    pub(super) tab_key: String,
+    window: WindowHandle,
+    visible: bool,
+    bounds: Option<[f32; 4]>,
+    pub(super) platform: PlatformHost,
+    /// The local binding captured when detaching: the agent keeps this session's browser while
+    /// the main window shows another conversation.
+    backend: Option<Backend>,
+    hold: native_browser_hold::ViewHold,
+    close_button: crate::components::window_close_button::WindowCloseState,
+}
+
+pub(crate) fn is_detached(s: &State, session_id: &str) -> bool {
+    s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.session_id == session_id)
+}
+
+/// The main toolbar's toggle: moves the active session's preview into its own window.
+pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open the separate Web preview window",
+    ) {
+        return;
+    }
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let tab_key = active_tab_key(s);
+    if super::conflict_for_active(s).is_some() || !s.preview.sessions.contains_key(&session_id) {
+        return;
+    }
+    redock(s, tx);
+    let backend = native_browser_hold::target(s).filter(|b| b.session == session_id);
+    s.preview
+        .shown
+        .remove(&(tab_key.clone(), session_id.clone()));
+    if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
+        s.preview.platform.close();
+    }
+    s.preview.viewport_bounds = None;
+    let window = match &s.preview.detached_window {
+        Some(window) => {
+            window.open();
+            window.focus();
+            window.clone()
+        }
+        None => {
+            let spec = window_spec(s.preview.window.as_ref(), s.wake.clone());
+            let window = tx.open_shared_window(spec);
+            s.preview.detached_window = Some(window.clone());
+            window
+        }
+    };
+    s.preview.detached = Some(Detached {
+        session_id,
+        tab_key,
+        window,
+        visible: true,
+        bounds: None,
+        platform: PlatformHost::default(),
+        backend,
+        hold: Default::default(),
+        close_button: Default::default(),
+    });
+    super::sync(s);
+    tx.instant();
+}
+
+fn window_spec(
+    main: Option<&WindowHandle>,
+    wake: codenomad_client::Wake,
+) -> rune::SharedWindowSpec<State> {
+    let spec =
+        rune::SharedWindowSpec::new(WINDOW_KEY, t("sessionPreview.title"), DEFAULT_SIZE, view)
+            .min_size(MIN_SIZE)
+            .keep_running()
+            // The native view needs the window's first frame.
+            .on_ready(move |_| wake())
+            .on_visibility(|s: &mut State, visible, _| {
+                if let Some(detached) = &mut s.preview.detached {
+                    detached.visible = visible;
+                }
+                super::sync(s);
+            })
+            .on_close(closed);
+    let Some(main) = main else {
+        return spec;
+    };
+    #[cfg(target_os = "linux")]
+    let spec = spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()));
+    #[cfg(target_os = "windows")]
+    let spec = match rune_theme_codenomad::web_preview::win32_hwnd(main) {
+        Ok(owner) => spec.on_created(move |window| {
+            if let Ok(child) = rune_theme_codenomad::web_preview::win32_hwnd(&window) {
+                use codenomad_desktop_webview::ParentWindow::Win32;
+                let _ = codenomad_desktop_webview::set_window_owner(Win32(child), Win32(owner));
+            }
+        }),
+        Err(_) => spec,
+    };
+    #[cfg(target_os = "macos")]
+    let _ = main;
+    spec
+}
+
+/// Returns the floating preview to its tab in the main window (the pressed toggle, or the
+/// session header's preview toggle).
+pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
+    let Some(detached) = take(s) else {
+        return;
+    };
+    s.preview
+        .shown
+        .insert((detached.tab_key.clone(), detached.session_id.clone()));
+    if let Some(main) = &s.preview.window {
+        main.focus();
+    }
+    super::sync(s);
+    tx.instant();
+}
+
+/// Removes the floating preview without touching ownership, and hides its window.
+pub(super) fn take(s: &mut State) -> Option<Detached> {
+    let mut detached = s.preview.detached.take()?;
+    detached.window.hide();
+    detached.platform.close();
+    detached.hold.close();
+    Some(detached)
+}
+
+/// The person closed the window: that closes the preview, like the toolbar's close button.
+pub(super) fn closed(s: &mut State, tx: &mut Tx) {
+    if let Some(detached) = take(s) {
+        release(s, &detached.session_id, &detached.tab_key);
+    }
+    super::sync(s);
+    tx.instant();
+}
+
+fn release(s: &mut State, session_id: &str, tab_key: &str) {
+    if !s
+        .preview
+        .owners
+        .release_session_owner(session_id, MAIN_WINDOW_ID, tab_key)
+    {
+        return;
+    }
+    cancel_session_proxy_flight(s, session_id);
+    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+        entry.loading = false;
+        if let Some((token, backend)) = take_entry_proxy_token(entry) {
+            cleanup_proxy_token(backend, token);
+        }
+        if entry.restricted {
+            entry.resolved_url.clear();
+        }
+    }
+}
+
+fn minimized(window: &WindowHandle) -> bool {
+    window
+        .placement()
+        .is_some_and(|placement| placement.minimized)
+}
+
+/// True while the floating window shows `session_id`'s page to the person.
+pub(super) fn showing(s: &State, session_id: &str) -> bool {
+    s.preview.detached.as_ref().is_some_and(|d| {
+        d.session_id == session_id
+            && d.visible
+            && d.window.is_ready()
+            && !minimized(&d.window)
+            && d.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.to_owned()))
+    })
+}
+
+pub(super) fn sync(s: &mut State) {
+    let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
+    let wake = s.wake.clone();
+    let Some(detached) = &mut s.preview.detached else {
+        return;
+    };
+    if !detached.window.is_ready() {
+        return;
+    }
+    let Some((url, restricted)) = s
+        .preview
+        .sessions
+        .get(&detached.session_id)
+        .filter(|entry| entry.can_navigate_resolved())
+        .map(|entry| (entry.resolved_url.clone(), entry.restricted))
+    else {
+        detached.platform.hide();
+        return;
+    };
+    let key = (ViewKind::WebPreview, detached.session_id.clone());
+    if detached.platform.active_key() != Some(&key)
+        && let Some(entry) = s.preview.sessions.get_mut(&detached.session_id)
+    {
+        entry.native_history_known = false;
+        entry.native_restore = Some(entry.history.clone());
+    }
+    detached
+        .platform
+        .ensure(Some(&detached.window), key, &url, restricted, None, wake);
+    let entry = s.preview.sessions.get(&detached.session_id);
+    let error = entry.is_some_and(|entry| entry.error.is_some());
+    let preset = entry.map(|entry| entry.viewport).unwrap_or_default();
+    let visible =
+        detached.visible && !minimized(&detached.window) && !error && detached.bounds.is_some();
+    let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
+    detached
+        .platform
+        .sync_geometry(Some(&detached.window), bounds, visible, preset);
+}
+
+/// Keeps the captured session's browser hold while its local connection stays current.
+pub(super) fn sync_hold(s: &mut State) {
+    let desired = s
+        .preview
+        .detached
+        .as_ref()
+        .and_then(|d| d.backend.as_ref())
+        .and_then(|backend| native_browser_hold::held(s, backend));
+    if let Some(detached) = &mut s.preview.detached {
+        detached.hold.sync(desired);
+    }
+}
+
+/// The agent's binding for the floating session, when its hold is current.
+pub(super) fn hold_target(s: &State) -> Option<Backend> {
+    let backend = s.preview.detached.as_ref()?.backend.as_ref()?;
+    native_browser_hold::held(s, backend)
+}
+
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(detached) = &mut s.preview.detached else {
+        return false;
+    };
+    let session_id = detached.session_id.clone();
+    let events = detached.platform.poll_events();
+    let changed = !events.is_empty();
+    super::apply_session_events(s, &session_id, events, tx);
+    changed
+}
+
+/// Navigates the floating view, as `open_session_preview` does for the main window.
+pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
+    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+        return;
+    };
+    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+        return;
+    };
+    entry.error = None;
+    entry.target_url = url.to_owned();
+    entry.address = TextEdit::new(url);
+    entry.visit(url.to_owned());
+    entry.restricted = is_remote;
+    if is_remote {
+        if let Some((token, backend)) = take_entry_proxy_token(entry) {
+            cleanup_proxy_token(backend, token);
+        }
+        entry.resolved_url.clear();
+        start_proxy_preview(s, &session_id, url);
+    } else {
+        entry.resolved_url = url.to_owned();
+        let failed = s
+            .preview
+            .detached
+            .as_mut()
+            .and_then(|d| d.platform.navigate(url).err());
+        if let Some(key) = failed
+            && let Some(entry) = s.preview.sessions.get_mut(&session_id)
+        {
+            entry.error = Some(t(key).to_owned());
+        }
+    }
+    super::sync(s);
+    tx.instant();
+}
+
+fn submit_address(s: &mut State, tx: &mut Tx) {
+    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+        return;
+    };
+    let raw = s
+        .preview
+        .sessions
+        .get(&session_id)
+        .map(|p| p.address.text.clone())
+        .unwrap_or_default();
+    match previews::normalize_url(&raw) {
+        Ok(url) => navigate(s, &url, tx),
+        Err(key) => {
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.error = Some(t(key).to_owned());
+            }
+            tx.instant();
+        }
+    }
+}
+
+fn step(s: &mut State, forward: bool, tx: &mut Tx) {
+    let Some(detached) = &mut s.preview.detached else {
+        return;
+    };
+    let native = detached.platform.is_native_active();
+    let Some(entry) = s.preview.sessions.get_mut(&detached.session_id) else {
+        return;
+    };
+    let url = if native && entry.native_history_known {
+        let native_step = if forward {
+            entry.native_can_forward
+        } else {
+            entry.native_can_back
+        };
+        if native_step {
+            entry.error = None;
+            if forward {
+                entry.history.forward();
+                detached.platform.go_forward();
+            } else {
+                entry.history.back();
+                detached.platform.go_back();
+            }
+            tx.instant();
+            return;
+        }
+        // The engine lost that entry: recreate the view at the logical step, as the main
+        // window does.
+        let Some(url) = entry.restore_native_step(forward) else {
+            return;
+        };
+        detached.platform.close();
+        url
+    } else {
+        let step = if forward {
+            entry.history.forward()
+        } else {
+            entry.history.back()
+        };
+        let Some(url) = step.map(str::to_owned) else {
+            return;
+        };
+        url
+    };
+    navigate_history(s, &url, tx);
+}
+
+/// Shows a history entry without recording a new visit.
+fn navigate_history(s: &mut State, url: &str, tx: &mut Tx) {
+    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+        return;
+    };
+    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+        return;
+    };
+    entry.target_url = url.to_owned();
+    entry.address = TextEdit::new(url);
+    entry.error = None;
+    entry.restricted = is_remote;
+    if is_remote {
+        if let Some((token, backend)) = take_entry_proxy_token(entry) {
+            cleanup_proxy_token(backend, token);
+        }
+        entry.resolved_url.clear();
+        start_proxy_preview(s, &session_id, url);
+    } else {
+        entry.resolved_url = url.to_owned();
+        if let Some(detached) = &mut s.preview.detached
+            && detached.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone()))
+        {
+            let _ = detached.platform.navigate(url);
+        }
+    }
+    super::sync(s);
+    tx.instant();
+}
+
+fn reload(s: &mut State, tx: &mut Tx) {
+    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+        return;
+    };
+    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+        return;
+    };
+    if entry.loading {
+        return;
+    }
+    entry.error = None;
+    if entry.restricted && !entry.can_navigate_resolved() {
+        let target = entry.target_url.clone();
+        start_proxy_preview(s, &session_id, &target);
+        super::sync(s);
+    } else if let Some(detached) = &mut s.preview.detached {
+        detached.platform.reload();
+    }
+    tx.instant();
+}
+
+fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
+    let Some(detached) = &mut s.preview.detached else {
+        return tx.live_only();
+    };
+    if detached.bounds == Some(rect) {
+        tx.live_only();
+        return;
+    }
+    detached.bounds = Some(rect);
+    super::sync(s);
+}
+
+pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
+    rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
+    layout::render(cx, |_| body(s))
+}
+
+fn body(s: &State) -> El {
+    let Some(detached) = &s.preview.detached else {
+        return rune::el();
+    };
+    let Some(entry) = s.preview.sessions.get(&detached.session_id) else {
+        return rune::el();
+    };
+    let dark = layout::dark();
+    let native = detached.platform.is_native_active();
+    let close = scoped_close_button(
+        &detached.close_button,
+        "web-preview-close",
+        dark,
+        Some(t("sessionPreview.close")),
+        |s: &mut State| s.preview.detached.as_mut().map(|d| &mut d.close_button),
+        closed,
+    );
+    let session_id = detached.session_id.clone();
+    let toolbar = theme::toolbar(
+        t("sessionPreview.title"),
+        false,
+        None,
+        &entry.address,
+        t("sessionPreview.open.label"),
+        t("sessionPreview.open.placeholder"),
+        entry.can_back(native),
+        entry.can_forward(native),
+        entry.loading,
+        t("sidecars.back"),
+        t("sessionPreview.forward"),
+        t("sidecars.refresh"),
+        t("sidecars.go"),
+        |s: &mut State, tx: &mut Tx| step(s, false, tx),
+        |s: &mut State, tx: &mut Tx| step(s, true, tx),
+        reload,
+        move |s: &mut State| {
+            if let Some(preview) = s.preview.sessions.get_mut(&session_id) {
+                &mut preview.address
+            } else {
+                &mut s.rejected_edit
+            }
+        },
+        submit_address,
+        [theme::detach_button(
+            t("sessionPreview.detach"),
+            true,
+            redock,
+        )],
+        close,
+    );
+    let content = if let Some(error) = entry.error.as_deref() {
+        theme::error_banner(error)
+    } else if entry.loading {
+        theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
+    } else if !entry.can_navigate_resolved() {
+        theme::status_card(
+            t("sessionPreview.title"),
+            Some(t("rune.connect_error")),
+            Vec::new(),
+        )
+    } else if let Some(reason) = detached.platform.unavailable_key() {
+        theme::status_card(t("sessionPreview.title"), Some(t(reason)), Vec::new())
+    } else {
+        rune::el()
+    };
+    theme::viewport_shell(toolbar, None, content, measure)
+}

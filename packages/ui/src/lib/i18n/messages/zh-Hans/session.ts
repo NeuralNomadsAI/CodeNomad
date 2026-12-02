@@ -145,6 +145,7 @@ export const sessionMessages = {
   "sessionPreview.title": "网页预览",
   "sessionPreview.backToChat": "返回聊天",
   "sessionPreview.close": "关闭预览",
+  "sessionPreview.detach": "浮动窗口",
   "sessionPreview.chat.button": "返回聊天",
   "sessionPreview.forward": "前进",
   "sessionPreview.open.button": "打开网页预览",

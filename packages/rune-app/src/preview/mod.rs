@@ -18,6 +18,8 @@ mod bridge;
 ))]
 pub(crate) mod comment;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod detached;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native_browser_bridge;
@@ -98,6 +100,12 @@ pub(crate) struct Host {
     pub(crate) native_browser_hold: native_browser_hold::ViewHold,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     native_browser_bridge: Option<native_browser_bridge::Bridge>,
+    /// The session preview shown in its own window, if any.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) detached: Option<detached::Detached>,
+    /// The floating preview's window, created once and hidden while unused.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    detached_window: Option<WindowHandle>,
     pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
@@ -329,6 +337,11 @@ pub(crate) fn toggle_active_session(s: &mut State, tx: &mut Tx) {
     let Some(session_id) = active_session_id(s) else {
         return;
     };
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if detached::is_detached(s, &session_id) {
+        detached::redock(s, tx);
+        return;
+    }
     let tab_key = active_tab_key(s);
     if s.preview
         .shown
@@ -348,6 +361,20 @@ pub(crate) fn open_session_preview(
     transfer_revision: Option<u64>,
     tx: &mut Tx,
 ) {
+    // A floating preview keeps its session: navigate it there instead of opening a second view.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if detached::is_detached(s, session_id) {
+        match url.map(previews::normalize_url) {
+            Some(Ok(url)) => detached::navigate(s, &url, tx),
+            Some(Err(key)) => {
+                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.error = Some(strings::t(key).to_owned());
+                }
+            }
+            None => {}
+        }
+        return;
+    }
     if s.preview.active_sidecar.take().is_some() {
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
@@ -790,6 +817,14 @@ fn cancel_session_proxy_flight(s: &mut State, session_id: &str) {
 }
 
 pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.tab_key == tab_key)
+    {
+        detached::take(s);
+    }
     let released = s.preview.owners.release(MAIN_WINDOW_ID, Some(tab_key));
     s.preview.shown.retain(|(tab, _)| tab != tab_key);
     let mut should_close_platform = false;
@@ -816,6 +851,10 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
 }
 
 pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if detached::is_detached(s, session_id) {
+        detached::take(s);
+    }
     s.preview.owners.release_session(session_id);
     s.preview.shown.retain(|(_, sid)| sid != session_id);
     cancel_session_proxy_flight(s, session_id);
@@ -874,6 +913,7 @@ pub(crate) fn close_all(s: &mut State) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         s.preview.native_browser_bridge = None;
+        detached::take(s);
     }
     s.preview.platform.close();
     s.preview.viewport_bounds = None;
@@ -954,6 +994,8 @@ fn cleanup_proxy_token(backend: Backend, token: String) {
 
 /// Synchronize the native child WebView2 (or WASM iframe) with current ownership, bounds, and occlusion.
 pub(crate) fn sync(s: &mut State) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    detached::sync(s);
     let occluded = is_occluded(s);
     if occluded {
         s.preview.viewport_picker_scope = None;
@@ -1145,6 +1187,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     == Some(&(ViewKind::WebPreview, session_id.clone()))
                 {
                     let _ = s.preview.platform.navigate(&resolved);
+                } else {
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    if let Some(detached) = &mut s.preview.detached
+                        && detached.platform.active_key()
+                            == Some(&(ViewKind::WebPreview, session_id.clone()))
+                    {
+                        let _ = detached.platform.navigate(&resolved);
+                    }
                 }
                 changed = true;
             }
@@ -1179,127 +1229,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= comment::poll_frame(s, tx);
     }
 
-    // 2. Drain native WebView2 events routed strictly to the platform's active key.
+    // 2. Drain native events routed strictly to the platform's active key.
     let active_platform_key = s.preview.platform.active_key().cloned();
     let events = s.preview.platform.poll_events();
-    let previously_could_forward = active_platform_key
-        .as_ref()
-        .and_then(|(_, id)| s.preview.sessions.get(id))
-        .is_some_and(|entry| entry.native_can_forward);
-    let mut committed_url = None;
-    for event in events {
-        changed = true;
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        if matches!(event, WebViewEvent::NavigationStarting(_))
-            && let Some((ViewKind::WebPreview, id)) = active_platform_key.as_ref()
-        {
-            comment::navigated(s, id);
-        }
-        let source_changed = matches!(event, WebViewEvent::SourceChanged(_));
-        match event {
-            WebViewEvent::Ready => {}
-            WebViewEvent::InitFailed(err) => {
-                let msg = strings::t(event_init_error_key(err)).to_owned();
-                match active_platform_key.as_ref() {
-                    Some((ViewKind::SideCar, key)) => {
-                        if let Some(sidecar) = &mut s.preview.active_sidecar
-                            && sidecar.platform_key() == *key
-                        {
-                            sidecar.error = Some(msg);
-                        }
-                    }
-                    Some((ViewKind::WebPreview, session_id)) => {
-                        if let Some(entry) = s.preview.sessions.get_mut(session_id) {
-                            entry.error = Some(msg);
-                        }
-                    }
-                    None => {}
-                }
-            }
-            WebViewEvent::NavigationStarting(url) | WebViewEvent::SourceChanged(url) => {
-                match active_platform_key.as_ref() {
-                    Some((ViewKind::SideCar, key)) => {
-                        if let Some(sidecar) = &mut s.preview.active_sidecar
-                            && sidecar.platform_key() == *key
-                        {
-                            sidecar.current_url = url.clone();
-                            if !sidecar.path_edit.focused {
-                                sidecar.path_edit =
-                                    TextEdit::new(sidecar.display_path_from_url(&url));
-                            }
-                            sidecar.history.visit(url);
-                        }
-                    }
-                    Some((ViewKind::WebPreview, _))
-                        if source_changed && previews::is_allowed_url(&url) =>
-                    {
-                        committed_url = Some(url);
-                    }
-                    _ => {}
-                }
-            }
-            WebViewEvent::NavigationCompleted {
-                can_go_back,
-                can_go_forward,
-                ..
-            }
-            | WebViewEvent::HistoryChanged {
-                can_go_back,
-                can_go_forward,
-            } => match active_platform_key.as_ref() {
-                Some((ViewKind::SideCar, key)) => {
-                    if let Some(sidecar) = &mut s.preview.active_sidecar
-                        && sidecar.platform_key() == *key
-                    {
-                        sidecar.native_can_back = can_go_back;
-                        sidecar.native_can_forward = can_go_forward;
-                    }
-                }
-                Some((ViewKind::WebPreview, session_id)) => {
-                    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
-                        entry.native_can_back = can_go_back;
-                        entry.native_can_forward = can_go_forward;
-                        entry.native_history_known = true;
-                    }
-                }
-                None => {}
-            },
-            WebViewEvent::NewWindowRequested(url) => {
-                let restricted = match active_platform_key.as_ref() {
-                    Some((ViewKind::WebPreview, session_id)) => s
-                        .preview
-                        .sessions
-                        .get(session_id)
-                        .is_none_or(|entry| entry.restricted),
-                    Some((ViewKind::SideCar, _)) => false,
-                    None => true,
-                };
-                if !restricted && previews::is_allowed_url(&url) {
-                    let _ = tx.open_url(&url);
-                }
-            }
-        }
+    changed |= !events.is_empty();
+    match active_platform_key {
+        Some((ViewKind::SideCar, key)) => apply_sidecar_events(s, &key, events, tx),
+        Some((ViewKind::WebPreview, id)) => apply_session_events(s, &id, events, tx),
+        None => {}
     }
-
-    if let Some(url) = committed_url
-        && let Some((ViewKind::WebPreview, id)) = active_platform_key.as_ref()
-        && let Some(entry) = s.preview.sessions.get_mut(id)
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        if !entry.restricted {
-            entry.resolved_url = url.clone();
-            entry.record_native_location(url, previously_could_forward);
-        } else {
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            if let Some(path) = entry
-                .proxy_token
-                .as_deref()
-                .and_then(|token| bridge::logical_path(&entry.resolved_url, &url, token))
-                && let Some(logical) = bridge::path_url(&entry.target_url, &path)
-            {
-                entry.resolved_url = url;
-                entry.record_native_location(logical.into(), previously_could_forward);
-            }
-        }
+        changed |= detached::poll(s, tx);
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1345,4 +1286,119 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
+}
+
+fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx: &mut Tx) {
+    for event in events {
+        let Some(sidecar) = &mut s.preview.active_sidecar else {
+            return;
+        };
+        if sidecar.platform_key() != key {
+            return;
+        }
+        match event {
+            WebViewEvent::Ready => {}
+            WebViewEvent::InitFailed(err) => {
+                sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
+            }
+            WebViewEvent::NavigationStarting(url) | WebViewEvent::SourceChanged(url) => {
+                sidecar.current_url = url.clone();
+                if !sidecar.path_edit.focused {
+                    sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&url));
+                }
+                sidecar.history.visit(url);
+            }
+            WebViewEvent::NavigationCompleted {
+                can_go_back,
+                can_go_forward,
+                ..
+            }
+            | WebViewEvent::HistoryChanged {
+                can_go_back,
+                can_go_forward,
+            } => {
+                sidecar.native_can_back = can_go_back;
+                sidecar.native_can_forward = can_go_forward;
+            }
+            WebViewEvent::NewWindowRequested(url) => {
+                if previews::is_allowed_url(&url) {
+                    let _ = tx.open_url(&url);
+                }
+            }
+        }
+    }
+}
+
+/// Applies a session view's native events, from the main window or the floating window.
+fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEvent>, tx: &mut Tx) {
+    let previously_could_forward = s
+        .preview
+        .sessions
+        .get(session_id)
+        .is_some_and(|entry| entry.native_can_forward);
+    let mut committed_url = None;
+    for event in events {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if matches!(event, WebViewEvent::NavigationStarting(_)) {
+            comment::navigated(s, session_id);
+        }
+        match event {
+            WebViewEvent::Ready | WebViewEvent::NavigationStarting(_) => {}
+            WebViewEvent::InitFailed(err) => {
+                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.error = Some(strings::t(event_init_error_key(err)).to_owned());
+                }
+            }
+            WebViewEvent::SourceChanged(url) => {
+                if previews::is_allowed_url(&url) {
+                    committed_url = Some(url);
+                }
+            }
+            WebViewEvent::NavigationCompleted {
+                can_go_back,
+                can_go_forward,
+                ..
+            }
+            | WebViewEvent::HistoryChanged {
+                can_go_back,
+                can_go_forward,
+            } => {
+                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.native_can_back = can_go_back;
+                    entry.native_can_forward = can_go_forward;
+                    entry.native_history_known = true;
+                }
+            }
+            WebViewEvent::NewWindowRequested(url) => {
+                let restricted = s
+                    .preview
+                    .sessions
+                    .get(session_id)
+                    .is_none_or(|entry| entry.restricted);
+                if !restricted && previews::is_allowed_url(&url) {
+                    let _ = tx.open_url(&url);
+                }
+            }
+        }
+    }
+
+    if let Some(url) = committed_url
+        && let Some(entry) = s.preview.sessions.get_mut(session_id)
+    {
+        if !entry.restricted {
+            entry.resolved_url = url.clone();
+            entry.record_native_location(url, previously_could_forward);
+        } else {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            if let Some(path) = entry
+                .proxy_token
+                .as_deref()
+                .and_then(|token| bridge::logical_path(&entry.resolved_url, &url, token))
+                && let Some(logical) = bridge::path_url(&entry.target_url, &path)
+            {
+                entry.resolved_url = url;
+                entry.record_native_location(logical.into(), previously_could_forward);
+            }
+        }
+    }
 }

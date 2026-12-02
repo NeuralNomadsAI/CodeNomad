@@ -2276,6 +2276,7 @@
   "sessionPreview.comment.mode": "Mode commentaire",
   "sessionPreview.comment.prompt": "Décrivez ce qui doit changer pour l'élément sélectionné.",
   "sessionPreview.comment.title": "Ajouter un commentaire d'aperçu",
+  "sessionPreview.detach": "Fenêtre flottante",
   "sessionPreview.forward": "Suivant",
   "sessionPreview.open.button": "Ouvrir l'aperçu web",
   "sessionPreview.open.cancel": "Annuler",

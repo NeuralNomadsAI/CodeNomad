@@ -145,6 +145,7 @@ export const sessionMessages = {
   "sessionPreview.title": "תצוגה מקדימה של אתר",
   "sessionPreview.backToChat": "חזרה לצ'אט",
   "sessionPreview.close": "סגור תצוגה מקדימה",
+  "sessionPreview.detach": "חלון צף",
   "sessionPreview.chat.button": "חזרה לצ'אט",
   "sessionPreview.forward": "קדימה",
   "sessionPreview.open.button": "פתח תצוגה מקדימה של אתר",

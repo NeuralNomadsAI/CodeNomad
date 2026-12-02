@@ -2276,6 +2276,7 @@
   "sessionPreview.comment.mode": "Режим комментариев",
   "sessionPreview.comment.prompt": "Опишите, что нужно изменить для выбранного элемента.",
   "sessionPreview.comment.title": "Добавить комментарий к предпросмотру",
+  "sessionPreview.detach": "Плавающее окно",
   "sessionPreview.forward": "Вперёд",
   "sessionPreview.open.button": "Открыть веб-предпросмотр",
   "sessionPreview.open.cancel": "Отмена",
