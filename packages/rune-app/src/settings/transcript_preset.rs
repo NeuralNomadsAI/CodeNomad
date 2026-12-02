@@ -436,7 +436,7 @@ pub(super) fn patch_for(preset: &str, saved: &Value) -> Value {
         return saved
             .get("transcriptCustomPreset")
             .filter(|v| v.is_object())
-            .cloned()
+            .map(custom_snapshot)
             .unwrap_or_else(|| json!({}));
     }
     let mut out = patch(preset);

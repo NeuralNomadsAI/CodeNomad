@@ -664,3 +664,180 @@ fn minimal_read_patch_malformed_json_rejection_and_invalidated_readback_guards()
         );
     });
 }
+
+#[test]
+fn custom_preset_persists_across_reload_and_newer_custom_replaces_saved() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        assert_eq!(prefs.transcript_preset(), "balanced");
+        assert!(!prefs.transcript_custom_available());
+        assert!(!prefs.transcript_has_saved_custom());
+
+        // 1. Customize a tool row and a detail row.
+        prefs.set_transcript(Some(Row::Tool("bash")), "collapsed");
+        prefs.set_transcript(Some(Row::Inputs), "hidden");
+        prefs.poll();
+        let row_patch = request(&listener).await;
+        assert_eq!(
+            row_patch.body,
+            json!({"settings":{
+                "toolInputsVisibility":"hidden",
+                "toolCallExpansionDefaults":{"preset":"custom","tools":{"bash":"collapsed"}}
+            }})
+        );
+        let mut custom_saved = transcript_preset::patch("balanced");
+        custom_saved["locale"] = json!("en");
+        custom_saved["toolInputsVisibility"] = json!("hidden");
+        custom_saved["toolCallExpansionDefaults"]["preset"] = json!("custom");
+        custom_saved["toolCallExpansionDefaults"]["tools"]["bash"] = json!("collapsed");
+        row_patch.reply(200, json!({"settings":custom_saved})).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_preset() == "custom"
+                && prefs.transcript_mode(Row::Tool("bash"), false) == "collapsed"
+                && prefs.transcript_mode(Row::Inputs, false) == "hidden"
+        })
+        .await;
+        assert!(prefs.transcript_custom_available());
+        assert!(!prefs.transcript_has_saved_custom());
+        let first_custom_modes: Vec<_> = Row::all()
+            .map(|row| prefs.transcript_mode(row, false))
+            .collect();
+
+        // 2. Switch to Balanced: Custom stays available immediately (no flicker) and saves transcriptCustomPreset.
+        prefs.set_transcript(None, "balanced");
+        assert_eq!(prefs.transcript_preset_display(), "balanced");
+        assert!(prefs.transcript_custom_available());
+        assert!(prefs.transcript_has_saved_custom());
+        prefs.poll();
+        let balanced_patch = request(&listener).await;
+        let saved_custom_1 = balanced_patch.body["settings"]["transcriptCustomPreset"].clone();
+        assert_eq!(
+            saved_custom_1["toolCallExpansionDefaults"]["preset"],
+            "custom"
+        );
+        assert_eq!(
+            saved_custom_1["toolCallExpansionDefaults"]["tools"]["bash"],
+            "collapsed"
+        );
+        assert_eq!(saved_custom_1["toolInputsVisibility"], "hidden");
+        let mut persisted = transcript_preset::patch("balanced");
+        persisted["locale"] = json!("en");
+        persisted["transcriptCustomPreset"] = saved_custom_1.clone();
+        balanced_patch
+            .reply(200, json!({"settings":persisted}))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_preset() == "balanced"
+        })
+        .await;
+        assert!(prefs.transcript_custom_available());
+        assert!(prefs.transcript_has_saved_custom());
+
+        // 3. Simulated restart/reload: fresh Preferences reads persisted state and restores Custom.
+        let mut reloaded = Preferences::default();
+        reloaded.bind(prefs.backend.clone());
+        reloaded.poll();
+        let mut config_read = false;
+        for _ in 0..2 {
+            let req = request(&listener).await;
+            if req.first == "GET /api/storage/config/ui?authoritative=1 HTTP/1.1" {
+                req.reply(200, json!({"settings":persisted})).await;
+                config_read = true;
+            } else {
+                req.reply(200, json!({})).await;
+            }
+        }
+        assert!(config_read);
+        wait_until(|| {
+            reloaded.poll();
+            reloaded.transcript_ready()
+        })
+        .await;
+        assert_eq!(reloaded.transcript_preset(), "balanced");
+        assert!(reloaded.transcript_custom_available());
+        assert!(reloaded.transcript_has_saved_custom());
+
+        reloaded.set_transcript(None, "custom");
+        reloaded.poll();
+        let restore_1 = request(&listener).await;
+        assert_eq!(restore_1.body, json!({"settings":saved_custom_1}));
+        let mut restored_doc = saved_custom_1.clone();
+        restored_doc["locale"] = json!("en");
+        restored_doc["transcriptCustomPreset"] = saved_custom_1;
+        restore_1.reply(200, json!({"settings":restored_doc})).await;
+        wait_until(|| {
+            reloaded.poll();
+            reloaded.transcript_preset() == "custom"
+                && reloaded.transcript_mode(Row::Tool("bash"), false) == "collapsed"
+                && reloaded.transcript_mode(Row::Inputs, false) == "hidden"
+        })
+        .await;
+        let restored_modes: Vec<_> = Row::all()
+            .map(|row| reloaded.transcript_mode(row, false))
+            .collect();
+        assert_eq!(restored_modes, first_custom_modes);
+
+        // 4. Modify into a newer Custom state, switch to Minimal, then restore the newer Custom.
+        reloaded.set_transcript(Some(Row::Inputs), "expanded");
+        reloaded.poll();
+        let edit_2 = request(&listener).await;
+        assert_eq!(
+            edit_2.body,
+            json!({"settings":{"toolInputsVisibility":"expanded"}})
+        );
+        restored_doc["toolInputsVisibility"] = json!("expanded");
+        edit_2.reply(200, json!({"settings":restored_doc})).await;
+        wait_until(|| {
+            reloaded.poll();
+            reloaded.transcript_mode(Row::Inputs, false) == "expanded"
+        })
+        .await;
+        let newer_custom_modes: Vec<_> = Row::all()
+            .map(|row| reloaded.transcript_mode(row, false))
+            .collect();
+        assert_ne!(newer_custom_modes, first_custom_modes);
+
+        reloaded.set_transcript(None, "minimal");
+        reloaded.poll();
+        let minimal_patch = request(&listener).await;
+        let saved_custom_2 = minimal_patch.body["settings"]["transcriptCustomPreset"].clone();
+        assert_eq!(saved_custom_2["toolInputsVisibility"], "expanded");
+        assert_eq!(
+            saved_custom_2["toolCallExpansionDefaults"]["tools"]["bash"],
+            "collapsed"
+        );
+        let mut minimal_doc = transcript_preset::patch("minimal");
+        minimal_doc["locale"] = json!("en");
+        minimal_doc["transcriptCustomPreset"] = saved_custom_2.clone();
+        minimal_patch
+            .reply(200, json!({"settings":minimal_doc}))
+            .await;
+        wait_until(|| {
+            reloaded.poll();
+            reloaded.transcript_preset() == "minimal"
+        })
+        .await;
+
+        reloaded.set_transcript(None, "custom");
+        reloaded.poll();
+        let restore_2 = request(&listener).await;
+        assert_eq!(restore_2.body, json!({"settings":saved_custom_2}));
+        let mut final_doc = saved_custom_2.clone();
+        final_doc["locale"] = json!("en");
+        final_doc["transcriptCustomPreset"] = saved_custom_2;
+        restore_2.reply(200, json!({"settings":final_doc})).await;
+        wait_until(|| {
+            reloaded.poll();
+            reloaded.transcript_preset() == "custom"
+                && reloaded.transcript_mode(Row::Inputs, false) == "expanded"
+                && reloaded.transcript_mode(Row::Tool("bash"), false) == "collapsed"
+        })
+        .await;
+        let final_modes: Vec<_> = Row::all()
+            .map(|row| reloaded.transcript_mode(row, false))
+            .collect();
+        assert_eq!(final_modes, newer_custom_modes);
+    });
+}

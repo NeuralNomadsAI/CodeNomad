@@ -45,12 +45,13 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn transcript_custom_available(&self) -> bool {
-        self.transcript_preset_display() == "custom"
-            || self.transcript_settings()["transcriptCustomPreset"].is_object()
+        self.transcript_preset_display() == "custom" || self.transcript_has_saved_custom()
     }
 
     pub(in crate::settings) fn transcript_has_saved_custom(&self) -> bool {
-        self.transcript_settings()["transcriptCustomPreset"].is_object()
+        self.config
+            .pending_transcript_has_saved_custom()
+            .unwrap_or_else(|| self.transcript_settings()["transcriptCustomPreset"].is_object())
     }
 
     pub(in crate::settings) fn transcript_preset_display(&self) -> &'static str {

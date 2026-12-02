@@ -609,3 +609,104 @@ fn preferences_watch_backoff_progression_and_reset_after_opened() {
             });
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn config_owner_round_trips_transcript_custom_preset() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        let custom = serde_json::json!({
+            "showThinkingBlocks": true,
+            "thinkingBlocksExpansion": "expanded",
+            "toolCallExpansionDefaults": {
+                "preset": "custom",
+                "thinking": "expanded",
+                "tools": {
+                    "bash": "collapsed",
+                    "read": "hidden",
+                    "other": "collapsed"
+                }
+            },
+            "toolOutputExpansion": "collapsed",
+            "diagnosticsExpansion": "hidden",
+            "systemMessagesVisibility": "hidden",
+            "toolGroupVisibility": "collapsed",
+            "toolInputsVisibility": "hidden",
+            "showUsageMetrics": false,
+            "usageMetricsExpansion": "collapsed"
+        });
+        let doc = serde_json::json!({
+            "settings": {
+                "toolCallExpansionDefaults": { "preset": "balanced" },
+                "transcriptCustomPreset": custom
+            }
+        });
+        let server_doc = doc.clone();
+        let server = tokio::spawn(async move {
+            let mut seen_patch_body = None;
+            for expected_method in ["PATCH", "GET"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let n = stream.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                assert!(
+                    headers.starts_with(expected_method),
+                    "expected {expected_method}, got {headers}"
+                );
+                let content_len = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + content_len {
+                    let n = stream.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                if expected_method == "PATCH" {
+                    let body: Value =
+                        serde_json::from_slice(&buf[header_end..header_end + content_len]).unwrap();
+                    seen_patch_body = Some(body);
+                }
+                let payload = serde_json::to_string(&server_doc).unwrap();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            seen_patch_body.unwrap()
+        });
+
+        let applied = match Owner::Config.patch(&backend, &doc, false).await {
+            PatchOutcome::Applied(value) => value,
+            other => panic!("expected Applied, got {other:?}"),
+        };
+        assert_eq!(applied, doc);
+        let read_back = Owner::Config.read(&backend).await.unwrap();
+        assert_eq!(read_back, doc);
+        let sent_body = server.await.unwrap();
+        assert_eq!(sent_body, doc);
+    });
+}
