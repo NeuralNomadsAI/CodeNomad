@@ -50,6 +50,24 @@ pub enum DefaultMode {
     Choose,
 }
 
+/// What the host leaves to the caller instead of opening with the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalPathKeep {
+    None,
+    Text,
+    Files,
+}
+
+/// Outcome of a local-path open attempt.
+// Variants constructed on desktop and matched cross-platform.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalPathResult {
+    Opened,
+    Kept,
+    Missing,
+}
+
 pub const AVAILABLE: bool = super::Desktop::CURRENT.is_some();
 
 /// True on desktop when the app owns the local server or connects to a local loopback server.
@@ -220,7 +238,7 @@ mod unix;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod desktop;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub use desktop::{open, open_workspace};
+pub use desktop::{open, open_local_path, open_workspace};
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub async fn open(
@@ -243,6 +261,15 @@ pub async fn open_workspace(
     _: std::sync::Weak<()>,
 ) -> Result<(), OpenError> {
     Err(OpenError::Unavailable)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub async fn open_local_path(
+    _: String,
+    _: LocalPathKeep,
+    _: std::sync::Weak<()>,
+) -> Result<LocalPathResult, String> {
+    Err("Native workspace actions are unavailable".into())
 }
 
 #[cfg(all(

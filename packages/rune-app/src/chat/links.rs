@@ -3,6 +3,7 @@ use rune::Tx;
 use std::{borrow::Cow, rc::Rc};
 
 mod project;
+pub(crate) use project::display_path;
 pub(super) use project::{native_file, open_native};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -32,6 +33,27 @@ pub(crate) fn on_menu(
 
 pub(crate) fn help(href: &str) -> Option<String> {
     help_for_origin(href, crate::platform::web_origin().as_deref())
+}
+
+pub(crate) fn help_stamp(s: &State) -> (bool, Option<(String, String)>) {
+    (project::can_open_local_paths(s), project::scope_dirs(s))
+}
+
+pub(crate) fn help_for(
+    s: &State,
+    locale: &'static str,
+) -> impl Fn(&str) -> Option<String> + 'static {
+    let (local_enabled, scope) = help_stamp(s);
+    move |href| {
+        crate::strings::with_locale(locale, || {
+            help(href).or_else(|| {
+                let scope_refs = scope
+                    .as_ref()
+                    .map(|(native, host)| (native.as_str(), host.as_str()));
+                project::help_for_scope(href, local_enabled, scope_refs)
+            })
+        })
+    }
 }
 
 fn help_for_origin(href: &str, origin: Option<&str>) -> Option<String> {
@@ -113,7 +135,13 @@ fn menu(
 }
 
 pub(super) fn open(s: &mut State, href: &str, tx: &mut Tx) {
-    if !project::open(s, href) {
+    use rune_theme_codenomad::markdown::{LinkClick, link_click};
+    let external = match link_click(tx) {
+        LinkClick::Plain => false,
+        LinkClick::External => true,
+        LinkClick::Other => return,
+    };
+    if !project::open(s, href, external) {
         open_external(href, tx);
     }
 }

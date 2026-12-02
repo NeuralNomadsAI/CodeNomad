@@ -97,8 +97,88 @@ impl LocalHost {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+const PRODUCT_TITLE: &str = "CodeNomad";
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn is_127_ipv4(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let Some("127") = parts.next() else {
+        return false;
+    };
+    let mut count = 0;
+    for part in parts {
+        if !(1..=3).contains(&part.len()) || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        count += 1;
+    }
+    count == 3
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn is_loopback_hostname(hostname: &str) -> bool {
+    // Brackets of IPv6 literals and the DNS root dot (`localhost.`) carry no meaning here.
+    let lower = hostname.to_ascii_lowercase();
+    let host = lower.strip_prefix('[').unwrap_or(&lower);
+    let host = host.strip_suffix(']').unwrap_or(host);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host == "localhost" || host.ends_with(".localhost") || host == "::1" || is_127_ipv4(host) {
+        return true;
+    }
+    if let Some(mapped) = host.strip_prefix("::ffff:") {
+        if is_127_ipv4(mapped) {
+            return true;
+        }
+        // URL parsing serializes an IPv4-mapped loopback as ::ffff:7fxx:xxxx.
+        if let Some(rest) = mapped.strip_prefix("7f")
+            && let Some((hi, lo)) = rest.split_once(':')
+            && hi.len() == 2
+            && hi.bytes().all(|b| b.is_ascii_hexdigit())
+            && (1..=4).contains(&lo.len())
+            && lo.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The browser tab title of the web client: the serving host (with its port only when it is not
+/// the scheme's default) so tabs of several servers differ, or the product name on loopback.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn format_web_tab_title(host: &str, hostname: &str) -> String {
+    if host.is_empty() || hostname.is_empty() || is_loopback_hostname(hostname) {
+        PRODUCT_TITLE.to_owned()
+    } else {
+        format!("{host} — {PRODUCT_TITLE}")
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_tab_title() -> &'static str {
+    static TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TITLE
+        .get_or_init(|| {
+            let Some(location) = web_sys::window().map(|w| w.location()) else {
+                return PRODUCT_TITLE.to_owned();
+            };
+            let host = location.host().unwrap_or_default();
+            let hostname = location.hostname().unwrap_or_default();
+            format_web_tab_title(&host, &hostname)
+        })
+        .as_str()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn apply_web_tab_title() {
+    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+        document.set_title(web_tab_title());
+    }
+}
+
 /// Distinct desktop window title while Tauri ("CodeNomad") and Rune coexist so Task Manager
-/// and Alt+Tab clearly separate the two applications; web keeps the localized app title.
+/// and Alt+Tab clearly separate the two applications; web titles its browser tab with the host.
 pub(crate) fn desktop_window_title() -> &'static str {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -106,9 +186,63 @@ pub(crate) fn desktop_window_title() -> &'static str {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        crate::strings::t("window.title.main")
+        web_tab_title()
     }
 }
+
+/// Height a keyboard removed from the layout itself. Firefox installed web apps
+/// shrink the whole window (visualViewport included) instead of overlaying it,
+/// so remember the tallest height seen at the current width and treat a
+/// substantial loss while editing on touch as the keyboard. A width change
+/// (rotation, split window) starts over from the new geometry.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+pub(crate) struct LayoutKeyboardTracker {
+    width: f64,
+    full_height: f64,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl LayoutKeyboardTracker {
+    #[cfg(target_arch = "wasm32")]
+    const fn new() -> Self {
+        Self {
+            width: 0.0,
+            full_height: 0.0,
+        }
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        editing: bool,
+        coarse_pointer: bool,
+        inner_width: Option<f64>,
+        inner_height: Option<f64>,
+        scale: f64,
+    ) -> f64 {
+        let (Some(width), Some(height)) = (
+            inner_width.filter(|value| value.is_finite() && *value > 0.0),
+            inner_height.filter(|value| value.is_finite() && *value > 0.0),
+        ) else {
+            return 0.0;
+        };
+        if width != self.width || height > self.full_height {
+            self.width = width;
+            self.full_height = height;
+        }
+        let lost = self.full_height - height;
+        if editing && coarse_pointer && scale == 1.0 && lost >= 100.0 {
+            lost
+        } else {
+            0.0
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+static LAYOUT_KEYBOARD: std::sync::Mutex<LayoutKeyboardTracker> =
+    std::sync::Mutex::new(LayoutKeyboardTracker::new());
+
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn resolve_reference_viewport_height(
     visible_height: Option<f32>,
@@ -117,19 +251,31 @@ pub(crate) fn resolve_reference_viewport_height(
     inner_height: Option<f64>,
     visual_height: Option<f64>,
     scale: f64,
+    layout_inset: f64,
 ) -> Option<f32> {
-    if !editing || !coarse_pointer {
+    if !editing || !coarse_pointer || scale != 1.0 {
         return visible_height;
     }
-    let (Some(inner_h), Some(visual_h)) = (
-        inner_height.filter(|value| value.is_finite() && *value > 0.0),
-        visual_height.filter(|value| value.is_finite() && *value > 0.0),
-    ) else {
-        return visible_height;
+    let inner_h = inner_height.filter(|value| value.is_finite() && *value > 0.0);
+    let visual_h = visual_height.filter(|value| value.is_finite() && *value > 0.0);
+    let visual_delta = match (inner_h, visual_h) {
+        (Some(inner), Some(visual)) if inner - visual >= 100.0 => inner - visual,
+        _ => 0.0,
     };
-    if scale == 1.0 && inner_h - visual_h >= 100.0 {
-        let delta = (inner_h - visual_h) as f32;
-        Some(visible_height.map_or(inner_h as f32, |visible| visible + delta))
+    let layout_delta = if layout_inset.is_finite() && layout_inset >= 100.0 {
+        layout_inset
+    } else {
+        0.0
+    };
+    let total_delta = visual_delta + layout_delta;
+    if total_delta > 0.0 {
+        Some(match visible_height {
+            Some(visible) => visible + total_delta as f32,
+            None => match inner_h {
+                Some(inner) => (inner + layout_delta) as f32,
+                None => return visible_height,
+            },
+        })
     } else {
         visible_height
     }
@@ -197,6 +343,7 @@ pub(crate) fn resolve_keyboard_inset(
 #[cfg(target_arch = "wasm32")]
 struct WebVisualViewport {
     coarse: bool,
+    inner_width: Option<f64>,
     inner_height: Option<f64>,
     visual_height: Option<f64>,
     offset_top: f64,
@@ -211,6 +358,7 @@ fn read_visual_viewport() -> Option<WebVisualViewport> {
         .ok()
         .flatten()
         .is_some_and(|list| list.matches());
+    let inner_width = window.inner_width().ok().and_then(|value| value.as_f64());
     let inner_height = window.inner_height().ok().and_then(|value| value.as_f64());
     let vv = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("visualViewport"))
         .ok()
@@ -222,6 +370,7 @@ fn read_visual_viewport() -> Option<WebVisualViewport> {
     };
     Some(WebVisualViewport {
         coarse,
+        inner_width,
         inner_height,
         visual_height: prop("height"),
         offset_top: prop("offsetTop").unwrap_or(0.0),
@@ -230,13 +379,30 @@ fn read_visual_viewport() -> Option<WebVisualViewport> {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn observe_layout_keyboard(vp: &WebVisualViewport, editing: bool) -> f64 {
+    LAYOUT_KEYBOARD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .observe(
+            editing,
+            vp.coarse,
+            vp.inner_width,
+            vp.inner_height,
+            vp.scale,
+        )
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn keyboard_inset(editing: bool) -> f32 {
-    if !editing {
-        return 0.0;
-    }
     let Some(vp) = read_visual_viewport() else {
         return 0.0;
     };
+    // Keep the tallest height per width updated even before editing starts so Firefox Android
+    // full-window keyboard shrinks have a baseline when focus enters the composer.
+    let _ = observe_layout_keyboard(&vp, editing);
+    if !editing {
+        return 0.0;
+    }
     resolve_keyboard_inset(
         editing,
         vp.coarse,
@@ -294,12 +460,13 @@ pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bo
     }
     #[cfg(target_arch = "wasm32")]
     {
-        if !editing {
-            return visible_height;
-        }
         let Some(vp) = read_visual_viewport() else {
             return visible_height;
         };
+        let layout_inset = observe_layout_keyboard(&vp, editing);
+        if !editing {
+            return visible_height;
+        }
         resolve_reference_viewport_height(
             visible_height,
             editing,
@@ -307,6 +474,7 @@ pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bo
             vp.inner_height,
             vp.visual_height,
             vp.scale,
+            layout_inset,
         )
     }
 }
@@ -632,8 +800,8 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_text_entry_element, resolve_keyboard_inset, resolve_layout_viewport_height,
-        resolve_reference_viewport_height,
+        LayoutKeyboardTracker, format_web_tab_title, is_text_entry_element, resolve_keyboard_inset,
+        resolve_layout_viewport_height, resolve_reference_viewport_height,
     };
 
     #[test]
@@ -666,13 +834,40 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(480.0),
-                1.0
+                1.0,
+                0.0
             ),
             Some(740.0)
         );
         assert_eq!(
-            resolve_reference_viewport_height(None, true, true, Some(800.0), Some(480.0), 1.0),
+            resolve_reference_viewport_height(None, true, true, Some(800.0), Some(480.0), 1.0, 0.0),
             Some(800.0)
+        );
+        // Firefox Android web app shrinks innerHeight and visualViewport.height together:
+        // layout_inset adds the removed height back to the composer reference.
+        assert_eq!(
+            resolve_reference_viewport_height(
+                Some(420.0),
+                true,
+                true,
+                Some(475.0),
+                Some(475.0),
+                1.0,
+                370.0
+            ),
+            Some(790.0)
+        );
+        assert_eq!(
+            resolve_reference_viewport_height(
+                None,
+                true,
+                true,
+                Some(475.0),
+                Some(475.0),
+                1.0,
+                370.0
+            ),
+            Some(845.0)
         );
         // Not editing, fine pointer, pinched zoom, small delta (< 100 px), or non-finite inputs keep visible height.
         assert_eq!(
@@ -682,7 +877,8 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(480.0),
-                1.0
+                1.0,
+                0.0
             ),
             Some(420.0)
         );
@@ -693,7 +889,8 @@ mod tests {
                 false,
                 Some(800.0),
                 Some(480.0),
-                1.0
+                1.0,
+                0.0
             ),
             Some(420.0)
         );
@@ -704,7 +901,8 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(480.0),
-                1.005
+                1.005,
+                0.0
             ),
             Some(420.0)
         );
@@ -715,7 +913,8 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(480.0),
-                1.25
+                1.25,
+                370.0
             ),
             Some(420.0)
         );
@@ -726,7 +925,8 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(720.0),
-                1.0
+                1.0,
+                0.0
             ),
             Some(420.0)
         );
@@ -737,7 +937,8 @@ mod tests {
                 true,
                 Some(f64::NAN),
                 Some(480.0),
-                1.0
+                1.0,
+                0.0
             ),
             Some(420.0)
         );
@@ -748,10 +949,138 @@ mod tests {
                 true,
                 Some(800.0),
                 Some(480.0),
+                f64::NAN,
+                0.0
+            ),
+            Some(420.0)
+        );
+        assert_eq!(
+            resolve_reference_viewport_height(
+                Some(420.0),
+                true,
+                true,
+                Some(475.0),
+                Some(475.0),
+                1.0,
                 f64::NAN
             ),
             Some(420.0)
         );
+    }
+
+    #[test]
+    fn layout_keyboard_tracker_measures_full_window_shrink_in_firefox_web_apps() {
+        // Measured on a Firefox 160 installed web app: 845 px closed, 475 px open.
+        let mut tracker = LayoutKeyboardTracker::default();
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(845.0), 1.0),
+            0.0
+        );
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(475.0), 1.0),
+            370.0
+        );
+        // Browser chrome delta (< 100 px) stays 0.
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(800.0), 1.0),
+            0.0
+        );
+        // Not editing returns 0 without losing the full height baseline.
+        assert_eq!(
+            tracker.observe(false, true, Some(400.0), Some(475.0), 1.0),
+            0.0
+        );
+        // Fine pointer or pinched zoom returns 0.
+        assert_eq!(
+            tracker.observe(true, false, Some(400.0), Some(475.0), 1.0),
+            0.0
+        );
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(475.0), 1.25),
+            0.0
+        );
+        // Re-focusing on touch still sees the 370 px loss from 845 px.
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(475.0), 1.0),
+            370.0
+        );
+        // Rotation / width change starts over from the new geometry.
+        assert_eq!(
+            tracker.observe(true, true, Some(845.0), Some(475.0), 1.0),
+            0.0
+        );
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(845.0), 1.0),
+            0.0
+        );
+        // Non-finite or non-positive sizes return 0 without corrupting tracked state.
+        assert_eq!(
+            tracker.observe(true, true, Some(f64::NAN), Some(475.0), 1.0),
+            0.0
+        );
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(0.0), 1.0),
+            0.0
+        );
+        assert_eq!(
+            tracker.observe(true, true, Some(400.0), Some(475.0), 1.0),
+            370.0
+        );
+    }
+
+    #[test]
+    fn web_tab_title_names_non_loopback_hosts_with_non_default_ports() {
+        assert_eq!(
+            format_web_tab_title("node-a.example", "node-a.example"),
+            "node-a.example — CodeNomad"
+        );
+        assert_eq!(
+            format_web_tab_title("192.168.1.20:9898", "192.168.1.20"),
+            "192.168.1.20:9898 — CodeNomad"
+        );
+        assert_eq!(
+            format_web_tab_title("[fd00::2]:8443", "[fd00::2]"),
+            "[fd00::2]:8443 — CodeNomad"
+        );
+        assert_eq!(
+            format_web_tab_title("localhost.example.test:9898", "localhost.example.test"),
+            "localhost.example.test:9898 — CodeNomad"
+        );
+        assert_eq!(
+            format_web_tab_title("128.0.0.1:9898", "128.0.0.1"),
+            "128.0.0.1:9898 — CodeNomad"
+        );
+        assert_eq!(
+            format_web_tab_title("[::2]:9898", "[::2]"),
+            "[::2]:9898 — CodeNomad"
+        );
+    }
+
+    #[test]
+    fn web_tab_title_keeps_product_name_on_loopback_and_empty_hosts() {
+        for (host, hostname) in [
+            ("localhost:9898", "localhost"),
+            ("app.localhost", "app.localhost"),
+            ("localhost.:9898", "localhost."),
+            ("app.localhost.", "app.localhost."),
+            ("LOCALHOST", "LOCALHOST"),
+            ("127.0.0.1:9898", "127.0.0.1"),
+            ("127.1.2.3", "127.1.2.3"),
+            ("[::1]:9898", "[::1]"),
+            ("[::1]:9898", "::1"),
+            ("[::ffff:127.0.0.1]", "[::ffff:127.0.0.1]"),
+            ("[::ffff:7f00:1]", "[::ffff:7f00:1]"),
+            ("[::ffff:7f01:0203]:9898", "[::ffff:7f01:0203]"),
+            ("", ""),
+            ("node-a.example", ""),
+            ("", "node-a.example"),
+        ] {
+            assert_eq!(
+                format_web_tab_title(host, hostname),
+                "CodeNomad",
+                "{host} / {hostname}"
+            );
+        }
     }
 
     #[test]

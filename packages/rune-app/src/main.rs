@@ -594,6 +594,7 @@ fn on_fast_exit() {
 }
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    platform::apply_web_tab_title();
     run_app();
 }
 fn run_app() {
