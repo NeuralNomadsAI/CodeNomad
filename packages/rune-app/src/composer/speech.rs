@@ -65,12 +65,17 @@ impl Default for DictationState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    #[default]
     Off,
     Dictation,
     Conversation,
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Self::Off
+    }
 }
 
 #[derive(Default)]
