@@ -1,5 +1,7 @@
 # Dictado, reproducción y conversación por voz
 
+Las funciones de voz (dictado, reproducción y conversación de voz en directo) no están disponibles en la aplicación de Android.
+
 ## Configurar Voz {#configure}
 
 Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
@@ -39,9 +41,7 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
-Si la API recurre a WAV en Tauri para Linux, el dictado y la prueba de entrada detienen la grabación a los 24 segundos. El fragmento queda en este dispositivo hasta que elijas **Transcribir** para enviarlo al proveedor de voz o **Cancelar** para descartarlo.
-
-Las grabaciones comprimidas para la API también se detienen al alcanzar el límite de tamaño y ofrecen **Transcribir** o **Cancelar**.
+Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
 ### Elegir un motor en el escritorio {#desktop-dictation}
 
@@ -56,10 +56,6 @@ Ubuntu 24.04 cumple el requisito de glibc, mientras que Ubuntu 22.04 no. Hex det
 Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene listo durante tres minutos tras el último dictado.
 
 El reconocimiento local funciona sin conexión, también en proyectos WSL abiertos en la aplicación local. En una ventana remota compatible, pulsa el micrófono para abrir **Dictar en este dispositivo**. Comprueba el destino y usa los controles de grabación e inserción de esa ventana. Solo vuelve el texto al borrador. El proyecto remoto sigue necesitando conexión con su servidor.
-
-En una ventana remota de Tauri en Linux, **Probar entrada por API** comprueba la API de voz del servidor sin cambiar el motor de dictado. Comprueba la dirección del servidor en el cuadro de diálogo nativo del micrófono antes de confirmar cada grabación para la API. La captura usa PulseAudio o el servicio PulseAudio de PipeWire y siempre se aplica el límite de WAV de 24 segundos descrito arriba.
-
-Gemini Live y OpenAI Realtime no están disponibles en las ventanas remotas de Tauri en Linux: esas ventanas usan la grabadora nativa para el dictado y las pruebas de entrada, y WebKit bloquea el acceso directo al micrófono.
 
 ## Leer mensajes en voz alta {#playback}
 

@@ -26,7 +26,7 @@ En Control remoto, **Vistas previas web** está activado por defecto en **Config
 
 ## Inicios de sesión compartidos y límites de automatización {#signins-automation}
 
-En Electron y Tauri para Windows, el reinicio automatizado (`codenomad.act`, `restart`) vuelve a iniciar el perfil, la configuración y la compilación inspeccionados. Si se restaura la ventana original, la vuelve a inspeccionar; si no, informa de su ausencia sin inspeccionar otra ventana. Una inspección que se complete correctamente durante la reconexión tiene prioridad.
+El reinicio automatizado de escritorio (`codenomad.act`, `restart`) vuelve a iniciar el perfil, la configuración y la compilación inspeccionados. Si se restaura la ventana original, la vuelve a inspeccionar; si no, informa de su ausencia sin inspeccionar otra ventana. Una inspección que se complete correctamente durante la reconexión tiene prioridad.
 
 Si se cancela el reinicio, usa `codenomad.inspect` con `targets: true` para listar las ventanas abiertas y luego inspecciona la que quieras mediante su `target`.
 
@@ -34,31 +34,28 @@ Las vistas previas nativas comparten cookies, inicios de sesión y almacenamient
 
 Cada sesión tiene una sola vista previa nativa. Si una pestaña duplicada muestra **Vista previa abierta en otra pestaña**, elige **Ir a la pestaña** para encontrarla o **Abrir aquí** para moverla dentro de la misma ventana. La pestaña anterior muestra entonces el mismo mensaje. Al cerrar la pestaña que contiene la vista previa, puedes abrirla en otra.
 
-Mientras una ventana de escritorio muestra una conversación, sus agentes pueden controlar su vista previa con las herramientas de navegador de OpenCode (OpenCode 2.4 o posterior); se rechaza ejecutar scripts en la página y, en la app Tauri en macOS y Linux, no pueden retroceder, avanzar ni recargar. En Electron y en la app Tauri de Windows también pueden leer los mensajes de consola y las solicitudes de red de la vista previa; ven los encabezados y los cuerpos de texto de solicitudes y respuestas mientras la vista previa los conserve, salvo los valores de los encabezados de cookies y de autorización. El agente abre la vista previa en la pestaña que la contiene o, si aún no está abierta, en la última pestaña usada para esa sesión. Las acciones sobre la página se aplican a la vista previa nativa visible. Las páginas se cargan por la red de este equipo, como en la vista previa que ves, así que `localhost` es este equipo aunque OpenCode se ejecute en WSL.
+Mientras una ventana de escritorio muestra una conversación, sus agentes pueden abrir, navegar y tomar instantáneas de la vista previa nativa visible con las herramientas de navegador de OpenCode (OpenCode 2.4 o posterior); se rechaza ejecutar scripts arbitrarios en la página. El agente abre la vista previa en la pestaña que la contiene o, si aún no está abierta, en la última pestaña usada para esa sesión. Las acciones sobre la página se aplican a la vista previa nativa visible. Las páginas se cargan por la red de este equipo, como en la vista previa que ves, así que `localhost` es este equipo aunque OpenCode se ejecute en WSL.
 
 El agente toma una instantánea antes de interactuar con la vista previa o capturarla. Si la vista previa cambia, el comando se detiene en lugar de usar otra.
 
-| Cliente | Implementación de vista previa | Automatización de navegador del agente | Plantillas móviles |
+| Cliente | Implementación de vista previa | Automatización de navegador del agente | Preajustes móviles |
 | --- | --- | --- | --- |
-| Electron en plataformas de escritorio compatibles | Navegador invitado Chromium nativo; ventanas OAuth, descargas y diálogos | Compatible para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad |
-| Tauri para Windows | Ventana hija nativa WebView2; ventanas OAuth, descargas y diálogos | Compatible para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad |
-| Tauri para macOS (14+) | Ventana hija nativa WKWebView; ventanas OAuth, descargas y diálogos | Compatible para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de entrada |
-| Tauri para Linux | Ventana hija nativa WebKitGTK; ventanas OAuth, descargas y diálogos | Compatible para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
-| Navegador normal/vista remota | Alternativa iframe | Sin objetivo local de vista previa nativa | Solo dimensiones |
+| Escritorio Windows | Vista previa integrada WebView2; ventanas OAuth, descargas y diálogos | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Emulación de identidad Android/Chromium, entrada táctil y densidad de píxeles |
+| Escritorio macOS y Linux | Vista previa integrada WKWebView (macOS) o WebKitGTK (Linux); ventanas OAuth, descargas y diálogos | Abrir, navegar e instantánea para la vista previa visible de la sesión propia | Identidad móvil WebKit y viewport CSS; límites nativos de densidad/entrada |
+| Aplicación de Android | Vista previa integrada Android WebView | Sin objetivo local de escritorio | Se ajusta al área de vista previa disponible |
+| Navegador web / vista remota | Alternativa iframe | Sin objetivo local de escritorio | Solo dimensiones |
 
-En Rune, activa **Modo de comentarios**, selecciona un elemento y elige **Agregar comentario** para añadirlo al borrador de la conversación. Las vistas previas nativas de Electron y Tauri no ofrecen comentarios sobre elementos. En GTK se lee el portapapeles mediante Ctrl+V explícito; escritura y copiar/pegar nativos funcionan. Si el sitio bloquea iframe, usa un navegador externo.
+Activa **Modo de comentarios** en la barra de herramientas de la vista previa (disponible en vistas previas de escritorio y web), selecciona un elemento de la página, escribe tu nota y elige **Agregar comentario** para añadirlo al borrador de la conversación. Para sitios que bloqueen la inserción en iframe en una vista de navegador, ábrelos en un navegador externo.
 
-Las ventanas emergentes nativas comparten las sesiones de la vista previa, conservan `opener`/`postMessage` y se cierran con su página de origen. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. Tauri y Electron admiten `alert`/`confirm`/`prompt`; el diálogo prompt de Electron cubre las páginas principales de la vista previa, las ventanas emergentes y los submarcos.
+Las ventanas emergentes nativas comparten las sesiones de la vista previa, conservan `opener`/`postMessage` y se cierran con su página de origen. Las direcciones introducidas/restauradas permiten HTTP(S) sin credenciales; los sitios también pueden abrir documentos vacíos y blob del mismo origen. Se bloquean los esquemas de archivos y de la aplicación. Las descargas usan nombres saneados y únicos en Descargas, sin sobrescribir ni abrir archivos automáticamente. Se deniegan cámara, micrófono, ubicación y notificaciones; los permisos clasificados requieren consentimiento y las solicitudes desconocidas muestran un error. Las vistas previas de escritorio admiten los diálogos de página `alert`, `confirm` y `prompt` (bloqueados en vistas previas remotas restringidas).
 
-Los sitios pueden pedir confirmación al cerrar una ventana emergente nativa. Las versiones de WebKitGTK afectadas por [WebKit 323277](https://bugs.webkit.org/show_bug.cgi?id=323277), incluida 2.52.6, requieren el selector de archivos de la página para subir archivos, ya que el acceso a archivos arrastrados está bloqueado por seguridad. Guarde el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
-
-En Tauri macOS/Linux, enfoque la vista previa para ampliarla con ⌘/Ctrl +, − o 0, o con el menú de zoom de la aplicación. Con el foco en otro lugar, estas acciones del menú amplían la aplicación.
+Los sitios pueden pedir confirmación al cerrar una ventana emergente nativa. Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNomad que la contiene.
 
 ## Elegir una de seis plantillas de área visible {#templates}
 
-1. Abre el menú de área visible de la vista previa.
-2. Selecciona una plantilla de las siguientes. Usa directamente las entradas vertical/horizontal; no hay un control de giro separado.
-3. En Electron y Tauri para Windows, espera una recarga nativa al entrar/cambiar la emulación móvil o volver a una plantilla de solo dimensiones.
+1. Abre el botón compacto **Tamaño del viewport** en la barra de herramientas de la vista previa (mostrado como el icono del dispositivo actual y un chevrón).
+2. Selecciona un preajuste de la lista con el puntero o las teclas de flecha e Intro (`Escape` cierra la lista y devuelve el foco al botón). Usa directamente los preajustes verticales y horizontales; no hay un control de giro separado.
+3. En vistas previas de escritorio, espera una recarga al activar, cambiar o salir de la emulación móvil.
 
 | Plantilla | Área visible CSS |
 | --- | --- |
@@ -69,7 +66,7 @@ En Tauri macOS/Linux, enfoque la vista previa para ampliarla con ⌘/Ctrl +, −
 | Área visible móvil | 390 × 844 |
 | Móvil horizontal | 844 × 390 |
 
-En Electron y Tauri para Windows, las plantillas móviles establecen identidad Android/Chromium, orientación, entrada táctil y DPR 2.75 solo en el navegador invitado propio. Volver a adaptable/escritorio/tableta borra esos valores y recarga. Tauri para macOS/Linux aplica una identidad móvil WebKit genérica en HTTP y JavaScript y ajusta el viewport CSS con independencia del zoom/DPI de la aplicación; cambiar o restablecer plantillas recarga. macOS usa DPR nativo 2,75 cuando está disponible; la densidad GTK sigue el zoom de ajuste y el monitor. La alternativa iframe solo redimensiona. Los perfiles son referencias de disposición; teclados de teléfono, barras del sistema y ajustes de texto móvil quedan fuera de su alcance. Guarda el trabajo de la página antes de cambiar plantillas porque la recarga puede descartar estado sin enviar.
+En escritorio Windows, los preajustes móviles establecen identidad Android/Chromium, orientación, entrada táctil y densidad de píxeles (DPR 2,75) solo en la vista previa propia, recargando al entrar, cambiar o salir de la emulación móvil. En escritorio macOS y Linux, los preajustes móviles aplican una identidad móvil WebKit y ajustan el viewport CSS con independencia del zoom de la aplicación, recargando al entrar o salir de la emulación móvil; se aplican límites nativos de densidad y entrada. En la alternativa iframe del navegador web, los preajustes solo redimensionan. Los perfiles son referencias de disposición; teclados de teléfono, barras del sistema y ajustes de texto móvil quedan fuera de su alcance. Guarda el trabajo de la página antes de cambiar de preajuste porque una recarga puede descartar estado sin enviar.
 
 ## Registrar un SideCar {#register-sidecar}
 

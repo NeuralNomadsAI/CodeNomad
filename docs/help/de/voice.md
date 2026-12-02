@@ -1,5 +1,7 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
+Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sind in der Android-App nicht verfügbar.
+
 ## Sprache einrichten {#configure}
 
 Öffnen Sie **Einstellungen → Sprache**. Die Karten **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
@@ -39,9 +41,7 @@ Der Wiedergabetest verwendet den gewählten Modus und das Format sofort, aber En
 3. Halten Sie das Mikrofon neben **Weitere Aktionen** gedrückt, sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Bedarf den Mikrofonzugriff. In einem kompatiblen Remote-Fenster öffnet ein Klick die lokale Diktiersteuerung.
 4. Prüfen Sie den Text. Er ersetzt die ursprüngliche Auswahl nur, wenn Entwurf und Auswahl unverändert sind. Andernfalls wählen Sie vor dem nächsten Diktat **Transkription einfügen** im normalen Modus oder **Transkription verwerfen**. Beim Diktieren wird nichts gesendet.
 
-Wenn die API unter Linux mit Tauri auf WAV ausweicht, endet die Aufnahme beim Diktieren und beim Eingabetest nach 24 Sekunden. Der Ausschnitt bleibt auf diesem Gerät, bis Sie ihn mit **Transkribieren** an den Sprachanbieter senden oder mit **Abbrechen** verwerfen.
-
-Komprimierte API-Aufnahmen stoppen am Größenlimit und bieten ebenfalls **Transkribieren** oder **Abbrechen** an.
+Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am Größenlimit der Anfrage (etwa 49 Sekunden bei der Desktop-WAV-Aufnahme oder bis zu 120 Sekunden im Rahmen des Browser-Größenlimits) und werden automatisch transkribiert.
 
 ### Desktop-Engine auswählen {#desktop-dictation}
 
@@ -56,10 +56,6 @@ Ubuntu 24.04 erfüllt die glibc-Anforderung, Ubuntu 22.04 hingegen nicht. Hex er
 Hex lädt sein Modell beim Start der Aufnahme im Hintergrund und hält es nach dem letzten Diktat drei Minuten bereit.
 
 Die lokale Erkennung funktioniert offline, auch für WSL-Projekte in der lokalen App. Klicken Sie in einem kompatiblen Remote-Fenster auf das Mikrofon, um **Auf diesem Gerät diktieren** zu öffnen. Prüfen Sie das Ziel und verwenden Sie die Aufnahme- und Einfügefunktionen des Fensters. Nur der Text kehrt in den Entwurf zurück. Das Remote-Projekt braucht weiterhin seine Serververbindung.
-
-In einem Tauri-Fenster für einen entfernten Server unter Linux prüft **API-Eingabe testen** die Sprach-API des Servers, ohne die Diktat-Engine zu ändern. Prüfen Sie vor jeder API-Aufnahme die Serveradresse im nativen Mikrofondialog und bestätigen Sie die Aufnahme. Die Aufnahme nutzt PulseAudio oder den PulseAudio-Dienst von PipeWire und hat immer das oben beschriebene WAV-Limit von 24 Sekunden.
-
-Gemini Live und OpenAI Realtime sind in entfernten Tauri-Fenstern unter Linux nicht verfügbar: Diese Fenster nutzen für Diktat und Eingabetests die native Aufnahme, und WebKit blockiert den direkten Mikrofonzugriff.
 
 ## Nachrichten vorlesen {#playback}
 

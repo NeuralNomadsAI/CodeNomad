@@ -1,5 +1,7 @@
 # Dictée, lecture et conversation vocale
 
+Les fonctions vocales (dictée, lecture et conversation vocale en direct) sont indisponibles dans l’application Android.
+
 ## Configurer la voix {#configure}
 
 Ouvrez **Préférences → Voix** (**Paramètres → Voix** dans un navigateur ou une fenêtre distante). Les cartes **Dictée**, **Lecture** et **Conversation** affichent chacune leur état.
@@ -39,9 +41,7 @@ Le test de lecture utilise immédiatement le mode et le format sélectionnés, m
 3. Maintenez le bouton micro à côté de **Plus d'actions** (ou la barre d’espace quand le bouton a le focus), parlez, puis relâchez pour transcrire. Autorisez le microphone si nécessaire. Changer de conversation ou fermer la zone de saisie annule la dictée.
 4. Relisez le texte. Il remplace la sélection d’origine si le brouillon et la sélection n’ont pas changé ; sinon, choisissez **Insérer la transcription** en mode normal ou **Ignorer la transcription** avant de dicter de nouveau. La dictée n’envoie jamais le brouillon.
 
-Si l’API utilise le mode WAV de secours sur Tauri sous Linux, la dictée et **Tester l'entrée API** arrêtent l’enregistrement au bout de 24 secondes. L’extrait reste sur cet appareil jusqu’à ce que vous choisissiez **Transcrire** pour l’envoyer au fournisseur vocal ou **Annuler** pour le supprimer.
-
-Les enregistrements compressés pour l’API s’arrêtent à la taille maximale et proposent les mêmes choix : **Transcrire** ou **Annuler**.
+Les enregistrements locaux Hex s’arrêtent à 120 secondes. Les enregistrements API s’arrêtent automatiquement à la limite de taille de requête (environ 49 secondes pour la capture WAV sur ordinateur, ou jusqu’à 120 secondes dans la limite de taille du navigateur) et sont transcrits automatiquement.
 
 ### Choisir un moteur sur ordinateur {#desktop-dictation}
 
@@ -56,10 +56,6 @@ Ubuntu 24.04 satisfait au prérequis glibc, contrairement à Ubuntu 22.04. Hex d
 Hex charge son modèle en arrière-plan dès le début de l’enregistrement et le garde prêt pendant trois minutes après la dernière dictée.
 
 La reconnaissance locale fonctionne hors ligne, y compris pour les projets WSL ouverts dans l’application locale. Dans une fenêtre distante compatible, cliquez sur le micro pour ouvrir **Dicter sur cet appareil**. Vérifiez la destination, puis utilisez les commandes d’enregistrement et d’insertion de cette fenêtre. Seul le texte revient dans le brouillon ; le projet distant doit rester connecté à son serveur.
-
-Dans une fenêtre Tauri distante sous Linux, **Tester l'entrée API** vérifie l’API vocale du serveur sans changer le moteur de dictée. Vérifiez l’adresse du serveur dans la boîte de dialogue native du microphone avant de confirmer chaque enregistrement pour l’API. La capture utilise PulseAudio ou le service PulseAudio de PipeWire et applique toujours la limite WAV de 24 secondes décrite ci-dessus.
-
-Gemini Live et OpenAI Realtime sont indisponibles dans les fenêtres Tauri distantes sous Linux : ces fenêtres utilisent l’enregistreur natif pour la dictée et les tests d’entrée, et WebKit bloque l’accès direct au microphone.
 
 ## Lire les messages à voix haute {#playback}
 

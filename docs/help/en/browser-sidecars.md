@@ -26,7 +26,7 @@ For Remote Control, **Web previews** is on by default under **Settings → Remot
 
 ## Shared sign-ins and automation boundaries {#signins-automation}
 
-On Electron and Windows Tauri, the desktop automation restart (`codenomad.act`, `restart`) relaunches the inspected profile, configuration and build. It inspects the original window again if restored; otherwise it reports the missing window and leaves other windows uninspected. A successful inspection during reconnection takes precedence.
+The desktop automation restart (`codenomad.act`, `restart`) relaunches the inspected profile, configuration and build. It inspects the original window again if restored; otherwise it reports the missing window and leaves other windows uninspected. A successful inspection during reconnection takes precedence.
 
 If the restart is cancelled, use `codenomad.inspect` with `targets: true` to list the open windows, then inspect the window you want by its `target`.
 
@@ -34,31 +34,28 @@ Native previews share cookies, sign-ins and site storage across projects/session
 
 Each session has one native preview. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
 
-While a desktop window shows a conversation, its agents can control the conversation's preview with OpenCode's browser tools (OpenCode 2.4 or later); running page scripts is refused, and in the Tauri app on macOS and Linux they cannot go back, forward or reload. In Electron and the Windows Tauri app they can also read the preview's console messages and network requests; they see request and response headers and text bodies while the preview still holds them, except cookie and authorization header values. An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. Pages load over this computer's network, as in the preview you see, so `localhost` is this computer even when OpenCode runs in WSL.
+While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4 or later); running arbitrary page scripts is refused. An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. Pages load over this computer's network, as in the preview you see, so `localhost` is this computer even when OpenCode runs in WSL.
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
-| Client | Preview implementation | Agent browser automation | Mobile templates |
+| Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
-| Electron on supported desktop platforms | Native Chromium guest; OAuth pop-ups, downloads and dialogs | Supported for the visible owned session preview | Android/Chromium identity, touch and density emulation |
-| Windows Tauri | Native WebView2 child; OAuth pop-ups, downloads and dialogs | Supported for the visible owned session preview | Android/Chromium identity, touch and density emulation |
-| macOS Tauri (14+) | Native WKWebView child; OAuth pop-ups, downloads and dialogs | Supported for the visible owned session preview | WebKit mobile identity and CSS viewport; native input limits |
-| Linux Tauri | Native WebKitGTK child; OAuth pop-ups, downloads and dialogs | Supported for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
-| Plain browser/remote view | Iframe fallback | No local native preview target | Dimensions only |
+| Windows desktop | Embedded WebView2 preview; OAuth pop-ups, downloads and dialogs | Open, navigate and snapshot for the visible owned session preview | Android/Chromium identity, touch and pixel-density emulation |
+| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; OAuth pop-ups, downloads and dialogs | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
+| Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
+| Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |
 
-In Rune, turn on **Comment mode**, select an element, and choose **Add comment** to add it to the conversation draft. Electron and Tauri native previews do not offer element comments. GTK clipboard reads require explicit Ctrl+V; clipboard writes and native copy/paste work. For sites blocking iframe embedding, use an external browser.
+Turn on **Comment mode** in the preview toolbar (available on desktop and web previews), select an element on the page, enter your note, and choose **Add comment** to append it to the conversation draft. For sites blocking iframe embedding in a browser view, open them in an external browser.
 
-Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Tauri and Electron support `alert`/`confirm`/`prompt`; Electron's prompt dialog covers top-level preview pages, pop-ups and subframes.
+Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Desktop previews handle page `alert`, `confirm` and `prompt` dialogs (blocked in restricted remote previews).
 
-Sites can ask for confirmation when closing a native pop-up. WebKitGTK builds affected by [WebKit 323277](https://bugs.webkit.org/show_bug.cgi?id=323277), including 2.52.6, require the page's file input for uploads because dropped-file access is blocked for security. Save page work before closing or reloading the owning CodeNomad window.
-
-On Tauri macOS/Linux, focus the preview to zoom it with ⌘/Ctrl +, − or 0, or the app's zoom menu. With focus elsewhere, these menu actions zoom the app.
+Sites can ask for confirmation when closing a native pop-up. Save page work before closing or reloading the owning CodeNomad window.
 
 ## Choose one of six viewport templates {#templates}
 
-1. Open the preview's viewport menu.
-2. Select a template below. Use the portrait/landscape entries directly; there is no separate rotate control.
-3. On Electron and Windows Tauri, expect a native reload when entering/changing mobile emulation or returning to a dimensions-only template.
+1. Open the compact **Viewport size** trigger in the preview toolbar (shown as the current device icon and a chevron).
+2. Select a preset from the listbox using the pointer or arrow keys and Enter (`Escape` closes the list and returns focus to the trigger). Use the portrait and landscape presets directly; there is no separate rotate control.
+3. On desktop previews, expect a reload when entering, changing or leaving mobile emulation.
 
 | Template | CSS viewport |
 | --- | --- |
@@ -69,7 +66,7 @@ On Tauri macOS/Linux, focus the preview to zoom it with ⌘/Ctrl +, − or 0, or
 | Mobile viewport | 390 × 844 |
 | Mobile landscape | 844 × 390 |
 
-On Electron and Windows Tauri, mobile templates set Android/Chromium identity, orientation, touch and DPR 2.75 on the owned guest only. Returning to responsive/desktop/tablet clears those overrides and reloads. Tauri macOS/Linux apply a generic WebKit mobile identity to HTTP and JavaScript and fit CSS viewports independently of app zoom/DPI, reloading on template/profile changes and reset. macOS uses native DPR 2.75 when available; GTK density follows the fitted zoom and monitor. The iframe fallback resizes only. These profiles provide layout references; phone keyboards, system bars and mobile OS text settings stay outside their scope. Save page work before changing templates because reload can discard unsent page state.
+On Windows desktop, mobile presets set Android/Chromium identity, orientation, touch and pixel density (DPR 2.75) on the owned preview only, reloading when entering, changing or leaving mobile emulation. On macOS and Linux desktop, mobile presets apply a WebKit mobile identity and fit CSS viewports independently of app zoom, reloading when entering or leaving mobile emulation; native density and input limits apply. In a web browser's iframe fallback, presets resize dimensions only. These profiles provide layout references; phone keyboards, system bars and mobile OS text settings stay outside their scope. Save page work before changing presets because a reload can discard unsent page state.
 
 ## Register a SideCar {#register-sidecar}
 

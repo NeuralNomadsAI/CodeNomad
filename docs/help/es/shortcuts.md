@@ -6,7 +6,7 @@
 2. Escribe el nombre de una acción. La paleta incluye acciones de la aplicación y los comandos personalizados de la Location actual; la disponibilidad depende de la vista activa.
 3. Ejecuta **Abrir ayuda** para abrir esta guía en el idioma actual de la interfaz en un contexto de navegador externo. **Ayuda → Ayuda de CodeNomad** nativo abre la misma guía. **Apoyar a CodeNomad** (**Ayuda → Apoyar a CodeNomad** nativo) abre del mismo modo la página [Apoyar a CodeNomad](sponsor.md).
 
-La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando se pueda descubrir no significa que tenga un atajo personalizable: el gestor de atajos cubre un catálogo fijo de 75 acciones del renderer, no todas las acciones de la paleta o del menú nativo. Incluye comandos de la paleta como **Compactar sesión**, **Deshacer último mensaje** o **Abrir ayuda**, que empiezan con **Sin atajo**; las acciones de carpeta del proyecto, terminal y editor solo se ejecutan en ventanas locales de escritorio.
+La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando se pueda descubrir no significa que tenga un atajo personalizable: el gestor de atajos cubre 68 acciones configurables principales en todos los clientes más 7 acciones locales de escritorio (selección de carpeta, carpeta del proyecto, terminal y editores), 75 en total, no todas las acciones de la paleta o del menú. Incluye comandos de la paleta como **Compactar sesión**, **Eliminar herramientas y razonamientos de la sesión**, **Deshacer último mensaje**, **Rehacer último mensaje**, **Abrir ayuda**, **Apoyar a CodeNomad** y **Acerca de CodeNomad**, que empiezan con **Sin atajo**.
 
 ## Grabar, desactivar y restablecer {#customize}
 
@@ -15,7 +15,7 @@ La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando 
 3. Usa **Borrar atajo** (×) para retirar la asignación del renderer de esa acción, **Restablecer** para recuperar su valor predeterminado o **Restablecer todos** para todas las asignaciones del renderer.
 4. Resuelve las advertencias de todas las filas en conflicto; los conflictos se notifican, no se desactivan silenciosamente.
 
-Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afectan a los clientes que la comparten. No editan las asignaciones CLI/TUI de OpenCode ni los aceleradores del menú nativo. La grabación suprime los atajos del renderer, pero no puede suprimir el sistema operativo ni el menú nativo. **Cancelar**, perder el foco, cerrar la sección o salir de la ventana termina la grabación. Se ignoran los modificadores solos y la composición IME; Tab/Shift+Tab sin modificadores adicionales mueve el foco.
+Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afectan a los clientes que la comparten. No editan las asignaciones CLI/TUI de OpenCode ni los aceleradores del menú nativo. La grabación suprime los atajos del renderer, pero no puede suprimir el sistema operativo ni el menú nativo. **Cancelar**, perder el foco, cerrar la sección o salir de la ventana termina la grabación. Se ignoran los modificadores solos y la composición IME; Tab/Shift+Tab sin modificadores adicionales mueve el foco, y `F6`/`Shift+F6` solos están reservados para cambiar el foco entre regiones de la interfaz y paneles flotantes.
 
 ## Valores predeterminados del renderer {#renderer-defaults}
 
@@ -29,7 +29,7 @@ Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afec
 | Pestaña anterior / siguiente de la aplicación | `Mod+[` / `Mod+]` |
 | Pestaña 1–9 de la aplicación | `Mod+1` a `Mod+9` |
 | Renombrar instancia (contexto de pestaña) | `F2` |
-| Nueva sesión | `Mod+Shift+N` |
+| Nueva sesión | `Ctrl+Alt+N` (Windows) o `Mod+Shift+N` (Linux, macOS) |
 | Cerrar sesión | `Mod+Shift+W` |
 | Sesión anterior / siguiente | `Mod+Shift+[` / `Mod+Shift+]` |
 | Pestaña de sesión 1–9 | `Mod+Shift+1` a `Mod+Shift+9` |
@@ -54,19 +54,19 @@ En una configuración con envío mediante Enter desactivado, **Enviar entrada** 
 
 ## Teclas nativas e interceptación de la plataforma {#native-keys}
 
-Las teclas nativas son fijas y siguen activas aunque cambies o desactives la asignación correspondiente del renderer. En particular, **New Window** nativo usa `Mod+Shift+N`, el valor predeterminado del renderer para Nueva sesión. Usa un control visible de Nueva sesión o reasigna la acción del renderer si el menú nativo la intercepta. Del mismo modo, `Mod+W` nativo puede cerrar la ventana en lugar de solo una pestaña de la aplicación.
+Las teclas nativas son fijas y siguen activas incluso tras cambiar o desactivar asignaciones del renderer. En Windows, **Nueva ventana** usa `Ctrl+Shift+N`, por lo que **Nueva sesión** usa por defecto `Ctrl+Alt+N`. `Mod+W` permanece asignado a **Cerrar pestaña de la aplicación**, mientras que **Cerrar ventana** usa `Ctrl+Alt+W` en Linux y `Cmd+Option+W` en macOS. `F6` y `Shift+F6` solos quedan siempre reservados para la navegación entre regiones.
 
-| Acción nativa | Electron | Tauri |
-| --- | --- | --- |
-| New Window | `Mod+Shift+N` | `Mod+Shift+N` |
-| New Instance / Command Palette | `Mod+N` / `Mod+Shift+P` | `Mod+N` / `Mod+Shift+P` |
-| Reload / Force Reload | `Mod+R` / `Mod+Shift+R` | `Mod+R` / `Mod+Shift+R` |
-| Actual Size | `Mod+0` | `Mod+0` |
-| Zoom | `Mod+Plus` / `Mod+-` | Controles del menú View y entrada de zoom del webview de la plataforma |
-| Full Screen | `F11` en Windows/Linux; `Ctrl+Cmd+F` en macOS | Acelerador de menú `Ctrl+Cmd+F` en macOS; usa el menú en otras plataformas |
-| Developer Tools | `Ctrl+Shift+I` en Windows/Linux; `Alt+Cmd+I` en macOS | `Alt+Mod+I` |
+| Acción nativa | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Nueva ventana | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| Cerrar ventana | Menú / cierre de ventana | `Ctrl+Alt+W` | `Cmd+Option+W` |
+| Minimizar | Control de ventana | Control de ventana | `Cmd+M` |
+| Recargar / Forzar recarga | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| Tamaño real / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
+| Pantalla completa | `F11` | `F11` | `Ctrl+Cmd+F` |
+| Herramientas de desarrollo | `Ctrl+Alt+I` | — | — |
 
-Las ventanas normales del navegador también conservan sus atajos. Si una asignación nunca llega a CodeNomad, elige otra combinación en lugar de desactivar seguridad o cambiar teclas de todo el sistema operativo.
+En una pestaña normal del navegador web, los atajos reservados del navegador (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` y `Mod+V`) siguen perteneciendo al navegador salvo que los reasignes en **Configuración → Atajos de teclado** o uses una ventana de aplicación instalada; dentro del editor web, las teclas imprimibles sin modificadores o solo con Alt permanecen en la edición de texto. Si una asignación nunca llega a CodeNomad, elige otra combinación en lugar de desactivar seguridad o cambiar teclas de todo el sistema operativo.
 
 ## Distribuciones de teclado y entrada de texto {#layouts-ime}
 
