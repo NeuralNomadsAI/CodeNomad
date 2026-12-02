@@ -9,7 +9,7 @@ pub(crate) fn literal_breaks(source: &str) -> Cow<'_, str> {
 }
 
 pub(crate) fn file_markdown(source: &str) -> Cow<'_, str> {
-    normalize(source, false, false, &|_, _| None)
+    normalize_uncached(source, false, false, &|_, _| None)
 }
 
 pub(super) fn push_escaped_markdown(out: &mut String, text: &str) {
@@ -52,10 +52,24 @@ pub(super) fn literal_breaks_with_images<'a>(
     truncated: bool,
     fallback_label: &dyn Fn(&str, bool) -> Option<String>,
 ) -> Cow<'a, str> {
-    normalize(source, truncated, true, fallback_label)
+    super::stream_cache::normalize_prose_cached(
+        source,
+        truncated,
+        fallback_label,
+        normalize_uncached,
+    )
 }
 
-fn normalize<'a>(
+#[cfg(test)]
+pub(super) fn literal_breaks_with_images_uncached<'a>(
+    source: &'a str,
+    truncated: bool,
+    fallback_label: &dyn Fn(&str, bool) -> Option<String>,
+) -> Cow<'a, str> {
+    normalize_uncached(source, truncated, true, fallback_label)
+}
+
+fn normalize_uncached<'a>(
     source: &'a str,
     truncated: bool,
     prose: bool,

@@ -45,10 +45,7 @@ pub(crate) fn codenomad_markdown_style(
 }
 
 pub(crate) fn codenomad_syntax_theme(kit: &rune_kit::Kit, dark: bool) -> syntax::SyntaxTheme {
-    let t = tokens(dark);
-    // Match Solid's github-dark / github-light-high-contrast string ink (off-white in dark,
-    // high-contrast dark ink in light) instead of rune-kit's green default.
-    syntax::SyntaxTheme::from_kit(kit).with(syntax::Syntax::String, t.color("text-primary"))
+    super::highlight_cache::cached_syntax_theme(kit, dark)
 }
 
 /// Align prose body optical measure with Solid's Chromium 13px Segoe UI (~2.6% wider
