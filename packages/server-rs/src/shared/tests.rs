@@ -307,3 +307,52 @@ async fn active_cancel_write_still_aborts_pending_flush_and_disarms_only_after_f
     token2.cancel();
     io2.flush().await.unwrap();
 }
+
+#[tokio::test]
+async fn serve_local_shutdown_drain_exits_promptly_with_stalled_client() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let entered_handler = entered.clone();
+    let router = axum::Router::new().route(
+        "/stall",
+        axum::routing::get(move || {
+            let entered = entered_handler.clone();
+            async move {
+                entered.notify_one();
+                std::future::pending::<()>().await;
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let on_shutdown_called = Arc::new(AtomicBool::new(false));
+    let flag = on_shutdown_called.clone();
+    let server = tokio::spawn(serve_local_with_drain_timeout(
+        listener,
+        router,
+        shutdown.clone(),
+        std::time::Duration::from_millis(150),
+        move || {
+            flag.store(true, Ordering::SeqCst);
+        },
+    ));
+
+    // 1. Stalled in-flight handler connection.
+    let mut stalled_handler = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stalled_handler.write_all(b"GET /stall HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified()).await.unwrap();
+
+    // 2. Stalled half-open client sending incomplete headers.
+    let mut half_open = tokio::net::TcpStream::connect(addr).await.unwrap();
+    half_open.write_all(b"GET /stall HTTP/1.1\r\n").await.unwrap();
+
+    shutdown.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(2), server)
+        .await
+        .expect("serve_local must abort stalled connections once drain timeout expires")
+        .unwrap()
+        .unwrap();
+    assert!(on_shutdown_called.load(Ordering::SeqCst));
+    drop((stalled_handler, half_open));
+}

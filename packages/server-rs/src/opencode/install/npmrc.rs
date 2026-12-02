@@ -16,11 +16,10 @@ pub struct Config {
 /// `npm_config_*` names: the rest lowercased, inner underscores as dashes (`@npmcli/config`).
 fn env_key(name: &str) -> Option<String> {
     let rest = name.get(..11).filter(|p| p.eq_ignore_ascii_case("npm_config_")).map(|_| &name[11..])?;
-    let mut key: String = rest.to_ascii_lowercase();
-    if key.len() > 1 {
-        key = format!("{}{}", &key[..1], key[1..].replace('_', "-"));
-    }
-    (!key.is_empty()).then_some(key)
+    let key = rest.to_ascii_lowercase();
+    let mut chars = key.chars();
+    let first = chars.next()?;
+    Some(format!("{first}{}", chars.as_str().replace('_', "-")))
 }
 
 /// `${NAME}` expands from the environment; `\${` stays literal (npm's `envReplace`).
@@ -239,6 +238,10 @@ mod tests {
         assert_eq!(env_key("NPM_CONFIG_USERCONFIG").as_deref(), Some("userconfig"));
         assert_eq!(env_key("npm_config_@opencode:registry").as_deref(), Some("@opencode:registry"));
         assert_eq!(env_key("npm_configx"), None);
+        assert_eq!(env_key("npm_config_"), None);
+        assert_eq!(env_key("npm_config_é").as_deref(), Some("é"));
+        assert_eq!(env_key("npm_config_é_foo").as_deref(), Some("é-foo"));
+        assert_eq!(env_key("NPM_CONFIG_🔥_BAR_BAZ").as_deref(), Some("🔥-bar-baz"));
         assert_eq!(expand(r"a\${HOME}b"), "a${HOME}b");
     }
 }

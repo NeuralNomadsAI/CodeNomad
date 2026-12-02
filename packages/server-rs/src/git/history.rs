@@ -209,7 +209,10 @@ pub async fn commit_details(
         let files = list
             .into_iter()
             .filter(|(_, p, _)| files::relative(p, false).is_ok())
-            .map(|(s, p, old)| json!({"path":p,"originalPath":old,"status":&s[..1]}))
+            .map(|(s, p, old)| {
+                let status = s.chars().next().map(|c| &s[..c.len_utf8()]).unwrap_or("");
+                json!({"path":p,"originalPath":old,"status":status})
+            })
             .collect::<Vec<_>>();
         json!({"id":commit,"parent":parent,"message":message.trim_end(),"files":files})
     };

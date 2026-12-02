@@ -257,7 +257,7 @@ async fn admit_inner(
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .filter(|_| only(header::HOST))
-        .and_then(|host| channel.origins.iter().find(|o| o.strip_prefix("https://") == Some(host)))
+        .and_then(|host| channel.origins.iter().find(|o| host_matches_origin(o, host)))
         .cloned();
     let Some(matched_origin) = matched else {
         return reply(Status::MISDIRECTED_REQUEST, "Misdirected request");
@@ -508,6 +508,18 @@ async fn admit_inner(
     cors(Response::from_parts(parts, body), supplied)
 }
 
+fn host_matches_origin(origin: &str, host: &str) -> bool {
+    let Some(expected) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    if expected.eq_ignore_ascii_case(host) {
+        return true;
+    }
+    let has_port =
+        if expected.starts_with('[') { expected.rsplit_once("]:").is_some() } else { expected.contains(':') };
+    !has_port && host.strip_suffix(":443").is_some_and(|bare| expected.eq_ignore_ascii_case(bare))
+}
+
 fn memory_relay_route(path: &str, method: &Method) -> bool {
     (path == "/api/memory" && *method == Method::POST)
         || (path == "/api/memory/settings" && matches!(*method, Method::GET | Method::HEAD | Method::PUT))
@@ -706,5 +718,20 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_header_matching_normalizes_case_and_default_https_port() {
+        assert!(host_matches_origin("https://example.com", "example.com"));
+        assert!(host_matches_origin("https://example.com", "EXAMPLE.COM"));
+        assert!(host_matches_origin("https://example.com", "example.com:443"));
+        assert!(host_matches_origin("https://example.com", "EXAMPLE.COM:443"));
+        assert!(host_matches_origin("https://[::1]", "[::1]:443"));
+        assert!(host_matches_origin("https://[2001:db8::1]", "[2001:DB8::1]:443"));
+        assert!(host_matches_origin("https://example.com:8443", "EXAMPLE.COM:8443"));
+        assert!(!host_matches_origin("https://example.com:8443", "example.com:8443:443"));
+        assert!(!host_matches_origin("https://example.com:8443", "example.com"));
+        assert!(!host_matches_origin("https://example.com", "example.com:8443"));
+        assert!(!host_matches_origin("https://example.com", "other.example:443"));
     }
 }

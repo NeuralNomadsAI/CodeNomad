@@ -629,10 +629,23 @@ impl<T: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for WriteStallIo<T>
     }
 }
 
+const LOCAL_HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const LOCAL_SHUTDOWN_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub async fn serve_local(
     listener: tokio::net::TcpListener,
     router: axum::Router,
     shutdown: tokio_util::sync::CancellationToken,
+    on_shutdown: impl FnOnce(),
+) -> std::io::Result<()> {
+    serve_local_with_drain_timeout(listener, router, shutdown, LOCAL_SHUTDOWN_DRAIN_TIMEOUT, on_shutdown).await
+}
+
+async fn serve_local_with_drain_timeout(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    shutdown: tokio_util::sync::CancellationToken,
+    drain_timeout: std::time::Duration,
     on_shutdown: impl FnOnce(),
 ) -> std::io::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
@@ -664,6 +677,8 @@ pub async fn serve_local(
                         hyper::service::Service::call(&service, request)
                     });
                     let conn = hyper::server::conn::http1::Builder::new()
+                        .timer(hyper_util::rt::TokioTimer::new())
+                        .header_read_timeout(LOCAL_HEADER_READ_TIMEOUT)
                         .serve_connection(hyper_util::rt::TokioIo::new(io), local)
                         .with_upgrades();
                     tokio::pin!(conn);
@@ -679,6 +694,8 @@ pub async fn serve_local(
         }
     }
     drop(listener);
+    let _ = tokio::time::timeout(drain_timeout, async { while tasks.join_next().await.is_some() {} }).await;
+    tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     Ok(())
 }

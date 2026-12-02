@@ -484,7 +484,7 @@ impl Devices {
         origin: Option<&str>,
         tunnel_active: bool,
         server: bool,
-    ) -> Result<Option<(Value, String)>, Fail> {
+    ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
         if self.disabled_by_admin || self.revocation_locked {
             return Ok(None);
         }
@@ -529,7 +529,7 @@ impl Devices {
         if let Some(id) = evicted {
             self.drop_principal(id);
         }
-        Ok(Some((public, token)))
+        Ok(Some((public, token, evicted)))
     }
     fn failure(&mut self) -> Option<u64> {
         let now = Instant::now();
@@ -626,30 +626,39 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         return reply(Status::BAD_REQUEST, "Invalid device id");
     };
     let Some(d) = &app.devices else { return crate::unavailable() };
-    let mut d = d.lock().unwrap();
-    let mut doc = d.doc.clone();
-    let removed = doc.devices.iter().find(|x| x.id == id).cloned();
-    doc.devices.retain(|x| x.id != id);
-    d.drop_principal(id);
-    if let Some(device) = removed {
-        let mut pending = device.public();
-        pending["revocationPending"] = json!(true);
-        d.pending_revocations.insert(id, pending);
-    } else if !d.pending_revocations.contains_key(&id) {
-        return reply(Status::NOT_FOUND, "Remote device not found");
-    }
-    // Refuse the old token immediately even if durable revocation fails.
-    d.doc = doc;
-    if d.mutate_persisted(|disk| {
-        disk.devices.retain(|x| x.id != id);
-    })
-    .is_err()
-    {
-        d.revocation_locked = true;
-        // Drain all active principals rather than leaving cancelled tokens in the map.
-        d.drop_all_principals();
+    let persisted = {
+        let mut d = d.lock().unwrap();
+        let mut doc = d.doc.clone();
+        let removed = doc.devices.iter().find(|x| x.id == id).cloned();
+        doc.devices.retain(|x| x.id != id);
+        d.drop_principal(id);
+        if let Some(device) = removed {
+            let mut pending = device.public();
+            pending["revocationPending"] = json!(true);
+            d.pending_revocations.insert(id, pending);
+        } else if !d.pending_revocations.contains_key(&id) {
+            return reply(Status::NOT_FOUND, "Remote device not found");
+        }
+        // Refuse the old token immediately even if durable revocation fails.
+        d.doc = doc;
+        if d.mutate_persisted(|disk| {
+            disk.devices.retain(|x| x.id != id);
+        })
+        .is_err()
+        {
+            d.revocation_locked = true;
+            // Drain all active principals rather than leaving cancelled tokens in the map.
+            d.drop_all_principals();
+            false
+        } else {
+            true
+        }
+    };
+    if !persisted {
+        app.previews.revoke_devices();
         return reply(Status::SERVICE_UNAVAILABLE, "Revocation persistence unavailable");
     }
+    app.previews.revoke_device(id);
     Status::NO_CONTENT.into_response()
 }
 pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<Channel>, req: Request) -> Response {
@@ -677,7 +686,11 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
     if let Some(code) = code {
         let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
         match d.exchange(code, name, (!channel.ingress).then_some(&channel.origin), tunnel_active, server) {
-            Ok(Some((device, token))) => {
+            Ok(Some((device, token, evicted))) => {
+                drop(d);
+                if let Some(id) = evicted {
+                    app.previews.revoke_device(id);
+                }
                 let no_store = (header::CACHE_CONTROL, "no-store".to_owned());
                 if server {
                     return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
@@ -746,6 +759,7 @@ pub(super) fn pairing_page(mut response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     #[test]
     fn expired_and_wrong_channel_codes_never_persist() {
         let doc = Document { version: 1, route: "test".into(), ..Default::default() };
@@ -792,7 +806,9 @@ mod tests {
             origin: None,
             id: None,
         });
-        let (browser_pub, _) = devices.exchange("browser-code", "Browser".into(), None, true, false).unwrap().unwrap();
+        let (browser_pub, _, evicted) =
+            devices.exchange("browser-code", "Browser".into(), None, true, false).unwrap().unwrap();
+        assert_eq!(evicted, None);
         let browser_id = Uuid::parse_str(browser_pub["id"].as_str().unwrap()).unwrap();
         assert!(!devices.is_server_device(browser_id));
 
@@ -802,7 +818,9 @@ mod tests {
             origin: None,
             id: None,
         });
-        let (server_pub, _) = devices.exchange("server-code", "Host".into(), None, true, true).unwrap().unwrap();
+        let (server_pub, _, evicted) =
+            devices.exchange("server-code", "Host".into(), None, true, true).unwrap().unwrap();
+        assert_eq!(evicted, None);
         let server_id = Uuid::parse_str(server_pub["id"].as_str().unwrap()).unwrap();
         assert!(devices.is_server_device(server_id));
 
@@ -818,6 +836,113 @@ mod tests {
         );
         assert!(!reloaded_devices.is_server_device(browser_id));
         assert!(reloaded_devices.is_server_device(server_id));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn revoking_and_evicting_devices_revokes_previews() {
+        let dir = std::env::temp_dir().join(format!("cn-devices-revoke-preview-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native,
+            PathBuf::new(),
+            Some(devices),
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+
+        // 1. Explicit revocation increments the device's preview logout epoch.
+        let revoked_id = {
+            let mut d = app.devices.as_ref().unwrap().lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("revoke-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, _, _) =
+                d.exchange("revoke-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(app.previews.logout_epoch(revoked_id), 0);
+        let resp = revoke(State(app.clone()), RoutePath(revoked_id.to_string())).await;
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(app.previews.logout_epoch(revoked_id), 1);
+
+        // 2. Evicting the oldest device at the 32-device cap revokes its previews outside the lock.
+        let oldest_id = Uuid::new_v4();
+        {
+            let mut d = app.devices.as_ref().unwrap().lock().unwrap();
+            let base = Utc::now() - chrono::Duration::seconds(60);
+            d.mutate_persisted(|doc| {
+                doc.devices.clear();
+                for i in 0..32usize {
+                    let ts = (base + chrono::Duration::seconds(i as i64))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    doc.devices.push(Device {
+                        id: if i == 0 { oldest_id } else { Uuid::new_v4() },
+                        name: format!("Device {i}"),
+                        token_hash: hex(&hash(&format!("tok-{i}"))),
+                        created_at: ts.clone(),
+                        last_seen_at: ts,
+                        origin: Some(origin.clone()),
+                        push_epoch: None,
+                        server: false,
+                    });
+                }
+            })
+            .unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("evict-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+        }
+        assert_eq!(app.previews.logout_epoch(oldest_id), 0);
+        let channel = Channel {
+            origin: origin.clone(),
+            origins: Arc::from(vec![origin]),
+            ingress: false,
+            socket: CancellationToken::new(),
+            principal: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let req = Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/api/remote-control/pair")
+            .header(header::USER_AGENT, "Chrome/")
+            .body(axum::body::Body::from(r#"{"code":"evict-code"}"#))
+            .unwrap();
+        let exchanged = exchange(State(app.clone()), Extension(channel), req).await;
+        assert_eq!(exchanged.status(), Status::OK);
+        assert_eq!(app.previews.logout_epoch(oldest_id), 1);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

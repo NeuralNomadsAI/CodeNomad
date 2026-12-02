@@ -408,8 +408,14 @@ async fn relay(
         }
     };
     let mut upstream = axum::http::Request::builder().method(parts.method).uri(origin_form(&target));
-    *upstream.headers_mut().unwrap() = headers;
-    let Ok(response) = send(&target, upstream.body(payload).unwrap()).await else {
+    let Some(upstream_headers) = upstream.headers_mut() else {
+        return proxy_failed(Status::BAD_GATEWAY);
+    };
+    *upstream_headers = headers;
+    let Ok(upstream_request) = upstream.body(payload) else {
+        return proxy_failed(Status::BAD_GATEWAY);
+    };
+    let Ok(response) = send(&target, upstream_request).await else {
         return proxy_failed(Status::BAD_GATEWAY);
     };
     let (mut head, incoming) = response.into_parts();
@@ -452,11 +458,17 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
     }
     let client = hyper::upgrade::on(&mut request);
     let mut upstream = axum::http::Request::builder().method(request.method().clone()).uri(origin_form(&target));
-    *upstream.headers_mut().unwrap() = request_headers(request.headers(), &target, app.auth.cookie_name(), true);
+    let Some(upstream_headers) = upstream.headers_mut() else {
+        return reject(Status::BAD_GATEWAY);
+    };
+    *upstream_headers = request_headers(request.headers(), &target, app.auth.cookie_name(), true);
+    let Ok(upstream_request) = upstream.body(Body::empty()) else {
+        return reject(Status::BAD_GATEWAY);
+    };
     let handshake = tokio::select! {
         biased;
         _ = shutdown.cancelled() => return reject(Status::SERVICE_UNAVAILABLE),
-        res = tokio::time::timeout(Duration::from_secs(15), send(&target, upstream.body(Body::empty()).unwrap())) => res,
+        res = tokio::time::timeout(Duration::from_secs(15), send(&target, upstream_request)) => res,
     };
     let Ok(Ok(mut response)) = handshake else { return reject(Status::BAD_GATEWAY) };
     let server = (response.status() == Status::SWITCHING_PROTOCOLS).then(|| hyper::upgrade::on(&mut response));

@@ -554,7 +554,7 @@ pub(crate) fn project_item(workspace_enc: &str, session_enc: &str, mut raw: Vec<
     let mut cursor = 0usize;
     let mut fits_in_place = true;
     for (start, end, replacement) in &patches {
-        if *start < cursor || *end > raw.len() {
+        if *start < cursor || *start > *end || *end > raw.len() {
             return (raw, Vec::new());
         }
         if replacement.len() > end - start {
