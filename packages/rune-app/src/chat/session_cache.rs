@@ -10,7 +10,9 @@ pub(crate) use disk::{FILE, poll};
 const MAX_SESSIONS: usize = 12;
 const MAX_ROWS: usize = 32;
 const MAX_BYTES_PER_SESSION: usize = 48 * 1024;
-const MAX_BYTES: usize = 384 * 1024;
+const MAX_WARM_ROWS: usize = 80;
+const MAX_WARM_BYTES_PER_SESSION: usize = 512 * 1024;
+const MAX_WARM_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Scope {
@@ -61,13 +63,16 @@ pub(crate) struct Snapshot {
     pub(crate) messages: Vec<Row>,
     pub(crate) can_older: bool,
     pub(crate) avail_tokens: Option<u64>,
+    pub(crate) hydrated: bool,
 }
 
 #[derive(Clone)]
 struct Entry {
     scope: Scope,
     workspace: Option<String>,
-    snapshot: Snapshot,
+    fence: Option<codenomad_client::backend::HistoryFence>,
+    warm: Option<Snapshot>,
+    disk: Option<Snapshot>,
     bytes: usize,
 }
 
@@ -82,10 +87,14 @@ fn weight(row: &Row) -> usize {
     row.id.len() + row.body.len() + size_of::<Message>()
 }
 
+fn warm_weight(row: &Row) -> usize {
+    crate::history::retained_bytes(std::slice::from_ref(row)).max(weight(row))
+}
+
 impl Cache {
     fn insert(&mut self, entry: Entry) {
         let mut bytes = entry.bytes + self.entries.iter().map(|old| old.bytes).sum::<usize>();
-        while bytes > MAX_BYTES || self.entries.len() >= MAX_SESSIONS {
+        while bytes > MAX_WARM_BYTES || self.entries.len() >= MAX_SESSIONS {
             let Some(oldest) = self.entries.pop_front() else {
                 return;
             };
@@ -98,47 +107,89 @@ impl Cache {
         &mut self,
         scope: Scope,
         workspace: &str,
+        fence: Option<codenomad_client::backend::HistoryFence>,
         rows: &[Row],
         can_older: bool,
         avail_tokens: Option<u64>,
     ) {
-        let mut messages = Vec::new();
-        let mut bytes = 0;
+        let mut warm_messages = Vec::new();
+        let mut warm_bytes = 0;
         for row in rows.iter().rev() {
-            if messages.len() == MAX_ROWS || bytes + weight(row) > MAX_BYTES_PER_SESSION {
+            if !valid_row_id(&row.id)
+                || !matches!(row.role.as_str(), "user" | "assistant")
+                || !row.completed
+                || (row.body.is_empty() && row.parts.is_empty())
+            {
+                continue;
+            }
+            let row_bytes = warm_weight(row);
+            if warm_messages.len() == MAX_WARM_ROWS
+                || warm_bytes + row_bytes > MAX_WARM_BYTES_PER_SESSION
+            {
                 break;
             }
-            if valid_row_id(&row.id)
-                && matches!(row.role.as_str(), "user" | "assistant")
-                && row.completed
-                && !row.body.is_empty()
-            {
-                messages.push(
-                    Message {
-                        id: row.id.clone(),
-                        role: row.role.clone(),
-                        body: row.body.clone(),
-                        completed: true,
-                        parts: Vec::new(),
-                        usage: row.usage,
-                    }
-                    .into(),
-                );
-                bytes += weight(row);
-            }
+            warm_messages.push(row.clone());
+            warm_bytes += row_bytes;
         }
-        messages.reverse();
+        warm_messages.reverse();
+        let warm = (!warm_messages.is_empty() || (rows.is_empty() && !can_older)).then(|| {
+            let can_older = can_older || warm_messages.len() < rows.len();
+            Snapshot {
+                can_older,
+                messages: warm_messages,
+                avail_tokens,
+                hydrated: true,
+            }
+        });
+
+        let mut disk_messages = Vec::new();
+        let mut disk_bytes = 0;
+        for row in rows.iter().rev() {
+            if !valid_row_id(&row.id)
+                || !matches!(row.role.as_str(), "user" | "assistant")
+                || !row.completed
+                || row.body.is_empty()
+            {
+                continue;
+            }
+            let row_bytes = weight(row);
+            if disk_messages.len() == MAX_ROWS || disk_bytes + row_bytes > MAX_BYTES_PER_SESSION {
+                break;
+            }
+            disk_messages.push(
+                Message {
+                    id: row.id.clone(),
+                    role: row.role.clone(),
+                    body: row.body.clone(),
+                    completed: true,
+                    parts: Vec::new(),
+                    usage: None,
+                }
+                .into(),
+            );
+            disk_bytes += row_bytes;
+        }
+        disk_messages.reverse();
+        let disk = (!disk_messages.is_empty()).then(|| {
+            let can_older = can_older || disk_messages.len() < rows.len();
+            Snapshot {
+                can_older,
+                messages: disk_messages,
+                avail_tokens,
+                hydrated: false,
+            }
+        });
+
         self.entries
             .retain(|entry| !entry.scope.same_session(&scope));
-        if !messages.is_empty() {
+        if warm.is_some() || disk.is_some() {
+            let bytes = (warm_bytes + disk_bytes).max(size_of::<Entry>());
             self.insert(Entry {
                 scope,
                 workspace: Some(workspace.into()),
-                snapshot: Snapshot {
-                    can_older: can_older || messages.len() < rows.len(),
-                    messages,
-                    avail_tokens,
-                },
+                fence,
+                warm,
+                disk,
                 bytes,
             });
         }
@@ -151,9 +202,14 @@ impl Cache {
             scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
         })?;
         let entry = self.entries.remove(index)?;
-        let snapshot = entry.snapshot.clone();
+        if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.disk.invalidated();
+            return None;
+        }
+        let snapshot = entry.warm.clone().or_else(|| entry.disk.clone());
         self.entries.push_back(entry);
-        Some(snapshot)
+        snapshot
     }
 
     pub(crate) fn remove_session(&mut self, workspace: &str, session: &str) {
@@ -211,8 +267,10 @@ pub(crate) fn remember(s: &mut State) {
             .cloned()
             .collect();
         let avail = crate::shell::context_avail_tokens(s);
+        let fence = fence.clone();
+        let scope = scope.clone();
         s.session_snapshots
-            .save(scope.clone(), workspace, &rows, s.can_older, avail);
+            .save(scope, workspace, Some(fence), &rows, s.can_older, avail);
     }
 }
 
@@ -281,6 +339,7 @@ mod tests {
         cache.save(
             target.clone(),
             "owned",
+            None,
             &[row("message", "current".into())],
             false,
             None,
@@ -308,6 +367,7 @@ mod tests {
             cache.save(
                 scope("/repo", &format!("ses-{id}")),
                 "owned",
+                None,
                 &[row("m", "ok".into())],
                 false,
                 None,
@@ -319,12 +379,119 @@ mod tests {
         let large: Vec<_> = (0..100)
             .map(|id| row(&format!("row-{id}"), "x".repeat(4096)))
             .collect();
-        cache.save(target.clone(), "owned", &large, false, None);
+        cache.save(target.clone(), "owned", None, &large, false, None);
         let preview = cache.get(&target).unwrap();
+        assert!(preview.hydrated);
         assert!(preview.can_older);
-        assert!(preview.messages.iter().map(weight).sum::<usize>() <= MAX_BYTES_PER_SESSION);
+        assert!(preview.messages.len() <= MAX_WARM_ROWS);
+        assert!(
+            preview.messages.iter().map(warm_weight).sum::<usize>() <= MAX_WARM_BYTES_PER_SESSION
+        );
         assert_eq!(preview.messages.last().unwrap().id, "row-99");
         cache.remove_workspace("owned");
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn warm_cache_preserves_parts_tool_only_rows_and_empty_sessions_while_disk_stays_prose_only() {
+        let mut cache = Cache::default();
+        let hydrated_scope = scope("/repo", "ses-rich");
+        let tool_only: Row = crate::history::decode_message(&serde_json::json!({
+            "id": "a1",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [{ "type": "reasoning", "text": "inspecting history" }]
+        }))
+        .unwrap()
+        .into();
+        let with_prose: Row = crate::history::decode_message(&serde_json::json!({
+            "id": "a2",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [
+                { "type": "reasoning", "text": "verified" },
+                { "type": "text", "text": "Done." }
+            ]
+        }))
+        .unwrap()
+        .into();
+        cache.save(
+            hydrated_scope.clone(),
+            "owned",
+            None,
+            &[tool_only.clone(), with_prose.clone()],
+            false,
+            Some(1200),
+        );
+        let snap = cache.get(&hydrated_scope).unwrap();
+        assert!(snap.hydrated);
+        assert_eq!(snap.messages.len(), 2);
+        assert_eq!(snap.messages[0].id, "a1");
+        assert!(snap.messages[0].body.is_empty());
+        assert_eq!(snap.messages[0].parts.len(), 1);
+        assert!(!snap.messages[1].parts.is_empty());
+
+        let empty_scope = scope("/repo", "ses-empty");
+        cache.save(empty_scope.clone(), "owned", None, &[], false, None);
+        let empty = cache.get(&empty_scope).unwrap();
+        assert!(empty.hydrated);
+        assert!(empty.messages.is_empty());
+        assert!(!empty.can_older);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let encoded = disk::encode(cache.entries.clone());
+            let decoded = disk::decode(&encoded);
+            // Disk format strips parts, omits tool-only rows and empty sessions, and marks stubs non-hydrated.
+            assert_eq!(decoded.len(), 1);
+            assert_eq!(decoded[0].scope.session, "ses-rich");
+            assert!(decoded[0].warm.is_none());
+            let disk_snap = decoded[0].disk.as_ref().unwrap();
+            assert!(!disk_snap.hydrated);
+            assert_eq!(disk_snap.messages.len(), 1);
+            assert_eq!(disk_snap.messages[0].id, "a2");
+            assert!(disk_snap.messages[0].parts.is_empty());
+            assert!(disk_snap.can_older);
+        }
+    }
+
+    #[test]
+    fn oversized_warm_tool_payload_still_retains_prose_for_disk_and_fallback() {
+        let mut cache = Cache::default();
+        let target = scope("/repo", "ses-huge-tool");
+        let huge_tool_with_short_prose: Row = crate::history::decode_message(&serde_json::json!({
+            "id": "a-huge",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [
+                { "type": "reasoning", "text": "x".repeat(MAX_WARM_BYTES_PER_SESSION + 4096) },
+                { "type": "text", "text": "Compact final answer." }
+            ]
+        }))
+        .unwrap()
+        .into();
+        cache.save(
+            target.clone(),
+            "owned",
+            None,
+            &[huge_tool_with_short_prose],
+            false,
+            Some(900),
+        );
+        let fallback = cache.get(&target).expect("prose fits disk budget");
+        assert!(!fallback.hydrated);
+        assert_eq!(fallback.messages.len(), 1);
+        assert_eq!(fallback.messages[0].body, "Compact final answer.");
+        assert!(fallback.messages[0].parts.is_empty());
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let encoded = disk::encode(cache.entries.clone());
+            let decoded = disk::decode(&encoded);
+            assert_eq!(decoded.len(), 1);
+            let disk_snap = decoded[0].disk.as_ref().unwrap();
+            assert_eq!(disk_snap.messages.len(), 1);
+            assert_eq!(disk_snap.messages[0].body, "Compact final answer.");
+        }
     }
 }

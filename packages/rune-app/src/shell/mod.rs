@@ -173,16 +173,12 @@ fn body(
         return launcher_view::view(s);
     }
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
-    let body = if let Some(departing) = crate::chat::switch_display::current(s) {
-        departing.view()
-    } else {
-        match &s.screen {
-            _ if crate::launcher::pending_selection(s).is_some() => history_loading(),
-            Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
-            Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
-            Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
-            Screen::Chat { .. } => conversation(s, cx),
-        }
+    let body = match &s.screen {
+        _ if crate::launcher::pending_selection(s).is_some() => history_loading(),
+        Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
+        Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
+        Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
+        Screen::Chat { .. } => conversation(s, cx),
     };
     panels::view(s, touch_controls(s, cx), has_project, body)
 }

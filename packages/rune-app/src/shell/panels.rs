@@ -605,7 +605,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             || !crate::timeline::conversation_shown(s)
             || s.reader
                 .as_ref()
-                .is_some_and(crate::chat::reader::Reader::has_visible_window))
+                .is_some_and(|reader| reader.has_visible_window() || reader.has_empty_preview()))
         && let Some(drawn) = s
             .reader
             .as_ref()
@@ -879,9 +879,7 @@ fn header(
     mobile_two_row: bool,
     collapsed_actions: bool,
 ) -> El {
-    let title = if let Some(departing) = crate::chat::switch_display::current(s) {
-        &departing.title
-    } else if let Some((_, title)) = crate::launcher::pending_selection(s) {
+    let title = if let Some((_, title)) = crate::launcher::pending_selection(s) {
         title
     } else if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {

@@ -34,7 +34,7 @@ pub(crate) mod server_add;
 mod sessions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
-pub(crate) use sessions::{departing_display, pending_selection};
+pub(crate) use sessions::pending_selection;
 
 pub(crate) fn selection_pending(s: &State) -> bool {
     s.screen.launcher().is_some_and(|launcher| launcher.pending)

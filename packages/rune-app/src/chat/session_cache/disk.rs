@@ -29,26 +29,32 @@ impl Disk {
     }
 }
 
-fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
+pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     let rows: Vec<_> = entries
         .iter()
-        .map(|entry| {
+        .filter_map(|entry| {
+            if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+                return None;
+            }
+            let disk = entry.disk.as_ref()?;
+            if disk.messages.is_empty() {
+                return None;
+            }
             let scope = &entry.scope;
-            let messages: Vec<_> = entry
-                .snapshot
+            let messages: Vec<_> = disk
                 .messages
                 .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
-            json!([
+            Some(json!([
                 scope.server,
                 scope.root,
                 scope.session,
                 scope.placement,
-                entry.snapshot.can_older,
+                disk.can_older,
                 messages,
-                entry.snapshot.avail_tokens
-            ])
+                disk.avail_tokens
+            ]))
         })
         .collect();
     for start in 0..rows.len() {
@@ -61,7 +67,7 @@ fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     b"[]".to_vec()
 }
 
-fn decode(bytes: &[u8]) -> Vec<Entry> {
+pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
     if bytes.len() > FILE_BYTES {
         return Vec::new();
     }
@@ -117,11 +123,14 @@ fn decode(bytes: &[u8]) -> Vec<Entry> {
             Some(Entry {
                 scope,
                 workspace: None,
-                snapshot: super::Snapshot {
+                fence: None,
+                warm: None,
+                disk: Some(super::Snapshot {
                     messages,
                     can_older,
                     avail_tokens: value[6].as_u64(),
-                },
+                    hydrated: false,
+                }),
                 bytes,
             })
         })
@@ -224,7 +233,7 @@ fn disk_keeps_only_bounded_scoped_prose() {
         usage: None,
     }
     .into();
-    cache.save(scope.clone(), "owned", &[row], false, None);
+    cache.save(scope.clone(), "owned", None, &[row], false, None);
     let bytes = encode(cache.entries.clone());
     assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
     let mut restored = Cache::default();

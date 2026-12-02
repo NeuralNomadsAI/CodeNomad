@@ -21,7 +21,6 @@ pub(super) struct ColdSelection {
     window: Option<WindowPrefetch>,
     fence: codenomad_client::backend::HistoryFence,
     retried: bool,
-    departing: Option<crate::chat::switch_display::Display>,
 }
 
 pub(super) struct ColdHistory {
@@ -29,7 +28,6 @@ pub(super) struct ColdHistory {
     window: Option<WindowPrefetch>,
     fence: codenomad_client::backend::HistoryFence,
     selection: bool,
-    departing: Option<crate::chat::switch_display::Display>,
 }
 
 pub(super) fn placement_fence(
@@ -53,7 +51,6 @@ fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
         window: None,
         fence,
         selection: false,
-        departing: None,
     })
 }
 
@@ -78,7 +75,6 @@ impl ColdSelection {
             window: self.window.filter(|_| reusable),
             fence: self.fence,
             selection: true,
-            departing: self.departing,
         })
     }
 }
@@ -113,7 +109,6 @@ pub(super) fn retry_cold_selection(
         window: None,
         fence: candidate.history_fence(),
         retried: true,
-        departing: pending.departing,
     });
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
@@ -136,15 +131,6 @@ pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
         && l.pending_connection_generation == l.connection_generation
         && !l.authentication_required)
         .then_some((&selection.id, &selection.title))
-}
-
-pub(crate) fn departing_display(s: &State) -> Option<&crate::chat::switch_display::Display> {
-    s.screen
-        .launcher()?
-        .cold_selection
-        .as_ref()?
-        .departing
-        .as_ref()
 }
 
 fn cursor_hash(cursor: &str) -> u64 {
@@ -836,9 +822,6 @@ fn choose_from_inner(
         crate::timeline::suspend_for_selection(s);
     }
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
-    let departing = known
-        .as_ref()
-        .and_then(|_| crate::chat::switch_display::Display::capture(s));
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
@@ -897,7 +880,6 @@ fn choose_from_inner(
             window,
             fence,
             retried: false,
-            departing,
         });
         (l.wake)();
         stamp_out
@@ -1347,22 +1329,32 @@ fn bind_at(
     {
         if cold.selection {
             reader.prioritize_first_draw();
-            if same_checkout {
-                reader.departing_display = cold.departing.take().map(Box::new);
-            }
         }
         if may_restore
             && let Some(scope) = &cache_scope
             && let Some(snapshot) = s.session_snapshots.get(scope)
-            && reader.mark_cached_preview(cold.fence.clone())
         {
-            let skip = snapshot
-                .messages
-                .len()
-                .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS);
-            s.messages = snapshot.messages.into_iter().skip(skip).collect();
-            s.can_older = snapshot.can_older || skip > 0;
-            reader.cached_context_avail = snapshot.avail_tokens;
+            if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
+                if reader.mark_cached_empty_preview(cold.fence.clone()) {
+                    s.messages.clear();
+                    s.can_older = false;
+                    reader.cached_context_avail = snapshot.avail_tokens;
+                }
+            } else if !snapshot.messages.is_empty()
+                && reader.mark_cached_preview(cold.fence.clone())
+            {
+                let skip = if snapshot.hydrated {
+                    0
+                } else {
+                    snapshot
+                        .messages
+                        .len()
+                        .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS)
+                };
+                s.messages = snapshot.messages.into_iter().skip(skip).collect();
+                s.can_older = snapshot.can_older || skip > 0;
+                reader.cached_context_avail = snapshot.avail_tokens;
+            }
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
     }
