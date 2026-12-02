@@ -922,12 +922,12 @@ jobs:
     needs: [gate, prepare-release, build-rune-android]
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
     outputs:
       signed: ${{ steps.android-signing.outputs.signed }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
+      TAG: ${{ needs.gate.outputs.tag }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
@@ -995,6 +995,7 @@ jobs:
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Stage signed Android updater fragment
+        id: android-updater
         if: ${{ steps.android-signing.outputs.signed == 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
         shell: bash
         env:
@@ -1002,15 +1003,20 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if ! grep -Fq 'android-arm64' scripts/rune/updater-artifacts.mjs; then
+            echo "::notice::updater-artifacts.mjs at ${GITHUB_SHA} does not support android-arm64; skipping Android updater fragment."
+            exit 0
+          fi
           mkdir -p target/rune-updater
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           node scripts/rune/updater-artifacts.mjs sign "$APK" --version "$VERSION" --out "${APK}.sig"
           node scripts/rune/updater-artifacts.mjs stage android-arm64 \
             --artifact "$APK" --signature "${APK}.sig" --version "$VERSION" --output target/rune-updater
           node scripts/rune/updater-artifacts.mjs sign target/rune-updater/android-arm64.json --version "$VERSION"
+          echo "staged=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android updater fragment
-        if: ${{ steps.android-signing.outputs.signed == 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        if: ${{ steps.android-updater.outputs.staged == 'true' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: updater-rune-${{ github.run_id }}-android-arm64
@@ -1048,7 +1054,6 @@ jobs:
     needs: [gate, prepare-release, sign-rune-android]
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
@@ -1126,8 +1131,7 @@ jobs:
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
-      - name: Check whether publication already succeeded
-        id: publication
+      - name: Verify draft release before publication
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1135,35 +1139,21 @@ jobs:
           set -euo pipefail
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
           jq -e --arg tag "$TAG" --argjson pre "$PRERELEASE" \
-            '.tag_name == $tag and .prerelease == $pre' <<< "$RELEASE" >/dev/null
-          if jq -e '.draft == false' <<< "$RELEASE" >/dev/null; then
-            APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
-            if [[ "$ANDROID_SIGNED" != true ]]; then
-              APK="${APK%.apk}-debug.apk"
-            fi
-            jq -e --arg apk "$APK" --arg label "$APK (versionCode $ANDROID_VERSION_CODE)" \
-              --argjson android "$ANDROID_UPLOADED" '
-                [.assets[] | select(.name == $apk and .state == "uploaded")]
-                | if $android then length == 1 and .[0].label == $label else length == 0 end
-              ' <<< "$RELEASE" >/dev/null
-            echo 'published=true' >> "$GITHUB_OUTPUT"
-          fi
+            '.draft == true and .tag_name == $tag and .prerelease == $pre' <<< "$RELEASE" >/dev/null
 
       - name: Checkout
-        if: ${{ steps.publication.outputs.published != 'true' }}
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
       - name: Setup Node
-        if: ${{ steps.publication.outputs.published != 'true' }}
         uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
 
       - name: Download Rune updater fragments
-        if: ${{ steps.publication.outputs.published != 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: updater-rune-${{ github.run_id }}-*
@@ -1171,7 +1161,6 @@ jobs:
           merge-multiple: true
 
       - name: Reconcile Android assets on the draft
-        if: ${{ steps.publication.outputs.published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1198,7 +1187,7 @@ jobs:
           done
 
       - name: Verify updater fragments and uploaded payloads
-        if: ${{ steps.publication.outputs.published != 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1210,9 +1199,13 @@ jobs:
           if [[ "$ANDROID_SIGNED" != true ]]; then
             rm -f updater-rune-receipts/android-arm64.json{,.sig}
           fi
+          INCLUDE_ANDROID_PAYLOAD=false
+          if [[ "$ANDROID_SIGNED" == true && -f updater-rune-receipts/android-arm64.json ]]; then
+            INCLUDE_ANDROID_PAYLOAD=true
+          fi
           mkdir updater-rune-payloads
-          jq -r --arg apk "$APK_NAME" \
-            '.assets[] | select(.name == $apk or (.name | test("^CodeNomad-Rune-(linux|macos|windows)-[A-Za-z0-9._+-]+$"))) | [.id, .name] | @tsv' \
+          jq -r --arg apk "$APK_NAME" --argjson include_android "$INCLUDE_ANDROID_PAYLOAD" \
+            '.assets[] | select(($include_android and .name == $apk) or (.name | test("^CodeNomad-Rune-(linux|macos|windows)-[A-Za-z0-9._+-]+$"))) | [.id, .name] | @tsv' \
             release-assets.json > updater-rune-assets.tsv
           while IFS=$'\t' read -r id name; do
             [[ "$id" =~ ^[0-9]+$ ]]
@@ -1227,7 +1220,7 @@ jobs:
             --output latest-rune.json
 
       - name: Sign the verified manifest
-        if: ${{ steps.publication.outputs.published != 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -1235,7 +1228,7 @@ jobs:
 
       - name: Verify and upload the signed manifest
         id: verified-manifest
-        if: ${{ steps.publication.outputs.published != 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1252,7 +1245,6 @@ jobs:
           done
 
       - name: Publish Rune release
-        if: ${{ steps.publication.outputs.published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
