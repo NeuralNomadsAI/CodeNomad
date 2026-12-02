@@ -148,6 +148,13 @@ fn text_action<S: 'static>(
     } else {
         t.color("surface-control")
     };
+    let min_h = t
+        .length(if layout::touch_controls() {
+            crate::Length::TouchTarget
+        } else {
+            crate::Length::Control
+        })
+        .px();
     let mut btn = row()
         .key(key)
         .role("button")
@@ -155,7 +162,7 @@ fn text_action<S: 'static>(
         .disabled(disabled)
         .aria_disabled(disabled)
         .focusable(!disabled)
-        .min_h(t.length(crate::Length::Control).px())
+        .min_h(min_h)
         .px(t.space(Space::Sm).px())
         .center_y()
         .fill(bg)
@@ -190,7 +197,13 @@ fn icon_action<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
-    let size = t.length(crate::Length::Control).px();
+    let size = t
+        .length(if layout::touch_controls() {
+            crate::Length::TouchTarget
+        } else {
+            crate::Length::Control
+        })
+        .px();
     let active = pressed && !disabled;
     let fg = if disabled {
         t.color("text-muted")
@@ -445,7 +458,7 @@ pub fn dock<S: 'static>(
                     false,
                     false,
                     Rc::new(on_settings),
-                    Some(close_rc),
+                    Some(close_rc.clone()),
                 )),
         );
 
@@ -510,12 +523,14 @@ pub fn dock<S: 'static>(
     let default_left = (vw - width - margin).max(margin);
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
     let max_height = (vh - 2.0 * margin).max(0.0);
+    let panel_escape = close_rc;
     let panel = floating
         .track_frame::<S>(
             col()
                 .key("live-voice-conversation")
                 .role("dialog")
                 .label(props.title)
+                .focus_return("composer-conversation")
                 .w(width)
                 .max_w(width)
                 .max_h(max_height)
@@ -523,7 +538,17 @@ pub fn dock<S: 'static>(
                 .min_h(0.0)
                 .fill(t.color("surface-overlay"))
                 .border(1.0, t.color("border-base"))
-                .on_press(|_: &mut S| {}),
+                .on_press(|_: &mut S| {})
+                .on_mount(|_: &mut S, tx| tx.focus("live-voice-close", tx.focus_visible()))
+                .on_key_preview(move |s: &mut S, event, tx| {
+                    if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                        if !tx.key_repeat() {
+                            panel_escape(s, tx);
+                        }
+                        return true;
+                    }
+                    false
+                }),
         )
         .child(header)
         .child(divider())
@@ -533,6 +558,7 @@ pub fn dock<S: 'static>(
 
     k.elevate(panel, &k.elevation.floating)
         .pin(Some(left), Some(top), None, None)
+        .unmirrored()
 }
 
 /// First-use Live Voice consent confirmation floating window.
@@ -662,6 +688,7 @@ pub fn consent_dialog<S: 'static>(
     );
 
     let panel_escape = cancel_rc.clone();
+    let modal_cancel = cancel_rc.clone();
     let footer = row()
         .w_full()
         .min_w(0.0)
@@ -670,14 +697,17 @@ pub fn consent_dialog<S: 'static>(
         .justify_end()
         .center_y()
         .separate(Space::Sm)
-        .child(text_action(
-            "live-voice-consent-cancel",
-            props.cancel_label,
-            false,
-            false,
-            cancel_rc.clone(),
-            Some(cancel_rc.clone()),
-        ))
+        .child(
+            text_action(
+                "live-voice-consent-cancel",
+                props.cancel_label,
+                false,
+                false,
+                cancel_rc.clone(),
+                Some(cancel_rc.clone()),
+            )
+            .autofocus(),
+        )
         .child(text_action(
             "live-voice-consent-confirm",
             props.confirm_label,
@@ -710,6 +740,8 @@ pub fn consent_dialog<S: 'static>(
                 .key("live-voice-consent")
                 .role("dialog")
                 .label(props.title)
+                .focus_return("composer-conversation")
+                .modal_tx(true, move |s: &mut S, tx| modal_cancel(s, tx))
                 .w(width)
                 .max_w(width)
                 .max_h(max_height)
@@ -737,6 +769,7 @@ pub fn consent_dialog<S: 'static>(
 
     k.elevate(panel, &k.elevation.floating)
         .pin(Some(left), Some(top), None, None)
+        .unmirrored()
 }
 
 /// Compact Classic Conversation Mode bar with global Pause/Resume & Stop playback controls.

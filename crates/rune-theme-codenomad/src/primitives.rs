@@ -71,6 +71,25 @@ pub(crate) fn bordered_icon_button<S: 'static>(
     spec: BorderedIconButtonSpec,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    bordered_icon_button_with_mirror(glyph, label, spec, false, press)
+}
+
+pub(crate) fn bordered_icon_button_mirrored<S: 'static>(
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    spec: BorderedIconButtonSpec,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    bordered_icon_button_with_mirror(glyph, label, spec, true, press)
+}
+
+fn bordered_icon_button_with_mirror<S: 'static>(
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    spec: BorderedIconButtonSpec,
+    mirror_in_rtl: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let t = tokens(spec.dark);
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let pressed = spec.active == Some(true) && !spec.disabled;
@@ -87,6 +106,10 @@ pub(crate) fn bordered_icon_button<S: 'static>(
         "icon-button-color"
     });
     let label = label.into();
+    let mut glyph_el = icon(glyph, spec.glyph_size).color(ink).a11y_hidden();
+    if mirror_in_rtl {
+        glyph_el = glyph_el.mirror_in_rtl();
+    }
     let mut button = row()
         .size(spec.side, spec.side)
         .center()
@@ -103,7 +126,7 @@ pub(crate) fn bordered_icon_button<S: 'static>(
             t.metric("windowIconFocus", "outlineOffset").px(),
             t.color("focus-ring-color"),
         )
-        .child(icon(glyph, spec.glyph_size).color(ink).a11y_hidden());
+        .child(glyph_el);
     if let Some(checked) = spec.active {
         button = button.checked(checked);
     }
@@ -129,9 +152,64 @@ pub(crate) fn control_icon_button<S: 'static>(
     activate_on_space: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    control_icon_button_with_mirror(
+        glyph,
+        label,
+        side,
+        disabled,
+        disabled_opacity,
+        activate_on_space,
+        false,
+        press,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn control_icon_button_mirrored<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    side: f32,
+    disabled: bool,
+    disabled_opacity: f32,
+    activate_on_space: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    control_icon_button_with_mirror(
+        glyph,
+        label,
+        side,
+        disabled,
+        disabled_opacity,
+        activate_on_space,
+        true,
+        press,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn control_icon_button_with_mirror<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    side: f32,
+    disabled: bool,
+    disabled_opacity: f32,
+    activate_on_space: bool,
+    mirror_in_rtl: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
+    let mut glyph_el = icon(glyph, 16.0)
+        .color(t.color(if disabled {
+            "text-muted"
+        } else {
+            "text-primary"
+        }))
+        .a11y_hidden();
+    if mirror_in_rtl {
+        glyph_el = glyph_el.mirror_in_rtl();
+    }
     let mut btn = el()
         .role("button")
         .label(label)
@@ -143,15 +221,7 @@ pub(crate) fn control_icon_button<S: 'static>(
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .motion(Spring::NONE)
-        .child(
-            icon(glyph, 16.0)
-                .color(t.color(if disabled {
-                    "text-muted"
-                } else {
-                    "text-primary"
-                }))
-                .a11y_hidden(),
-        );
+        .child(glyph_el);
     if disabled {
         btn = btn.opacity(disabled_opacity);
     } else {
@@ -169,7 +239,7 @@ pub(crate) fn control_icon_button<S: 'static>(
     btn.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
-/// Shared 20x20 accessible info-button container used by Settings and Status info tips.
+/// Shared accessible info-button container used by Settings and Status info tips.
 pub(crate) fn info_button_base<S: 'static>(
     label: &str,
     description: &str,
@@ -177,11 +247,18 @@ pub(crate) fn info_button_base<S: 'static>(
     content: El,
     action: TxAction<S>,
 ) -> El {
+    let side = if layout::touch_controls() {
+        tokens(layout::dark())
+            .length(crate::Length::TouchTarget)
+            .px()
+    } else {
+        20.0
+    };
     el().role("button")
         .label(label)
         .description(description)
         .focusable(true)
-        .size(20.0, 20.0)
+        .size(side, side)
         .center()
         .focus_ring(2.0, 1.0, focus_ring_color)
         .child(content)

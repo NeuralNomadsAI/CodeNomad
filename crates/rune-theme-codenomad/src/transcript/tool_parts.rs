@@ -267,44 +267,31 @@ pub fn technical_group(header: Option<El>, parts: Option<El>) -> El {
 
 /// Indented children container for an expanded reasoning group matching Solid
 /// `.message-technical-group-parts.message-reasoning-group-parts`.
-pub fn reasoning_group_parts(rtl: bool) -> El {
+pub fn reasoning_group_parts(_rtl: bool) -> El {
     let t = tokens(dark());
     let margin = 7.0;
     let pad = t.space(Space::Md).px();
-    let borders = if rtl {
-        [0.0, 1.0, 0.0, 0.0]
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    };
-    let base = col()
+    col()
         .w_full()
         .min_w(0.0)
         .gap(1.0)
-        .border_sides(borders, t.color("border-base"))
-        .border_layout();
-    if rtl {
-        base.mr(margin).pr(pad)
-    } else {
-        base.ml(margin).pl(pad)
-    }
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.color("border-base"))
+        .border_layout()
+        .ml(margin)
+        .pl(pad)
 }
 
 /// Indented children container for an expanded tool group matching Solid
 /// `.message-technical-group-parts`.
-pub fn technical_group_parts(rtl: bool) -> El {
+pub fn technical_group_parts(_rtl: bool) -> El {
     let t = tokens(dark());
     let pad = 20.0;
-    let borders = if rtl {
-        [0.0, 1.0, 0.0, 0.0]
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    };
-    let base = col()
+    col()
         .w_full()
         .min_w(0.0)
-        .border_sides(borders, t.color("border-base"))
-        .border_layout();
-    if rtl { base.pr(pad) } else { base.pl(pad) }
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.color("border-base"))
+        .border_layout()
+        .pl(pad)
 }
 
 /// Bordered todo list matching Solid `.tool-call-todos`.

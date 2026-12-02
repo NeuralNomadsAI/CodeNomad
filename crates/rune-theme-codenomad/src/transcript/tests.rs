@@ -494,3 +494,56 @@ fn queued_copy_icon_and_four_inline_actions_fit_at_threshold() {
         "all four inline queued actions must fit within 448px: remove={remove:?}"
     );
 }
+
+#[test]
+fn rtl_reasoning_and_technical_group_parts_single_mirror_to_inline_start() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(400.0)
+                    .dir(rune::Direction::Rtl)
+                    .child(
+                        reasoning_group_parts(true)
+                            .key("reasoning-parts")
+                            .child(rune::el().key("reasoning-child").w_full().h(20.0)),
+                    )
+                    .child(
+                        technical_group_parts(true)
+                            .key("technical-parts")
+                            .child(rune::el().key("technical-child").w_full().h(20.0)),
+                    )
+            })
+        },
+        (400.0, 120.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+
+    let r_group = find("reasoning-parts");
+    let r_child = find("reasoning-child");
+    let r_left_gap = r_child[0] - r_group[0];
+    let r_right_gap = (r_group[0] + r_group[2]) - (r_child[0] + r_child[2]);
+    assert!(
+        r_right_gap > 8.0 && r_left_gap < 1.0,
+        "RTL reasoning_group_parts must indent from right edge, not left: group={r_group:?} child={r_child:?}"
+    );
+
+    let t_group = find("technical-parts");
+    let t_child = find("technical-child");
+    let t_left_gap = t_child[0] - t_group[0];
+    let t_right_gap = (t_group[0] + t_group[2]) - (t_child[0] + t_child[2]);
+    assert!(
+        t_right_gap >= 20.0 && t_left_gap < 1.0,
+        "RTL technical_group_parts must indent from right edge, not left: group={t_group:?} child={t_child:?}"
+    );
+}

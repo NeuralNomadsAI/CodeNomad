@@ -54,16 +54,25 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     };
     let assert_expanded = |rt: &rune::Runtime<State>, expanded| {
         let tree = rt.accessibility_json();
-        let button = node(&tree, TOGGLE).expect("customization button in accessibility tree");
-        let state = if expanded { "expanded" } else { "collapsed" };
-        assert!(
-            button["states"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|value| value == state),
-            "{button}"
-        );
+        if expanded {
+            let dialog =
+                node(&tree, POPOVER).expect("modal customization dialog in accessibility tree");
+            assert_eq!(dialog["role"], "dialog");
+            assert!(
+                node(&tree, TOGGLE).is_none(),
+                "background toggle must stay inert in accessibility tree while modal dialog is open"
+            );
+        } else {
+            let button = node(&tree, TOGGLE).expect("customization button in accessibility tree");
+            assert!(
+                button["states"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value == "collapsed"),
+                "{button}"
+            );
+        }
         assert_eq!(rt.find(POPOVER).is_some(), expanded);
     };
 
@@ -85,23 +94,32 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
         assert_expanded(&rt, false);
     }
 
+    // Outside click dismisses the modal popover without clicking through to background tabs.
     click(&mut rt, TOGGLE);
+    assert_expanded(&rt, true);
+    click(&mut rt, "right-panel-tab-0");
+    assert_expanded(&rt, false);
+    assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Missions);
     click(&mut rt, "right-panel-tab-0");
     assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Status);
-    assert_expanded(&rt, false);
     assert!(
         rt.elements().iter().any(|element| {
             element.key.as_deref() == Some("right-panel-tab-0") && element.focused
         })
     );
 
+    // While streaming, the modal dialog traps focus away from composer and Escape dismisses it
+    // without triggering stream abort.
     click(&mut rt, TOGGLE);
     rt.update(|s, tx| {
         s.phase = Phase::Streaming;
         tx.focus("composer", true);
     });
     frame(&mut rt);
-    assert!(rt.state.draft.focused);
+    assert!(
+        !rt.state.draft.focused,
+        "modal customization dialog must trap focus away from composer"
+    );
     rt.key(rune::KeyEvent {
         key: rune::Key::Escape,
         mods: rune::Mods::default(),

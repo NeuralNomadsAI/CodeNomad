@@ -227,10 +227,37 @@ pub(super) fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Sc
     )
     .key("mission-delete-sessions-checkbox");
 
+    let modal_owner = owner.clone();
+    let escape_owner = owner.clone();
     let mut card = mtheme::delete_confirm_card(t("missions.control.delete"), &draft.title)
         .key("mission-delete-dialog")
         .role("alertdialog")
         .label(t("missions.control.delete"))
+        .focus_return("mission-toolbar-delete")
+        .modal_tx(true, move |state: &mut S, tx| {
+            if let Some(panel) = modal_owner.get(state).0
+                && !panel.one_time.busy
+            {
+                panel.one_time.close();
+                tx.return_focus("mission-toolbar-delete", tx.focus_visible());
+                tx.instant();
+            }
+        })
+        .on_key(move |state: &mut S, key, tx| {
+            if !tx.key_repeat()
+                && key.mods == rune::Mods::default()
+                && key.key == rune::Key::Escape
+                && let Some(panel) = escape_owner.get(state).0
+                && !panel.one_time.busy
+            {
+                panel.one_time.close();
+                tx.return_focus("mission-toolbar-delete", tx.focus_visible());
+                tx.instant();
+                true
+            } else {
+                false
+            }
+        })
         .child(chrome::setting_row_with_info(delete_label, None, checkbox))
         .child(
             text(t("missions.cleanup.preserved"))
@@ -278,11 +305,13 @@ pub(super) fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Sc
                     move |state: &mut S, tx| {
                         if let Some(panel) = cancel_owner.get(state).0 {
                             panel.one_time.close();
+                            tx.return_focus("mission-toolbar-delete", tx.focus_visible());
                             tx.instant();
                         }
                     },
                 )
-                .key("mission-delete-cancel"),
+                .key("mission-delete-cancel")
+                .autofocus(),
             ),
     )
 }

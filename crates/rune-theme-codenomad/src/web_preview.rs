@@ -2,7 +2,7 @@
 use crate::{
     Space, TextRole, field_kit,
     layout::{self, Layout},
-    primitives::{BorderedIconButtonSpec, bordered_icon_button},
+    primitives::{BorderedIconButtonSpec, bordered_icon_button, bordered_icon_button_mirrored},
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
@@ -17,7 +17,17 @@ fn toolbar_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button_state(key, glyph, label, disabled, None, press)
+    toolbar_icon_button_state_inner(key, glyph, label, disabled, None, false, press)
+}
+
+fn toolbar_icon_button_mirrored<S: 'static>(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    toolbar_icon_button_state_inner(key, glyph, label, disabled, None, true, press)
 }
 
 fn toolbar_icon_button_state<S: 'static>(
@@ -28,25 +38,37 @@ fn toolbar_icon_button_state<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    toolbar_icon_button_state_inner(key, glyph, label, disabled, active, false, press)
+}
+
+fn toolbar_icon_button_state_inner<S: 'static>(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    active: Option<bool>,
+    mirror_in_rtl: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let glyph_size = t.space(Space::Lg).px();
-    bordered_icon_button(
-        glyph,
-        label,
-        BorderedIconButtonSpec {
-            dark,
-            side: glyph_size * 2.0,
-            glyph_size,
-            border_width: t.metric("windowIconFocus", "outlineWidth").px(),
-            idle_fill_role: "surface-control",
-            ink_role: None,
-            active,
-            disabled,
-        },
-        press,
-    )
-    .key(key)
+    let spec = BorderedIconButtonSpec {
+        dark,
+        side: glyph_size * 2.0,
+        glyph_size,
+        border_width: t.metric("windowIconFocus", "outlineWidth").px(),
+        idle_fill_role: "surface-control",
+        ink_role: None,
+        active,
+        disabled,
+    };
+    let btn = if mirror_in_rtl {
+        bordered_icon_button_mirrored(glyph, label, spec, press)
+    } else {
+        bordered_icon_button(glyph, label, spec, press)
+    };
+    btn.key(key)
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
@@ -169,8 +191,8 @@ pub fn toolbar<S: 'static>(
     address_row = address_row.child(address_input.grow(1.0).shrink().min_w(0.0));
 
     let navigation = [
-        toolbar_icon_button("web-preview-back", &BACK, back_label, !can_back, on_back),
-        toolbar_icon_button(
+        toolbar_icon_button_mirrored("web-preview-back", &BACK, back_label, !can_back, on_back),
+        toolbar_icon_button_mirrored(
             "web-preview-forward",
             &FORWARD,
             forward_label,
@@ -185,7 +207,7 @@ pub fn toolbar<S: 'static>(
             on_refresh,
         ),
     ];
-    let go = toolbar_icon_button(
+    let go = toolbar_icon_button_mirrored(
         "web-preview-go",
         &FORWARD,
         go_label,

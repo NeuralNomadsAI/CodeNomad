@@ -79,6 +79,62 @@ pub fn icon_button<S: 'static>(
     }
 }
 
+pub(crate) fn icon_button_mirrored<S: 'static>(
+    glyph: &'static Glyph,
+    name: impl Into<String>,
+    disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let name = name.into();
+    let dark = dark();
+    let t = crate::tokens(dark);
+    let k = kit(dark);
+    let m = k
+        .metrics
+        .icon_button
+        .as_ref()
+        .expect("theme kit icon_button metrics")
+        .small;
+    let active_on = active == Some(true) && !disabled;
+    let (fill, hover, ink) = if active_on {
+        let (active_bg, active_hover) = t.icon_toggle_active_fills();
+        (active_bg, active_hover, t.color("text-primary"))
+    } else {
+        (Color::TRANSPARENT, k.c.hover, k.c.icon_muted)
+    };
+    let mut btn = row()
+        .role("button")
+        .size(m.size, m.size)
+        .center()
+        .radius(m.radius)
+        .label(name.clone())
+        .help(name)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .fill(fill)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
+        .child(
+            rune::icon(glyph, m.icon)
+                .key("icon")
+                .color(ink)
+                .mirror_in_rtl()
+                .a11y_hidden(),
+        );
+    if let Some(checked) = active {
+        btn = btn.checked(checked);
+    }
+    if disabled {
+        btn.opacity(0.45)
+    } else {
+        btn.hover(hover).on_press_tx(press)
+    }
+}
+
 pub fn toolbar_icon_button<S: 'static>(
     glyph: &'static Glyph,
     name: impl Into<String>,
@@ -245,11 +301,13 @@ pub fn fit_modes<S: 'static>(
         .border_layout()
         .children(labels.iter().enumerate().map(|(i, &label)| {
             let pick = select.clone();
+            let key_pick = select.clone();
             let active = selected == Some(i);
             let segment = row()
                 .key(format!("segment{i}"))
                 .role("radio")
                 .label(label)
+                .checked(active)
                 .position_in_set(i + 1, labels.len())
                 .focusable(true)
                 .focus_selected(active)
@@ -266,7 +324,10 @@ pub fn fit_modes<S: 'static>(
                         .shrink()
                         .a11y_hidden(),
                 )
-                .on_press_tx(move |s, tx| pick(s, i, tx));
+                .on_press_tx(move |s, tx| pick(s, i, tx))
+                .on_key(crate::primitives::enter_or_space_action(Rc::new(
+                    move |s: &mut S, tx: &mut Tx| key_pick(s, i, tx),
+                )));
             let segment = segment.focus_ring(border, -border, t.color("focus-ring-color"));
             if active {
                 segment.fill(t.color("selection-neutral-strong-bg"))

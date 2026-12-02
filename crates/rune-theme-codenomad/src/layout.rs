@@ -115,6 +115,21 @@ pub fn primary_button_tx<S: 'static>(
     let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
     build_button(label, rune_kit::ButtonVariant::Submit, action)
 }
+pub fn danger_button<S: 'static>(
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    danger_button_tx(label, disabled, move |s, _| press(s))
+}
+pub fn danger_button_tx<S: 'static>(
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
+    build_button(label, rune_kit::ButtonVariant::Danger, action)
+}
 
 type ButtonAction<S> = Rc<dyn Fn(&mut S, &mut rune::Tx)>;
 

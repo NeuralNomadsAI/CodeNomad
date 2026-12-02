@@ -350,5 +350,5 @@ pub fn overlay<S: 'static>(
     }
 
     let elevated = k.elevate(panel, &k.elevation.floating);
-    layer.push(elevated.pin(Some(left), Some(top), None, None));
+    layer.push(elevated.pin(Some(left), Some(top), None, None).unmirrored());
 }

@@ -196,6 +196,7 @@ mod tests {
         panel_h: f32,
         clicks: usize,
         offset: [f32; 2],
+        rtl: bool,
     }
 
     fn test_view(s: &TestState, _cx: &mut Cx<TestState>) -> El {
@@ -223,19 +224,24 @@ mod tests {
         );
         let host = layout::with_overlays(
             el().w(vw).h(vh),
-            vec![panel.pin(Some(left), Some(top), None, None)],
+            vec![panel.pin(Some(left), Some(top), None, None).unmirrored()],
         )
         .on_layout_tx(|s: &mut TestState, bounds, tx| {
             if !s.floating.set_host_bounds(bounds) {
                 tx.live_only();
             }
         });
-        col()
+        let root = col()
             .w(vw + s.offset[0])
             .h(vh + s.offset[1])
             .pl(s.offset[0])
             .pt(s.offset[1])
-            .child(host)
+            .child(host);
+        if s.rtl {
+            root.dir(rune::Direction::Rtl)
+        } else {
+            root
+        }
     }
 
     #[test]
@@ -245,6 +251,7 @@ mod tests {
             panel_h: 100.0,
             clicks: 0,
             offset: [0.0, 0.0],
+            rtl: false,
         };
         s.floating.position = Some([20.0, 288.0]);
         let mut rt = Runtime::new(s, test_view, (400.0, 400.0), Env::new(true, 1.0));
@@ -285,6 +292,7 @@ mod tests {
             panel_h: 100.0,
             clicks: 0,
             offset: [24.0, 40.0],
+            rtl: false,
         };
         let mut rt = Runtime::new(s, test_view, (424.0, 440.0), Env::new(true, 1.0));
         rt.frame(0.016);
@@ -332,6 +340,7 @@ mod tests {
             panel_h: 100.0,
             clicks: 0,
             offset: [0.0, 0.0],
+            rtl: false,
         };
         s.floating.position = Some([40.0, 50.0]);
         let mut rt = Runtime::new(s, test_view, (400.0, 400.0), Env::new(true, 1.0));
@@ -344,5 +353,55 @@ mod tests {
         });
         rt.frame(0.016);
         assert_eq!(rt.state.floating.position, Some([40.0, 50.0]));
+    }
+
+    #[test]
+    fn dragging_in_rtl_moves_physically_right_without_teleportation() {
+        let s = TestState {
+            floating: FloatingWindow::default(),
+            panel_h: 100.0,
+            clicks: 0,
+            offset: [24.0, 40.0],
+            rtl: true,
+        };
+        let mut rt = Runtime::new(s, test_view, (424.0, 440.0), Env::new(true, 1.0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let before = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("floating-panel"))
+            .unwrap()
+            .visible;
+
+        let (hx, hy) = rt.find("drag-handle").expect("drag handle");
+        rt.pointer_down(hx, hy);
+        rt.frame(0.016);
+        let on_down = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("floating-panel"))
+            .unwrap()
+            .visible;
+        assert!(
+            (on_down[0] - before[0]).abs() <= 0.5 && (on_down[1] - before[1]).abs() <= 0.5,
+            "pointer_down in RTL must not teleport window: before={before:?} on_down={on_down:?}"
+        );
+
+        rt.pointer_move(hx + 30.0, hy + 20.0);
+        rt.frame(0.016);
+        rt.pointer_up(hx + 30.0, hy + 20.0);
+        rt.frame(0.016);
+        let after = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("floating-panel"))
+            .unwrap()
+            .visible;
+        assert!(
+            (after[0] - (before[0] + 30.0)).abs() <= 1.5
+                && (after[1] - (before[1] + 20.0)).abs() <= 1.5,
+            "RTL drag right (+dx) must move physically right: before={before:?} after={after:?}"
+        );
     }
 }

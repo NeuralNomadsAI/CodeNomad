@@ -25,7 +25,13 @@ pub fn permissions_toggle<S: 'static>(
     let control_bg = t.color("surface-control");
     let inactive_hover = t.color("surface-hover");
     let border = t.color("border-base");
-    let control_h = t.length(Length::Control).px();
+    let control_h = t
+        .length(if layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::Control
+        })
+        .px();
     let icons = [&ZAP, &SHIELD];
 
     let mut group = row()
@@ -50,8 +56,6 @@ pub fn permissions_toggle<S: 'static>(
         };
         let borders = if index == 0 {
             [1.0, 1.0, 1.0, 1.0]
-        } else if rtl {
-            [1.0, 0.0, 1.0, 1.0]
         } else {
             [1.0, 1.0, 1.0, 0.0]
         };
@@ -186,12 +190,17 @@ pub fn status_section_header<S: 'static>(
                 .shrink()
                 .min_w(0.0),
         );
+    let trigger_min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        36.0
+    };
     let mut trigger = row()
         .key("trigger")
         .label(title)
         .grow(1.0)
         .min_w(0.0)
-        .min_h(36.0)
+        .min_h(trigger_min_h)
         .items_center()
         .gap(t.space(Space::Xs).px())
         .pl(t.space(Space::Md).px())
@@ -200,6 +209,11 @@ pub fn status_section_header<S: 'static>(
         .role("button")
         .expanded(expanded)
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .hover(t.color("surface-hover-overlay"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(enter_action(action))
@@ -245,14 +259,25 @@ pub fn status_section_header<S: 'static>(
     let grip_key = format!("status-grip-{section_id}");
     let dragged_key = grip_key.clone();
     let on_drag = Rc::new(on_drag);
+    let (grip_w, grip_h) = if layout::touch_controls() {
+        let side = t.length(Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (20.0, 24.0)
+    };
     let grip = row()
         .key(grip_key)
-        .size(20.0, 24.0)
+        .size(grip_w, grip_h)
         .center()
         .role("button")
         .label(grip_label)
         .help(grip_label)
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .cursor(Cursor::Grab)
         .hover(t.color("message-part-hover"))
         .on_drag(

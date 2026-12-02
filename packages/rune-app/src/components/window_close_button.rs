@@ -32,7 +32,6 @@ pub fn scoped_close_button<S: 'static>(
         .key(key)
         .role("button")
         .label(label)
-        .description(label)
         .help(label)
         .focusable(true)
         .on_hover_change(move |s: &mut S, hovered, _| {
@@ -40,18 +39,85 @@ pub fn scoped_close_button<S: 'static>(
                 state.hovered = hovered;
             }
         })
-        // Preserve HTML's Shift+Enter and held-Enter activation before Rune's focus routing.
+        // Preserve HTML's Shift+Enter and held-Enter activation, plus unmodified Space.
         .on_key(move |s: &mut S, event, tx| {
-            if event.key != rune::Key::Enter
-                || event.mods.cmd
-                || event.mods.ctrl
-                || event.mods.alt
-                || event.mods.logo
-            {
-                return false;
+            let enter = event.key == rune::Key::Enter
+                && !event.mods.cmd
+                && !event.mods.ctrl
+                && !event.mods.alt
+                && !event.mods.logo;
+            if enter {
+                on_enter(s, tx);
+                return true;
             }
-            on_enter(s, tx);
-            true
+            if matches!(&event.key, rune::Key::Text(ch) if ch == " ")
+                && event.mods == rune::Mods::default()
+            {
+                if !tx.key_repeat() {
+                    on_enter(s, tx);
+                }
+                return true;
+            }
+            false
         })
         .on_press_tx(move |s: &mut S, tx| on_close(s, tx))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    #[derive(Default)]
+    struct App {
+        close: WindowCloseState,
+        closed: usize,
+    }
+
+    #[test]
+    fn close_button_activates_on_enter_and_space_without_duplicate_description() {
+        let mut rt = Runtime::new(
+            App::default(),
+            |s, _| {
+                close_button(
+                    &s.close,
+                    "win-close",
+                    true,
+                    Some("Close window"),
+                    |s: &mut App| &mut s.close,
+                    |s: &mut App, _| s.closed += 1,
+                )
+            },
+            (120.0, 60.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let el = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("win-close"))
+            .expect("close button mounted");
+        assert_eq!(el.label.as_deref(), Some("Close window"));
+        assert_eq!(
+            el.description.as_deref(),
+            None,
+            "close button must not duplicate label as description"
+        );
+
+        rt.update(|_, tx| tx.focus("win-close", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.closed, 1, "Space must activate close button");
+
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.closed, 2, "Enter must activate close button");
+    }
 }

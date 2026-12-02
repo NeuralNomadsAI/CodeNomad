@@ -152,6 +152,7 @@ pub fn view<S: 'static>(
     let window = col()
         .key(key)
         .absolute(left, top)
+        .unmirrored()
         .size(width, height)
         .role("dialog")
         .label(title)
@@ -268,4 +269,53 @@ fn diagnostic_window_moves_and_leaves_the_background_interactive() {
     rt.pointer_up(x, y);
     rt.frame(0.02);
     assert!(!rt.state.open);
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_window_drags_physically_right_in_rtl_without_teleportation() {
+    #[derive(Default)]
+    struct State {
+        position: Position,
+    }
+
+    let mut rt = rune::Runtime::new(
+        State::default(),
+        |s, _| {
+            let window = Some(view(
+                "diagnostics",
+                "Diagnostics",
+                None,
+                "Close",
+                None,
+                &s.position,
+                el(),
+                text("Output"),
+                |_: &mut State| {},
+            ));
+            rune_kit::root(col(), window).dir(rune::Direction::Rtl)
+        },
+        (1280.0, 700.0),
+        rune::Env::new(false, 1.0),
+    );
+    for _ in 0..3 {
+        rt.frame(0.02);
+    }
+    let (x, y) = rt.find("diagnostics-drag").expect("draggable title bar");
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    let (down_x, down_y) = rt.find("diagnostics-drag").unwrap();
+    assert!(
+        (down_x - x).abs() < 1.0 && (down_y - y).abs() < 1.0,
+        "RTL pointer_down must not teleport output window: before=({x},{y}) down=({down_x},{down_y})"
+    );
+    rt.pointer_move(x + 40.0, y + 30.0);
+    rt.frame(0.02);
+    rt.pointer_up(x + 40.0, y + 30.0);
+    rt.frame(0.02);
+    let (moved_x, moved_y) = rt.find("diagnostics-drag").unwrap();
+    assert!(
+        (moved_x - (x + 40.0)).abs() < 1.0 && (moved_y - (y + 30.0)).abs() < 1.0,
+        "RTL drag right must move physically right: before=({x},{y}) after=({moved_x},{moved_y})"
+    );
 }

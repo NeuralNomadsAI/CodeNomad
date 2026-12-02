@@ -237,8 +237,12 @@ pub fn customization_popover<S: 'static>(
         );
     let popover = col()
         .key("right-panel-customization-popover")
-        .role("group")
+        .role("dialog")
         .label(title)
+        .focusable(true)
+        .tab_index(-1)
+        .focus_return("right-panel-customize-toggle")
+        .modal_tx(true, on_dismiss)
         .w_full()
         .shrink()
         .min_h(0.0)
@@ -246,7 +250,7 @@ pub fn customization_popover<S: 'static>(
             stick_bottom: false,
         })
         .raise()
-        .fill(t.color("surface-secondary"))
+        .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
         .border_layout()
         .pad(Space::Sm)
@@ -254,14 +258,6 @@ pub fn customization_popover<S: 'static>(
             tx.focus("right-panel-customization-popover", tx.focus_visible());
         })
         .on_background_press_tx(|_: &mut S, tx| tx.live_only())
-        .on_key(move |s, key, tx| {
-            if key.mods == rune::Mods::default() && key.key == rune::Key::Escape {
-                on_dismiss(s, tx);
-                true
-            } else {
-                false
-            }
-        })
         .child(
             col()
                 .key("right-panel-customization-grid")

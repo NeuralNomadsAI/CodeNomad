@@ -28,8 +28,13 @@ pub fn compact_icon_button<S: 'static>(
 
 fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
     let t = tokens(layout::dark());
+    let side = if layout::touch_controls() {
+        t.length(crate::Length::TouchTarget).px()
+    } else {
+        COMPACT_ICON_BTN
+    };
     let btn = row()
-        .size(COMPACT_ICON_BTN, COMPACT_ICON_BTN)
+        .size(side, side)
         .center()
         .role("button")
         .label(label)
@@ -37,6 +42,11 @@ fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expan
         .expanded(expanded)
         .disabled(disabled)
         .focusable(!disabled)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .radius(0.0)
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
@@ -67,16 +77,26 @@ pub(super) fn compact_ghost_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
+    let side = if layout::touch_controls() {
+        t.length(crate::Length::TouchTarget).px()
+    } else {
+        COMPACT_ICON_BTN
+    };
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut btn = row()
-        .size(COMPACT_ICON_BTN, COMPACT_ICON_BTN)
+        .size(side, side)
         .center()
         .role("button")
         .label(label)
         .help(label)
         .disabled(disabled)
         .focusable(!disabled)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .radius(0.0)
         .child(icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden());
     if disabled {
@@ -137,12 +157,20 @@ pub fn activation_switch<S: 'static>(
     } else {
         t.color("surface-canvas")
     };
+    let (sw_w, sw_h) = if layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (32.0, 20.0)
+    };
+    let ox = (sw_w - 32.0) * 0.5;
+    let oy = (sw_h - 20.0) * 0.5;
     let track = el()
         .w(26.0)
         .h(12.0)
         .radius(6.0)
         .fill(track_bg)
-        .pin(Some(3.0), Some(4.0), None, None)
+        .pin(Some(ox + 3.0), Some(oy + 4.0), None, None)
         .a11y_hidden();
     let thumb_left = if checked { 16.0 } else { 2.0 };
     let thumb = el()
@@ -150,14 +178,14 @@ pub fn activation_switch<S: 'static>(
         .h(14.0)
         .radius(7.0)
         .fill(thumb_bg)
-        .pin(Some(thumb_left), Some(3.0), None, None)
+        .pin(Some(ox + thumb_left), Some(oy + 3.0), None, None)
         .a11y_hidden();
 
     let inactive = disabled || locked;
     let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let on_press = action.clone();
     let mut sw = row()
-        .size(32.0, 20.0)
+        .size(sw_w, sw_h)
         .role("switch")
         .label(label)
         .checked(checked)
