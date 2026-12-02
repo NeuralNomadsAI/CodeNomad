@@ -67,10 +67,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bench::positional(&args)?
     };
     let serve = launch.serve;
-    let complete = run(launch).await?;
+    host::log_file::init(&launch);
+    let complete = match run(launch).await {
+        Ok(complete) => complete,
+        Err(err) => {
+            host::log_file::error("app", &format!("CLI server crashed err={err}"));
+            return Err(err);
+        }
+    };
     if serve {
         host::finish(complete);
     }
+    host::log_file::info("app", "Shutdown complete");
     Ok(())
 }
 

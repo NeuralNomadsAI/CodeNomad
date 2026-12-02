@@ -46,13 +46,19 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         idle: Duration::from_secs(86400),
         absolute: Duration::from_secs(7 * 86400),
     };
+    // `CLI_CONFIG` and `CLI_UNRESTRICTED_ROOT` as `serve` reads them; settings beside the data otherwise.
+    let settings = crate::settings::document::Location::resolve(
+        &env::var("CLI_CONFIG").unwrap_or_else(|_| data.to_string_lossy().into_owned()),
+    );
+    let log_destination =
+        host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
+    let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
     Ok(host::Launch {
         root: root.into(),
         identity: Some(identity),
-        // `CLI_CONFIG` and `CLI_UNRESTRICTED_ROOT` as `serve` reads them; settings beside the data otherwise.
-        settings: crate::settings::document::Location::resolve(
-            &env::var("CLI_CONFIG").unwrap_or_else(|_| data.to_string_lossy().into_owned()),
-        ),
+        settings,
+        log_destination,
+        log_level,
         unrestricted: host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
         data,
         binary: binary.into(),

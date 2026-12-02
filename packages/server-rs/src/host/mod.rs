@@ -2,6 +2,7 @@
 //! hosts read on stdout and the commands they write on stdin.
 pub mod addresses;
 pub mod cli;
+pub mod log_file;
 pub mod native_parent;
 pub mod ui;
 
@@ -38,6 +39,11 @@ pub struct Launch {
     pub data: PathBuf,
     /// `--config`: where `config.yaml` and `state.yaml` live.
     pub settings: crate::settings::document::Location,
+    /// `--log-destination` / `CLI_LOG_DESTINATION`: default `<config_dir>/logs/server.log`,
+    /// explicit file path, or `stdout` (file disabled).
+    pub log_destination: log_file::Destination,
+    /// `--log-level` / `CLI_LOG_LEVEL`: minimum severity written to the server log file.
+    pub log_level: log_file::Level,
     /// `--unrestricted-root`: any local folder may be browsed and opened.
     pub unrestricted: bool,
     /// The selected OpenCode executable; empty for the default installation.
@@ -150,6 +156,10 @@ pub fn line(text: &str) {
 
 /// `Local Connection URL : …`, then the remote listener's URL when there is one.
 pub fn announce(local: &str, remote: Option<&str>) {
+    match remote {
+        Some(remote) => log_file::info("app", &format!("Server ready local={local} remote={remote}")),
+        None => log_file::info("app", &format!("Server ready local={local}")),
+    }
     line(&format!("Local Connection URL : {local}"));
     if let Some(remote) = remote {
         line(&format!("Remote Connection URL : {remote}"));
@@ -205,9 +215,11 @@ fn read_stdin_loop<R: BufRead, F: FnMut(&str)>(
 /// host's process-tree enforcement, as the reference holds after failed cleanup.
 pub fn finish(complete: bool) -> ! {
     if complete {
+        log_file::info("app", "Shutdown complete");
         line("CODENOMAD_SHUTDOWN_STATUS:complete");
         std::process::exit(0);
     }
+    log_file::error("app", "Shutdown incomplete");
     line("CODENOMAD_SHUTDOWN_STATUS:incomplete");
     loop {
         std::thread::park();

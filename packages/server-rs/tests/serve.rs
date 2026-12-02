@@ -215,8 +215,8 @@ impl Server {
         assert!(url.starts_with("http://127.0.0.1:"));
         (token, url, self.line().await)
     }
-    /// `cli_manager.rs` stop: the command, end of input, the status line and exit within 30 s.
-    async fn stop(mut self, before: &[u8]) {
+    /// Stops the server over stdin without removing its scratch root so callers can inspect files.
+    async fn stop_without_cleanup(mut self, before: &[u8]) {
         let mut stdin = self.child.stdin.take().unwrap();
         stdin.write_all(before).await.unwrap();
         stdin.write_all(b"codenomad:shutdown\n").await.unwrap();
@@ -225,7 +225,12 @@ impl Server {
         let exit = timeout(Duration::from_secs(30), self.child.wait()).await.expect("exit within 30 s").unwrap();
         assert!(exit.success());
         assert!(published(&self.bridges(), self.pid).is_empty(), "registration removed on stop");
-        let _ = fs::remove_dir_all(&self.root);
+    }
+    /// `cli_manager.rs` stop: the command, end of input, the status line and exit within 30 s.
+    async fn stop(self, before: &[u8]) {
+        let root = self.root.clone();
+        self.stop_without_cleanup(before).await;
+        let _ = fs::remove_dir_all(&root);
     }
     /// `automationBridgeDirectory` of the child's private environment.
     fn bridges(&self) -> PathBuf {
@@ -901,4 +906,69 @@ async fn serve_starts_with_corrupt_config_yaml_and_omits_server_id() {
     );
     assert!(!config_dir.join("config.yaml.server-id").exists(), "corrupt config.yaml must not claim a sidecar id");
     server.stop(b"").await;
+}
+
+#[tokio::test]
+async fn serve_writes_timestamped_server_log_and_honors_log_destination() {
+    let executable = Path::new(env!("CARGO_BIN_EXE_codenomad-rs"));
+    let base_args =
+        ["serve", "--host", "127.0.0.1", "--generate-token", "--http", "true", "--http-port", "0", "--https", "false"];
+    let start_re = regex::Regex::new(
+        r"(?m)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[INFO\] \[app\] Starting CodeNomad CLI server ",
+    )
+    .unwrap();
+    let ready_re = regex::Regex::new(
+        r"(?m)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[INFO\] \[app\] Server ready local=http://127\.0\.0\.1:",
+    )
+    .unwrap();
+    let stop_re =
+        regex::Regex::new(r"(?m)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[INFO\] \[app\] Shutdown complete$")
+            .unwrap();
+
+    // 1. Default destination: `<config_dir>/logs/server.log` beside isolated CLI_CONFIG.
+    let root = scratch("server-log-default");
+    let mut server = Server::start(root.clone(), executable, &base_args);
+    let config = server.config.clone();
+    let _ = server.ready().await;
+    server.stop_without_cleanup(b"").await;
+    let default_log = config.join("logs").join("server.log");
+    let contents = fs::read_to_string(&default_log).unwrap();
+    assert!(start_re.is_match(&contents), "missing startup line in default log:\n{contents}");
+    assert!(ready_re.is_match(&contents), "missing ready line in default log:\n{contents}");
+    assert!(stop_re.is_match(&contents), "missing shutdown line in default log:\n{contents}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(config.join("logs")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&default_log).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = fs::remove_dir_all(&root);
+
+    // 2. Explicit `--log-destination <path>` replaces the default `<config_dir>/logs/server.log`.
+    let root = scratch("server-log-explicit");
+    let custom_log = root.join("custom").join("override.log");
+    let custom_str = custom_log.to_str().unwrap().to_owned();
+    let mut explicit_args: Vec<&str> = base_args.to_vec();
+    explicit_args.extend(["--log-destination", custom_str.as_str()]);
+    let mut server = Server::start(root.clone(), executable, &explicit_args);
+    let config = server.config.clone();
+    let _ = server.ready().await;
+    server.stop_without_cleanup(b"").await;
+    let contents = fs::read_to_string(&custom_log).unwrap();
+    assert!(start_re.is_match(&contents), "missing startup line in override log:\n{contents}");
+    assert!(ready_re.is_match(&contents), "missing ready line in override log:\n{contents}");
+    assert!(stop_re.is_match(&contents), "missing shutdown line in override log:\n{contents}");
+    assert!(!config.join("logs").join("server.log").exists(), "override must not create default logs/server.log");
+    let _ = fs::remove_dir_all(&root);
+
+    // 3. Explicit `--log-destination stdout` disables file logging.
+    let root = scratch("server-log-stdout");
+    let mut stdout_args: Vec<&str> = base_args.to_vec();
+    stdout_args.extend(["--log-destination", "stdout"]);
+    let mut server = Server::start(root.clone(), executable, &stdout_args);
+    let config = server.config.clone();
+    let _ = server.ready().await;
+    server.stop_without_cleanup(b"").await;
+    assert!(!config.join("logs").join("server.log").exists(), "stdout mode must not create default logs/server.log");
+    let _ = fs::remove_dir_all(&root);
 }

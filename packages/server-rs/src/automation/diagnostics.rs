@@ -46,6 +46,7 @@ tokio::task_local! {
 }
 
 fn record(text: String) {
+    crate::host::log_file::error("app", &text);
     let text = match text.char_indices().nth(TEXT - 3) {
         Some((at, _)) if text.chars().count() > TEXT => format!("{}...", &text[..at]),
         _ => text,
