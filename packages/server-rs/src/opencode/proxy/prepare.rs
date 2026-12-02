@@ -31,7 +31,7 @@ pub(super) async fn prepare_relay(
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
     let session_list = req.route == "/api/session" && req.head.method == Method::GET;
-    let cursor = if session_list { session_list::prepare_intake(&mut req)? } else { None };
+    let cursor = if session_list { session_list::prepare_intake(&app, &mut req).await? } else { None };
     let has_cursor = cursor.is_some();
     let admitted = Box::pin(admission::admit_location_and_session(&app, &mut req)).await?;
     let ParsedRequest {
@@ -470,7 +470,3 @@ pub(super) async fn prepare_relay(
         active_deadline,
     })))
 }
-
-#[cfg(test)]
-#[path = "session_list_tests.rs"]
-mod session_list_tests;

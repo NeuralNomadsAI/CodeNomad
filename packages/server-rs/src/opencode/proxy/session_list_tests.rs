@@ -4,7 +4,7 @@
 //! - `cn_sl_` HMAC continuation handles, multi-page `project=global` / `project=<owned>` / mixed
 //!   filtering, cross-workspace 403 fencing, and malformed/error response sanitization.
 
-use super::session_list::{TEST_GIT_AVAILABLE, host_git_available};
+use super::{TEST_GIT_AVAILABLE, host_git_available};
 use crate::{auth::Principal, opencode::Native};
 use axum::{
     Json, Router,
@@ -31,6 +31,7 @@ struct MockNative {
     foreign: PathBuf,
     project_id: String,
     session_list_queries: Mutex<Vec<String>>,
+    project_list_requests: std::sync::atomic::AtomicUsize,
 }
 
 async fn git_run(path: &Path, args: &[&str]) {
@@ -67,11 +68,15 @@ async fn fake_opencode(State(state): State<Arc<MockNative>>, request: Request) -
             }))
             .into_response()
         }
-        (Method::GET, "/api/project") => Json(json!([
-            {"id": state.project_id, "directory": state.root, "canonical": state.root, "sandboxes": [state.linked]},
-            {"id": "proj_foreign", "directory": state.foreign, "canonical": state.foreign, "sandboxes": []}
-        ]))
-        .into_response(),
+        (Method::GET, "/api/project") => {
+            state.project_list_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Json(json!([
+                {"id": "global", "directory": state.root, "canonical": state.root, "sandboxes": []},
+                {"id": state.project_id, "directory": state.root, "canonical": state.root, "sandboxes": [state.linked]},
+                {"id": "proj_foreign", "directory": state.foreign, "canonical": state.foreign, "sandboxes": []}
+            ]))
+            .into_response()
+        }
         (Method::GET, "/api/worktree") => {
             Json(json!([{"directory": state.root}, {"directory": state.linked}])).into_response()
         }
@@ -255,6 +260,7 @@ impl Harness {
             foreign: foreign.clone(),
             project_id: "proj_owned".into(),
             session_list_queries: Mutex::new(Vec::new()),
+            project_list_requests: std::sync::atomic::AtomicUsize::new(0),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -369,6 +375,10 @@ impl Harness {
     fn query_count(&self) -> usize {
         self.mock.session_list_queries.lock().unwrap().len()
     }
+
+    fn project_request_count(&self) -> usize {
+        self.mock.project_list_requests.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 fn is_cn_sl_handle(value: &str) -> bool {
@@ -429,7 +439,38 @@ async fn cold_cache_git_loss_narrows_owned_project_and_rejects_foreign_project()
     let root = h.root.to_string_lossy().into_owned();
     let linked = h.linked.to_string_lossy().into_owned();
 
-    // No prior warm Git scan: inventory cache is completely cold.
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "inventory cache must start cold");
+
+    // Non-root directory lists on a cold cache with Git unavailable must fail with 403
+    // before admission (never hitting owns_checked / MissingGit -> 502).
+    for suffix in [
+        format!("/api/session?directory={}", enc(&linked)),
+        format!("/api/session?project=global&directory={}", enc(&linked)),
+        format!("/api/session?project=proj_owned&directory={}", enc(&linked)),
+    ] {
+        let (status, _) = h.get(&suffix, false).await;
+        assert_eq!(status, Status::FORBIDDEN, "cold-cache non-root must return 403: {suffix}");
+    }
+    assert_eq!(h.query_count(), 0);
+    assert_eq!(h.project_request_count(), 0);
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "admission must not warm inventory on cold Git loss");
+
+    // Forbidden `project=global` forms with Git unavailable (even when `/api/project` includes
+    // `{"id": "global", "canonical": root}`) must fail with 403 and zero upstream requests.
+    for suffix in [
+        "/api/session?project=global".into(),
+        format!("/api/session?project=global&location%5Bdirectory%5D={}", enc(&root)),
+        "/api/session?project=global&subpath=.".into(),
+        format!("/api/session?project=global&directory={}&subpath=.", enc(&root)),
+        format!("/api/session?project=global&directory={}&subpath=", enc(&root)),
+    ] {
+        let (status, _) = h.get(&suffix, false).await;
+        assert_eq!(status, Status::FORBIDDEN, "forbidden project=global must return 403: {suffix}");
+    }
+    assert_eq!(h.query_count(), 0);
+    assert_eq!(h.project_request_count(), 0, "forbidden project=global must never query /api/project");
+
+    // No prior warm Git scan: owned project narrows cleanly on cold Git loss.
     let (status, _) = h.get("/api/session?project=proj_owned&limit=25", false).await;
     assert_eq!(status, Status::OK);
     let narrowed_url =
@@ -443,11 +484,9 @@ async fn cold_cache_git_loss_narrows_owned_project_and_rejects_foreign_project()
     let (status, _) = h.get(&format!("/api/session?project=proj_owned&directory={}", enc(&root)), false).await;
     assert_eq!(status, Status::OK);
 
-    // Foreign project and non-root directory are rejected on cold Git loss.
+    // Foreign project is rejected on cold Git loss.
     let before = h.query_count();
     let (status, _) = h.get("/api/session?project=proj_foreign", false).await;
-    assert_eq!(status, Status::FORBIDDEN);
-    let (status, _) = h.get(&format!("/api/session?project=proj_owned&directory={}", enc(&linked)), false).await;
     assert_eq!(status, Status::FORBIDDEN);
     assert_eq!(h.query_count(), before);
 }

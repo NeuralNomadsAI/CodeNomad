@@ -60,18 +60,19 @@ pub(super) struct SessionListAuth {
 }
 
 struct SessionListContinuationStore {
-    key: [u8; 32],
+    key: Option<[u8; 32]>,
     entries: Mutex<VecDeque<(String, SessionListContinuation)>>,
 }
 
 impl SessionListContinuationStore {
     fn new() -> Self {
         let mut key = [0u8; 32];
-        getrandom::fill(&mut key).expect("OS RNG for session-list continuation key");
+        let key = getrandom::fill(&mut key).ok().map(|()| key);
         Self { key, entries: Mutex::new(VecDeque::new()) }
     }
 
-    fn issue(&self, entry: SessionListContinuation) -> String {
+    fn issue(&self, entry: SessionListContinuation) -> Option<String> {
+        let key = self.key.as_ref()?;
         // Stable within this server and scope so inventory readers can detect loops.
         let identity = serde_json::to_string(&json!([
             entry.workspace_id.to_string(),
@@ -80,8 +81,8 @@ impl SessionListContinuationStore {
             entry.filter.requires_git,
             entry.native_cursor,
         ]))
-        .unwrap_or_default();
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC-SHA256 accepts 32-byte key");
+        .ok()?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(key).ok()?;
         mac.update(identity.as_bytes());
         let bytes = mac.finalize().into_bytes();
         let mut handle = String::with_capacity(CONTINUATION_PREFIX.len() + 32);
@@ -98,7 +99,7 @@ impl SessionListContinuationStore {
             guard.pop_front();
         }
         guard.push_back((handle.clone(), entry));
-        handle
+        Some(handle)
     }
 
     fn read(&self, handle: &str, workspace_id: Uuid) -> Option<SessionListContinuation> {
@@ -136,9 +137,14 @@ pub(super) fn allow_global_directory_session_list(
 }
 
 /// Runs before location admission on `GET /api/session`: decodes `cn_sl_` or native
-/// cursors (stripping caller-supplied selectors), and rejects bracket-only
-/// `location[directory]` selectors (without `project` or `cursor`) with 400.
-pub(super) fn prepare_intake(req: &mut ParsedRequest) -> Result<Option<ParsedSessionCursor>, Error> {
+/// cursors (stripping caller-supplied selectors), rejects bracket-only
+/// `location[directory]` selectors (without `project` or `cursor`) with 400, and
+/// enforces live Git availability for non-root directory selectors before admission
+/// so cold-cache `MissingGit` returns 403 rather than 502.
+pub(super) async fn prepare_intake(
+    app: &Shared,
+    req: &mut ParsedRequest,
+) -> Result<Option<ParsedSessionCursor>, Error> {
     let pairs: Vec<(String, String)> = req.target.query_pairs().into_owned().collect();
     let mut cursors = pairs.iter().filter(|(k, _)| k == "cursor");
     if let Some((_, raw_cursor)) = cursors.next() {
@@ -173,6 +179,15 @@ pub(super) fn prepare_intake(req: &mut ParsedRequest) -> Result<Option<ParsedSes
     let has_location_dir = pairs.iter().any(|(k, _)| k == "location[directory]");
     if !has_project && has_location_dir {
         return Err(invalid());
+    }
+    let mut checked_git = false;
+    for req_dir in &req.requested_dirs {
+        if !is_exact_root_query_dir(&app.scope, &req.opened, req_dir).await && !checked_git {
+            if !host_git_available(app, &req.endpoint, &req.principal, &req.id, &req.workspace).await? {
+                return Err(foreign());
+            }
+            checked_git = true;
+        }
     }
     Ok(None)
 }
@@ -405,7 +420,10 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
     }
 
     if let Some(project_id) = project {
-        if allow_global_directory_session_list(project_id, seen_literal_directory, subpath, false) {
+        if project_id == "global" {
+            if !allow_global_directory_session_list(project_id, seen_literal_directory, subpath, false) {
+                return Err(foreign());
+            }
             let is_exact_root = is_exact_root_query_dir(&app.scope, opened, directory).await;
             if !is_exact_root && !host_git_available(app, endpoint, principal, id, workspace).await? {
                 return Err(foreign());
@@ -583,11 +601,13 @@ pub(super) async fn read_filtered_session_list(
     for key in ["previous", "next"] {
         match cursor_obj.get(key) {
             Some(Value::String(native_cursor)) => {
-                let handle = continuations().issue(SessionListContinuation {
+                let Some(handle) = continuations().issue(SessionListContinuation {
                     workspace_id: workspace.id,
                     native_cursor: native_cursor.clone(),
                     filter: filter.clone(),
-                });
+                }) else {
+                    return Ok(invalid_list_response());
+                };
                 cursor.insert(key.into(), Value::String(handle));
             }
             Some(Value::Null) => {
@@ -603,3 +623,7 @@ pub(super) async fn read_filtered_session_list(
     }
     Ok((status, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data, "cursor": cursor }))).into_response())
 }
+
+#[cfg(test)]
+#[path = "session_list_tests.rs"]
+mod session_list_tests;
