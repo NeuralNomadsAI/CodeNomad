@@ -1,5 +1,6 @@
 //! The UI on the local listener (`setupStaticUi`, `setupDevProxy`): the built bundle (`--ui-dir`,
-//! else `public/` beside the executable) with the single-page fallback, or a development server.
+//! else `../Resources/public` in a macOS `.app` bundle or `public/` beside the executable) with the
+//! single-page fallback, or a development server.
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
@@ -32,7 +33,8 @@ pub enum RemoteBundle {
 
 impl Source {
     pub fn bundled() -> Self {
-        let dir = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("public"))).unwrap_or_default();
+        let dir =
+            std::env::current_exe().ok().and_then(|exe| exe.parent().map(resolve_bundled_dir)).unwrap_or_default();
         let kind = if dir.join("index.html").is_file() { "bundled" } else { "missing" };
         Self::Dir(dir, kind)
     }
@@ -389,6 +391,27 @@ async fn packed_wasm_length(root: &Path, compressed_length: u64) -> Option<u64> 
     (raw > compressed_length && wasm["brotli"].as_u64()? == compressed_length).then_some(raw)
 }
 
+/// Candidate `public/` directories for a server executable in `exe_dir`, in priority order.
+/// Inside a macOS `<App>.app/Contents/MacOS` bundle, `../Resources/public` precedes `public/`
+/// beside the binary so non-Mach-O files stay out of `Contents/MacOS/`.
+fn bundled_dir_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(resources) = super::macos_bundle_resources_dir(exe_dir) {
+        candidates.push(resources.join("public"));
+    }
+    candidates.push(exe_dir.join("public"));
+    candidates
+}
+
+fn resolve_bundled_dir(exe_dir: &Path) -> PathBuf {
+    let candidates = bundled_dir_candidates(exe_dir);
+    candidates
+        .iter()
+        .find(|dir| dir.join("index.html").is_file())
+        .cloned()
+        .unwrap_or_else(|| candidates.into_iter().next().unwrap_or_default())
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn dropping_a_wasm_body_releases_decode_capacity() {
@@ -400,6 +423,38 @@ async fn dropping_a_wasm_body_releases_decode_capacity() {
     assert!(packed_wasm_body(open().await.unwrap()).await.is_none());
     drop(bodies.pop());
     assert!(packed_wasm_body(open().await.unwrap()).await.is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn macos_bundle_public_resolves_from_resources_with_exe_dir_fallback() {
+    let root = crate::shared::test_dir("ui-macos-bundle");
+    let app = root.join("CodeNomad Rune.app");
+    let macos = app.join("Contents").join("MacOS");
+    let resources_public = app.join("Contents").join("Resources").join("public");
+    let macos_public = macos.join("public");
+    std::fs::create_dir_all(&macos).unwrap();
+
+    assert_eq!(bundled_dir_candidates(&macos), vec![resources_public.clone(), macos_public.clone()]);
+    assert_eq!(resolve_bundled_dir(&macos), resources_public);
+
+    // Fallback beside the binary still works when only Contents/MacOS/public exists.
+    std::fs::create_dir_all(&macos_public).unwrap();
+    std::fs::write(macos_public.join("index.html"), "<!doctype html>fallback").unwrap();
+    assert_eq!(resolve_bundled_dir(&macos), macos_public);
+
+    // Contents/Resources/public takes precedence once present.
+    std::fs::create_dir_all(&resources_public).unwrap();
+    std::fs::write(resources_public.join("index.html"), "<!doctype html>resources").unwrap();
+    assert_eq!(resolve_bundled_dir(&macos), resources_public);
+
+    // Non-bundle dev directory keeps only exe_dir/public.
+    let dev = root.join("target").join("debug");
+    std::fs::create_dir_all(&dev).unwrap();
+    assert_eq!(bundled_dir_candidates(&dev), vec![dev.join("public")]);
+    assert_eq!(resolve_bundled_dir(&dev), dev.join("public"));
+
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 type Coding = (&'static str, &'static str);

@@ -556,7 +556,7 @@ jobs:
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
-      - name: Assemble macOS .app bundle and .app.tar.gz archive
+      - name: Assemble macOS .app bundle
         shell: bash
         run: |
           set -euo pipefail
@@ -567,8 +567,8 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/MacOS/plugins"
-          cp -R target/rune-web "${APP}/Contents/MacOS/public"
+          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -590,9 +590,192 @@ jobs:
           </plist>
           EOF
           plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
-          codesign --force --deep --sign - "$APP"
+          xattr -cr "$APP"
+          MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+          if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
+            echo "Unexpected entries in Contents/MacOS (only Mach-O binaries are permitted):" >&2
+            printf '%s\n' "$MACOS_ENTRIES" >&2
+            exit 1
+          fi
+
+      - name: Sign and optionally notarize macOS .app bundle
+        id: sign-macos
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          APP="target/rune-macos-stage/CodeNomad Rune.app"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
+          CERT_PATH="${RUNNER_TEMP}/codenomad-rune-signing.p12"
+          ENTITLEMENTS_PATH="${RUNNER_TEMP}/codenomad-rune-entitlements.plist"
+          NOTARY_KEY_PATH="${RUNNER_TEMP}/codenomad-rune-notary-key.p8"
+          NOTARY_ZIP="${RUNNER_TEMP}/codenomad-rune-notary.zip"
+
+          SIGN_SECRETS=0
+          [[ -n "${APPLE_CERTIFICATE:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+          [[ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+          [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+
+          NOTARY_SECRETS=0
+          [[ -n "${APPLE_API_KEY_BASE64:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+          [[ -n "${APPLE_API_KEY_ID:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+          [[ -n "${APPLE_API_ISSUER_ID:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+
+          if [[ "$SIGN_SECRETS" -ne 0 && "$SIGN_SECRETS" -ne 3 ]]; then
+            echo "Incomplete Apple Developer signing secrets: configure all of APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, and APPLE_SIGNING_IDENTITY" >&2
+            exit 1
+          fi
+
+          if [[ "$SIGN_SECRETS" -eq 3 ]]; then
+            if [[ "$NOTARY_SECRETS" -ne 0 && "$NOTARY_SECRETS" -ne 3 ]]; then
+              echo "Incomplete Apple notarization secrets: configure all of APPLE_API_KEY_BASE64, APPLE_API_KEY_ID, and APPLE_API_ISSUER_ID" >&2
+              exit 1
+            fi
+
+            KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+            echo "::add-mask::${KEYCHAIN_PASSWORD}"
+
+            printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -P "$APPLE_CERTIFICATE_PASSWORD" \
+              -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            rm -f "$CERT_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+            KEYCHAINS=("$KEYCHAIN_PATH")
+            while IFS= read -r kc; do
+              kc="$(printf '%s' "$kc" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//')"
+              if [[ -n "$kc" && "$kc" != "$KEYCHAIN_PATH" ]]; then
+                KEYCHAINS+=("$kc")
+              fi
+            done < <(security list-keychains -d user)
+            security list-keychains -d user -s "${KEYCHAINS[@]}"
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+            cat > "$ENTITLEMENTS_PATH" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.device.audio-input</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+            codesign --force --options runtime --timestamp \
+              --keychain "$KEYCHAIN_PATH" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "${APP}/Contents/MacOS/codenomad-rs"
+            codesign --force --options runtime --timestamp \
+              --entitlements "$ENTITLEMENTS_PATH" \
+              --keychain "$KEYCHAIN_PATH" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "${APP}/Contents/MacOS/codenomad-rune"
+            codesign --force --options runtime --timestamp \
+              --entitlements "$ENTITLEMENTS_PATH" \
+              --keychain "$KEYCHAIN_PATH" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "$APP"
+            rm -f "$ENTITLEMENTS_PATH"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+
+            if [[ "$NOTARY_SECRETS" -eq 3 ]]; then
+              printf '%s' "$APPLE_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$NOTARY_KEY_PATH"
+              chmod 600 "$NOTARY_KEY_PATH"
+              ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+
+              if ! NOTARY_JSON="$(xcrun notarytool submit "$NOTARY_ZIP" \
+                --key "$NOTARY_KEY_PATH" \
+                --key-id "$APPLE_API_KEY_ID" \
+                --issuer "$APPLE_API_ISSUER_ID" \
+                --wait \
+                --output-format json)"; then
+                echo "Apple notarization submission failed" >&2
+                printf '%s\n' "$NOTARY_JSON" >&2
+                exit 1
+              fi
+              NOTARY_STATUS="$(printf '%s' "$NOTARY_JSON" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(d.status ?? ""));')"
+              NOTARY_ID="$(printf '%s' "$NOTARY_JSON" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(d.id ?? ""));')"
+              echo "Notarization status: ${NOTARY_STATUS:-unknown} (id: ${NOTARY_ID:-unknown})"
+              if [[ "$NOTARY_STATUS" != "Accepted" ]]; then
+                if [[ -n "$NOTARY_ID" ]]; then
+                  xcrun notarytool log "$NOTARY_ID" \
+                    --key "$NOTARY_KEY_PATH" \
+                    --key-id "$APPLE_API_KEY_ID" \
+                    --issuer "$APPLE_API_ISSUER_ID" || true
+                fi
+                echo "Apple notarization rejected with status: ${NOTARY_STATUS:-unknown}" >&2
+                exit 1
+              fi
+              rm -f "$NOTARY_KEY_PATH" "$NOTARY_ZIP"
+
+              xcrun stapler staple "$APP"
+              xcrun stapler validate "$APP"
+              codesign --verify --deep --strict --verbose=2 "$APP"
+              spctl --assess --type execute --verbose=4 "$APP"
+              echo "notarized=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Apple notarization secrets (APPLE_API_KEY_BASE64, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID) are not configured; skipping notarization and stapling."
+              echo "notarized=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::warning::Apple Developer signing secrets (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY) are not configured; applying ad-hoc signature."
+            if [[ "$NOTARY_SECRETS" -ne 0 ]]; then
+              echo "::warning::Ignoring Apple notarization secrets because Developer ID signing secrets are not configured."
+            fi
+            codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rs"
+            codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rune"
+            codesign --force --sign - "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean up temporary macOS signing material
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
+          if [[ -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f \
+            "${RUNNER_TEMP}/codenomad-rune-signing.p12" \
+            "${RUNNER_TEMP}/codenomad-rune-entitlements.plist" \
+            "${RUNNER_TEMP}/codenomad-rune-notary-key.p8" \
+            "${RUNNER_TEMP}/codenomad-rune-notary.zip"
+
+      - name: Package and verify macOS .app.tar.gz archive
+        shell: bash
+        env:
+          NOTARIZED: ${{ steps.sign-macos.outputs.notarized }}
+        run: |
+          set -euo pipefail
+          STAGE="target/rune-macos-stage"
           ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          tar -xzf "$ARCHIVE" -C "$VERIFY_DIR"
+          codesign --verify --deep --strict --verbose=2 "${VERIFY_DIR}/CodeNomad Rune.app"
+          if [[ "$NOTARIZED" == "true" ]]; then
+            xcrun stapler validate "${VERIFY_DIR}/CodeNomad Rune.app"
+            spctl --assess --type execute --verbose=4 "${VERIFY_DIR}/CodeNomad Rune.app"
+          fi
 
       - name: Sign macOS updater payload and fragment
         if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}

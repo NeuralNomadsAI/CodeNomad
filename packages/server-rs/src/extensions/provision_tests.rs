@@ -195,6 +195,37 @@ fn packaged_plugins_beside_the_binary_come_first() {
     assert_eq!(plugin_folder(&dir), dir.join("plugins"));
     fs::create_dir_all(dir.join("dist").join("plugins")).unwrap();
     assert_eq!(plugin_folder(&dir), dir.join("dist").join("plugins"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn macos_bundle_plugins_resolve_from_resources_before_exe_dir_fallbacks() {
+    let dir = scratch();
+    let app = dir.join("CodeNomad Rune.app");
+    let macos = app.join("Contents").join("MacOS");
+    let resources_plugins = app.join("Contents").join("Resources").join("plugins");
+    let macos_dist_plugins = macos.join("dist").join("plugins");
+    let macos_plugins = macos.join("plugins");
+    fs::create_dir_all(&macos).unwrap();
+
+    assert_eq!(
+        plugin_folder_candidates(&macos),
+        vec![resources_plugins.clone(), macos_dist_plugins.clone(), macos_plugins.clone()]
+    );
+    assert_eq!(plugin_folder(&macos), resources_plugins);
+
+    // Fallback beside the binary still works when Resources/plugins is absent.
+    fs::create_dir_all(&macos_plugins).unwrap();
+    assert_eq!(plugin_folder(&macos), macos_plugins);
+
+    fs::create_dir_all(&macos_dist_plugins).unwrap();
+    assert_eq!(plugin_folder(&macos), macos_dist_plugins);
+
+    // Contents/Resources/plugins takes priority once present.
+    fs::create_dir_all(&resources_plugins).unwrap();
+    assert_eq!(plugin_folder(&macos), resources_plugins);
+
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
