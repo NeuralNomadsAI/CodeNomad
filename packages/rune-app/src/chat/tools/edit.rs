@@ -7,7 +7,9 @@ pub(super) fn path(tool: &Tool) -> &str {
     [
         input,
         metadata,
-        single_diff(tool).map_or("", |file| string(file, &["file"])),
+        single_diff(tool).map_or("", |file| {
+            string(file, &["file", "relativePath", "filePath", "path"])
+        }),
     ]
     .into_iter()
     .find(|value| !value.is_empty())
@@ -16,7 +18,7 @@ pub(super) fn path(tool: &Tool) -> &str {
 
 pub(super) fn output<'a>(tool: &'a Tool, live: &'a str) -> &'a str {
     let diff = string(&tool.metadata, &["diff"]);
-    let patch = single_diff(tool).map_or("", |file| string(file, &["patch"]));
+    let patch = single_diff(tool).map_or("", |file| string(file, &["diff", "patch"]));
     [diff, patch, &tool.output, live]
         .into_iter()
         .find(|text| {

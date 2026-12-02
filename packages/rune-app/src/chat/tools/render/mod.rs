@@ -21,12 +21,13 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
     if matches!(
         tool.name.as_str(),
         "apply_patch" | "execute" | "question" | "skill"
-    ) || task::is_task(tool)
+    ) || super::apply_patch::handles(tool)
+        || task::is_task(tool)
         || !tool.pictures.is_empty()
     {
         return render(s, message, tool, &key, touch).key(key);
     }
-    if tool.name == "edit" {
+    if matches!(tool.name.as_str(), "edit" | "patch") {
         let mut parts = [""; 4];
         output(tool, &mut parts);
         if tool_diff::candidate(tool, parts[0]) {

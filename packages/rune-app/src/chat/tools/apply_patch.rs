@@ -55,58 +55,8 @@ fn files(tool: &Tool) -> &[Value] {
     tool.metadata["files"].as_array().map_or(&[], Vec::as_slice)
 }
 
-#[cfg(test)]
-#[test]
-fn file_order_shared_diff_and_raw_copy_survive_a_multi_file_patch() {
-    use rune::{Env, Runtime};
-    use serde_json::json;
-    let good = "@@ -1 +1 @@\n-old\n+new";
-    let raw = "@@ -1,2 +1,2 @@\n-outside\n+raw fallback";
-    let row = crate::history::decode_message(&json!({
-        "type":"assistant", "id":"change", "time":{"completed":1},
-        "content":[{"type":"tool", "name":"apply_patch", "id":"patch", "state":{
-            "status":"completed",
-            "metadata":{"files":[
-                {"relativePath":"src/first.rs", "diff":good},
-                {"relativePath":"src/second.rs", "patch":raw},
-            ]}
-        }}],
-    }))
-    .unwrap();
-    let mut s = crate::init();
-    s.phase = crate::Phase::Ready;
-    s.messages.push(row.into());
-    crate::settings::fixture_transcript(
-        &mut s,
-        json!({
-            "toolCallExpansionDefaults":{"tools":{"other":"expanded"}},
-        }),
-    );
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
-        (1000.0, 900.0),
-        Env::new(false, 1.0),
-    );
-    let clipboard = rune::clipboard::memory();
-    rt.use_clipboard(&clipboard);
-    for _ in 0..20 {
-        rt.frame(0.02);
-    }
-    let prefix = "tool-change:5:patch";
-    assert!(rt.find(&format!("{prefix}-patch-0-mode")).is_some());
-    assert!(rt.find(&format!("{prefix}-patch-1-mode")).is_none());
-    let first = rt.find(&format!("{prefix}-patch-0-copy-patch")).unwrap();
-    let second = rt.find(&format!("{prefix}-patch-1-copy-patch")).unwrap();
-    assert!(first.1 < second.1);
-    let all = rt.find(&format!("copy-{prefix}-output")).unwrap();
-    let joined = format!("{good}\n{raw}");
-    for ((x, y), expected) in [(first, good), (second, raw), (all, joined.as_str())] {
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
-        assert_eq!(clipboard.text().unwrap().as_str(), expected);
-    }
+pub(super) fn handles(tool: &Tool) -> bool {
+    tool.name == "apply_patch" || (tool.name == "patch" && files(tool).len() > 1)
 }
 
 fn patch(file: &Value) -> &str {
@@ -123,23 +73,125 @@ fn operation_code(status: &str) -> Option<&'static str> {
     }
 }
 
+fn is_windows_path(path: &str) -> bool {
+    matches!(
+        path.as_bytes(),
+        [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic()
+    ) || path.starts_with("//")
+        || path.contains('\\')
+}
+
+fn path_root(path: &str) -> &str {
+    if let [letter, b':', b'/', ..] = path.as_bytes()
+        && letter.is_ascii_alphabetic()
+    {
+        return &path[..3];
+    }
+    if let Some(after) = path.strip_prefix("//") {
+        let mut parts = after.split('/');
+        if let (Some(host), Some(share)) = (parts.next(), parts.next())
+            && !host.is_empty()
+            && !share.is_empty()
+        {
+            let base = 2 + host.len() + 1 + share.len();
+            let end = if path.as_bytes().get(base) == Some(&b'/') {
+                base + 1
+            } else {
+                base
+            };
+            return &path[..end];
+        }
+    }
+    if path.starts_with('/') {
+        return "/";
+    }
+    ""
+}
+
+fn patch_path_key(path: &str, directory: Option<&str>) -> String {
+    let full = match directory {
+        Some(dir) if path_root(path).is_empty() => format!("{dir}{path}"),
+        _ => path.to_owned(),
+    };
+    let root = path_root(&full);
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in full[root.len()..].split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." && segments.last().is_some_and(|last| *last != "..") {
+            segments.pop();
+        } else if segment != ".." || root.is_empty() {
+            segments.push(segment);
+        }
+    }
+    format!("{root}{}", segments.join("/"))
+}
+
+fn strip_prefix_case_insensitive<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut chars = text.char_indices();
+    for expected in prefix.chars() {
+        let (_, actual) = chars.next()?;
+        if !actual.to_lowercase().eq(expected.to_lowercase()) {
+            return None;
+        }
+    }
+    let next = chars.next().map_or(text.len(), |(idx, _)| idx);
+    Some(&text[next..])
+}
+
+fn session_directory(s: Option<&State>) -> Option<&str> {
+    let (backend, directory) = crate::git::file_link_scope(s?)?;
+    Some(backend.session_directory.as_deref().unwrap_or(directory))
+}
+
 fn file_change(s: Option<&State>, file: &Value, truncate_display: bool) -> (&'static str, String) {
-    let path = string(file, &["relativePath", "filePath", "file", "path"]);
-    let patch = patch(file);
-    let display = |p: &str| {
-        let normalized = s
-            .and_then(|s| super::super::links::native_file(s, p))
-            .unwrap_or_else(|| p.replace('\\', "/"));
+    file_change_in(s, session_directory(s), file, truncate_display)
+}
+
+fn file_change_in(
+    s: Option<&State>,
+    directory: Option<&str>,
+    file: &Value,
+    truncate_display: bool,
+) -> (&'static str, String) {
+    let root = directory.map(|dir| {
+        let mut normalized = dir.replace('\\', "/");
+        if !normalized.ends_with('/') {
+            normalized.push('/');
+        }
+        normalized
+    });
+    let windows = directory.is_some_and(is_windows_path);
+    let relative = |p: &str| {
+        if let Some(rel) = s.and_then(|s| super::super::links::native_file(s, p)) {
+            return rel;
+        }
+        let normalized = p.replace('\\', "/");
+        if let Some(root) = root.as_deref() {
+            if windows {
+                if let Some(rest) = strip_prefix_case_insensitive(&normalized, root) {
+                    return rest.to_owned();
+                }
+            } else if let Some(rest) = normalized.strip_prefix(root) {
+                return rest.to_owned();
+            }
+        }
+        normalized
+    };
+    let finish = |p: String| {
         if truncate_display {
-            normalized.chars().take(250).collect::<String>()
+            p.chars().take(250).collect()
         } else {
-            normalized
+            p
         }
     };
-    let mut target = if path.is_empty() {
+    let path = string(file, &["relativePath", "filePath", "file", "path"]);
+    let patch = patch(file);
+    let target = if path.is_empty() {
         String::new()
     } else {
-        display(path)
+        relative(path)
     };
     let mut status = match file["status"].as_str().unwrap_or_default() {
         "added" => "added",
@@ -148,7 +200,7 @@ fn file_change(s: Option<&State>, file: &Value, truncate_display: bool) -> (&'st
         "renamed" => "renamed",
         _ => "",
     };
-    if !path.is_empty()
+    if !target.is_empty()
         && (status == "renamed" || matches!(status, "" | "modified") && file["file"].is_string())
     {
         let header = &patch[..patch.floor_char_boundary(patch.len().min(TOOL_LIMIT))];
@@ -177,20 +229,37 @@ fn file_change(s: Option<&State>, file: &Value, truncate_display: bool) -> (&'st
                     })
                 })
             });
-        if let Some(source) = old.filter(|old| !old.is_empty() && *old != "/dev/null") {
-            let source = display(source);
-            if status == "renamed" || source != target && !source.ends_with(&format!("/{target}")) {
+        if let Some(source_path) = old.filter(|old| !old.is_empty() && *old != "/dev/null") {
+            let source = relative(source_path);
+            let fold_case = windows || is_windows_path(source_path) || is_windows_path(path);
+            let comparable = |value: String| {
+                if fold_case {
+                    value.to_lowercase()
+                } else {
+                    value
+                }
+            };
+            let source_key = comparable(patch_path_key(&source, root.as_deref()));
+            let target_key = comparable(patch_path_key(&target, root.as_deref()));
+            if status == "renamed"
+                || (source_key != target_key
+                    && (root.is_some() || !source_key.ends_with(&format!("/{target_key}"))))
+            {
                 status = "renamed";
-                target = format!("{source} → {target}");
+                return (status, format!("{} → {}", finish(source), finish(target)));
             }
         }
     }
-    (status, target)
+    (status, finish(target))
 }
 
 fn file_copy_text(s: Option<&State>, file: &Value) -> String {
+    file_copy_text_in(s, session_directory(s), file)
+}
+
+fn file_copy_text_in(s: Option<&State>, directory: Option<&str>, file: &Value) -> String {
     let diff = patch(file);
-    let (status, target) = file_change(s, file, false);
+    let (status, target) = file_change_in(s, directory, file, false);
     if let Some(code) = operation_code(status)
         && !target.is_empty()
     {
@@ -439,7 +508,7 @@ pub(super) fn view(
             ));
             continue;
         }
-        let Some(index) = index_opt else {
+        let (Some(index), Some(file)) = (index_opt, file_opt) else {
             view = view.child(transcript::patch_file_card(
                 card_key,
                 toggle,
@@ -466,7 +535,7 @@ pub(super) fn view(
                                 screen::action_tx(&s.input_scope, move |s, tx| {
                                     s.transcript_display.children.cancel_copy();
                                     if let Some(file) = files(&snapshot).get(index) {
-                                        tx.copy(self::patch(file));
+                                        tx.copy(file_copy_text(Some(s), file));
                                     }
                                 }),
                             )
@@ -495,7 +564,16 @@ pub(super) fn view(
                     && !message.starts_with("child:")
                     && tool_diff::structured_candidate(patch)
                 {
-                    tool_diff::body(s, message, &card_key, tool, patch, path, fallback)
+                    tool_diff::patch_file_body(
+                        s,
+                        message,
+                        &card_key,
+                        tool,
+                        patch,
+                        path,
+                        file_copy_text(Some(s), file),
+                        fallback,
+                    )
                 } else {
                     fallback()
                 },
@@ -515,183 +593,6 @@ pub(super) fn view(
     }
     Some(view.children(truncated.then(|| text(t("toolCall.output.truncated")).role("status"))))
         .filter(|_| rendered > 0)
-}
-
-#[cfg(test)]
-#[test]
-fn native_file_summaries_include_diff_less_changes_and_open_the_destination() {
-    use rune::{Env, Runtime};
-    use serde_json::json;
-    let row = crate::history::decode_message(&json!({
-        "id":"change","type":"assistant","time":{"completed":1},
-        "content":[{"type":"tool","name":"apply_patch","id":"patch","state":{
-            "status":"completed","metadata":{"files":[
-                {"relativePath":"new.rs","status":"added"},
-                {"relativePath":"gone.rs","status":"deleted"},
-                {"relativePath":"next #1.rs","status":"renamed","oldPath":"old.rs"}
-            ]}
-        }}]
-    }))
-    .unwrap();
-    let mut s = crate::init();
-    s.phase = crate::Phase::Ready;
-    s.messages.push(row.into());
-    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
-    backend.workspace = "owned".into();
-    backend.session = "session".into();
-    backend.session_directory = Some("/project".into());
-    s.files = Some(crate::files::Ui::new(
-        backend.clone(),
-        "/other".into(),
-        s.reads.clone(),
-        s.wake.clone(),
-    ));
-    crate::git::connected_placed(&mut s, &backend, "root");
-    crate::settings::fixture_transcript(
-        &mut s,
-        json!({"toolCallExpansionDefaults":{"tools":{"other":"expanded"}}}),
-    );
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
-        (1000.0, 900.0),
-        Env::new(false, 1.0),
-    );
-    rt.frame(0.02);
-    let tree = rt.accessibility_json().to_string();
-    assert!(
-        tree.contains("Added · new.rs")
-            && tree.contains("Deleted · gone.rs")
-            && tree.contains("Renamed · old.rs → next #1.rs")
-    );
-    let (x, y) = rt.find("tool-change:5:patch-patch-2-file").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.02);
-    let files = rt.state.files.as_ref().unwrap();
-    let target = files.reader.target().unwrap();
-    assert_eq!(
-        (target.directory.as_str(), target.path.as_str()),
-        ("/project", "next #1.rs")
-    );
-    assert_eq!(files.tree.directory(), "/other");
-}
-
-#[cfg(test)]
-#[test]
-fn multi_file_copy_preserves_operations_and_inline_diagnostics_include_unmodified_files() {
-    use rune::{Env, Runtime};
-    use serde_json::json;
-    let rename_patch = "--- src/example.ts\n+++ right/shared.ts\n@@ -1 +1 @@\n-old\n+new\n";
-    let mod_patch = "--- left/shared.ts\n+++ left/shared.ts\n@@ -1 +1 @@\n-a\n+b\n";
-    let row = crate::history::decode_message(&json!({
-        "id":"change","type":"assistant","time":{"completed":1},
-        "content":[{"type":"tool","name":"apply_patch","id":"patch","state":{
-            "status":"completed",
-            "metadata":{
-                "files":[
-                    {"file":"right/shared.ts","patch":rename_patch,"status":"modified"},
-                    {"file":"left/shared.ts","patch":mod_patch,"status":"modified"}
-                ],
-                "diagnostics":{
-                    "src/unmodified.ts":[{"severity":1,"message":"unused import","range":{"start":{"line":4,"character":2}}}]
-                }
-            }
-        }}]
-    }))
-    .unwrap();
-    let mut s = crate::init();
-    s.phase = crate::Phase::Ready;
-    s.messages.push(row.into());
-    crate::settings::fixture_transcript(
-        &mut s,
-        json!({"toolCallExpansionDefaults":{"tools":{"other":"expanded"}}}),
-    );
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
-        (1000.0, 900.0),
-        Env::new(false, 1.0),
-    );
-    let clipboard = rune::clipboard::memory();
-    rt.use_clipboard(&clipboard);
-    for _ in 0..10 {
-        rt.frame(0.02);
-    }
-    let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("src/unmodified.ts") && tree.contains("unused import"));
-    let (x, y) = rt.find("copy-tool-change:5:patch-output").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.02);
-    assert_eq!(
-        clipboard.text().unwrap().as_str(),
-        format!(
-            "R src/example.ts → right/shared.ts\n{rename_patch}\nM left/shared.ts\n{mod_patch}"
-        )
-        .as_str()
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn multi_file_patch_cards_show_diff_stats_and_toggle_individually() {
-    use rune::{Env, Runtime};
-    use serde_json::json;
-    let first_diff = "@@ -1,1 +1,2 @@\n-old\n+new\n+extra\n";
-    let second_diff = "@@ -1,2 +1,1 @@\n-removed\n-gone\n+kept\n";
-    let row = crate::history::decode_message(&json!({
-        "type":"assistant", "id":"multi", "time":{"completed":1},
-        "content":[{"type":"tool", "name":"apply_patch", "id":"p1", "state":{
-            "status":"completed",
-            "metadata":{"files":[
-                {"relativePath":"src/a.rs", "diff":first_diff, "status":"modified"},
-                {"relativePath":"src/b.rs", "diff":second_diff, "status":"modified"},
-            ]}
-        }}],
-    }))
-    .unwrap();
-    let mut s = crate::init();
-    s.phase = crate::Phase::Ready;
-    s.messages.push(row.into());
-    crate::settings::fixture_transcript(
-        &mut s,
-        json!({"toolCallExpansionDefaults":{"tools":{"other":"expanded"}}}),
-    );
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
-        (1000.0, 900.0),
-        Env::new(false, 1.0),
-    );
-    for _ in 0..10 {
-        rt.frame(0.02);
-    }
-    let tree = rt.accessibility_json().to_string();
-    assert!(
-        tree.contains("+2") && tree.contains("-1"),
-        "first file stats missing: {tree}"
-    );
-    assert!(
-        tree.contains("+1") && tree.contains("-2"),
-        "second file stats missing: {tree}"
-    );
-
-    let prefix = "tool-multi:2:p1";
-    assert!(rt.find(&format!("{prefix}-patch-0-mode")).is_some());
-    assert!(rt.find(&format!("{prefix}-patch-1-mode")).is_some());
-    let (tx, ty) = rt.find(&format!("toggle-{prefix}-patch-0")).unwrap();
-    rt.pointer_down(tx, ty);
-    rt.pointer_up(tx, ty);
-    rt.frame(0.02);
-    assert!(
-        rt.find(&format!("{prefix}-patch-0-mode")).is_none(),
-        "collapsing first file must hide its diff body"
-    );
-    assert!(
-        rt.find(&format!("{prefix}-patch-1-mode")).is_some(),
-        "second file must stay expanded"
-    );
 }
 
 fn label(s: &State, file: &Value, index: usize) -> String {
@@ -714,3 +615,6 @@ fn label(s: &State, file: &Value, index: usize) -> String {
     };
     catalogue::format(locale(), label_key, &[("path", &label)])
 }
+
+#[cfg(test)]
+mod tests;
