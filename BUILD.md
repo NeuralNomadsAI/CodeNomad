@@ -1,294 +1,220 @@
-# Building CodeNomad Binaries
+# Building CodeNomad
 
-This guide explains how to build distributable binaries for CodeNomad.
+This guide covers building and packaging the native Rune client (`codenomad-rune`), the Rust backend server (`codenomad-rs`), the WebAssembly browser bundle, and the Android APK.
 
 ## Prerequisites
 
-- **Bun** - Package manager and runtime
-- **Node.js 24 LTS** - Use the exact release pinned in `.node-version` for builds and tests
-- **Electron Builder** - Installed via devDependencies
+### Core toolchain
 
-### Bundled server runtime
-
-Tauri ships a separate Node.js executable with its npm for the CodeNomad
-server. Electron runs the server with its integrated Node (`ELECTRON_RUN_AS_NODE=1`,
-plus `ELECTRON_NO_ASAR=1` so project `.asar` files stay ordinary files) and ships
-npm only. `scripts/prepare-node-runtime.cjs` reads the same
-`.node-version` pin as CI, downloads the official target archive, and verifies
-its SHA-256 before packaging Tauri's Node executable and license. Both hosts'
-npm is the release pinned in `.npm-version`: the script downloads that package
-from the npm registry, verifies its sha512 registry integrity and places it
-where the Node archive keeps npm (Tauri) or in Electron's npm-only resources.
-Preparation fails when that npm's `engines.node` rejects the Node it will run
-under: `.node-version` for Tauri, the installed Electron's integrated Node for
-Electron. Corepack is never bundled. Electron's Node and Chromium follow the
-Electron version. WebView2, the system Node installation and the independently
-managed OpenCode daemon stay independent of these pins.
-
-For a runtime update, run the server and desktop tests with the pinned Node,
-then rebuild and smoke-test the packaged applications on Windows, macOS, and
-Linux. Check the upstream platform requirements before changing a pin or the
-Electron version: Tauri's bundled Node 24 requires macOS 13.5 or later, and
-the pinned Electron (`packages/electron-app/package.json`) requires macOS 13
-or later and Windows 10 or later. Electron declares macOS 13.5; Tauri declares macOS 14 for identified
-WKWebView preview stores. Keep the versions exact
-rather than resolving `latest` or `lts/*` at build time so release inputs remain
-reproducible.
-
-The `electron` package downloads its binary on first use. The Electron app's
-`dev` and `preview` scripts fetch it first; `npx --no install-electron` fetches
-it ahead of parallel tests or scripts that read its path.
-
-## Quick Start
-
-All commands now run inside the workspace packages. From the repo root you can target the Electron app package directly:
+- **Rust `1.99.1`** (`edition = "2024"`, Cargo resolver `3`) with `rustfmt` and `clippy`:
 
 ```bash
-npm run build --workspace @neuralnomads/codenomad-electron-app
+rustup toolchain install 1.99.1 --component rustfmt --component clippy
+rustup target add --toolchain 1.99.1 wasm32-unknown-unknown   # WebAssembly UI bundle
+rustup target add --toolchain 1.99.1 aarch64-linux-android    # Android arm64 APK
 ```
 
-### Build for Current Platform (macOS default)
+- **Node.js and npm** — Use the exact releases pinned in [`.node-version`](.node-version) (`24.22.3`) and [`.npm-version`](.npm-version) (`12.2.3`) for generator scripts, bundling (`scripts/rune/`), building bundled OpenCode plugins, and public help validation. Desktop releases and standalone `codenomad-rs` binaries require no Node.js runtime.
+- **Git** — Required in `PATH` for source checkouts and backend Git/worktree tests.
+- **`wasm-bindgen-cli`** *(WebAssembly bundle only)* — Must match the exact `wasm-bindgen` version pinned in `Cargo.lock`:
 
 ```bash
-bun run build:binaries
+VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+cargo +1.99.1 install --locked wasm-bindgen-cli --version "$VER"
 ```
 
-This builds for macOS (Universal - Intel + Apple Silicon) by default.
+### Platform dependencies
 
-## Platform-Specific Builds
-
-### macOS
+- **Windows (x64)**:
+  - Visual Studio Build Tools with the MSVC C++ toolchain. [`.cargo/config.toml`](.cargo/config.toml) configures hybrid CRT linking (`+crt-static` with dynamic `ucrt.lib`), so shipped Windows executables require no Visual C++ Redistributable.
+  - `nasm` on `PATH` for AVIF assembly (e.g., `choco install nasm`).
+- **macOS (`arm64` and `x64`)**:
+  - Xcode Command Line Tools (`xcode-select --install`).
+  - `nasm` on Intel (`x86_64`) Macs (`brew install nasm`).
+- **Linux (`x64` and `arm64`)**:
+  - Debian/Ubuntu build and WebKitGTK/graphics dependencies:
 
 ```bash
-# Universal (Intel + Apple Silicon) - Recommended
-bun run build:mac
-
-# Intel only (x64)
-bun run build:mac-x64
-
-# Apple Silicon only (ARM64)
-bun run build:mac-arm64
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1 nasm
 ```
 
-**Output formats:** `.dmg`, `.zip`
+- **Android (`arm64`)**:
+  - Java 21 (Temurin), Gradle `9.9.2`.
+  - Android SDK 36 (`platforms;android-36`, `build-tools;36.0.0`) and Android NDK `30.0.16248370`.
+  - Configure `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`, and the `aarch64-linux-android26-clang` C/C++/linker variables (`CC_aarch64_linux_android`, `CXX_aarch64_linux_android`, `AR_aarch64_linux_android`, `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`).
 
-### Windows
+## Workspace layout and Cargo profiles
+
+The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspace (12 members):
+
+- `packages/rune-app` (`codenomad-rune-app`, default binary `codenomad-rune`; `--example android --features android` builds the Android `cdylib`)
+- `crates/codenomad-client`
+- `crates/rune-theme-codenomad`
+- `crates/codenomad-host-process`
+- `crates/codenomad-windows-notifications`
+- `crates/codenomad-windows-install`
+- `crates/codenomad-windows-webview`
+- `crates/codenomad-desktop-webview`
+- `crates/codenomad-desktop-updater`
+- `crates/codenomad-rune-setup`
+- `crates/rune-style-policy`
+- `crates/codenomad-panel-script`
+
+[`packages/server-rs`](packages/server-rs/Cargo.toml) (`codenomad-rs`) is excluded from the root workspace and built with `--manifest-path packages/server-rs/Cargo.toml`.
+
+| Manifest | Profile | Configuration |
+| --- | --- | --- |
+| Root `Cargo.toml` | `dev` | `debug = 0` |
+| Root `Cargo.toml` | `dist` | `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"` |
+| Root `Cargo.toml` | `wasm-dist` | Inherits `dist`, sets `codenomad-rune-app` to `opt-level = "s"` |
+| `packages/server-rs/Cargo.toml` | `release` | `debug = "line-tables-only"` |
+| `packages/server-rs/Cargo.toml` | `dist` | `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `debug = false`, `strip = "symbols"` |
+
+## Generated sources and bundled OpenCode plugins
+
+Theme tokens, palettes, ten-locale catalogues, and hotkey definitions are generated from `packages/ui/src/` into `crates/rune-theme-codenomad`:
 
 ```bash
-# x64 (64-bit Intel/AMD)
-bun run build:win
-
-# ARM64 (Windows on ARM)
-bun run build:win-arm64
+node scripts/rune/generate-theme.mjs --check
+node scripts/rune/generate-palettes.mjs --check
+node scripts/rune/generate-catalogues.mjs --check
+node scripts/rune/generate-hotkeys.mjs --check
+node scripts/rune/component-inventory.mjs --check
 ```
 
-**Output formats:** `.exe` (NSIS installer), `.zip`
+Omit `--check` to regenerate after changing tokens, palettes, translations, or shortcuts.
 
-### Linux
-
-Tauri source builds require `libgstreamer-plugins-base1.0-dev` on Debian/Ubuntu.
-Linux remote dictation uses the GStreamer Good plugins and PulseAudio (or PipeWire's PulseAudio service).
+Desktop packages and standalone user-service installs also bundle the OpenCode plugins (`automation`, `memory`, `missions`, `session-pruning`) from `packages/server/dist/plugins`:
 
 ```bash
-# Electron Debian package (x64)
-npm run build:linux --workspace @neuralnomads/codenomad-electron-app
-
-# Tauri AppImage (x64)
-npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build --workspace @neuralnomads/codenomad
 ```
 
-**Release formats:** Electron `.deb` installer and self-updating Tauri `.AppImage`.
+## Building targets
 
-### Build All Platforms
+### Desktop client and Rust server
 
 ```bash
-bun run build:all
+# Development builds
+cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
+
+# Distribution builds
+cargo +1.99.1 build --locked --profile dist -p codenomad-rune-app
+cargo +1.99.1 build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
 ```
 
-⚠️ **Note:** Cross-platform builds may have limitations. Build on the target platform for best results.
+### Web / WebAssembly bundle
 
-## Build Process
-
-The build script performs these steps:
-
-1. **Build @neuralnomads/codenomad** → Produces the CLI `dist/` bundle (also rebuilds the UI assets it serves)
-2. **Compile TypeScript + bundle with Vite** → Electron main, preload, and renderer output in `dist/`
-3. **Package with electron-builder** → Platform-specific binaries
-
-## Output
-
-Build artifacts are generated in package-specific output directories:
-
-```
-packages/electron-app/release/
-└── CodeNomad-Electron-linux-amd64-0.18.0.deb
-
-packages/tauri-app/target/release/bundle/appimage/
-└── CodeNomad_0.18.0_amd64.AppImage
-```
-
-## File Naming Convention
-
-```
-CodeNomad-Electron-{os}-{arch}-{version}.{ext}
-CodeNomad-Tauri-{os}-{arch}-{version}.{ext}
-```
-
-- **version**: From package.json (e.g., `0.18.0`)
-- **os**: `macos`, `windows`, `linux`
-- **arch**: `x64`, `arm64`, `universal`
-- **ext**: `zip`, `exe`, `app.tar.gz`, `deb`, `AppImage`
-
-Electron names deb architectures the Debian way (`amd64`) and Tauri keeps its native bundle filenames. CI renames both to the convention above when preparing release assets.
-
-## Platform Requirements
-
-### macOS
-
-- **Build on:** macOS 13.5+ for Electron, macOS 14+ for Tauri, with the required Xcode tools (CI uses macOS 15)
-- **Run on:** Electron macOS 13.5+; Tauri macOS 14+ (Intel and Apple Silicon)
-- **Tauri bundles:** keep `minimumSystemVersion` and `LSMinimumSystemVersion` at 14.0 for both architectures; scope any `MACOSX_DEPLOYMENT_TARGET=14.0` override to Tauri build steps.
-- **Code signing:** Optional (recommended for distribution)
-
-### Windows
-
-- **Build on:** Windows 10+, macOS, or Linux
-- **Run on:** Windows 10+
-- **Code signing:** Optional for local builds; release builds sign through SignPath when signing is enabled (see [Code signing policy](CODE_SIGNING.md))
-
-### Linux
-
-- **Build on:** Linux x64
-- **Electron deb:** built and installation-tested on Ubuntu 24.04; its post-install step gives `chrome-sandbox` the root ownership and 4755 mode Chromium's sandbox requires, and it replaces the former Tauri deb (`code-nomad`)
-- **Tauri AppImage:** built and tested on Ubuntu 24.04; older distributions are not yet guaranteed
-
-## Troubleshooting
-
-### Build fails on macOS
+Set `CARGO_TARGET_DIR` to an absolute path, compile the `wasm32-unknown-unknown` binary, and package the bundle with `scripts/rune/bundle-web.mjs`:
 
 ```bash
-# Install Xcode Command Line Tools
-xcode-select --install
+export CARGO_TARGET_DIR="$PWD/target"
+cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
+node scripts/rune/bundle-web.mjs \
+  --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" \
+  --brotli-only-wasm \
+  --out target/rune-web
 ```
 
-### Build fails on Linux
+`--brotli-only-wasm` stores `app_bg.wasm.br` (quality 9); `codenomad-rs` streams decoded raw bytes automatically for clients without Brotli. Serve any bundle with `codenomad-rs serve --ui-dir target/rune-web`. See [dev-docs/RUNE_WEB.md](dev-docs/RUNE_WEB.md) and [scripts/rune/web-README.md](scripts/rune/web-README.md) for qualification builds (`--features test-support` + `--test-support`).
 
-Install the Electron and Tauri build dependencies documented by their upstream projects. Release builds currently target Linux x64 and produce an Electron Debian package plus a Tauri AppImage.
+### Windows installer (`x64`)
 
-### "electron-builder not found"
+`scripts/rune/package-windows-installer.mjs` verifies hybrid static-CRT PE imports, packs `codenomad-rune.exe`, `codenomad-rs.exe`, bundled plugins, and `public/` into a deterministic `payload.zip`, and compiles `crates/codenomad-rune-setup` into a per-user self-extracting installer (`CodeNomad-Rune-windows-x64-<version>-setup.exe`):
+
+```powershell
+node scripts/rune/package-windows-installer.mjs `
+  --rune-exe target/dist/codenomad-rune.exe `
+  --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
+  --plugins-dir packages/server/dist/plugins `
+  --public-dir target/rune-web `
+  --build-setup `
+  --profile dist `
+  --version <version> `
+  --setup-out target/rune-release/CodeNomad-Rune-windows-x64-<version>-setup.exe
+```
+
+Release builds sign the installer through SignPath when signing is enabled (see [CODE_SIGNING.md](CODE_SIGNING.md)).
+
+### macOS app bundle (`arm64` and `x64`)
+
+Build on each target architecture (`macos-26` for Apple Silicon, `macos-15-intel` for Intel). The packaged archive (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) contains `CodeNomad Rune.app` with:
+
+- `Contents/MacOS/codenomad-rune` and `Contents/MacOS/codenomad-rs`
+- `Contents/Resources/plugins/` (bundled OpenCode plugins)
+- `Contents/Resources/public/` (WebAssembly UI bundle)
+
+### Linux AppImage (`x64` and `arm64`)
+
+Verify glibc symbol bounds before packaging with `appimagetool`:
 
 ```bash
-# Install dependencies
-bun install
+# x64 (built on Ubuntu 22.04, glibc <= 2.35); arm64 uses Ubuntu 24.04 with GLIBC_MAX=2.39
+bash scripts/rune/check-glibc.sh 2.35 target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 ```
 
-### Build is slow
+The AppDir places `codenomad-rune`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`, alongside `codenomad-rune.desktop`, `codenomad-rune.png`, and `AppRun`, producing `CodeNomad-Rune-linux-<arch>-<version>.AppImage`.
 
-- Use platform-specific builds instead of `build:all`
-- Close other applications to free up resources
-- Use SSD for faster I/O
-
-## Development vs Production
-
-**Development:**
+### Android APK (`arm64`)
 
 ```bash
-bun run dev           # Hot reload, no packaging
+export CARGO_TARGET_DIR="$PWD/target"
+cargo +1.99.1 build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
+node scripts/rune/bundle-android.mjs \
+  --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
+  --abi arm64-v8a \
+  --version <version> \
+  --version-code <integer> \
+  --release
 ```
 
-**Production:**
+`scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad.rune"`, `minSdk = 26`, `targetSdk = 36`).
+
+### Standalone server user-service installation
+
+For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) and Windows (console-less scheduled task supervisor `cnrs-supervisor.exe` + `cnrs-release`), see [`packages/server-rs/install/README.md`](packages/server-rs/install/README.md).
+
+## Release workflows and deliverables
+
+| Workflow | Purpose |
+| --- | --- |
+| [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): generators, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
+| [`.github/workflows/rune-alpha-release.yml`](.github/workflows/rune-alpha-release.yml) | Nightly and manual alpha releases via `reusable-rune-release.yml` |
+| [`.github/workflows/rune-release.yml`](.github/workflows/rune-release.yml) | Stable releases via `reusable-rune-release.yml` |
+| [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) | Shared release pipeline producing all platform artifacts and signed `latest-rune.json` / `latest-rune.json.sig` updater manifests |
+
+Release asset naming convention:
+
+- `CodeNomad-Rune-windows-x64-<version>-setup.exe`
+- `CodeNomad-Rune-macos-arm64-<version>.app.tar.gz`
+- `CodeNomad-Rune-macos-x64-<version>.app.tar.gz`
+- `CodeNomad-Rune-linux-x64-<version>.AppImage`
+- `CodeNomad-Rune-linux-arm64-<version>.AppImage`
+- `CodeNomad-Rune-android-arm64-<version>.apk` (or `-debug.apk` when unsigned)
+- `latest-rune.json` and `latest-rune.json.sig` (platform keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, and `android-arm64`)
+
+## Public help site
+
+Validate all ten locales and build the standalone static site into `dist/help`:
 
 ```bash
-bun run build:binaries # Full build + packaging
+npm run test:help
+npm run build:help
 ```
 
-## CI/CD Integration
+See [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md) for the help contract and GitHub Pages publishing workflow.
 
-Example GitHub Actions workflow:
+## Brand assets
 
-```yaml
-name: Build Binaries
+The logo is a hexagon framing a C and an n, drawn in equal bands: ring, gap, letter strokes, and counters share one width.
 
-on:
-  push:
-    tags:
-      - "v*"
+- `images/CodeNomad-Icon.svg` — vector source for the app icon (white ring and letters with black gaps on a transparent square canvas, legible on light and dark taskbars, docks, and tabs)
+- `packages/ui/src/images/CodeNomad-Logo-OnDark.svg` — cropped hexagon for dark palettes and the loading screen
+- `packages/ui/src/images/CodeNomad-Logo-OnLight.svg` — negative (black ring and letters, white gaps) for light palettes
 
-jobs:
-  build-mac:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: oven-sh/setup-bun@v1
-      - run: bun install
-      - run: bun run build:mac
-
-  build-win:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: oven-sh/setup-bun@v1
-      - run: bun install
-      - run: bun run build:win
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: oven-sh/setup-bun@v1
-      - run: bun install
-      - run: bun run build:linux
-```
-
-## Advanced Configuration
-
-Edit `package.json` → `build` section to customize:
-
-- App icon
-- Code signing
-- Installer options
-- File associations
-- Auto-update settings
-
-See [electron-builder docs](https://www.electron.build/) for details.
-
-## Brand Assets
-
-The logo is a hexagon framing a C and an n, drawn in equal bands: ring, gap, letter strokes and counters share one width.
-
-- `images/CodeNomad-Icon.svg` - the app icon's vector source: white ring and letters with black gaps on a transparent square canvas, so one icon reads on light and dark taskbars, docks and tabs
-- `packages/ui/src/images/CodeNomad-Logo-OnDark.svg` - the same hexagon cropped to its bounds, for dark palettes and the loading screen
-- `packages/ui/src/images/CodeNomad-Logo-OnLight.svg` - its negative (black ring and letters, white gaps) for light palettes
-
-After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (it needs Playwright's Chromium: `npx playwright install chromium`). It renders every size straight from the SVG, never shrinking a larger bitmap, and writes `images/CodeNomad-Icon.png` and its copy in `packages/ui/src/images/` (1024 px; the web app icons, the help site logo and the Windows notification icon derive from it), `icon.png`, `icon.ico` (16 to 256 px) and `icon.icns` in `packages/electron-app/electron/resources/` and `packages/tauri-app/src-tauri/`, and the Linux sizes in `packages/tauri-app/src-tauri/icons/linux/`.
-
-## Clean Build
-
-Remove previous builds:
-
-```bash
-rm -rf release/ dist/
-bun run build:binaries
-```
-
-## FAQ
-
-**Q: Can I build for Windows on macOS?**  
-A: Yes, but native binaries (e.g., DMG) require the target OS.
-
-**Q: How large are the binaries?**  
-A: About 200 MB for the Electron Windows ZIP (includes the Electron runtime).
-
-**Q: Do I need code signing?**  
-A: Not required, but recommended for public distribution to avoid security warnings.
-
-**Q: How do I update the version?**  
-A: Update `version` in `package.json`, then rebuild.
-
-## Support
-
-For issues or questions:
-
-- Check [electron-builder documentation](https://www.electron.build/)
-- Open an issue in the repository
-- Review existing build logs in `release/`
+After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes `images/CodeNomad-Icon.png`, `packages/ui/src/images/CodeNomad-Icon.png`, and platform icon files (`icon.png`, `icon.ico`, `icon.icns`, and Linux PNG sizes).
