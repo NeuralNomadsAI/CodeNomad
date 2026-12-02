@@ -71,6 +71,7 @@ fn user_message_jump_stays_with_the_focused_mobile_header_menu_trigger() {
         (411.0, 914.0),
         rune::Env::new(true, 1.0),
     );
+    rt.on_key = Some(crate::shell::keys);
     settle(&mut rt);
     let trigger = crate::shell::HEADER_MENU_TRIGGER;
     rt.update(|_, tx| tx.focus(trigger, true));
@@ -79,14 +80,34 @@ fn user_message_jump_stays_with_the_focused_mobile_header_menu_trigger() {
     // The jump would otherwise apply: the conversation is shown and has an earlier user message.
     assert!(crate::timeline::conversation_shown(&rt.state));
     assert!(crate::chat::reading::can_jump_user(&rt.state, true));
+    // On this narrow layout the first jump targets the last user message, already clamped at
+    // the bottom, so press three times: the transcript would have moved without the guard.
     let before = rt.state.transcript_display.reading().scroll_snapshot().1;
-    send_key(&mut rt, Key::Up, jump_mods());
+    for _ in 0..3 {
+        send_key(&mut rt, Key::Up, jump_mods());
+    }
     assert_eq!(
         rt.state.transcript_display.reading().scroll_snapshot().1,
         before,
         "Alt+Up must not leak through the focused header More button"
     );
     assert_eq!(focused_key(&rt).as_deref(), Some(trigger));
+
+    // The same chords jump once the transcript has focus, so the guard above is what blocked it.
+    rt.update(|s, tx| {
+        s.draft.focused = false;
+        tx.focus("history", true);
+    });
+    settle(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("history"));
+    for _ in 0..3 {
+        send_key(&mut rt, Key::Up, jump_mods());
+    }
+    let after = rt.state.transcript_display.reading().scroll_snapshot().1;
+    assert!(
+        after < before - 1.0,
+        "Alt+Up from transcript focus must jump upward on the same mobile layout: before={before}, after={after}"
+    );
 }
 
 #[test]
