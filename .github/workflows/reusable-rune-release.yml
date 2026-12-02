@@ -67,7 +67,9 @@ jobs:
           HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
 
           api() {
             curl -fsSL \
@@ -681,7 +683,9 @@ jobs:
           RESTORED_ID: ${{ steps.gate.outputs.restored_plan_artifact_id }}
           PLAN_SHA256: ${{ steps.gate.outputs.plan_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ "$NEW_PLAN" == true ]]; then
             PLAN_ID="$UPLOADED_ID"
           else
@@ -713,7 +717,9 @@ jobs:
           PLAN_ARTIFACT_ID: ${{ needs.gate.outputs.plan_artifact_id }}
           PLAN_SHA256: ${{ needs.gate.outputs.plan_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
 
@@ -870,7 +876,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           # Uploaded APK labels record the sequence across channels, drafts and reruns.
           PREVIOUS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq '
             [ .[][] | .assets[] | select(.state == "uploaded" and (.name | startswith("CodeNomad-Rune-android-arm64-")))
@@ -925,7 +933,9 @@ jobs:
       - name: Build bundled plugins
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           npm ci --ignore-scripts --no-audit --no-fund
           for script in pruning automation missions memory; do
             npm run "build:$script" --workspace @neuralnomads/codenomad
@@ -938,7 +948,9 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
           cargo install --locked wasm-bindgen-cli --version "$VER"
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
@@ -1348,7 +1360,9 @@ jobs:
       - name: Verify server supports macOS Contents/Resources layout
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
@@ -1379,7 +1393,9 @@ jobs:
           ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
           EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
@@ -1415,7 +1431,11 @@ jobs:
 
       - name: Extract shared desktop resources
         shell: bash
-        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+        run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          tar -xf "$RUNNER_TEMP/rune-web.tar"
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
         shell: bash
@@ -1424,7 +1444,9 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
             TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
@@ -1447,7 +1469,9 @@ jobs:
         id: bundle
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           STAGE="target/rune-macos-stage"
           APP="${STAGE}/CodeNomad Rune.app"
           rm -rf "$STAGE" "target/rune-release"
@@ -1477,7 +1501,8 @@ jobs:
           </dict>
           </plist>
           EOF
-          plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
+          MICROPHONE_USAGE="$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)"
+          plutil -insert NSMicrophoneUsageDescription -string "$MICROPHONE_USAGE" "${APP}/Contents/Info.plist"
           xattr -cr "$APP"
           MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
           EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
@@ -1528,7 +1553,9 @@ jobs:
       - name: Verify server supports macOS Contents/Resources layout
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
@@ -1549,7 +1576,9 @@ jobs:
       - name: Ensure NASM on Intel macOS
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if ! command -v nasm >/dev/null 2>&1; then
             brew install nasm
           fi
@@ -1567,7 +1596,9 @@ jobs:
           ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
           EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
@@ -1603,7 +1634,11 @@ jobs:
 
       - name: Extract shared desktop resources
         shell: bash
-        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+        run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          tar -xf "$RUNNER_TEMP/rune-web.tar"
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
         shell: bash
@@ -1612,7 +1647,9 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
             TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
@@ -1635,7 +1672,9 @@ jobs:
         id: bundle
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           STAGE="target/rune-macos-stage"
           APP="${STAGE}/CodeNomad Rune.app"
           rm -rf "$STAGE" "target/rune-release"
@@ -1665,7 +1704,8 @@ jobs:
           </dict>
           </plist>
           EOF
-          plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
+          MICROPHONE_USAGE="$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)"
+          plutil -insert NSMicrophoneUsageDescription -string "$MICROPHONE_USAGE" "${APP}/Contents/Info.plist"
           xattr -cr "$APP"
           MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
           EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
@@ -1692,7 +1732,9 @@ jobs:
   sign-rune-macos:
     needs: [gate, prepare-release, build-rune-macos-arm64, build-rune-macos-x64]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: macos-26
+    # Signs, notarizes and packages bundles built elsewhere: no arm64 code runs here, and the
+    # Intel pool stays available when hosted arm64 runners are not acquired.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     permissions:
       actions: read
@@ -1713,7 +1755,9 @@ jobs:
           X64_ARTIFACT_ID: ${{ needs.build-rune-macos-x64.outputs.artifact_id }}
           X64_SHA256: ${{ needs.build-rune-macos-x64.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
           rm -rf "$UNSIGNED_DIR"
           mkdir -p "$UNSIGNED_DIR"
@@ -1836,7 +1880,9 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           RELEASE_DIR="${RUNNER_TEMP}/rune-macos-release"
           KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
           CERT_PATH="${RUNNER_TEMP}/codenomad-rune-signing.p12"
@@ -2000,7 +2046,9 @@ jobs:
         if: always()
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
           if [[ -f "$KEYCHAIN_PATH" ]]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
@@ -2070,7 +2118,9 @@ jobs:
       - name: Install Linux build dependencies
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
@@ -2098,7 +2148,9 @@ jobs:
           ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
           EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
@@ -2134,7 +2186,11 @@ jobs:
 
       - name: Extract shared desktop resources
         shell: bash
-        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+        run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          tar -xf "$RUNNER_TEMP/rune-web.tar"
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
         shell: bash
@@ -2143,7 +2199,9 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
             TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
@@ -2165,13 +2223,18 @@ jobs:
       - name: Check Linux glibc compatibility
         shell: bash
         run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           bash scripts/rune/check-glibc.sh "$GLIBC_MAX" target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 
       - name: Assemble AppDir and build Linux x64 AppImage
         id: package
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           APPDIR="target/rune-appdir"
           rm -rf "$APPDIR" "target/rune-release"
           mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
@@ -2255,7 +2318,9 @@ jobs:
       - name: Install Linux build dependencies
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
@@ -2283,7 +2348,9 @@ jobs:
           ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
           EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
@@ -2319,7 +2386,11 @@ jobs:
 
       - name: Extract shared desktop resources
         shell: bash
-        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+        run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          tar -xf "$RUNNER_TEMP/rune-web.tar"
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
         shell: bash
@@ -2328,7 +2399,9 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
             TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
@@ -2350,13 +2423,18 @@ jobs:
       - name: Check Linux glibc compatibility
         shell: bash
         run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           bash scripts/rune/check-glibc.sh "$GLIBC_MAX" target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 
       - name: Assemble AppDir and build Linux arm64 AppImage
         id: package
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           APPDIR="target/rune-appdir"
           rm -rf "$APPDIR" "target/rune-release"
           mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
@@ -2420,7 +2498,9 @@ jobs:
       - name: Require a version allocation for this Android build
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ ! "$ANDROID_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || (( ANDROID_VERSION_CODE > 2100000000 )); then
             echo "Invalid or missing Android versionCode allocation from prepare-release." >&2
             exit 1
@@ -2458,7 +2538,9 @@ jobs:
       - name: Install Android NDK r30 and SDK 36
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.0.0"
@@ -2489,7 +2571,9 @@ jobs:
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
           ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
             TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
@@ -2570,7 +2654,9 @@ jobs:
           ARTIFACT_ID: ${{ needs.build-rune-android.outputs.artifact_id }}
           EXPECTED_SHA256: ${{ needs.build-rune-android.outputs.sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
@@ -2610,7 +2696,9 @@ jobs:
       - name: Install Android build tools
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
           echo "ANDROID_BUILD_TOOLS=${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_ENV"
@@ -2618,7 +2706,9 @@ jobs:
       - name: Verify unsigned Android APK manifest before signing
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           if [[ "$CHANNEL" == stable && "$ANDROID_RELEASE" != true ]]; then
             echo "Stable Rune releases with Android enabled require a release APK" >&2
@@ -2854,7 +2944,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           HAS_ANY=false
           HAS_ALL=false
@@ -2930,7 +3022,9 @@ jobs:
           APK_PATH: ${{ steps.android-signing.outputs.apk_path }}
           EXPECTED_CERT_SHA256: ${{ steps.android-signing.outputs.expected_cert_sha256 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           if [[ "$CHANNEL" == stable && "$ANDROID_SIGNED" != true ]]; then
             echo "Stable Rune releases with Android enabled require a signed release APK" >&2
             exit 1
@@ -3023,7 +3117,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ ]]
@@ -3204,11 +3300,20 @@ jobs:
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout the Node runtime pin
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Setup Node
         if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         uses: actions/setup-node@v7.1.0
         with:
-          node-version: "24.22.3"
+          node-version-file: .node-version
 
       - name: Download and verify immutable release artifacts
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
@@ -3216,7 +3321,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
           rm -rf "$ART_ROOT"
           mkdir -p "$ART_ROOT"
@@ -3298,7 +3405,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           shopt -s inherit_errexit
           ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
           PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
@@ -3434,7 +3543,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           PINNED_REF="47759a578c5ef81b3c0174894b8ad1c1f75f239a"
           EXPECTED_SHA256="a882e1d606158819b66f4d07dbe4512a152be67472ab38f797cbc8648f846743"
           UPDATER_SCRIPT=$(mktemp --suffix=.mjs "${RUNNER_TEMP}/updater-artifacts-XXXXXX")
@@ -3463,7 +3574,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
           RELEASE_JSON="${RUNNER_TEMP}/release-assets.json"
@@ -3519,7 +3632,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           EXPECTED_SHA256="a882e1d606158819b66f4d07dbe4512a152be67472ab38f797cbc8648f846743"
           if [[ -z "$UPDATER_SCRIPT" || ! -f "$UPDATER_SCRIPT" || -L "$UPDATER_SCRIPT" ]]; then
             echo "Pinned updater script is missing or invalid" >&2
@@ -3622,7 +3737,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATER_SCRIPT: ${{ steps.pinned-updater.outputs.path }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           EXPECTED_SHA256="a882e1d606158819b66f4d07dbe4512a152be67472ab38f797cbc8648f846743"
           read -r ACTUAL_SHA256 _ < <(sha256sum "$UPDATER_SCRIPT")
@@ -3714,7 +3831,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERIFIED_MANIFEST: ${{ steps.verified-manifest.outcome == 'success' }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
 
           check_tag_binding() {
             local encoded_tag body_file status curl_rc=0 exact obj_type obj_sha hops=0
