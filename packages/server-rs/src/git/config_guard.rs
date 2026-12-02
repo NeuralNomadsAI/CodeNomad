@@ -1,4 +1,4 @@
-//! Passive Git read guards (audit M3/M4): instead of refusing common repositories
+//! Passive Git read guards: instead of refusing common repositories
 //! (LFS filters, `include`/`includeIf`, `extensions.worktreeConfig`, partial clones,
 //! alternates) with 403, passive working-tree reads (`status`, `diff`, worktree clean
 //! checks) neutralize every effective `filter.<name>.*` driver across all scopes

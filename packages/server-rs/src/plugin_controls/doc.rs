@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::subagent_depth::{
     document::{DocError, Document, R},
@@ -487,8 +487,8 @@ pub(super) fn remove_plugin_source_entry(
     Ok(finish(doc, updated, &options.eol))
 }
 
-/// Converts a `J` value back to `serde_json::Value` when needed for tests or comparisons.
-#[allow(dead_code)]
+/// Converts a `J` value back to `serde_json::Value` for tests.
+#[cfg(test)]
 pub(super) fn j_to_json(value: &J) -> Value {
     match value {
         J::Null => Value::Null,
@@ -503,7 +503,7 @@ pub(super) fn j_to_json(value: &J) -> Value {
         J::Str(s) => Value::String(jsonc::string(s)),
         J::Arr(items) => Value::Array(items.iter().map(j_to_json).collect()),
         J::Obj(pairs) => {
-            let mut map = Map::new();
+            let mut map = serde_json::Map::new();
             for (k, v) in pairs {
                 map.insert(jsonc::string(k), j_to_json(v));
             }

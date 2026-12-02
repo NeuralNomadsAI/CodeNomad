@@ -1,3 +1,4 @@
+use crate::shared::js_trim;
 use serde_json::{Value, json};
 
 use super::{Failure, document::Doc};
@@ -22,11 +23,6 @@ pub(super) fn normalize_config(mut doc: Doc) -> Doc {
         *server = normalize_server(std::mem::take(server));
     }
     doc
-}
-
-/// ECMAScript `String.prototype.trim()` whitespace (excludes U+0085 NEL, includes U+FEFF BOM).
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
 }
 
 /// `voice-conversation-config.ts`: shared JS-trim and field validation.

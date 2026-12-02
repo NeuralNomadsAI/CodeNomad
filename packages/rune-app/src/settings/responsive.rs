@@ -29,7 +29,7 @@ impl Default for Section {
 }
 
 impl Section {
-    /// Exact section order matching Solid `SettingsScreen` (D1/PR1).
+    /// Exact section order matching Solid `SettingsScreen`.
     pub(super) const ORDER: [Self; 15] = [
         Self::General,
         Self::Conversation,

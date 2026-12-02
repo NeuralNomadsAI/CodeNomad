@@ -124,7 +124,7 @@ fn launch_policy_round_trips_all_post_1791_criteria_and_rejects_daily_legacy() {
         assert_eq!(&back, item);
     }
 
-    // Legacy daily / pre-#1791 shapes are strictly rejected.
+    // Unsupported daily/timing shapes are strictly rejected.
     for rejected in [
         json!({"timing": {"kind": "daily", "time": "09:00", "zone": "UTC"}, "condition": null, "ends": {"maxLaunches": null, "afterMs": null, "at": null}}),
         json!({"when": [{"kind": "daily", "time": "09:00", "zone": "UTC"}]}),
@@ -352,7 +352,7 @@ fn calendar_configuration_validates_profiles_coordinator_and_goal_serialization(
 
 #[test]
 fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fields() {
-    // #1803: Before first launch, prepared Mission stands in missionID while `last` is absent.
+    // Before first launch, prepared Mission stands in missionID while `last` is absent.
     let prepared_body = json!({
         "calendars": [{
             "id": "cal_review",
@@ -395,7 +395,7 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
     assert!(view.history().is_empty());
 
     // Editing a calendar after its first launch replaces the Automation rows (clearing `last`)
-    // while keeping `missionID` pointing at the launched Mission (#1802 / #1803).
+    // while keeping `missionID` pointing at the launched Mission.
     let edited_after_launch = json!({
         "calendars": [{
             "id": "cal_review",
@@ -429,7 +429,7 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
     )));
 
     // Event-gated calendar that checked once with no news (`idle` without status/coordinator/history)
-    // still matches its prepared Mission when the Mission itself is Active + Prepared (#1803).
+    // still matches its prepared Mission when the Mission itself is Active + Prepared.
     let idle_before_first = json!({
         "calendars": [{
             "id": "cal_commits",
@@ -494,7 +494,7 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
     assert!(views[0].launch_policy().is_none());
     assert!(views[1].launch_policy().is_some());
 
-    // #1802: Second launch replaces the first in the same coordinator conversation with history.
+    // Second launch replaces the first in the same coordinator conversation with history.
     let repeated = json!({
         "calendars": [{
             "id": "cal_review",
@@ -886,7 +886,7 @@ mod http_tests {
                 CalendarOutcome::Ok(vec![])
             );
 
-            // Save prepares the Mission before first launch (#1803).
+            // Save prepares the Mission before first launch.
             let save_req = CalendarSaveRequest {
                 configuration: sample_configuration(vec![cron("0 9 * * *", "UTC")]),
                 directory: Some("D:/repo with space".into()),

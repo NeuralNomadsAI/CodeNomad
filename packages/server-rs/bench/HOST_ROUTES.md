@@ -65,7 +65,7 @@ The `host` mode also reads, on both servers, the conversation list (by directory
 - Settings are read from disk: an external edit is visible at once (the reference caches until an event). An unreadable `state.yaml` refuses writes (503) instead of being replaced.
 - The local UI can save remote profiles with multi-backend enabled. This host serves the preview relay's admission and content routes; general project relay and SSH forwards are unavailable.
 - The preview relay admits saved direct HTTP(S) profiles. Its HTTP redirects stay within the source capability. A paired client's relay capability belongs to its issuing device, listener and Host. The full `previews` capability requires the rest of the remote backend transport.
-- The unrestricted folder browser and workspace creation still refuse UNC shares and device paths (audit M2).
+- The unrestricted folder browser and workspace creation still refuse UNC shares and device paths.
 - Session favorites stay in the data folder rather than in `state.yaml`.
 - The Files tree omits `.git` and refuses paths inside it (the reference lists and edits it): an edited Git configuration or hook would run during later Git commands.
 - `/api/opencode/update` uses the installer’s configured registry and installation plan, including `foreignInstallation`. `canRestart` and `canReload` stay false; OpenCode 1.x migration is outside this contract.

@@ -125,7 +125,7 @@ pub(super) fn acquire(config: &LaunchConfig) -> io::Result<Option<DesktopLease>>
     acquire_at(path, true).map(Some)
 }
 
-#[allow(dead_code)]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
     match acquire_at(path, false) {
         Ok(_) => Some(false),

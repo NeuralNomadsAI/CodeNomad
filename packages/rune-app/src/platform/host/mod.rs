@@ -14,9 +14,10 @@ pub(crate) use config::standalone_state_directory;
 #[cfg(all(not(test), not(target_os = "android")))]
 pub(crate) use config::tauri_client_state_sources;
 pub(crate) use config::{discover_sibling_server, profile_name};
-pub(crate) use lease::desktop_scope_in_use;
 #[cfg(not(target_os = "android"))]
-pub(crate) use lease::{AttachHold, has_attached_windows, hold_attached, presence_in_use};
+pub(crate) use lease::{
+    AttachHold, desktop_scope_in_use, has_attached_windows, hold_attached, presence_in_use,
+};
 #[cfg(not(target_os = "android"))]
 pub(crate) use protocol::loopback_url;
 use std::{

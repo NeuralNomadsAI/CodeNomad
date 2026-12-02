@@ -1,4 +1,4 @@
-//! Preferences -> Servers (`PR1`), matching Solid `ServersSettingsSection` + `ServerAddField` + `ServerEditor`.
+//! Preferences -> Servers, matching Solid `ServersSettingsSection` + `ServerAddField` + `ServerEditor`.
 use super::preferences::{Owner, Preferences};
 use crate::{platform, strings::t};
 use codenomad_client::{

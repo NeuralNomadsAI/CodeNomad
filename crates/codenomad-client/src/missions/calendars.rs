@@ -1,7 +1,7 @@
 //! Unified programmed Missions ("calendars") HTTP contract matching
 //! `packages/server/src/server/routes/mission-calendars.ts`,
 //! `packages/server/src/opencode/mission-calendars.ts`, and
-//! `packages/server/src/missions/calendar-run.ts` (#1788, #1799, #1802, #1803).
+//! `packages/server/src/missions/calendar-run.ts`.
 use super::{
     CalendarUnsupportedReason, LaunchCriterion, LaunchPolicy, Profiles, RunState, Status, Summary,
     TaskMode, Template,
@@ -224,7 +224,7 @@ pub struct CalendarView {
     pub title: String,
     pub paused: bool,
     /// The Mission that is the programmed one right now: its current launch,
-    /// or the prepared Mission standing for it before the first launch (#1803).
+    /// or the prepared Mission standing for it before the first launch.
     #[serde(rename = "missionID", default)]
     pub mission_id: Option<String>,
     /// The launch criteria as entered, kept for editing (opaque if non-criteria).
@@ -233,7 +233,7 @@ pub struct CalendarView {
     /// The Mission each launch creates and any event conditions it waits for.
     pub mission: CalendarMission,
     pub rules: Vec<CalendarRule>,
-    /// Latest Automation run state (#1802): absent before any rule has run,
+    /// Latest Automation run state: absent before any rule has run,
     /// and reset when editing a calendar replaces its Automation rows.
     #[serde(default)]
     pub last: Option<CalendarLast>,
@@ -248,7 +248,7 @@ impl CalendarView {
     }
 
     /// True when `mission` is the prepared Mission standing for this calendar
-    /// before its first launch (#1803). Determined from the Mission's own
+    /// before its first launch. Determined from the Mission's own
     /// `status` and `runState` rather than `last`, because editing after the
     /// first launch replaces Automation rows (clearing `last`) and a prepared
     /// Mission can also be played by hand.

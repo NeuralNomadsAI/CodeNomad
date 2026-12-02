@@ -1,3 +1,4 @@
+use crate::shared::{js_space, js_trim};
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::{
@@ -131,28 +132,6 @@ fn normalize_workspace_path(folder_path: &str) -> String {
     if normalized == "/" || is_drive_root { normalized } else { normalized.trim_end_matches('/').to_owned() }
 }
 
-/// Matches ECMAScript `WhiteSpace | LineTerminator` (excludes U+0085 NEL, includes U+FEFF BOM).
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\u{0009}'..='\u{000D}'
-            | '\u{0020}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
-}
-
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_whitespace)
-}
-
 fn recent_project_name(value: Option<&Value>) -> Option<String> {
     let text = js_trim(value?.as_str()?);
     if text.is_empty() {
@@ -210,7 +189,7 @@ fn normalize_server_selection(value: Option<&Value>) -> Option<ServerSelection> 
             let host = ssh_obj.get("host")?.as_str()?;
             if host.is_empty()
                 || host.encode_utf16().count() > 256
-                || host.chars().any(|c| is_js_whitespace(c) || (c as u32) <= 0x1f)
+                || host.chars().any(|c| js_space(c) || (c as u32) <= 0x1f)
             {
                 return None;
             }

@@ -1,4 +1,4 @@
-//! Post-#1791 launch criteria contract (`launch.when`) matching
+//! Launch criteria contract (`launch.when`) matching
 //! `packages/server/src/missions/launch-policy.ts`, `mission-launch-kind.ts`,
 //! `mission-github-condition.ts`, and `mission-repository-condition.ts`.
 use crate::history::Result;

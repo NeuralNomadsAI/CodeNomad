@@ -264,10 +264,7 @@ impl PluginsPanel {
 
     pub(super) fn same_scope(&self, next: &Backend) -> bool {
         self.backend.as_ref().is_some_and(|prev| {
-            prev.base == next.base
-                && prev.workspace == next.workspace
-                && prev.session == next.session
-                && prev.client.same_connection(&next.client)
+            prev.same_session_scope(next)
                 && (self.location_unconfirmed || prev.session_directory == next.session_directory)
         })
     }

@@ -48,10 +48,7 @@ fn voice_store_lock() -> &'static Mutex<()> {
     VOICE_STORE_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-/// ECMAScript `String.prototype.trim()` whitespace (excludes U+0085 NEL, includes U+FEFF BOM).
-pub(super) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
-}
+pub(super) use crate::shared::js_trim;
 
 fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
     value.map(js_trim).filter(|s| !s.is_empty()).map(str::to_owned)

@@ -1,4 +1,4 @@
-use crate::Message;
+use crate::{Message, agent_permissions::truncate_utf8};
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
 pub type Row = Arc<Message>;
@@ -10,17 +10,6 @@ pub const MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const WINDOW_BYTES: usize = 24 * 1024 * 1024;
 pub(crate) const MAX_TOOL_TEXT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SHELL_BODY_BYTES: usize = 32 * 1024;
-
-fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
 
 #[derive(Clone, Debug)]
 pub struct Page {
@@ -78,12 +67,12 @@ fn decode_message_parts(v: &Value, parts: Vec<crate::content::Part>) -> Result<M
             let mut body = match (command.is_empty(), output.is_empty()) {
                 (false, false) => {
                     let cmd_limit = MAX_SHELL_BODY_BYTES.saturating_sub(3);
-                    let prefix = format!("$ {}\n", truncate_utf8(command, cmd_limit));
+                    let prefix = format!("$ {}\n", truncate_utf8(command, cmd_limit).0);
                     let remaining = MAX_SHELL_BODY_BYTES.saturating_sub(prefix.len());
-                    format!("{prefix}{}", truncate_utf8(output, remaining))
+                    format!("{prefix}{}", truncate_utf8(output, remaining).0)
                 }
-                (true, false) => truncate_utf8(output, MAX_SHELL_BODY_BYTES).into(),
-                (false, true) => truncate_utf8(command, MAX_SHELL_BODY_BYTES).into(),
+                (true, false) => truncate_utf8(output, MAX_SHELL_BODY_BYTES).0.into(),
+                (false, true) => truncate_utf8(command, MAX_SHELL_BODY_BYTES).0.into(),
                 (true, true) => String::new(),
             };
             body.shrink_to_fit();

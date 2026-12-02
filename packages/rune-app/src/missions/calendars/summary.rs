@@ -1,5 +1,5 @@
-//! Concise localized summaries of post-#1791 `launch.when` criteria,
-//! native Automation rules, timestamps, and bounded run history (#1802 / #1803).
+//! Concise localized summaries of `launch.when` criteria,
+//! native Automation rules, timestamps, and bounded run history.
 #[cfg(test)]
 use codenomad_client::missions::{CalendarLastOutcome, RunState, Status, Summary};
 use codenomad_client::missions::{
@@ -19,7 +19,7 @@ pub(crate) enum DisplayStatus {
 }
 
 /// Derives the concise status of a programmed Mission.
-/// Pre-first-launch (#1803) is determined from the prepared Mission's own
+/// Pre-first-launch is determined from the prepared Mission's own
 /// `Summary` (`Active` + `Prepared`), matching `CalendarView::is_awaiting_first_launch`.
 #[cfg(test)]
 pub(crate) fn display_status(calendar: &CalendarView, summaries: &[Summary]) -> DisplayStatus {

@@ -92,7 +92,7 @@ fn reads_the_servers_nonempty_cleanup_projection() {
 fn verifies_cleanup_at_the_utf16_emoji_boundary_without_repairing_the_page() {
     let raw = format!("{}🦀", "a".repeat(239));
     assert_eq!(raw.encode_utf16().count(), 241);
-    // #1700's producer emits the 239 complete units; the Node UTF-16LE digest covers that exact row.
+    // The producer emits the 239 complete UTF-16 units; the Node UTF-16LE digest covers that exact row.
     let objective = raw.strip_suffix('🦀').unwrap();
     let text = format!(
         r#"{{"missionID":"pending","deletionID":"pending-delete","requestID":"request-pending","expectedRevision":4,"deleteManagedSessions":true,"objective":"{objective}","removed":0,"retained":0,"pending":0,"reasons":[],"createdAt":1.2,"documentPending":true}}"#

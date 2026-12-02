@@ -1,4 +1,4 @@
-//! Desktop device-speech engine preference (`choice.json`) and Hex readiness probe (`PR25`).
+//! Desktop device-speech engine preference (`choice.json`) and Hex readiness probe.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::{
     self,

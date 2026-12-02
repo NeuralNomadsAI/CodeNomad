@@ -1,4 +1,4 @@
-//! Per-provider model visibility manager (`PR30`), mirroring Solid `ProviderModelVisibilityManager`.
+//! Per-provider model visibility manager, mirroring Solid `ProviderModelVisibilityManager`.
 use super::{Catalog, Target};
 use crate::{platform, strings::t};
 use codenomad_client::{

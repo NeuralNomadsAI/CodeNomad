@@ -178,6 +178,13 @@ pub struct AuthStatus {
 }
 
 impl Backend {
+    pub fn same_session_scope(&self, other: &Self) -> bool {
+        self.base == other.base
+            && self.workspace == other.workspace
+            && self.session == other.session
+            && self.client.same_connection(&other.client)
+    }
+
     pub fn history_fence(&self) -> HistoryFence {
         HistoryFence {
             backend: self.clone(),

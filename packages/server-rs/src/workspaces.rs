@@ -94,7 +94,7 @@ fn authorize_workspace_dir(
     input: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
     let candidate = root.join(input);
-    // `--unrestricted-root`: any local folder, absolute or relative to the root (audit M2 still applies).
+    // `--unrestricted-root`: any local folder, absolute or relative to the root (UNC shares and device paths stay refused).
     let candidate = match unrestricted {
         true => std::path::PathBuf::from(crate::files::browse::normalize(&candidate.to_string_lossy())),
         false => candidate,

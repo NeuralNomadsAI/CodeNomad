@@ -1,4 +1,4 @@
-//! Inline post-#1791 `launch.when` and calendar configuration editor view.
+//! Inline `launch.when` and calendar configuration editor view.
 use super::editor::{CalendarEditor, CriterionDraft, CriterionKind, ScheduleDraft};
 use crate::{
     missions::{briefs::Editor as BriefEditor, briefs_view, view::Scoped},

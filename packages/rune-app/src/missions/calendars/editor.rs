@@ -1,4 +1,4 @@
-//! Structured post-#1791 `launch.when` and calendar configuration editor state.
+//! Structured `launch.when` and calendar configuration editor state.
 use super::summary::{local_timezone, primary_zone};
 use crate::missions::{one_time::CreateDraft, view::short_objective_title};
 use codenomad_client::missions::{

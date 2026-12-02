@@ -9,7 +9,6 @@ const REQUEST_PREFIX: &str = "CODENOMAD_NATIVE_REQUEST:";
 const RESPONSE_PREFIX: &str = "CODENOMAD_NATIVE_RESPONSE:";
 const MAX_PENDING: usize = 32;
 /// The reference's default deadline.
-#[allow(dead_code)]
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(90);
 
 type Reply = oneshot::Sender<Result<Value, String>>;
@@ -27,7 +26,6 @@ pub fn available() -> bool {
     crate::config::native_parent()
 }
 
-#[allow(dead_code)] // First callers: the OpenCode service start and browser automation.
 pub async fn request(method: &str, params: Value, deadline: Duration) -> Result<Value, String> {
     #[cfg(test)]
     if let Ok(result) = tests::REQUEST.try_with(|handler| handler(method, &params)) {

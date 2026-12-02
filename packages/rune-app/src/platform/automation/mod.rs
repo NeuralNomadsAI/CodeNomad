@@ -530,7 +530,7 @@ pub(crate) fn has_valid_relaunch_handoff() -> bool {
 }
 
 /// True when a scoped automation relaunch is queued for process exit.
-#[allow(dead_code)]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn has_pending_relaunch() -> bool {
     lock_recover(&global().pending_relaunch).is_some()
 }

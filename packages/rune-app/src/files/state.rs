@@ -12,7 +12,7 @@ use std::{
 const MAX_TRACKED_PATHS: usize = 1024;
 
 /// Root `.git` is listed as a collapsed folder in Workspace for Solid parity, while server-rs
-/// audit I7 blocks listing or reading inside `.git`, so toggle/load stay no-ops for it.
+/// blocks listing or reading inside `.git`, so toggle/load stay no-ops for it.
 pub(crate) fn is_protected_git_path(path: &str) -> bool {
     path == ".git" || cfg!(any(windows, target_os = "macos")) && path.eq_ignore_ascii_case(".git")
 }

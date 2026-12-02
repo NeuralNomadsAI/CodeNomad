@@ -3,6 +3,7 @@
 //! recomputes before its payload digest. `Err(())` is the schema's refusal.
 //! Parity cases are generated from the reference zod schema by
 //! `generate-config-cases.mjs` (`config-cases.json`).
+use crate::shared::{js_space, js_trim};
 use serde_json::{Map, Value, json};
 
 type R<T> = Result<T, ()>;
@@ -27,14 +28,6 @@ fn allowed_role(role: &str) -> bool {
 }
 const ALLOWED_ROLE_COUNT: usize = 21;
 
-/// JavaScript `\s` / `String.prototype.trim` white space.
-fn js_space(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
-        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
-}
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(js_space)
-}
 /// JavaScript `.length` (UTF-16 units), used by the hand-written codecs.
 fn len16(s: &str) -> usize {
     s.encode_utf16().count()

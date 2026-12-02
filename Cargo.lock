@@ -766,7 +766,6 @@ dependencies = [
  "sha2",
  "soup3",
  "webkit2gtk",
- "webkit2gtk-sys",
  "webview2-com",
  "windows",
  "windows-core",

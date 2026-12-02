@@ -53,7 +53,7 @@ uuid = { version = "1", features = ["serde", "v4"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9.7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 chrono-tz = { version = "0.10", features = ["case-insensitive"] }
-# Remote Control blind TLS tunnel (`Tunnel::ready()` in v0.7.0, #82).
+# Remote Control blind TLS tunnel (`Tunnel::ready()` in v0.7.0).
 opentunnel = "0.7.0"
 # Live voice WebSocket gateway (`/api/speech/conversation/live`, already in lock via opentunnel).
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
@@ -69,9 +69,6 @@ lto = "fat"
 codegen-units = 1
 debug = false
 strip = "symbols"
-
-[dev-dependencies]
-jsonschema = { version = "0.33", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading"] }
