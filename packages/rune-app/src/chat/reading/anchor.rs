@@ -469,9 +469,14 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
     let (row_alive, row_rect) = reading.live_row_handle(&id);
     let revision = s.revision;
     let scope = s.input_scope.clone();
-    let is_shell = s.messages.iter().any(|m| m.id == id && m.role == "shell");
-    let lease = (!is_shell).then(|| super::super::receipts::Receipts::lease(s, &id));
-    let receipt = (!is_shell)
+    // Only assistant messages anchor per-message permission receipts (#1781); user,
+    // shell, compaction, queued prompts, and pending warm previews never carry tool permissions.
+    let can_have_receipts = crate::launcher::pending_selection(s).is_none()
+        && s.messages
+            .iter()
+            .any(|m| m.id == id && m.role == "assistant");
+    let lease = can_have_receipts.then(|| super::super::receipts::Receipts::lease(s, &id));
+    let receipt = can_have_receipts
         .then(|| super::super::receipts::for_message(s, &id))
         .flatten();
     view.drawn_rect_into(&row_rect)

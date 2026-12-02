@@ -117,10 +117,13 @@ fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
 fn receipts_are_anchored_without_becoming_native_message_parts() {
     let mut state = crate::init();
     state.phase = crate::Phase::Ready;
-    for (id, body) in [("first", "First native text"), ("last", "Last native text")] {
+    for (id, kind, body) in [
+        ("first", "assistant", "First native text"),
+        ("last", "user", "Last native text"),
+    ] {
         state.messages.push(
             crate::history::decode_message(&json!({
-                "id":id,"type":"user","text":body,
+                "id":id,"type":kind,"text":body,
             }))
             .unwrap()
             .into(),
@@ -190,7 +193,7 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
         s.phase = crate::Phase::Ready;
         s.messages.push(
             crate::history::decode_message(&json!({
-                "id": "msg_1", "type": "user", "text": "Hello from launcher chat"
+                "id": "msg_1", "type": "assistant", "text": "Hello from launcher chat"
             }))
             .unwrap()
             .into(),
@@ -289,5 +292,115 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
             served >= 2,
             "expected unanchored + anchored receipt fetches, got {served}"
         );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    crate::platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut backend =
+            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
+                .await
+                .unwrap();
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        for row in [
+            json!({ "id": "msg_user", "type": "user", "text": "User prompt" }),
+            json!({ "id": "msg_compaction", "type": "compaction", "summary": "Compacted" }),
+            json!({ "id": "msg_shell", "type": "shell", "command": "ls", "output": "ok" }),
+            json!({ "id": "msg_asst", "type": "assistant", "text": "Assistant reply" }),
+        ] {
+            s.messages
+                .push(crate::history::decode_message(&row).unwrap().into());
+        }
+        s.transcript_display.receipts.bind(backend);
+
+        let server = tokio::spawn(async move {
+            let mut urls = Vec::new();
+            while let Ok(Ok((mut socket, _))) =
+                timeout(Duration::from_millis(500), listener.accept()).await
+            {
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") && req.len() < 4096 {
+                    let Ok(byte) = socket.read_u8().await else {
+                        break;
+                    };
+                    req.push(byte);
+                }
+                let line = String::from_utf8_lossy(&req)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                urls.push(line);
+                let body = r#"{"receipts":[],"next":null}"#;
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+            urls
+        });
+
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (960.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        rt.poll = Some(crate::poll);
+        rt.frame(0.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if rt
+                .state
+                .transcript_display
+                .receipts
+                .entries
+                .get(&Some("msg_asst".into()))
+                .is_some_and(|entry| !entry.dirty && entry.job.is_none())
+            {
+                break;
+            }
+        }
+        let entries = &rt.state.transcript_display.receipts.entries;
+        assert!(
+            entries.contains_key(&Some("msg_asst".into())),
+            "assistant row must request per-message permission receipts"
+        );
+        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
+            assert!(
+                !entries.contains_key(&Some(non_asst.into())),
+                "non-assistant row {non_asst} must not request per-message permission receipts"
+            );
+        }
+        let urls = server.await.unwrap();
+        assert!(
+            urls.iter().any(|u| u.contains("messageId=msg_asst")),
+            "expected assistant messageId fetch, got: {urls:?}"
+        );
+        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
+            assert!(
+                urls.iter().all(|u| !u.contains(non_asst)),
+                "unexpected per-message receipt fetch for {non_asst}: {urls:?}"
+            );
+        }
     });
 }
