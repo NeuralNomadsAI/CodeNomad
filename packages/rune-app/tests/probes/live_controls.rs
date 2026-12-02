@@ -59,7 +59,7 @@ pub fn run() {
     wait(&mut rt, "fresh native catalogue", |s| {
         s.agent.as_ref().unwrap().idle()
     });
-    rt.state.agent.as_mut().unwrap().search = TextEdit::new(label);
+    *rt.state.agent.as_mut().unwrap().search = TextEdit::new(label);
     rt.frame(0.0);
     tap(&mut rt, &format!("model-{target}"));
     wait(&mut rt, "native model persisted", |s| {

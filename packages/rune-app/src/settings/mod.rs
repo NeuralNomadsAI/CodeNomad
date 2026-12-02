@@ -161,8 +161,9 @@ pub(crate) fn speech_playback_mode(
     .playback_mode
 }
 
+#[cfg(test)]
+pub(crate) use speech::bump_capabilities_change_epoch as bump_voice_capabilities_change_epoch;
 pub(crate) use speech::{
-    bump_capabilities_change_epoch as bump_voice_capabilities_change_epoch,
     capabilities_change_epoch as voice_capabilities_change_epoch,
     engine_change_epoch as voice_engine_change_epoch, has_local_live_voice_consent,
     read_local_conversation_engine, remember_local_live_voice_consent,
