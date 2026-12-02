@@ -2,10 +2,14 @@
 pub mod dialogs;
 mod icons;
 pub mod menu;
+mod stacked;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
     BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
     MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, STAR, TRASH,
+};
+pub use stacked::{
+    BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
 };
 pub type SourceIcon = rune::Icon;
 
@@ -31,8 +35,16 @@ const OPEN_BADGE_TRACKING: f32 = 0.5;
 const LINK_BUTTON_HEIGHT: f32 = 34.0;
 const LINK_ICON_SIZE: f32 = 16.0;
 const LINK_CAPTION_GAP: f32 = 6.0;
-const PANEL_MIN_HEIGHT: f32 = 256.0;
-const STACKED_RECENT_MIN_HEIGHT: f32 = 160.0;
+pub(crate) const PANEL_MIN_HEIGHT: f32 = 256.0;
+
+pub fn viewport_width<S>(cx: &rune::Cx<S>, fallback: f32) -> f32 {
+    let window_w = cx.window_size().0;
+    if window_w.is_finite() && window_w > 0.0 {
+        window_w
+    } else {
+        fallback
+    }
+}
 
 pub fn is_stacked(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < MOBILE_BREAKPOINT
@@ -365,20 +377,25 @@ pub fn link_button<S: 'static>(
     }
 }
 
-pub fn columns(stacked: bool, left: El, right: El) -> El {
+pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: El) -> El {
     if stacked {
+        let browse = left.h(stacked_metrics.browse_height.unwrap_or(PANEL_MIN_HEIGHT));
+        let recent = right.h(stacked_metrics.recent_height.unwrap_or(PANEL_MIN_HEIGHT));
         col()
-            .key("launcher-home-columns-stacked")
+            .key(stacked::STACKED_COLUMNS_KEY)
             .full_width()
+            .min_h(stacked::STACKED_MAIN_MIN_HEIGHT)
             .separate(Space::Md)
-            .child(left)
-            .child(right.remaining().min_h(STACKED_RECENT_MIN_HEIGHT))
+            .instant_changes()
+            .child(browse)
+            .child(recent)
     } else {
         row()
             .key("launcher-home-columns-desktop")
             .full_width()
             .min_h(PANEL_MIN_HEIGHT)
             .separate(Space::Md)
+            .instant_changes()
             .child(col().grow(1.0).shrink().min_w(0.0).child(left.remaining()))
             .child(col().grow(1.0).shrink().min_w(0.0).child(right.remaining()))
     }
@@ -425,6 +442,7 @@ pub fn card(
         );
     }
     let mut header = row()
+        .key(format!("{key}-header"))
         .full_width()
         .min_h(50.0)
         .center_y()
@@ -440,13 +458,14 @@ pub fn card(
     }
     let body_wrap = if scrollable {
         col()
+            .key(format!("{key}-scroll"))
             .full_width()
             .remaining()
             .min_h(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(body)
+            .child(col().key(format!("{key}-content")).full_width().child(body))
     } else {
         col().full_width().min_h(0.0).child(body)
     };
@@ -462,7 +481,12 @@ pub fn card(
         .child(header)
         .child(body_wrap);
     if let Some(footer) = footer {
-        panel = panel.child(col().full_width().child(footer));
+        panel = panel.child(
+            col()
+                .key(format!("{key}-footer"))
+                .full_width()
+                .child(footer),
+        );
     }
     panel
 }
@@ -493,6 +517,7 @@ pub fn server_add_field<S: 'static>(
     submit_label: &str,
     submit_disabled: bool,
     on_submit: impl Fn(&mut S, &mut Tx) + 'static,
+    on_submit_hold: Option<Box<dyn Fn(&mut S, bool, &mut Tx) + 'static>>,
     error: Option<&str>,
     extra_option: Option<El>,
 ) -> El {
@@ -528,6 +553,18 @@ pub fn server_add_field<S: 'static>(
             .hover(t.color("surface-interactive-hover"))
             .on_press_tx(move |s, tx| on_press(s, tx))
             .on_key(layout::enter_action(action));
+        if let Some(on_hold) = on_submit_hold {
+            submit_btn = submit_btn
+                .touch_drag_axis(true)
+                .on_drag(move |s: &mut S, drag, tx| match drag.phase {
+                    rune::Phase::Down => {
+                        on_hold(s, true, tx);
+                        tx.instant();
+                    }
+                    rune::Phase::Move => tx.live_only(),
+                    rune::Phase::Up => on_hold(s, false, tx),
+                });
+        }
     }
     let mut field_row = row()
         .key("launcher-server-add-row")

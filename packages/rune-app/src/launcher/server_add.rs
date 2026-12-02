@@ -34,6 +34,7 @@ pub(crate) struct ServerAddState {
     tls_failed_for: Option<String>,
     skip_tls: bool,
     busy: bool,
+    browse_height_hold: Option<f32>,
     flight: Option<(u64, Receiver<FlightOutcome>)>,
 }
 
@@ -43,6 +44,20 @@ impl ServerAddState {
         self.busy || self.flight.is_some()
     }
 
+    pub(crate) fn browse_height_hold(&self) -> Option<f32> {
+        self.browse_height_hold
+    }
+
+    pub(crate) fn hold_browse_height(&mut self, height: f32) {
+        if height.is_finite() && height >= 0.0 {
+            self.browse_height_hold = Some(height);
+        }
+    }
+
+    pub(crate) fn release_browse_height(&mut self) {
+        self.browse_height_hold = None;
+    }
+
     pub(crate) fn reset(&mut self) {
         self.input = TextEdit::default();
         self.error = None;
@@ -50,6 +65,7 @@ impl ServerAddState {
         self.tls_failed_for = None;
         self.skip_tls = false;
         self.busy = false;
+        self.browse_height_hold = None;
         self.flight = None;
     }
 
@@ -266,7 +282,7 @@ pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
     });
 }
 
-pub(crate) fn view(s: &State, disabled: bool) -> El {
+pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>) -> El {
     let Some(l) = s.screen.launcher() else {
         return rune::el();
     };
@@ -325,6 +341,23 @@ pub(crate) fn view(s: &State, disabled: bool) -> El {
         )
     });
     let submit_disabled = field_disabled || state.input.text.trim().is_empty();
+    let on_submit_hold: Option<Box<dyn Fn(&mut State, bool, &mut Tx) + 'static>> =
+        stacked_browse_height.map(|height| {
+            let hold_scope = scope.clone();
+            Box::new(move |s: &mut State, held: bool, _: &mut Tx| {
+                if !held {
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.server_add.release_browse_height();
+                    }
+                    return;
+                }
+                if s.current_scope(&hold_scope)
+                    && let Some(l) = s.screen.launcher_mut()
+                {
+                    l.server_add.hold_browse_height(height);
+                }
+            }) as Box<dyn Fn(&mut State, bool, &mut Tx) + 'static>
+        });
     theme::server_add_field(
         input,
         state.input.focused,
@@ -332,6 +365,7 @@ pub(crate) fn view(s: &State, disabled: bool) -> El {
         t("folderSelection.browseMenu.add"),
         submit_disabled,
         screen::action_tx(&scope, submit),
+        on_submit_hold,
         error_msg.as_deref(),
         skip_tls_el,
     )
