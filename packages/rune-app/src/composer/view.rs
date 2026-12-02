@@ -1234,7 +1234,9 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
-    s.composer.device.notice = None;
+    if !std::mem::take(&mut s.composer.device.keep_notice) {
+        s.composer.device.notice = None;
+    }
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();

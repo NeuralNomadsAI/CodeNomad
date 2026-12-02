@@ -104,6 +104,42 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
 }
 
 #[test]
+fn an_oversized_image_pasted_with_text_keeps_its_notice() {
+    use rune::clipboard::{ClipboardContent, ClipboardImage};
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
+    ui.entries[0].binding = Some(backend("alpha"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Ready;
+    s.composer.picker.set_attachments_supported(true);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    let mut png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    png.resize(crate::composer::draft::MAX_FILE + 1, 0);
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(ClipboardContent::from("caption").with_image(image));
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.request_paste());
+    for _ in 0..5 {
+        rt.frame(0.0);
+    }
+    assert_eq!(rt.state.draft.text, "caption");
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    assert!(rt.state.composer.device.notice.is_some(), "the too-large notice stays");
+    rt.update(|s, tx| {
+        s.draft.insert("!");
+        crate::composer::view::changed(s, tx);
+    });
+    assert!(rt.state.composer.device.notice.is_none(), "the next edit clears it");
+}
+
+#[test]
 fn switching_conversation_restores_the_exact_device_bytes() {
     let mut s = init();
     let mut ui = Ui::new();

@@ -29,6 +29,9 @@ pub struct Device {
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
+    /// The notice was raised by a paste whose text is still to land: the edit that text makes
+    /// must not clear it.
+    pub(crate) keep_notice: bool,
 }
 
 impl Device {
