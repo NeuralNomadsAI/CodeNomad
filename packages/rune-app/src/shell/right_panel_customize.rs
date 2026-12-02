@@ -249,7 +249,6 @@ pub(crate) fn set_for_test(config: RightPanelCustomization) {
 
 struct MissionsActivationFlight {
     backend: Backend,
-    directory: String,
     enabled: bool,
     rx: Receiver<Result<ActivationResult, ActionError>>,
 }
@@ -361,12 +360,17 @@ fn missions_activation_target(s: &State) -> Option<(Backend, String)> {
     Some((backend, directory))
 }
 
-fn same_missions_target(s: &State, backend: &Backend, directory: &str) -> bool {
-    missions_activation_target(s).is_some_and(|(current_backend, current_dir)| {
+fn same_missions_target(s: &State, backend: &Backend) -> bool {
+    let current = s
+        .status_services
+        .plugins
+        .active_target()
+        .map(|(b, _)| b.clone())
+        .or_else(|| s.screen.launcher().and_then(|l| l.project_backend()));
+    current.is_some_and(|current_backend| {
         current_backend.base == backend.base
             && current_backend.workspace == backend.workspace
             && current_backend.client.same_connection(&backend.client)
-            && plugins::location_matches(&current_dir, directory)
     })
 }
 
@@ -374,17 +378,15 @@ fn start_missions_activation(s: &mut State, backend: Backend, directory: String,
     let (tx, rx) = bounded(1);
     let wake = s.wake.clone();
     let req_backend = backend.clone();
-    let req_dir = directory.clone();
     s.status_services.customize.missions_activation = Some(MissionsActivationFlight {
         backend,
-        directory,
         enabled,
         rx,
     });
     platform::spawn(async move {
         let outcome = plugins::set_activation(
             &req_backend,
-            &req_dir,
+            &directory,
             MISSIONS_PLUGIN_ID,
             Scope::Global,
             enabled,
@@ -437,7 +439,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         .missions_activation
         .take()
         .unwrap();
-    if same_missions_target(s, &flight.backend, &flight.directory) {
+    if same_missions_target(s, &flight.backend) {
         if outcome.is_err() {
             super::notifications::emit_from(
                 s,
@@ -458,7 +460,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         .customize
         .queued_missions_activation
         .take()
-        && same_missions_target(s, &q_backend, &q_dir)
+        && same_missions_target(s, &q_backend)
     {
         start_missions_activation(s, q_backend, q_dir, q_enabled);
     }
