@@ -136,7 +136,12 @@ pub fn overlay<S: 'static>(
     let field = &*field_kit(dark);
     let close_rc: Action<S> = Rc::new(on_close);
     let close_click = close_rc.clone();
-    let close_btn = window_control::close_button(dark, false)
+    let mut close_btn = window_control::close_button(dark, false);
+    if layout::touch_controls() {
+        let size = t.length(crate::Length::TouchTarget).px();
+        close_btn = close_btn.w(size).h(size);
+    }
+    let close_btn = close_btn
         .key("composer-btw-close")
         .role("button")
         .label(props.close_label)

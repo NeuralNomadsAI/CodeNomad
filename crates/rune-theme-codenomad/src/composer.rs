@@ -137,7 +137,13 @@ pub(crate) fn worktree_bar_context() -> Option<WorktreeBarContext> {
 }
 
 pub(crate) fn bar_height() -> f32 {
-    tokens(layout::dark()).length(Length::Control).px()
+    let t = tokens(layout::dark());
+    t.length(if layout::touch_controls() {
+        Length::TouchTarget
+    } else {
+        Length::Control
+    })
+    .px()
 }
 
 fn disabled_opacity() -> f32 {
@@ -316,6 +322,32 @@ pub fn editor_slot_focusable<S: 'static>(
     slot
 }
 
+/// Compact close/dismiss icon button matching `windowIcon` on desktop and `--touch-target-size` on touch.
+pub fn close_icon_button<S: 'static>(
+    key: impl Into<String>,
+    label: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let action: Action<S> = Rc::new(press);
+    let click = action.clone();
+    let mut button = crate::window_control::close_button(dark, false);
+    if layout::touch_controls() {
+        let size = t.length(Length::TouchTarget).px();
+        button = button.w(size).h(size);
+    }
+    button
+        .key(key.into())
+        .hover(t.color("surface-interactive-hover"))
+        .role("button")
+        .focusable(true)
+        .label(label)
+        .help(label)
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(icon_action_key(action))
+}
+
 /// Compact stably keyed wrapper for inline notices and validation errors.
 pub fn notice_slot(key: &'static str, content: El) -> El {
     let t = tokens(layout::dark());
@@ -327,11 +359,31 @@ pub fn notice_slot(key: &'static str, content: El) -> El {
         .child(content)
 }
 
+/// Dismissable inline notice slot pairing a validation/error alert with an accessible close button.
+pub fn dismissible_notice_slot<S: 'static>(
+    key: &'static str,
+    content: El,
+    dismiss_key: &'static str,
+    dismiss_label: &str,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    notice_slot(
+        key,
+        row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .separate(Space::Xs)
+            .child(content.grow(1.0).shrink().min_w(0.0))
+            .child(close_icon_button(dismiss_key, dismiss_label, on_dismiss)),
+    )
+}
+
 /// Single-row bottom control bar (`--surface-chrome`) separated by a 1 px `--border-divider`.
 pub fn footer_bar(context: El, trailing: El) -> El {
     let t = tokens(layout::dark());
     let h = bar_height();
-    col()
+    let mut footer = col()
         .key("composer-footer-section")
         .w_full()
         .child(horizontal_rule("border-divider"))
@@ -347,7 +399,13 @@ pub fn footer_bar(context: El, trailing: El) -> El {
                 .child(context)
                 .child(context_divider())
                 .child(trailing),
-        )
+        );
+    if layout::touch_controls() {
+        footer = footer
+            .fill(t.color("surface-chrome"))
+            .pb(t.space(Space::Sm).px());
+    }
+    footer
 }
 
 /// Left single-row strip holding worktree, agent, model, thinking, and optional inline recovery controls.
