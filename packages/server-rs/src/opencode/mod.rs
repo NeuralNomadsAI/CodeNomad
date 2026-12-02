@@ -653,10 +653,12 @@ pub fn valid_id(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+#[track_caller]
 pub fn upstream_error() -> Error {
     error(Status::BAD_GATEWAY, "Workspace instance proxy failed")
 }
 
+#[track_caller]
 pub fn pre_dispatch_unavailable() -> Error {
     error(Status::BAD_GATEWAY, "opencode_unavailable_before_send")
 }
@@ -697,7 +699,7 @@ pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
 }
 
 pub async fn session_record(app: &App, id: &str) -> Result<Value, Error> {
-    let endpoint = app.native.endpoint().ok_or_else(upstream_error)?;
+    let endpoint = app.native.endpoint().ok_or_else(|| upstream_error())?;
     session_record_at(app, &endpoint, id).await
 }
 
@@ -844,7 +846,9 @@ async fn session_record_segment_at(
     }
     if response.status() == Status::NOT_FOUND {
         let declared = read_json(response, 4096).await.ok();
-        declared.filter(|d| d["_tag"] == "SessionNotFoundError" && d["sessionID"] == id).ok_or_else(upstream_error)?;
+        declared
+            .filter(|d| d["_tag"] == "SessionNotFoundError" && d["sessionID"] == id)
+            .ok_or_else(|| upstream_error())?;
         return Err((
             Status::NOT_FOUND,
             Json(json!({"_tag":"SessionNotFoundError","sessionID":id,"message":"Session not found"})),
@@ -914,7 +918,7 @@ pub async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, id: &str) 
     if record["location"].get("workspaceID").is_some() {
         return Ok(None);
     }
-    record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or_else(upstream_error)
+    record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or_else(|| upstream_error())
 }
 
 #[cfg(test)]

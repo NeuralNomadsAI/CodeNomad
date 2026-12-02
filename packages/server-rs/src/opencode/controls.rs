@@ -153,7 +153,7 @@ async fn read_pending_permission<M: DeserializeOwned + Send + 'static>(
     if !status.is_success() {
         return Err(upstream_error());
     }
-    let JsonObject(row) = permission.data.ok_or_else(upstream_error)?;
+    let JsonObject(row) = permission.data.ok_or_else(|| upstream_error())?;
     if row.id != request || row.session_id != session {
         return Err(missing());
     }
@@ -204,7 +204,7 @@ pub(super) async fn permission_source(
     })
     .await
     .map_err(|_| upstream_error())??;
-    let JsonObject(row) = row.ok_or_else(upstream_error)?;
+    let JsonObject(row) = row.ok_or_else(|| upstream_error())?;
     if row.session_id != session || row.id != request {
         return Err(permission_missing(request));
     }

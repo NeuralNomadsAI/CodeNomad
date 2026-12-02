@@ -73,7 +73,7 @@ impl InputRecheck<'_> {
         let fresh = crate::opencode::session_record_at(
             self.app,
             self.endpoint,
-            self.session.ok_or_else(crate::opencode::pre_dispatch_unavailable)?,
+            self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?,
         )
         .await
         .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
@@ -190,7 +190,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                 res = crate::opencode::proxy_body::read(
-                    pending_body.take().ok_or_else(upstream_error)?,
+                    pending_body.take().ok_or_else(|| upstream_error())?,
                     body_limit,
                     declared,
                 ) => res?,
@@ -227,7 +227,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(carrier_denied());
             }
             let is_credential = account_mutation && route.starts_with("/api/credential/");
-            let opened = workspace.location["directory"].as_str().ok_or_else(upstream_error)?;
+            let opened = workspace.location["directory"].as_str().ok_or_else(|| upstream_error())?;
             let resolved =
                 resolve_account_locations(app, workspace, &data, opened, requested_dirs, location_context_dir).await?;
             if account_mutation {
@@ -346,7 +346,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             }
         }
     } else if is_account_no_store_route(route, &head.method) {
-        let opened = workspace.location["directory"].as_str().ok_or_else(upstream_error)?;
+        let opened = workspace.location["directory"].as_str().ok_or_else(|| upstream_error())?;
         let empty = serde_json::Map::new();
         let resolved =
             resolve_account_locations(app, workspace, &empty, opened, requested_dirs, location_context_dir).await?;
@@ -369,10 +369,11 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     let rules_lock = if lock_permissions {
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for PATCH lock");
-        let id = session.ok_or_else(upstream_error)?;
-        let lock = crate::sessions::permission_mode::lock_patch(id, input.as_ref().ok_or_else(upstream_error)?).await?;
+        let id = session.ok_or_else(|| upstream_error())?;
+        let lock =
+            crate::sessions::permission_mode::lock_patch(id, input.as_ref().ok_or_else(|| upstream_error())?).await?;
         let fresh = crate::opencode::session_record_at(app, endpoint, id).await?;
-        let prior = actual.as_ref().ok_or_else(upstream_error)?;
+        let prior = actual.as_ref().ok_or_else(|| upstream_error())?;
         if ["location", "projectID", "parentID", "fork"].iter().any(|key| fresh[*key] != prior[*key])
             || fresh["time"]["created"] != prior["time"]["created"]
         {
@@ -475,7 +476,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         }
     }
     if send_input {
-        let session = session.ok_or_else(crate::opencode::pre_dispatch_unavailable)?;
+        let session = session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?;
         let mut url = endpoint.url.clone();
         url.path_segments_mut().map_err(|_| crate::opencode::pre_dispatch_unavailable())?.clear().extend([
             "api",
@@ -483,7 +484,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             session,
             "environment",
         ]);
-        let unavailable = crate::opencode::session_environment::unavailable;
+        use crate::opencode::session_environment::unavailable;
         let variables =
             crate::opencode::session_environment::snapshot(app.settings.location.config.clone()).await.inspect_err(
                 |_| eprintln!("Session input refused before dispatch: profile environment snapshot unavailable"),
@@ -661,9 +662,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             endpoint,
             &head,
             &principal,
-            actual.as_ref().ok_or_else(upstream_error)?,
+            actual.as_ref().ok_or_else(|| upstream_error())?,
             form,
-            input.as_ref().ok_or_else(upstream_error)?,
+            input.as_ref().ok_or_else(|| upstream_error())?,
             &mut mutation,
         )
         .await?
@@ -676,8 +677,13 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     }
     let receipt = if let Some(request) = permission_snapshot {
         Some(
-            crate::sessions::receipts::prepare(app, endpoint, &request, input.as_ref().ok_or_else(upstream_error)?)
-                .await?,
+            crate::sessions::receipts::prepare(
+                app,
+                endpoint,
+                &request,
+                input.as_ref().ok_or_else(|| upstream_error())?,
+            )
+            .await?,
         )
     } else {
         None

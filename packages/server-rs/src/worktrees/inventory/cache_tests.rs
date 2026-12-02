@@ -846,3 +846,214 @@ async fn refreshed_on_miss_is_atomic_and_passive_refresh_retries_after_invalidat
         "strict resolve_checked must treat a cached NonGit over an incomplete .git dir as unverifiable Err(())"
     );
 }
+
+#[test]
+fn worktree_error_wrappers_report_real_caller_line() {
+    let capture = crate::automation::diagnostics::TestCapture::new();
+    let (direct_line, closure_line, probe_line) = capture.scope_sync(|| {
+        let direct_line = line!() + 1;
+        let _ = crate::worktrees::linked::native_error();
+        let closure_line = line!() + 1;
+        let _: Result<(), Error> = None.ok_or_else(|| crate::worktrees::linked::native_error());
+        let probe_line = line!() + 1;
+        let _ = crate::worktrees::probe_error();
+        (direct_line, closure_line, probe_line)
+    });
+    let added = capture.snapshot();
+    let file = file!();
+    assert_eq!(
+        added,
+        vec![
+            format!("Rust server error 502 at {file}:{direct_line}: Native worktree operation could not be verified"),
+            format!("Rust server error 502 at {file}:{closure_line}: Native worktree operation could not be verified"),
+            format!("Rust server error 503 at {file}:{probe_line}: Git ownership could not be verified"),
+        ],
+        "wrapper diagnostics must point to exact caller lines"
+    );
+}
+
+#[tokio::test]
+async fn swallowed_worktree_probes_do_not_pollute_diagnostics() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("quiet-worktree-probes").await;
+    let live_sibling = h.add_linked("live-sibling").await;
+    let gone_sibling = h.add_linked("gone-sibling").await;
+    let non_git = h._dir.0.join("plain-dir");
+    std::fs::create_dir(&non_git).unwrap();
+
+    // Capture a live Physical layout before tampering with it so we can test Physical::live() failure.
+    let layout = super::super::layout::checkout(&gone_sibling).await.unwrap();
+    assert!(layout.live());
+
+    let capture = crate::automation::diagnostics::TestCapture::new();
+    capture
+        .scope(async {
+            // 1. ROOT_REGISTRATION_MISSING sentinel caught and retried via discovery.
+            h.native.root_unregistered.store(true, Ordering::SeqCst);
+            let proof = capture_directory_with_refresh(&h.app, &h.ws, &live_sibling, true).await.unwrap().unwrap();
+            assert!(proof.live(&live_sibling));
+
+            // 2. Physical::live() failure and layout_gone omission during sibling scan.
+            std::fs::remove_file(gone_sibling.join(".git")).unwrap();
+            assert!(!layout.live());
+            let fresh = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+            let cat = fresh.snapshot.catalogue().unwrap();
+            assert_eq!(cat.trees.len(), 2, "gone sibling must be omitted cleanly");
+
+            // 3. readable_checkout on a non-Git directory.
+            assert!(super::super::readable_checkout(&non_git).await);
+
+            let swallowed_diags = capture.take();
+            assert!(swallowed_diags.is_empty(), "swallowed probes must not record diagnostics: {swallowed_diags:?}");
+
+            // 4. Real 502 error returned to caller still records with its real call site (not linked.rs:42).
+            h.native.fail_worktree.store(true, Ordering::SeqCst);
+            let err = http_read(&h.app, &h.ws, ReadMode::Fresh).await.err().unwrap();
+            assert_eq!(err.0, Status::BAD_GATEWAY);
+            let real_diags: Vec<String> = capture
+                .take()
+                .into_iter()
+                .filter(|t| t.contains("Native worktree operation could not be verified"))
+                .collect();
+            assert!(!real_diags.is_empty(), "real HTTP 502 failure must still record in diagnostics");
+            assert!(
+                real_diags.iter().all(|t| !t.contains("linked.rs:42:") && !t.contains("function.rs:")),
+                "track_caller must point to the failing site, not native_error's definition or core::ops::FnOnce: {real_diags:?}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sse_catalogue_backs_off_after_failure_and_retries_after_invalidation() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("sse-failure-backoff").await;
+    let _sibling = h.add_linked("sibling").await;
+    let endpoint = h.app.native.endpoint().unwrap();
+
+    let capture = crate::automation::diagnostics::TestCapture::new();
+    capture
+        .scope(async {
+            h.native.fail_worktree.store(true, Ordering::SeqCst);
+            assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_none());
+            let gets_after_first = h.gets();
+            assert!(gets_after_first >= 1);
+
+            // Burst of subsequent SSE events during backoff must NOT trigger additional scans.
+            for _ in 0..8 {
+                assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_none());
+            }
+            assert_eq!(
+                h.gets(),
+                gets_after_first,
+                "failing SSE scan must back off instead of rescanning on every event"
+            );
+
+            // Invalidation clears backoff so the next SSE event retries immediately.
+            invalidate(&h.app);
+            h.native.fail_worktree.store(false, Ordering::SeqCst);
+            let cat =
+                event_catalogue_at(&h.app, &h.ws, &endpoint).await.expect("must retry immediately after invalidate");
+            assert_eq!(cat.trees.len(), 2);
+            assert_eq!(h.gets(), gets_after_first + 1);
+
+            // Stale-hit background refresh failure also backs off instead of rescanning on every event.
+            h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(5));
+            h.native.fail_worktree.store(true, Ordering::SeqCst);
+            let stale = event_catalogue_at(&h.app, &h.ws, &endpoint).await;
+            assert!(stale.is_some(), "stale cache entry should still be served during background refresh");
+            wait_for("failed SSE background refresh settles", || {
+                h.app.linked_events.lock().unwrap().sse_entries.get(&h.id).is_some_and(|e| e.loading.is_none())
+            })
+            .await;
+            let gets_after_bg_fail = h.gets();
+            assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_some());
+            assert_eq!(h.gets(), gets_after_bg_fail, "failed background refresh must not respawn on next event");
+
+            // Advancing past MAX_AGE expires backoff and allows recovery.
+            h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+            h.native.fail_worktree.store(false, Ordering::SeqCst);
+            let recovered =
+                event_catalogue_at(&h.app, &h.ws, &endpoint).await.expect("must recover after backoff expires");
+            assert_eq!(recovered.trees.len(), 2);
+            assert_eq!(h.gets(), gets_after_bg_fail + 1);
+
+            let sse_diags = capture.take();
+            assert!(
+                sse_diags.is_empty(),
+                "swallowed SSE catalogue failures must not pollute diagnostics: {sse_diags:?}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sse_backoff_clears_on_http_recovery_with_unchanged_snapshot() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("sse-http-recovery-same-snapshot").await;
+    let _sibling = h.add_linked("sibling").await;
+    let endpoint = h.app.native.endpoint().unwrap();
+
+    // Prime HTTP discovery cache so subsequent unchanged HTTP discovery yields `http_changed == false`.
+    let initial_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(initial_http.snapshot.catalogue().unwrap().trees.len(), 2);
+
+    // Case 1: SSE succeeds -> expires -> SSE refresh fails (enters backoff and clears expired value)
+    // -> HTTP discovery succeeds with the same unchanged snapshot -> SSE recovers immediately.
+    let initial_sse = event_catalogue_at(&h.app, &h.ws, &endpoint).await.expect("initial SSE catalogue");
+    assert_eq!(initial_sse.trees.len(), 2);
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+    h.native.fail_worktree.store(true, Ordering::SeqCst);
+    assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_none());
+    {
+        let cache = h.app.linked_events.lock().unwrap();
+        let entry = cache.sse_entries.get(&h.id).expect("backed-off SSE entry");
+        assert!(entry.value.is_none(), "expired SSE entry must clear stale snapshot on refresh failure");
+        assert!(entry.retry_at.is_some(), "failed SSE refresh must record backoff");
+    }
+    let gets_while_backed_off = h.gets();
+    assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_none());
+    assert_eq!(h.gets(), gets_while_backed_off, "SSE must remain backed off before HTTP recovery");
+
+    h.native.fail_worktree.store(false, Ordering::SeqCst);
+    let recovered_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(recovered_http.snapshot.catalogue().unwrap().trees.len(), 2);
+    let gets_after_http = h.gets();
+    let recovered_sse =
+        event_catalogue_at(&h.app, &h.ws, &endpoint).await.expect("HTTP recovery must clear SSE backoff immediately");
+    assert_eq!(recovered_sse.trees.len(), 2);
+    assert_eq!(h.gets(), gets_after_http + 1);
+
+    // Case 2: SSE succeeds -> stale background refresh fails (retains `Some(old)` with `retry_at`)
+    // -> entry expires while still in backoff -> HTTP discovery succeeds with the same unchanged snapshot
+    // -> `invalidate_sse_for_http_change` still clears backoff and expired entry so SSE recovers immediately.
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(5));
+    h.native.fail_worktree.store(true, Ordering::SeqCst);
+    assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_some());
+    wait_for("stale SSE background refresh settles", || {
+        h.app.linked_events.lock().unwrap().sse_entries.get(&h.id).is_some_and(|e| e.loading.is_none())
+    })
+    .await;
+    // Advance 6 s: `entry.at` is now 11 s old (expired), while `retry_at` is still 4 s in the future
+    // and `entry.value` is still `Some(old)` matching the unchanged HTTP snapshot.
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(6));
+    {
+        let cache = h.app.linked_events.lock().unwrap();
+        let entry = cache.sse_entries.get(&h.id).expect("expired backed-off SSE entry");
+        assert!(entry.value.is_some(), "stale background failure retains snapshot until expiry");
+        assert!(entry.retry_at.is_some_and(|t| t > Instant::now()), "backoff must still be active");
+    }
+    let gets_while_backed_off = h.gets();
+    assert!(event_catalogue_at(&h.app, &h.ws, &endpoint).await.is_none());
+    assert_eq!(h.gets(), gets_while_backed_off, "expired entry in backoff must stay backed off before HTTP recovery");
+
+    h.native.fail_worktree.store(false, Ordering::SeqCst);
+    let recovered_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(recovered_http.snapshot.catalogue().unwrap().trees.len(), 2);
+    let gets_after_http = h.gets();
+    let recovered_sse = event_catalogue_at(&h.app, &h.ws, &endpoint)
+        .await
+        .expect("HTTP recovery with matching snapshot must still clear SSE backoff");
+    assert_eq!(recovered_sse.trees.len(), 2);
+    assert_eq!(h.gets(), gets_after_http + 1);
+}

@@ -277,7 +277,7 @@ pub(super) async fn prepare_relay(
     }
     let mut session_cleanup_guard = None;
     if let Some(session_id) = session.as_deref() {
-        let record = actual.as_ref().ok_or_else(upstream_error)?;
+        let record = actual.as_ref().ok_or_else(|| upstream_error())?;
         if (!message_list && record["location"]["directory"] != directory.as_str())
             || record["location"].get("workspaceID").is_some()
         {

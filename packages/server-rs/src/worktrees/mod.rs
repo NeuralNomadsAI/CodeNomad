@@ -41,6 +41,7 @@ pub struct Input {
     fresh: Option<String>,
 }
 
+#[track_caller]
 pub(super) fn probe_error() -> Error {
     error(Status::SERVICE_UNAVAILABLE, "Git ownership could not be verified")
 }
@@ -148,7 +149,13 @@ pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> 
     if !crate::opencode::valid_id(project) || project == "global" {
         return Ok(false);
     }
-    let hit = match inventory::http_read(app, workspace, inventory::ReadMode::Validated).await {
+    let hit = match crate::automation::diagnostics::suppress(inventory::http_read(
+        app,
+        workspace,
+        inventory::ReadMode::Validated,
+    ))
+    .await
+    {
         Ok(hit) => hit,
         Err(_) => return Ok(false),
     };
@@ -169,10 +176,11 @@ pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> 
         }
         let retry_mode =
             if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-        let refreshed = match inventory::http_read(app, workspace, retry_mode).await {
-            Ok(res) => res,
-            Err(_) => return Ok(false),
-        };
+        let refreshed =
+            match crate::automation::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await {
+                Ok(res) => res,
+                Err(_) => return Ok(false),
+            };
         return Ok(refreshed.snapshot.catalogue().is_some_and(|c| c.project == project));
     }
     Ok(false)
@@ -233,7 +241,7 @@ pub async fn event_ownership(
         return EventOwnership::Owned;
     }
     let external = !path.starts_with(&w.path);
-    match root_only(w).await {
+    match crate::automation::diagnostics::suppress(root_only(w)).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },
         Ok(Some(false)) => return EventOwnership::NotOwned,
         Err(_) => return EventOwnership::Unavailable,
@@ -316,7 +324,9 @@ pub async fn placement_verified(
 }
 
 async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<Option<linked::Tree>, ()> {
-    let hit = inventory::http_read(app, w, inventory::ReadMode::Validated).await.map_err(|_| ())?;
+    let hit = crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
+        .await
+        .map_err(|_| ())?;
     let Some(cat) = hit.snapshot.catalogue() else {
         return Err(());
     };
@@ -339,7 +349,8 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
         let retry_mode =
             if root_live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-        let fresh = inventory::http_read(app, w, retry_mode).await.map_err(|_| ())?;
+        let fresh =
+            crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode)).await.map_err(|_| ())?;
         let Some(cat) = fresh.snapshot.catalogue() else {
             return Err(());
         };
@@ -493,7 +504,10 @@ async fn lookup_owned_tree_proof(
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        let hit = inventory::http_read(app, w, inventory::ReadMode::Validated).await.map_err(|_| ())?;
+        let hit =
+            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
+                .await
+                .map_err(|_| ())?;
         if !authority.current(app) {
             continue;
         }
@@ -541,7 +555,9 @@ async fn lookup_owned_tree_proof(
             } else {
                 inventory::ReadMode::Fresh
             };
-            let fresh = inventory::http_read(app, w, retry_mode).await.map_err(|_| ())?;
+            let fresh = crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode))
+                .await
+                .map_err(|_| ())?;
             if !retry_authority.current(app) {
                 continue;
             }

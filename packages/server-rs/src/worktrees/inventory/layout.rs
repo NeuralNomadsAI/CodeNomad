@@ -105,13 +105,25 @@ fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     }
 }
 
-pub(super) fn identity(path: &Path) -> Result<String, Error> {
-    files::directory_identity(path).map_err(|_| native_error())
+#[derive(Debug)]
+enum MarkerError {
+    Conflict(&'static str),
+    Native,
 }
 
-fn small(path: &Path) -> Result<Vec<u8>, Error> {
+impl MarkerError {
+    #[track_caller]
+    fn into_error(self) -> Error {
+        match self {
+            Self::Conflict(message) => conflict(message),
+            Self::Native => native_error(),
+        }
+    }
+}
+
+fn small(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
-    std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= 4096).ok_or_else(native_error)?;
+    std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= 4096)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -119,14 +131,14 @@ fn small(path: &Path) -> Result<Vec<u8>, Error> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NONBLOCK);
     }
-    let file = opts.open(path).map_err(|_| native_error())?;
-    let meta = file.metadata().map_err(|_| native_error())?;
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > 4096 {
-        return Err(native_error());
+        return None;
     }
     let mut value = Vec::new();
-    file.take(4097).read_to_end(&mut value).map_err(|_| native_error())?;
-    if value.len() > 4096 { Err(native_error()) } else { Ok(value) }
+    file.take(4097).read_to_end(&mut value).ok()?;
+    (value.len() <= 4096).then_some(value)
 }
 
 fn ancestor_markers(opened: &Path, root: &Path) -> Option<Vec<(PathBuf, [Option<MetaStamp>; 3])>> {
@@ -165,9 +177,9 @@ impl Physical {
         canonical(&self.root)
             && canonical(&self.admin)
             && canonical(&self.common)
-            && identity(&self.root).ok().as_ref() == Some(&self.root_id)
-            && identity(&self.admin).ok().as_ref() == Some(&self.admin_id)
-            && identity(&self.common).ok().as_ref() == Some(&self.common_id)
+            && files::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
+            && files::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)
+            && files::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
             && crate::worktrees::ownership::valid_git_admin(&self.admin, &self.common)
             && config_stamp(&self.common.join("config")).as_ref() == Some(&self.stamp[0])
             && config_stamp(&self.admin.join("config.worktree")).as_ref() == Some(&self.stamp[1])
@@ -203,7 +215,7 @@ pub(super) fn git_layout_gone(root: &Path) -> bool {
     match std::fs::symlink_metadata(&marker) {
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         Ok(meta) if meta.is_file() => {
-            small(&marker).ok().and_then(|bytes| String::from_utf8(bytes).ok()).is_some_and(|text| {
+            small(&marker).and_then(|bytes| String::from_utf8(bytes).ok()).is_some_and(|text| {
                 text.lines().find_map(|line| line.strip_prefix("gitdir:")).is_some_and(|dir| {
                     let dir = Path::new(dir.trim());
                     let dir = if dir.is_absolute() { dir.to_path_buf() } else { root.join(dir) };
@@ -229,7 +241,7 @@ pub(super) fn git_layout_gone(root: &Path) -> bool {
 /// (`strict: true`) proves departure (`false` -> `session_located_elsewhere`) for both another
 /// Git checkout and a readable non-Git folder, while throwing on unreadable/I/O errors.
 pub async fn readable_checkout(path: &Path) -> bool {
-    if checkout(path).await.is_ok() {
+    if crate::automation::diagnostics::suppress(checkout(path)).await.is_ok() {
         return true;
     }
     crate::git::run(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
@@ -238,33 +250,33 @@ pub async fn readable_checkout(path: &Path) -> bool {
         .is_some_and(|out| out.not_a_repository())
 }
 
-fn linked_markers(root: &Path, admin: &Path, common: &Path) -> Result<[Vec<u8>; 3], Error> {
+fn linked_markers(root: &Path, admin: &Path, common: &Path) -> Result<[Vec<u8>; 3], MarkerError> {
     if admin.parent() != Some(common.join("worktrees").as_path()) {
-        return Err(conflict("Foreign worktree administration"));
+        return Err(MarkerError::Conflict("Foreign worktree administration"));
     }
-    let marker = small(&root.join(".git"))?;
+    let marker = small(&root.join(".git")).ok_or(MarkerError::Native)?;
     let gitdir = std::str::from_utf8(&marker)
         .ok()
         .and_then(|text| text.trim_end().strip_prefix("gitdir: "))
         .filter(|path| !path.is_empty())
-        .ok_or_else(native_error)?;
+        .ok_or(MarkerError::Native)?;
     if dunce::canonicalize(root.join(gitdir)).ok().as_deref() != Some(admin) {
-        return Err(conflict("Git worktree marker changed"));
+        return Err(MarkerError::Conflict("Git worktree marker changed"));
     }
-    let backlink = small(&admin.join("gitdir"))?;
-    let text = std::str::from_utf8(&backlink).map_err(|_| native_error())?.trim_end();
+    let backlink = small(&admin.join("gitdir")).ok_or(MarkerError::Native)?;
+    let text = std::str::from_utf8(&backlink).map_err(|_| MarkerError::Native)?.trim_end();
     if dunce::canonicalize(admin.join(text)).ok().as_ref() != Some(&root.join(".git")) {
-        return Err(conflict("Foreign Git backlink"));
+        return Err(MarkerError::Conflict("Foreign Git backlink"));
     }
-    let common_marker = small(&admin.join("commondir"))?;
-    let text = std::str::from_utf8(&common_marker).map_err(|_| native_error())?.trim_end();
+    let common_marker = small(&admin.join("commondir")).ok_or(MarkerError::Native)?;
+    let text = std::str::from_utf8(&common_marker).map_err(|_| MarkerError::Native)?.trim_end();
     if dunce::canonicalize(admin.join(text)).ok().as_deref() != Some(common) {
-        return Err(conflict("Foreign Git common directory"));
+        return Err(MarkerError::Conflict("Foreign Git common directory"));
     }
     Ok([marker, backlink, common_marker])
 }
 
-fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, Error> {
+fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
     let dot_git = root.join(".git");
     if std::fs::symlink_metadata(&dot_git).is_ok_and(|meta| meta.file_type().is_symlink())
         && std::fs::metadata(&dot_git).is_ok_and(|meta| meta.is_dir())
@@ -272,14 +284,14 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, Error> {
     {
         return Ok(Vec::new());
     }
-    let marker = small(&dot_git)?;
+    let marker = small(&dot_git).ok_or(MarkerError::Native)?;
     let gitdir = std::str::from_utf8(&marker)
         .ok()
         .and_then(|text| text.trim_end().strip_prefix("gitdir: "))
         .filter(|path| !path.is_empty())
-        .ok_or_else(native_error)?;
+        .ok_or(MarkerError::Native)?;
     if dunce::canonicalize(root.join(gitdir)).ok().as_deref() != Some(common) {
-        return Err(conflict("External Git directory is unavailable"));
+        return Err(MarkerError::Conflict("External Git directory is unavailable"));
     }
     Ok(marker)
 }
@@ -299,7 +311,7 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 return Some((common.clone(), common, [s0, s1]));
             }
             Ok(meta) if meta.is_file() => {
-                let bytes = small(&marker).ok()?;
+                let bytes = small(&marker)?;
                 let gitdir = std::str::from_utf8(&bytes)
                     .ok()
                     .and_then(|t| t.trim_end().strip_prefix("gitdir: "))
@@ -319,7 +331,7 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 {
                     // A standalone Git directory has no `commondir` marker.
                     admin.clone()
-                } else if let Ok(cb) = small(&common_marker) {
+                } else if let Some(cb) = small(&common_marker) {
                     let ct = std::str::from_utf8(&cb).ok()?.trim_end();
                     let common_path = if Path::new(ct).is_absolute() {
                         if !is_local_git_target(ct) {
@@ -361,9 +373,9 @@ async fn parse_checkout(
 ) -> Result<Physical, Error> {
     inventory_read(move || {
         let mut lines = text.lines();
-        let root = lines.next().and_then(physical).ok_or_else(native_error)?;
-        let admin = lines.next().and_then(physical).ok_or_else(native_error)?;
-        let common = lines.next().and_then(physical).ok_or_else(native_error)?;
+        let root = lines.next().and_then(physical).ok_or_else(|| native_error())?;
+        let admin = lines.next().and_then(physical).ok_or_else(|| native_error())?;
+        let common = lines.next().and_then(physical).ok_or_else(|| native_error())?;
         if lines.next().is_some() {
             return Err(native_error());
         }
@@ -382,17 +394,18 @@ pub(super) fn physical_checkout(
 ) -> Result<Physical, Error> {
     let (marker, backlink, common_marker) = if admin == common {
         if common != root.join(".git") {
-            (Some(separate_marker(&root, &common)?), None, None)
+            (Some(separate_marker(&root, &common).map_err(|err| err.into_error())?), None, None)
         } else {
             (None, None, None)
         }
     } else {
-        let [marker, backlink, common_marker] = linked_markers(&root, &admin, &common)?;
+        let [marker, backlink, common_marker] =
+            linked_markers(&root, &admin, &common).map_err(|err| err.into_error())?;
         (Some(marker), Some(backlink), Some(common_marker))
     };
     let stamp = [
-        config_stamp(&common.join("config")).ok_or_else(native_error)?,
-        config_stamp(&admin.join("config.worktree")).ok_or_else(native_error)?,
+        config_stamp(&common.join("config")).ok_or_else(|| native_error())?,
+        config_stamp(&admin.join("config.worktree")).ok_or_else(|| native_error())?,
     ];
     if let Some((pre_common, pre_admin, pre_stamp)) = pre
         && pre_common == common
@@ -405,12 +418,12 @@ pub(super) fn physical_checkout(
         return Err(native_error());
     }
     let opened = dunce::canonicalize(opened).map_err(|_| native_error())?;
-    let ancestors = ancestor_markers(&opened, &root).ok_or_else(native_error)?;
+    let ancestors = ancestor_markers(&opened, &root).ok_or_else(|| native_error())?;
     Ok(Physical {
         stamp,
-        root_id: identity(&root)?,
-        admin_id: identity(&admin)?,
-        common_id: identity(&common)?,
+        root_id: files::directory_identity(&root).map_err(|_| native_error())?,
+        admin_id: files::directory_identity(&admin).map_err(|_| native_error())?,
+        common_id: files::directory_identity(&common).map_err(|_| native_error())?,
         root,
         admin,
         common,
@@ -474,9 +487,19 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
 pub(in crate::worktrees) fn inventory_read<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> tokio::task::JoinHandle<T> {
-    let probe = crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok();
+    let suppressed = crate::automation::diagnostics::is_suppressed();
+    #[cfg(test)]
+    let capture = crate::automation::diagnostics::test_capture_current();
     tokio::task::spawn_blocking(move || {
-        if probe { crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.sync_scope((), read) } else { read() }
+        let run = move || if suppressed { crate::automation::diagnostics::suppress_sync(read) } else { read() };
+        #[cfg(test)]
+        {
+            crate::automation::diagnostics::with_test_capture_sync(capture, run)
+        }
+        #[cfg(not(test))]
+        {
+            run()
+        }
     })
 }
 

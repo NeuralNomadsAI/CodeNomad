@@ -391,7 +391,7 @@ pub(super) async fn handle_active_sessions(
         Uncertain,
     }
 
-    let active = native["data"].as_object_mut().ok_or_else(upstream_error)?;
+    let active = native["data"].as_object_mut().ok_or_else(|| upstream_error())?;
     let mut ids: Vec<String> = active.keys().cloned().collect();
     ids.sort();
     let mut had_unresolved = false;

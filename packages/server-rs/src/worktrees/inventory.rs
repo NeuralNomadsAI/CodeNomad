@@ -4,7 +4,7 @@ mod layout;
 mod scan;
 mod tree;
 
-use super::linked::{conflict, native, native_error, physical};
+use super::linked::{conflict, native, native_error, physical, silent_native_error};
 use crate::{App, Error, Workspace};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
@@ -15,7 +15,7 @@ pub(super) use cache::{
 pub use layout::readable_checkout;
 pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
 pub(crate) use layout::{Physical, RootCheckout, probe_root_checkout};
-use layout::{checkout, config_changed_error, git_layout_gone, identity};
+use layout::{checkout, config_changed_error, git_layout_gone};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -65,7 +65,7 @@ async fn catalogue_native(
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
     let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
     let result = super::linked::send_with_timeout(request, query, body, max, timeout).await?;
-    current().then_some(result).ok_or_else(native_error)
+    current().then_some(result).ok_or_else(|| native_error())
 }
 
 async fn root_at(
@@ -76,7 +76,7 @@ async fn root_at(
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
 ) -> Result<Root, Error> {
-    let native_dir = w.location["directory"].as_str().ok_or_else(native_error)?;
+    let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
     let here = catalogue_native(
         app,
         w,
@@ -89,12 +89,13 @@ async fn root_at(
         timeout,
     )
     .await?;
-    let project = here["project"]["id"].as_str().filter(|p| crate::opencode::valid_id(p)).ok_or_else(native_error)?;
+    let project =
+        here["project"]["id"].as_str().filter(|p| crate::opencode::valid_id(p)).ok_or_else(|| native_error())?;
     let local = match prechecked_local {
         Some(local) => local,
         None => checkout(&w.path).await?,
     };
-    let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(native_error)?;
+    let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(|| native_error())?;
     let here_dir_raw = here["directory"].as_str().map(str::to_owned);
     let project_dir_raw = here["project"]["directory"].as_str().map(str::to_owned);
     let (main_path, here_dir, project_dir) = inventory_read(move || {
@@ -102,7 +103,7 @@ async fn root_at(
     })
     .await
     .map_err(|_| native_error())?;
-    let main_path = main_path.ok_or_else(native_error)?;
+    let main_path = main_path.ok_or_else(|| native_error())?;
     let main = if main_path == local.root { local.clone() } else { checkout(&main_path).await? };
     if here_dir.as_ref() != Some(&w.path)
         || project_dir.as_ref() != Some(&local.root)
@@ -128,7 +129,7 @@ async fn root_at(
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
-    root_at(app, w, true, None, SCAN_TIMEOUT, Some(local)).await.is_ok()
+    crate::automation::diagnostics::suppress(root_at(app, w, true, None, SCAN_TIMEOUT, Some(local))).await.is_ok()
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await
@@ -180,7 +181,7 @@ async fn catalogue_in_at(
             root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local).await?;
         let config = scan::effective_config(&local.root).await?;
         let verifier = scan::root_verifier(&config);
-        let native_dir = w.location["directory"].as_str().ok_or_else(native_error)?;
+        let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
         let project = project.as_str();
         let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
         if read == CatalogueRead::Refresh {
@@ -226,10 +227,10 @@ async fn catalogue_in_at(
         let entries = entries?;
     #[cfg(test)]
     cache::after_native_list().await;
-    let entries = entries.as_array().ok_or_else(native_error)?;
+    let entries = entries.as_array().ok_or_else(|| native_error())?;
     let service_roots: Vec<String> = entries
         .iter()
-        .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(native_error))
+        .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
         .collect::<Result<Vec<_>, _>>()?;
     let annotations =
         crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
@@ -257,7 +258,7 @@ async fn catalogue_in_at(
     .await
     .map_err(|_| native_error())?;
     if read == CatalogueRead::Registered && !root_registered {
-        let (status, mut body) = native_error();
+        let (status, mut body) = silent_native_error();
         body["reason"] = json!(ROOT_REGISTRATION_MISSING);
         return Err((status, body));
     }
@@ -306,11 +307,13 @@ async fn catalogue_in_at(
                         return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
                     }
                     let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected) {
-                        Ok(real) if real == projected && real.is_dir() => match identity(&projected) {
-                            Ok(value) => (projected, Some(value), None, false),
-                            Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
-                            Err(error) => return Err(error),
-                        },
+                        Ok(real) if real == projected && real.is_dir() => {
+                            match crate::files::directory_identity(&projected) {
+                                Ok(value) => (projected, Some(value), None, false),
+                                Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
+                                Err(_) => return Err(native_error()),
+                            }
+                        }
                         // TS resolves a sibling worktree's symlinked projected subfolder and admits it
                         // for media/history ownership when its target stays inside a verified worktree
                         // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
@@ -325,7 +328,7 @@ async fn catalogue_in_at(
                                     .filter(|layout| real.starts_with(&layout.root))
                                     .max_by_key(|layout| layout.root.as_os_str().len())
                             {
-                                match identity(&real) {
+                                match crate::files::directory_identity(&real) {
                                     Ok(value) => (
                                         projected.clone(),
                                         None,
@@ -360,7 +363,7 @@ async fn catalogue_in_at(
         } else if tail.as_os_str().is_empty() {
             service_root.to_string()
         } else {
-            Path::new(service_root).join(tail).to_str().ok_or_else(native_error)?.into()
+            Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
         };
         let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
         let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };

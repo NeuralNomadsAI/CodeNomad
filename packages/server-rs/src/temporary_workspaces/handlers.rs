@@ -441,8 +441,8 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
     }
 
     for session in all_affected {
-        let sid = session["id"].as_str().ok_or_else(opencode::upstream_error)?;
-        let session_dir = session["location"]["directory"].as_str().ok_or_else(opencode::upstream_error)?;
+        let sid = session["id"].as_str().ok_or_else(|| opencode::upstream_error())?;
+        let session_dir = session["location"]["directory"].as_str().ok_or_else(|| opencode::upstream_error())?;
         let session_ws_id = session["location"].get("workspaceID").and_then(Value::as_str);
         crate::opencode::proxy::verify_ordinary_session_at(&app, &endpoint, sid, session_dir, session_ws_id, session)
             .await?;

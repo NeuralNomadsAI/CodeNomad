@@ -20,11 +20,11 @@ type HttpScanOutcome = Result<
     (Error, Option<Arc<crate::opencode::Endpoint>>),
 >;
 
-fn from_error(err: Error) -> CachedError {
-    (err.0, err.1.0)
+fn from_error(err: Error, recorded: bool) -> CachedError {
+    (err.0, err.1.0, recorded)
 }
 
-fn to_error((status, value): CachedError) -> Error {
+fn to_error((status, value, _): CachedError) -> Error {
     (status, Json(value))
 }
 
@@ -125,7 +125,7 @@ fn finish_http_scan(
     let mut cache = app.linked_events.lock().unwrap();
     if !alive {
         cache.http_entries.remove(&key);
-        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found")), None)));
+        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
     let (result, emit_changed, notify_authority) = match outcome {
@@ -198,7 +198,8 @@ fn finish_http_scan(
                     cache.http_entries.remove(&key);
                 }
             }
-            if !valid { (None, false, false) } else { (Some(Err((from_error(err), endpoint))), false, false) }
+            let recorded = !crate::automation::diagnostics::is_suppressed();
+            if !valid { (None, false, false) } else { (Some(Err((from_error(err, recorded), endpoint))), false, false) }
         }
     };
     drop(cache);
@@ -255,7 +256,9 @@ pub(in crate::worktrees) async fn http_list(
                             e.loading = Some(HttpFlight { id: flight_id, epoch, read });
                         }
                         let (shared, w_owned) = (app.clone(), w.clone());
-                        tokio::spawn(async move {
+                        #[cfg(test)]
+                        let capture = crate::automation::diagnostics::test_capture_current();
+                        let task = crate::automation::diagnostics::suppress(async move {
                             let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
                             let outcome = run_http_scan(&shared, &w_owned, None, key.1).await;
                             guard.committed = true;
@@ -272,6 +275,9 @@ pub(in crate::worktrees) async fn http_list(
                                         .await;
                             }
                         });
+                        #[cfg(test)]
+                        let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                        tokio::spawn(task);
                     }
                 }
                 Some(display)
@@ -540,7 +546,15 @@ async fn http_read_core(
                     Some(Err((err, ep)))
                         if ep.as_ref().is_none_or(|e| app.native.current(e)) && cache.valid(epoch, None) =>
                     {
-                        return Err(to_error(err));
+                        let recorded = err.2;
+                        let error = to_error(err);
+                        if !recorded && error.1.0["reason"] != ROOT_REGISTRATION_MISSING {
+                            crate::automation::diagnostics::record_response_error(
+                                &error,
+                                std::panic::Location::caller(),
+                            );
+                        }
+                        return Err(error);
                     }
                     _ => {
                         drop(cache);
@@ -590,8 +604,14 @@ pub(in crate::worktrees) async fn history_catalogue(
     w: &Workspace,
     endpoint: &Arc<crate::opencode::Endpoint>,
 ) -> Option<Arc<Catalogue>> {
-    Box::pin(http_read_core(app, w, ReadMode::Validated, Some(endpoint), RESTART_LIMIT))
-        .await
-        .ok()
-        .and_then(|hit| hit.snapshot.catalogue())
+    crate::automation::diagnostics::suppress(Box::pin(http_read_core(
+        app,
+        w,
+        ReadMode::Validated,
+        Some(endpoint),
+        RESTART_LIMIT,
+    )))
+    .await
+    .ok()
+    .and_then(|hit| hit.snapshot.catalogue())
 }

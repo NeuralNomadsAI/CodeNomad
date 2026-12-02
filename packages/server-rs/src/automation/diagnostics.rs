@@ -12,16 +12,84 @@ const KEPT: usize = 32;
 const TEXT: usize = 2048;
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct TestCapture(std::sync::Arc<Mutex<Vec<String>>>);
+
+#[cfg(test)]
+impl TestCapture {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn scope_sync<R>(&self, f: impl FnOnce() -> R) -> R {
+        TEST_CAPTURE.sync_scope(self.clone(), f)
+    }
+
+    pub(crate) async fn scope<F: std::future::Future>(&self, f: F) -> F::Output {
+        TEST_CAPTURE.scope(self.clone(), f).await
+    }
+}
+
+tokio::task_local! {
+    static SUPPRESSED: ();
+    #[cfg(test)]
+    static TEST_CAPTURE: TestCapture;
+}
+
 fn record(text: String) {
     let text = match text.char_indices().nth(TEXT - 3) {
         Some((at, _)) if text.chars().count() > TEXT => format!("{}...", &text[..at]),
         _ => text,
     };
+    #[cfg(test)]
+    let _ = TEST_CAPTURE.try_with(|sink| sink.0.lock().unwrap_or_else(|e| e.into_inner()).push(text.clone()));
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     if recent.len() == KEPT {
         recent.pop_front();
     }
     recent.push_back(text);
+}
+
+#[cfg(test)]
+pub(crate) fn test_capture_current() -> Option<TestCapture> {
+    TEST_CAPTURE.try_with(Clone::clone).ok()
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_capture_sync<R>(capture: Option<TestCapture>, f: impl FnOnce() -> R) -> R {
+    match capture {
+        Some(capture) => capture.scope_sync(f),
+        None => f(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn with_test_capture<F: std::future::Future>(capture: Option<TestCapture>, f: F) -> F::Output {
+    match capture {
+        Some(capture) => capture.scope(f).await,
+        None => f.await,
+    }
+}
+
+pub fn is_suppressed() -> bool {
+    SUPPRESSED.try_with(|_| ()).is_ok() || crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok()
+}
+
+pub fn suppress_sync<R>(f: impl FnOnce() -> R) -> R {
+    SUPPRESSED.sync_scope((), f)
+}
+
+pub async fn suppress<F: std::future::Future>(f: F) -> F::Output {
+    SUPPRESSED.scope((), f).await
 }
 
 /// Keeps the default hook (stderr), adds the panic with its location and, with
@@ -63,12 +131,16 @@ fn panic_text(info: &PanicHookInfo) -> String {
 
 /// A 5xx refusal other than "not implemented", at its call site.
 pub fn error(status: u16, message: &str, at: &Location) {
-    // Developer discovery translates ownership failures to unavailable/pending; the
-    // internal error is never the response. Panics still go through the separate hook.
-    if status >= 500 && status != 501 && crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_err()
-    {
+    // Swallowed probes and developer discovery translate internal failures into non-5xx
+    // outcomes; the internal error is never the response. Panics still go through the hook.
+    if status >= 500 && status != 501 && !is_suppressed() {
         record(format!("Rust server error {status} at {}:{}: {message}", at.file(), at.line()));
     }
+}
+
+pub fn record_response_error(err: &crate::Error, at: &Location) {
+    let message = err.1.0.get("error").and_then(Value::as_str).unwrap_or("Internal server error");
+    error(err.0.as_u16(), message, at);
 }
 
 /// `inspect` results: the host's last 32 logs, then this server's diagnostics.
@@ -114,7 +186,47 @@ mod tests {
         );
         assert!(!texts.iter().any(|t| t.contains("fixture skipped")));
         assert!(!texts.iter().any(|t| t.contains("fixture pending")));
-        record("x".repeat(5000));
-        assert_eq!(RECENT.lock().unwrap().back().unwrap().chars().count(), TEXT);
+        let marker = "diagnostics-truncate-marker:";
+        record(format!("{marker}{}", "x".repeat(5000)));
+        let truncated = RECENT
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|t| t.starts_with(marker))
+            .cloned()
+            .expect("truncated diagnostic marker must be recorded in RECENT");
+        assert_eq!(truncated.chars().count(), TEXT);
+        assert!(truncated.ends_with("..."));
+    }
+
+    #[tokio::test]
+    async fn suppress_scopes_silence_5xx_and_wrappers_track_caller() {
+        let capture = TestCapture::new();
+        let (upstream_line, pre_dispatch_line) = capture
+            .scope(async {
+                suppress_sync(|| {
+                    let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed sync");
+                });
+                suppress(async {
+                    let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture suppressed async");
+                })
+                .await;
+                let upstream_line = line!() + 1;
+                let _ = crate::opencode::upstream_error();
+                let pre_dispatch_line = line!() + 1;
+                let _ = crate::opencode::pre_dispatch_unavailable();
+                (upstream_line, pre_dispatch_line)
+            })
+            .await;
+        let added = capture.snapshot();
+        let file = file!();
+        assert_eq!(
+            added,
+            vec![
+                format!("Rust server error 502 at {file}:{upstream_line}: Workspace instance proxy failed"),
+                format!("Rust server error 502 at {file}:{pre_dispatch_line}: opencode_unavailable_before_send"),
+            ],
+            "only unsuppressed 5xx wrapper calls should be captured at their real call sites"
+        );
     }
 }

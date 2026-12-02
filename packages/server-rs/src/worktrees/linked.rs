@@ -38,8 +38,13 @@ tokio::task_local! {
     pub(crate) static AUTOMATION_OWNERSHIP_PROBE: ();
 }
 
+#[track_caller]
 pub(super) fn native_error() -> Error {
     error(Status::BAD_GATEWAY, "Native worktree operation could not be verified")
+}
+
+pub(super) fn silent_native_error() -> Error {
+    crate::app::error_silent(Status::BAD_GATEWAY, "Native worktree operation could not be verified")
 }
 
 pub async fn native(
@@ -77,7 +82,7 @@ pub(super) async fn send_with_timeout(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let response = request.send().await.ok().filter(|r| r.status().is_success()).ok_or_else(native_error)?;
+    let response = request.send().await.ok().filter(|r| r.status().is_success()).ok_or_else(|| native_error())?;
     if response.status() == Status::NO_CONTENT {
         return Ok(Value::Null);
     }
@@ -187,7 +192,7 @@ async fn native_at_deadline(
     send_with_timeout(request, query, body, max, remaining).await
 }
 fn row_id(row: &Value) -> Result<&str, Error> {
-    row["id"].as_str().ok_or_else(native_error)
+    row["id"].as_str().ok_or_else(|| native_error())
 }
 pub(super) async fn git(path: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(git::run(path, args, 128 * 1024).await?.ok()?.text())
@@ -197,7 +202,7 @@ pub(super) fn physical(s: &str) -> Option<PathBuf> {
     if !crate::files::paths::local_absolute(s) { None } else { dunce::canonicalize(s).ok().filter(|p| p.is_dir()) }
 }
 pub(super) fn host(path: &Path) -> Result<&str, Error> {
-    path.to_str().ok_or_else(native_error)
+    path.to_str().ok_or_else(|| native_error())
 }
 
 fn announce(app: &App, w: &Workspace) {

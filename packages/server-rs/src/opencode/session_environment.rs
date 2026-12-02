@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+#[track_caller]
 pub(super) fn unavailable() -> Error {
     error(Status::BAD_GATEWAY, "session_environment_failed")
 }
@@ -35,7 +36,7 @@ pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, 
     .await
     .ok()
     .flatten()
-    .ok_or_else(unavailable)
+    .ok_or_else(|| unavailable())
 }
 
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {

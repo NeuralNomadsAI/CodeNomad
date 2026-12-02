@@ -144,7 +144,8 @@ async fn fetch_background_shell_ids(
         return Err(upstream_error());
     }
     let value = read_json(response, SHELL_LIST_LIMIT).await.map_err(|_| upstream_error())?;
-    let jobs = value.get("data").and_then(Value::as_array).or_else(|| value.as_array()).ok_or_else(upstream_error)?;
+    let jobs =
+        value.get("data").and_then(Value::as_array).or_else(|| value.as_array()).ok_or_else(|| upstream_error())?;
     let mut ids = HashSet::with_capacity(jobs.len());
     for job in jobs {
         if job["kind"].as_str() == Some("shell")
@@ -186,8 +187,9 @@ async fn fetch_native_shells(
         .as_str()
         .filter(|d| !d.trim().is_empty() && !d.contains('\0'))
         .map(str::to_owned)
-        .ok_or_else(upstream_error)?;
-    let items = value.get_mut("data").and_then(Value::as_array_mut).map(std::mem::take).ok_or_else(upstream_error)?;
+        .ok_or_else(|| upstream_error())?;
+    let items =
+        value.get_mut("data").and_then(Value::as_array_mut).map(std::mem::take).ok_or_else(|| upstream_error())?;
     Ok((location_dir, items))
 }
 

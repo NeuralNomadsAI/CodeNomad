@@ -142,7 +142,7 @@ pub(super) async fn parse_and_acquire(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
-            res = proxy_body::read(pending_body.take().ok_or_else(upstream_error)?, body_limit, declared) => {
+            res = proxy_body::read(pending_body.take().ok_or_else(|| upstream_error())?, body_limit, declared) => {
                 res?
             }
         };
@@ -155,12 +155,12 @@ pub(super) async fn parse_and_acquire(
             prompt::budget(&data)?;
         }
         prompt_directories =
-            prompt::locations(&data, workspace.location["directory"].as_str().ok_or_else(upstream_error)?)?;
+            prompt::locations(&data, workspace.location["directory"].as_str().ok_or_else(|| upstream_error())?)?;
         Some(data)
     } else {
         None
     };
-    let opened = workspace.location["directory"].as_str().ok_or_else(upstream_error)?.to_owned();
+    let opened = workspace.location["directory"].as_str().ok_or_else(|| upstream_error())?.to_owned();
     let session_path = route.strip_prefix("/api/session/").or_else(|| route.strip_prefix("/api/experimental/session/"));
     let is_global_session_path = session_path.is_some_and(|path| path.split('/').next() == Some("global"));
     let session = session_path

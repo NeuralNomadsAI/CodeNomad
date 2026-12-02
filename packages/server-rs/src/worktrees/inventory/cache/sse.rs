@@ -57,19 +57,28 @@ async fn sse_catalogue(
             if cache.sse_entries.get(&w.id).is_some_and(|e| !Arc::ptr_eq(&e.endpoint, endpoint)) {
                 cache.sse_entries.remove(&w.id);
             }
+            let now = Instant::now();
             let mut background = None;
-            if let Some(entry) = cache.sse_entries.get_mut(&w.id)
+            let mut backed_off = false;
+            if let Some(entry) = cache.sse_entries.get(&w.id)
                 && Arc::ptr_eq(&entry.endpoint, endpoint)
             {
-                let age = entry.at.elapsed();
-                if age < if for_event { EVENT_FRESH } else { MAX_AGE }
-                    && (entry.value.is_some() || entry.loading.is_none())
-                {
+                let age = now.saturating_duration_since(entry.at);
+                let retry_pending = entry.retry_at.is_some_and(|t| t > now);
+                if entry.value.is_some() && age < if for_event { EVENT_FRESH } else { MAX_AGE } {
                     return entry.value.clone();
                 }
-                if for_event && age < MAX_AGE {
+                if for_event && entry.value.is_some() && age < MAX_AGE {
+                    if retry_pending {
+                        return entry.value.clone();
+                    }
                     background = entry.value.clone();
+                } else if retry_pending && entry.loading.is_none() {
+                    backed_off = true;
                 }
+            }
+            if backed_off {
+                return None;
             }
             if let Some(flight) = cache.sse_entries.get(&w.id).and_then(|e| e.loading.as_ref())
                 && Arc::ptr_eq(&flight.endpoint, endpoint)
@@ -87,7 +96,9 @@ async fn sse_catalogue(
                 }
             } else {
                 if cache.sse_entries.len() >= MAX_ENTRIES {
-                    cache.sse_entries.retain(|_, e| e.loading.is_some() || e.at.elapsed() < MAX_AGE);
+                    cache.sse_entries.retain(|_, e| {
+                        e.loading.is_some() || e.at.elapsed() < MAX_AGE || e.retry_at.is_some_and(|t| t > now)
+                    });
                 }
                 if cache.sse_entries.len() >= MAX_ENTRIES
                     && !cache.sse_entries.contains_key(&w.id)
@@ -104,21 +115,62 @@ async fn sse_catalogue(
                 let loading = async move { receive.await.ok().flatten() }.boxed().shared();
                 let flight = Uuid::new_v4();
                 let entry = cache.sse_entries.entry(w.id).or_insert_with(|| SseEntry {
-                    at: Instant::now(),
+                    at: now,
+                    retry_at: None,
                     value: None,
                     endpoint: endpoint.clone(),
                     loading: None,
                 });
+                entry.retry_at = None;
                 entry.loading =
                     Some(SseFlight { id: flight, epoch, sse_gen, endpoint: endpoint.clone(), read: loading.clone() });
                 let (app, w, endpoint) = (app.clone(), w.clone(), endpoint.clone());
-                tokio::spawn(async move {
+                #[cfg(test)]
+                let capture = crate::automation::diagnostics::test_capture_current();
+                let task = async move {
                     let started = Instant::now();
-                    let result =
-                        catalogue_in_at(&app, &w, CatalogueRead::Listed, false, Some(&endpoint), SCAN_TIMEOUT, None)
-                            .await
-                            .ok()
-                            .map(Arc::new);
+                    let mut result = crate::automation::diagnostics::suppress(catalogue_in_at(
+                        &app,
+                        &w,
+                        CatalogueRead::Listed,
+                        false,
+                        Some(&endpoint),
+                        SCAN_TIMEOUT,
+                        None,
+                    ))
+                    .await
+                    .ok()
+                    .map(Arc::new);
+                    if result.is_none() && started.elapsed() < SCAN_TIMEOUT / 2 {
+                        let retry_ok = {
+                            let cache = app.linked_events.lock().unwrap();
+                            cache.valid(epoch, None)
+                                && cache.sse_gen(w.id) == sse_gen
+                                && app.native.current(&endpoint)
+                                && cache
+                                    .sse_entries
+                                    .get(&w.id)
+                                    .and_then(|e| e.loading.as_ref())
+                                    .is_some_and(|f| f.id == flight)
+                        };
+                        if retry_ok {
+                            let remaining = SCAN_TIMEOUT.saturating_sub(started.elapsed());
+                            if !remaining.is_zero() {
+                                result = crate::automation::diagnostics::suppress(catalogue_in_at(
+                                    &app,
+                                    &w,
+                                    CatalogueRead::Listed,
+                                    false,
+                                    Some(&endpoint),
+                                    remaining,
+                                    None,
+                                ))
+                                .await
+                                .ok()
+                                .map(Arc::new);
+                            }
+                        }
+                    }
                     crate::bench::trace_elapsed("registered-catalogue", started);
                     let mut cache = app.linked_events.lock().unwrap();
                     let owns_flight =
@@ -142,17 +194,29 @@ async fn sse_catalogue(
                         } else {
                             cache.sse_entries.insert(
                                 w.id,
-                                SseEntry { at: Instant::now(), value: Some(res), endpoint, loading: None },
+                                SseEntry {
+                                    at: Instant::now(),
+                                    retry_at: None,
+                                    value: Some(res),
+                                    endpoint,
+                                    loading: None,
+                                },
                             );
                         }
                     } else if let Some(entry) = cache.sse_entries.get_mut(&w.id) {
+                        let failed_at = Instant::now();
                         entry.loading = None;
-                        if entry.value.is_none() {
-                            cache.sse_entries.remove(&w.id);
+                        entry.retry_at = Some(failed_at + MAX_AGE);
+                        if entry.value.is_none() || failed_at.saturating_duration_since(entry.at) >= MAX_AGE {
+                            entry.value = None;
+                            entry.at = failed_at;
                         }
                     }
                     let _ = done.send(result);
-                });
+                };
+                #[cfg(test)]
+                let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                tokio::spawn(task);
                 if background.is_some() { Step::Hit(background) } else { Step::Join(epoch, sse_gen, loading) }
             }
         };

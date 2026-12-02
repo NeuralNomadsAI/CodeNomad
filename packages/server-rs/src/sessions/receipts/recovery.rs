@@ -94,7 +94,7 @@ async fn get(
         .and_then(|r| r.error_for_status())
         .map_err(|_| upstream_error())?;
     let body = crate::opencode::read_json(response, max).await.map_err(|_| upstream_error())?;
-    app.native.current(endpoint).then_some(body).ok_or_else(upstream_error)
+    app.native.current(endpoint).then_some(body).ok_or_else(|| upstream_error())
 }
 
 impl Scan {
@@ -144,7 +144,7 @@ impl Scan {
         let mut distinct = HashSet::new();
         let locations = locations
             .as_array()
-            .ok_or_else(upstream_error)?
+            .ok_or_else(|| upstream_error())?
             .iter()
             .filter_map(directory)
             .filter(|d| distinct.insert(*d))
