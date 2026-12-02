@@ -52,6 +52,16 @@ fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replace
         running: false,
         user_file_references: false,
     };
+    // Live InitialWindowPreview (the event path) over a prefetched/cached one.
+    let (mut reader, _lane) = Reader::open();
+    reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());
+    reader.cached_preview = true;
+    assert!(reader.mark_initial_preview(backend.history_fence()));
+    assert!(reader.provisional_window.is_none() && !reader.cached_preview);
+    // A cached snapshot marks itself cached again.
+    assert!(reader.mark_cached_preview(backend.history_fence()));
+    assert!(reader.cached_preview);
+
     // Initial live preview over a prefetched/cached one.
     let (mut reader, _lane) = Reader::open();
     reader.provisional_window = Some(backend.history_fence().prefetched_window_fence());

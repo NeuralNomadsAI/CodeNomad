@@ -879,6 +879,10 @@ impl Reader {
         self.prefetched = None;
         self.provisional_empty = false;
         self.provisional = Some(boundary);
+        // This preview supersedes any earlier one: the replaced watch must not expire it.
+        // `mark_cached_preview` sets `cached_preview` again for a cached snapshot.
+        self.provisional_window = None;
+        self.cached_preview = false;
         true
     }
 
