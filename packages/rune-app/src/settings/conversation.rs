@@ -43,7 +43,17 @@ pub(super) fn content<S: 'static>(
         &PRESETS
     };
     let presets_title = t("settings.behavior.expansionPresets.ariaLabel");
-    let labels: Vec<&str> = presets.iter().copied().map(preset_label).collect();
+    let cards: Vec<_> = presets
+        .iter()
+        .map(|&preset| {
+            (
+                preset_label(preset),
+                t(&format!(
+                    "settings.behavior.expansionPreset.{preset}.description"
+                )),
+            )
+        })
+        .collect();
     let compact = preset_columns < 2;
     let table = chrome::setting_table_frame(
         t("settings.behavior.expansionDefaults.title"),
@@ -111,7 +121,7 @@ pub(super) fn content<S: 'static>(
         .child(chrome::card_title(presets_title))
         .child(chrome::preset_buttons(
             presets_title,
-            &labels,
+            &cards,
             presets.iter().position(|name| *name == preset),
             t("permissionApproval.status.active"),
             t("commands.common.disabled"),

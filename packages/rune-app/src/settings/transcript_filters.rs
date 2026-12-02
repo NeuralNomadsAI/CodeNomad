@@ -169,13 +169,14 @@ pub(crate) fn overlay_anchored(
             true
         })
         .children(prefs.transcript_error().map(|error| {
-            layout::action_row()
-                .child(text(t(error)).role("alert"))
-                .child(layout::button(
+            theme::load_error(
+                t(error),
+                layout::button(
                     t("sessionList.loadError.retry"),
                     !prefs.can_retry(),
                     |s: &mut State| s.settings.shared.borrow_mut().retry_transcript(),
-                ))
+                ),
+            )
         }))
         .child(theme::preset_section(theme::build_preset_picker(
             preset,

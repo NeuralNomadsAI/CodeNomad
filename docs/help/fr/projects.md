@@ -25,6 +25,8 @@ L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et fer
 Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
 Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.
 
+Dans Rune, choisissez **Ouvrir SideCar**, puis sélectionnez un SideCar en cours d’exécution pour l’ouvrir dans un nouvel onglet.
+
 ## Fermer un onglet de projet {#close-stop}
 
 1. Utilisez le bouton de fermeture de l’onglet ou **Fermer l'onglet** dans la palette de commandes (`Ctrl/Cmd+W` dans le moteur de rendu).

@@ -2,6 +2,16 @@ use super::super::*;
 use crate::settings::transcript_preset;
 
 #[test]
+fn a_remote_connection_failure_keeps_the_address_and_password_hint() {
+    let mut prefs = Preferences {
+        backend: Some(Backend::unauthenticated("https://remote.example/").unwrap()),
+        ..Preferences::default()
+    };
+    prefs.require_authentication();
+    assert_eq!(prefs.transcript_error(), Some("rune.connect_error"));
+}
+
+#[test]
 fn superseded_failed_preset_does_not_block_queued_replacement_and_watch_clears_transport_lost() {
     platform::block_on(async {
         let (listener, mut prefs) = fixture().await;
@@ -54,7 +64,7 @@ fn superseded_failed_preset_does_not_block_queued_replacement_and_watch_clears_t
         assert!(!prefs.transcript_ready());
         assert_eq!(
             prefs.transcript_error(),
-            Some("rune.connect_error"),
+            Some("remoteRestore.unreachable"),
             "transport_lost must surface an actionable connection error"
         );
         let mut everything = transcript_preset::patch("everything");
@@ -391,7 +401,7 @@ fn flush_after_disconnect_revalidates_or_fails_promptly_and_hidden_tab_disconnec
     );
     assert_eq!(
         root.settings.shared.borrow().transcript_error(),
-        Some("rune.connect_error")
+        Some("remoteRestore.unreachable")
     );
     drop(listener);
     let (listener, mut prefs) = platform::block_on(fixture());

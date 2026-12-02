@@ -25,6 +25,8 @@ La acción para cambiar de pestaña también selecciona una pestaña que espera 
 Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
 Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
 
+En Rune, elige **Abrir SideCar** y selecciona un SideCar en ejecución para abrirlo en una pestaña nueva.
+
 ## Cerrar una pestaña de proyecto {#close-stop}
 
 1. Usa el botón de cierre de la pestaña o **Cerrar pestaña** en la paleta de comandos (`Ctrl/Cmd+W` en el renderer).

@@ -32,7 +32,6 @@ pub(crate) use state::poll_cached_notifications;
 pub(crate) use state::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::revoke_cached_sessions;
-pub(crate) use state::server_browse_slot;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 pub(crate) use state::{
@@ -77,6 +76,7 @@ pub(crate) use state::{
     restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
     stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
+pub(crate) use state::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
 
 use crate::composer::draft_storage::SavedParts;
 use save_snapshot::encode_for_save;

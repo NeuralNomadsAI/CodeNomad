@@ -832,13 +832,26 @@ impl Preferences {
     }
 
     pub(super) fn transcript_error(&self) -> Option<&'static str> {
-        if self.authentication_required || self.config.read_failed() || self.transport_lost {
-            Some("rune.connect_error")
-        } else if self.config.any_failure(is_transcript) {
-            Some("settings.preferenceSaveFailed")
-        } else {
-            None
-        }
+        self.transcript_connection_error().or_else(|| {
+            self.config
+                .any_failure(is_transcript)
+                .then_some("settings.preferenceSaveFailed")
+        })
+    }
+
+    pub(super) fn transcript_connection_error(&self) -> Option<&'static str> {
+        (self.authentication_required || self.config.read_failed() || self.transport_lost).then(
+            || {
+                if self.backend.as_ref().is_some_and(|backend| {
+                    codenomad_client::http::is_loopback_http_url(&backend.base)
+                        && !backend.client.relayed()
+                }) {
+                    "remoteRestore.unreachable"
+                } else {
+                    "rune.connect_error"
+                }
+            },
+        )
     }
 
     pub(super) fn revalidate_transcript_on_open(&mut self) {

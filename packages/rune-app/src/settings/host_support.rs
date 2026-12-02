@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 #[derive(Clone, Copy, Default)]
 struct Capabilities {
     local: bool,
+    sidecars_allowed: bool,
     config_files: bool,
     servers_usable: bool,
     servers_manageable: bool,
@@ -64,6 +65,7 @@ impl HostSupport {
                             let local = meta["localRequest"] == true;
                             Capabilities {
                                 local,
+                                sidecars_allowed: local || meta["sidecarsAllowed"] == true,
                                 config_files: meta["capabilities"].as_array().is_some_and(
                                     |items| {
                                         items.iter().any(|capability| capability == "config-files")
@@ -157,6 +159,10 @@ impl HostSupport {
 
     pub fn is_local(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && self.capabilities.local
+    }
+
+    pub fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && self.loaded && self.capabilities.sidecars_allowed
     }
 
     pub fn config_files(&self, prefs: &Preferences) -> bool {

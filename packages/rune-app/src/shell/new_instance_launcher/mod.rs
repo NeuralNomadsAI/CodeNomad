@@ -3,7 +3,7 @@ mod tests;
 mod view;
 
 use crate::{
-    State,
+    State, settings,
     shell::{Panels, directory_browser, shortcuts, temporary},
     workspace,
 };
@@ -17,6 +17,7 @@ pub(super) const SEARCH_FIELD: &str = "new-instance-launcher-search";
 pub(super) const LIST_KEY: &str = "new-instance-launcher-list";
 pub(super) const BROWSE_BUTTON: &str = "new-instance-launcher-browse";
 pub(super) const TEMPORARY_BUTTON: &str = "new-instance-launcher-temporary";
+pub(super) const SIDECAR_BUTTON: &str = "new-instance-launcher-sidecars";
 pub(crate) const NEW_TAB_KEY: &str = "project-tabs-new";
 
 pub(super) fn item_key(index: usize) -> String {
@@ -39,6 +40,8 @@ pub(crate) struct LauncherMenu {
     selected_path: Option<String>,
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
+    sidecar_picker: bool,
+    restore_sidecar_focus: bool,
     return_focus: Option<String>,
     pending_restore_focus: Option<String>,
     viewport: (f32, f32),
@@ -53,6 +56,8 @@ impl LauncherMenu {
         self.selected_path = None;
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
+        self.sidecar_picker = false;
+        self.restore_sidecar_focus = false;
         self.return_focus = None;
         self.pending_restore_focus = None;
     }
@@ -128,6 +133,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.shell.new_instance_launcher.dismiss();
         tx.instant();
         return true;
+    }
+    if s.shell.new_instance_launcher.sidecar_picker && !settings::can_pick_sidecar(s) {
+        s.shell.new_instance_launcher.sidecar_picker = false;
+        tx.focus_when_shown(SEARCH_FIELD, tx.focus_visible());
+        tx.instant();
+        return true;
+    }
+    if std::mem::take(&mut s.shell.new_instance_launcher.restore_sidecar_focus) {
+        tx.focus_when_shown(SIDECAR_BUTTON, tx.focus_visible());
+        changed = true;
     }
     changed
 }
@@ -327,6 +342,34 @@ pub(super) fn open_temporary(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
+pub(super) fn open_sidecar_picker(s: &mut State, tx: &mut Tx) {
+    if is_open(s) && settings::can_pick_sidecar(s) {
+        settings::ensure_sidecars_loaded(s);
+        s.shell.new_instance_launcher.sidecar_picker = true;
+        tx.instant();
+    }
+}
+
+pub(super) fn close_sidecar_picker(s: &mut State) {
+    s.shell.new_instance_launcher.sidecar_picker = false;
+    s.shell.new_instance_launcher.restore_sidecar_focus = true;
+    (s.wake)();
+}
+
+pub(super) fn select_sidecar(s: &mut State, id: &str, tx: &mut Tx) {
+    if is_open(s)
+        && s.shell.new_instance_launcher.sidecar_picker
+        && settings::can_pick_sidecar(s)
+        && workspace::can_new(s)
+        && settings::sidecars_snapshot(s)
+            .iter()
+            .any(|sidecar| sidecar.id == id && sidecar.status.is_running())
+    {
+        s.shell.new_instance_launcher.dismiss();
+        workspace::open_sidecar_tab(s, id, tx);
+    }
+}
+
 fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
     let (entries, _) = filtered_entries(s);
     if entries.is_empty() {
@@ -375,7 +418,8 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if is_composing(s) || blocked_by_higher_modal(s) {
+    if s.shell.new_instance_launcher.sidecar_picker || is_composing(s) || blocked_by_higher_modal(s)
+    {
         return false;
     }
     if event.key == Key::Escape && event.mods == Mods::default() {
@@ -407,7 +451,7 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter
             if !matches!(
                 tx.focused(),
-                Some("close" | BROWSE_BUTTON | TEMPORARY_BUTTON)
+                Some("close" | BROWSE_BUTTON | TEMPORARY_BUTTON | SIDECAR_BUTTON)
             ) =>
         {
             if !tx.key_repeat() {

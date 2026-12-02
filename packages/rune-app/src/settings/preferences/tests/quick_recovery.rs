@@ -52,7 +52,7 @@ fn message_content_recovers_from_a_transient_outage_on_reconnect_and_reopen() {
         respond(&root, &listener, 502).await;
         assert_eq!(
             root.settings.shared.borrow().transcript_error(),
-            Some("rune.connect_error")
+            Some("remoteRestore.unreachable")
         );
         assert!(!root.settings.shared.borrow().transcript_ready());
 

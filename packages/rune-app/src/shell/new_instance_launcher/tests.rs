@@ -51,9 +51,27 @@ fn attested_backend(capabilities_json: &'static str) -> Backend {
             if n == 0 {
                 continue;
             }
-            let body = format!(
-                r#"{{"serverId":"srv-launcher","apiContract":1,"capabilities":{capabilities_json}}}"#
-            );
+            if buf[..n].starts_with(b"GET /api/events") {
+                thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\n\n",
+                    );
+                    let _ = stream.read(&mut [0]);
+                });
+                continue;
+            }
+            let body = if buf[..n].starts_with(b"GET /api/sidecars ") {
+                r#"{"sidecars":[{"id":"docs","name":"Docs","port":3000,"status":"running"},{"id":"paused","name":"Paused","port":4000,"status":"stopped"}]}"#.to_owned()
+            } else if buf[..n].starts_with(b"GET /api/storage/config/ui") {
+                r#"{"settings":{"locale":"en"}}"#.to_owned()
+            } else if buf[..n].starts_with(b"GET /api/storage/state/ui") {
+                "{}".to_owned()
+            } else {
+                format!(
+                    r#"{{"serverId":"srv-launcher","apiContract":1,"localRequest":true,"capabilities":{capabilities_json}}}"#
+                )
+            };
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -156,6 +174,65 @@ fn workspace_runtime(with_temporary_capability: bool) -> Runtime<State> {
     });
     settle(&mut rt);
     rt
+}
+
+#[test]
+fn keyboard_opens_sidecar_picker_and_only_running_sidecars_open_tabs() {
+    let mut rt = workspace_runtime(false);
+    rt.update(|s, tx| {
+        s.screen.launcher_mut().unwrap().connection = Some(attested_backend(r#"["sidecars"]"#));
+        assert!(open(s, tx));
+        crate::settings::poll(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rt.find(SIDECAR_BUTTON).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "SideCar action did not become available"
+        );
+        rt.update(|s, tx| {
+            crate::settings::poll(s, tx);
+        });
+        settle(&mut rt);
+        thread::yield_now();
+    }
+    rt.update(|_, tx| tx.focus(SIDECAR_BUTTON, true));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("sidecar-picker-dialog").is_some());
+
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("sidecar-picker-dialog").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| { el.focused && el.key.as_deref() == Some(SIDECAR_BUTTON) })
+    );
+    send_key(&mut rt, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rt.find("sidecar-picker-open-docs").is_none() {
+        assert!(Instant::now() < deadline, "SideCar catalogue did not load");
+        rt.update(|s, tx| {
+            crate::settings::poll(s, tx);
+        });
+        settle(&mut rt);
+        thread::yield_now();
+    }
+
+    let tab_count = rt.state.workspace.as_ref().unwrap().snapshot().tabs.len();
+    click(&mut rt, "sidecar-picker-open-paused");
+    assert!(rt.find("sidecar-picker-dialog").is_some());
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().snapshot().tabs.len(),
+        tab_count
+    );
+
+    click(&mut rt, "sidecar-picker-open-docs");
+    assert!(!is_open(&rt.state));
+    let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
+    assert_eq!(snapshot.tabs.len(), tab_count + 1);
+    assert!(matches!(snapshot.tabs.last(), Some(Tab::SideCar(id)) if id == "docs"));
+    assert!(crate::preview::is_active_sidecar(&rt.state));
 }
 
 #[test]

@@ -552,7 +552,7 @@ fn minimal_read_patch_malformed_json_rejection_and_invalidated_readback_guards()
             "hidden",
             "malformed 200 must preserve the last good snapshot"
         );
-        assert_eq!(prefs.transcript_error(), Some("rune.connect_error"));
+        assert_eq!(prefs.transcript_error(), Some("remoteRestore.unreachable"));
         prefs.retry_transcript();
         prefs.poll();
         let recover_get = request(&listener).await;
