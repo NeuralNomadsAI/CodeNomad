@@ -26,6 +26,10 @@ pub(crate) mod native_browser_bridge;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native_browser_hold;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod native_browser_keys;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod native_browser_page;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native_browser_snapshot;
 pub(crate) mod owners;
 pub(crate) mod state;

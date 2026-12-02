@@ -158,6 +158,10 @@ impl PlatformHost {
         &mut self.document
     }
 
+    pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
+        self.view.as_ref()
+    }
+
     pub(super) fn snapshot(
         &self,
         callback: impl FnOnce(Result<String, WebViewError>) + 'static,

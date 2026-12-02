@@ -1,6 +1,7 @@
 //! Local-view leases for the native OpenCode browser attachment.
 mod attachment;
 mod channel;
+mod diagnostics;
 mod tab;
 
 use std::{

@@ -1,7 +1,12 @@
 //! Native child WebView host for CodeNomad Rune on Windows (WebView2), macOS (`WKWebView`)
 //! and Linux (`WebKitGTK`), aligned with Tauri's `browser/shared-v1` storage layout.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub mod page;
 pub mod policy;
 pub mod storage;
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub use page::{KeyboardEvent, PageArg, PageOp, PointerEvent, WheelEvent};
 
 #[cfg(target_os = "android")]
 mod android_impl;
@@ -251,6 +256,10 @@ pub struct EmbeddedWebView {
 type SnapshotCallback = Box<dyn FnOnce(Result<String, WebViewError>)>;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) const WEBKIT_READ_PROGRAM: &str =
+    include_str!("../../../packages/server/src/automation/page/webkit/read.generated.js");
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const SNAPSHOT_PROGRAM: &str = concat!(
     "(() => { const request = '{\"op\":\"tree\"}';",
     include_str!("../../../packages/server/src/automation/page/webkit/read.generated.js"),
@@ -265,6 +274,38 @@ impl EmbeddedWebView {
         callback: impl FnOnce(Result<String, WebViewError>) + 'static,
     ) -> Result<(), WebViewError> {
         self.inner.snapshot(Box::new(callback))
+    }
+
+    /// Execute one validated closed semantic page operation against the native WebPreview.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn page_op(
+        &self,
+        op: PageOp,
+        expected_document: Option<&str>,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.inner
+            .page_op(op, expected_document, Box::new(callback))
+    }
+
+    /// Read buffered raw CDP diagnostic events after sequence `after` (Windows WebView2 only).
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
+        self.inner.read_diagnostics(after)
+    }
+
+    /// Start a fresh diagnostic epoch on explicit tab open so old-page events do not leak.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn restart_diagnostics(&self) {
+        self.inner.restart_diagnostics();
+    }
+
+    /// Read the current document title synchronously when available.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn title(&self) -> Option<String> {
+        self.inner
+            .title()
+            .map(|title| title.chars().take(2_048).collect())
     }
 
     pub fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {

@@ -1,0 +1,445 @@
+//! Windows WebView2 CDP executor for closed `PageOp` operations.
+use super::cdp;
+use crate::{
+    WebViewError,
+    page::{PageArg, PageOp},
+};
+use serde_json::{Map, Value, json};
+use std::sync::OnceLock;
+use webview2_com::{
+    CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR,
+    Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_11},
+};
+use windows_core::Interface;
+
+const OBJECT_GROUP: &str = "codenomad-automation";
+
+fn registry() -> &'static Value {
+    static REGISTRY: OnceLock<Value> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../../packages/server/src/automation/page/functions.generated.json"
+        ))
+        .expect("generated fixed function registry")
+    })
+}
+
+fn optional(key: &str, value: Option<&Value>) -> Value {
+    let mut map = Map::new();
+    if let Some(value) = value {
+        map.insert(key.into(), value.clone());
+    }
+    Value::Object(map)
+}
+
+fn layout_viewport(metrics: &Value) -> &Value {
+    metrics
+        .get("cssLayoutViewport")
+        .filter(|value| !value.is_null())
+        .unwrap_or(&metrics["layoutViewport"])
+}
+
+/// `DOM.getNodeForLocation` takes document coordinates; hit-test carries viewport ones.
+pub(crate) fn document_point(x: i64, y: i64, metrics: &Value) -> (i64, i64) {
+    let viewport = layout_viewport(metrics);
+    let page_x = viewport["pageX"].as_f64().unwrap_or(0.0).floor() as i64;
+    let page_y = viewport["pageY"].as_f64().unwrap_or(0.0).floor() as i64;
+    (x.saturating_add(page_x), y.saturating_add(page_y))
+}
+
+fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
+    match op {
+        PageOp::Tree => Ok(("Accessibility.getFullAXTree", json!({}))),
+        PageOp::Viewport => Ok(("Page.getLayoutMetrics", json!({}))),
+        PageOp::ReleaseHandles => Ok((
+            "Runtime.releaseObjectGroup",
+            json!({ "objectGroup": OBJECT_GROUP }),
+        )),
+        PageOp::History => Ok(("Page.getNavigationHistory", json!({}))),
+        PageOp::Resolve { node } => Ok((
+            "DOM.resolveNode",
+            json!({ "backendNodeId": node, "objectGroup": OBJECT_GROUP }),
+        )),
+        PageOp::ScrollIntoView { node } => Ok((
+            "DOM.scrollIntoViewIfNeeded",
+            json!({ "backendNodeId": node }),
+        )),
+        PageOp::Geometry { node } => Ok(("DOM.getContentQuads", json!({ "backendNodeId": node }))),
+        PageOp::Call {
+            function,
+            handle,
+            args,
+        } => {
+            let def = registry()
+                .get(*function)
+                .ok_or(WebViewError::UnsupportedPlatform)?;
+            let source = def["source"]
+                .as_str()
+                .ok_or(WebViewError::UnsupportedPlatform)?;
+            let handle_result = def["handle"].as_bool().unwrap_or(false);
+            if def["scope"] == "element" {
+                let object_id = handle.as_deref().ok_or(WebViewError::InvalidBounds)?;
+                let cdp_args: Vec<Value> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        PageArg::String(s) => json!({ "value": s }),
+                        PageArg::Bool(b) => json!({ "value": b }),
+                        PageArg::Strings(items) => json!({ "value": items }),
+                        PageArg::Handle(h) => json!({ "objectId": h }),
+                    })
+                    .collect();
+                Ok((
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": object_id,
+                        "functionDeclaration": source,
+                        "arguments": cdp_args,
+                        "returnByValue": !handle_result,
+                        "objectGroup": OBJECT_GROUP,
+                    }),
+                ))
+            } else {
+                let mut params = json!({ "expression": source });
+                if handle_result {
+                    params["objectGroup"] = json!(OBJECT_GROUP);
+                } else {
+                    params["returnByValue"] = json!(true);
+                }
+                Ok(("Runtime.evaluate", params))
+            }
+        }
+        PageOp::Pointer(ev) => {
+            let mut params = json!({
+                "type": ev.kind,
+                "x": ev.x,
+                "y": ev.y,
+                "modifiers": ev.modifiers,
+            });
+            if let Some(button) = ev.button {
+                params["button"] = json!(button);
+            }
+            if let Some(buttons) = ev.buttons {
+                params["buttons"] = json!(buttons);
+            }
+            if let Some(click_count) = ev.click_count {
+                params["clickCount"] = json!(click_count);
+            }
+            Ok(("Input.dispatchMouseEvent", params))
+        }
+        PageOp::Wheel(ev) => Ok((
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mouseWheel",
+                "x": ev.x,
+                "y": ev.y,
+                "deltaX": ev.delta_x,
+                "deltaY": ev.delta_y,
+                "modifiers": ev.modifiers,
+            }),
+        )),
+        PageOp::Keyboard(ev) => {
+            let mut params = json!({
+                "type": ev.kind,
+                "key": ev.key,
+                "code": ev.code,
+                "windowsVirtualKeyCode": ev.windows_virtual_key_code,
+                "modifiers": ev.modifiers,
+            });
+            if let Some(text) = &ev.text {
+                params["text"] = json!(text);
+                params["unmodifiedText"] = json!(text);
+            }
+            if let Some(location) = ev.location {
+                params["location"] = json!(location);
+            }
+            Ok(("Input.dispatchKeyEvent", params))
+        }
+        PageOp::InsertText { text } => Ok(("Input.insertText", json!({ "text": text }))),
+        PageOp::Screenshot => Ok((
+            "Page.captureScreenshot",
+            json!({ "format": "png", "fromSurface": true }),
+        )),
+        PageOp::ResponseBody { request, .. } => {
+            Ok(("Network.getResponseBody", json!({ "requestId": request })))
+        }
+        PageOp::Checkpoint | PageOp::HitTest { .. } | PageOp::SetFileChooserIntercept { .. } => {
+            Err(WebViewError::UnsupportedPlatform)
+        }
+    }
+}
+
+fn normalize_result(op: &PageOp, raw: Value) -> Value {
+    match op {
+        PageOp::Resolve { .. } => optional("handle", raw.pointer("/object/objectId")),
+        PageOp::Call { function, .. } => {
+            if let Some(failure) = raw.get("exceptionDetails") {
+                let message = failure
+                    .pointer("/exception/description")
+                    .or_else(|| failure.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                return json!({ "exception": message });
+            }
+            let handle_result = registry()
+                .get(*function)
+                .and_then(|def| def["handle"].as_bool())
+                .unwrap_or(false);
+            if handle_result {
+                optional("handle", raw.pointer("/result/objectId"))
+            } else {
+                optional("value", raw.pointer("/result/value"))
+            }
+        }
+        PageOp::Viewport => {
+            let viewport = layout_viewport(&raw);
+            let mut result = Map::new();
+            if let Some(width) = viewport.get("clientWidth") {
+                result.insert("width".into(), width.clone());
+            }
+            if let Some(height) = viewport.get("clientHeight") {
+                result.insert("height".into(), height.clone());
+            }
+            Value::Object(result)
+        }
+        PageOp::HitTest { .. } => optional("node", raw.get("backendNodeId")),
+        PageOp::History => {
+            let entries = raw["entries"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let index = raw["currentIndex"].as_i64().unwrap_or(-1);
+            let title = usize::try_from(index)
+                .ok()
+                .and_then(|idx| entries.get(idx))
+                .and_then(|entry| entry["title"].as_str())
+                .unwrap_or("");
+            json!({
+                "title": title.chars().take(2_048).collect::<String>(),
+                "canGoBack": index > 0,
+                "canGoForward": index >= 0 && (index as usize) + 1 < entries.len(),
+            })
+        }
+        _ => raw,
+    }
+}
+
+fn send_for_session(
+    view: &ICoreWebView2,
+    session: &str,
+    method: &str,
+    params: Value,
+    done: impl FnOnce(Option<Value>) + 'static,
+) -> bool {
+    let Ok(view11) = view.cast::<ICoreWebView2_11>() else {
+        return false;
+    };
+    let session_w = CoTaskMemPWSTR::from(session);
+    let method_w = CoTaskMemPWSTR::from(method);
+    let params_w = CoTaskMemPWSTR::from(params.to_string().as_str());
+    let handler =
+        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, result| {
+            done(status.ok().and_then(|_| serde_json::from_str(&result).ok()));
+            Ok(())
+        }));
+    // SAFETY: STA COM interface; WebView2 retains `handler` until completion.
+    unsafe {
+        view11.CallDevToolsProtocolMethodForSession(
+            *session_w.as_ref().as_pcwstr(),
+            *method_w.as_ref().as_pcwstr(),
+            *params_w.as_ref().as_pcwstr(),
+            &handler,
+        )
+    }
+    .is_ok()
+}
+
+struct CallbackGuard(Option<crate::SnapshotCallback>);
+
+impl CallbackGuard {
+    fn new(callback: crate::SnapshotCallback) -> Self {
+        Self(Some(callback))
+    }
+
+    fn finish(mut self, result: Result<String, WebViewError>) {
+        if let Some(callback) = self.0.take() {
+            callback(result);
+        }
+    }
+}
+
+impl Drop for CallbackGuard {
+    fn drop(&mut self) {
+        if let Some(callback) = self.0.take() {
+            callback(Err(WebViewError::RuntimeInitFailed));
+        }
+    }
+}
+
+pub(super) fn execute(
+    view: ICoreWebView2,
+    op: PageOp,
+    callback: crate::SnapshotCallback,
+) -> Result<(), WebViewError> {
+    op.validate()?;
+    match op {
+        PageOp::Checkpoint => {
+            callback(Ok("{}".into()));
+            return Ok(());
+        }
+        PageOp::HitTest { x, y } => {
+            let view_next = view.clone();
+            let guard = CallbackGuard::new(callback);
+            if !cdp::send(&view, "Page.getLayoutMetrics", json!({}), move |metrics| {
+                let Some(metrics) = metrics else {
+                    guard.finish(Err(WebViewError::RuntimeInitFailed));
+                    return;
+                };
+                let (doc_x, doc_y) = document_point(x, y, &metrics);
+                let _ = cdp::send(
+                    &view_next,
+                    "DOM.getNodeForLocation",
+                    json!({
+                        "x": doc_x,
+                        "y": doc_y,
+                        "includeUserAgentShadowDOM": false,
+                        "ignorePointerEventsNone": false,
+                    }),
+                    move |result| {
+                        let out = result
+                            .map(|raw| normalize_result(&PageOp::HitTest { x, y }, raw).to_string())
+                            .ok_or(WebViewError::RuntimeInitFailed);
+                        guard.finish(out);
+                    },
+                );
+            }) {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            return Ok(());
+        }
+        PageOp::SetFileChooserIntercept { enabled } => {
+            let view_fallback = view.clone();
+            let params = if enabled {
+                json!({ "enabled": true, "cancel": true })
+            } else {
+                json!({ "enabled": false })
+            };
+            let guard = CallbackGuard::new(callback);
+            if !cdp::send(
+                &view,
+                "Page.setInterceptFileChooserDialog",
+                params,
+                move |result| {
+                    if result.is_some() || !enabled {
+                        guard.finish(Ok("{}".into()));
+                        return;
+                    }
+                    // Older Chromium runtimes reject `cancel`; fall back to `{ enabled: true }`.
+                    let _ = cdp::send(
+                        &view_fallback,
+                        "Page.setInterceptFileChooserDialog",
+                        json!({ "enabled": true }),
+                        move |fallback| {
+                            guard.finish(
+                                fallback
+                                    .map(|_| "{}".into())
+                                    .ok_or(WebViewError::RuntimeInitFailed),
+                            );
+                        },
+                    );
+                },
+            ) {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            return Ok(());
+        }
+        PageOp::ResponseBody {
+            ref request,
+            session: Some(ref session),
+        } => {
+            let params = json!({ "requestId": request });
+            let guard = CallbackGuard::new(callback);
+            if !send_for_session(
+                &view,
+                session,
+                "Network.getResponseBody",
+                params,
+                move |result| {
+                    guard.finish(
+                        result
+                            .map(|raw| raw.to_string())
+                            .ok_or(WebViewError::RuntimeInitFailed),
+                    );
+                },
+            ) {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let (method, params) = cdp_call(&op)?;
+    let guard = CallbackGuard::new(callback);
+    if !cdp::send(&view, method, params, move |result| {
+        let out = result
+            .map(|raw| normalize_result(&op, raw).to_string())
+            .ok_or(WebViewError::RuntimeInitFailed);
+        guard.finish(out);
+    }) {
+        return Err(WebViewError::RuntimeInitFailed);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_test_adds_layout_viewport_scroll_offset() {
+        let metrics = json!({ "cssLayoutViewport": { "pageX": 5.2, "pageY": 2900.9 } });
+        assert_eq!(document_point(25, 20, &metrics), (30, 2920));
+        let legacy = json!({ "layoutViewport": { "pageX": 12.0, "pageY": 40.0 } });
+        assert_eq!(document_point(3, 4, &legacy), (15, 44));
+    }
+
+    #[test]
+    fn cdp_call_passes_arguments_by_value_never_interpolated_into_source() {
+        let op = PageOp::Call {
+            function: "set-value",
+            handle: Some("obj-1".into()),
+            args: vec![PageArg::String("\";evil()".into()), PageArg::Bool(false)],
+        };
+        let (method, params) = cdp_call(&op).unwrap();
+        assert_eq!(method, "Runtime.callFunctionOn");
+        assert_eq!(params["arguments"][0]["value"], "\";evil()");
+        assert!(
+            !params["functionDeclaration"]
+                .as_str()
+                .unwrap()
+                .contains("evil()")
+        );
+    }
+
+    #[test]
+    fn callback_guard_settles_once_on_drop_or_finish() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let calls: Rc<RefCell<Vec<Result<String, WebViewError>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&calls);
+        let guard = CallbackGuard::new(Box::new(move |res| seen.borrow_mut().push(res)));
+        drop(guard);
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[Err(WebViewError::RuntimeInitFailed)]
+        );
+
+        let calls2: Rc<RefCell<Vec<Result<String, WebViewError>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen2 = Rc::clone(&calls2);
+        let guard2 = CallbackGuard::new(Box::new(move |res| seen2.borrow_mut().push(res)));
+        guard2.finish(Ok("{}".into()));
+        assert_eq!(calls2.borrow().as_slice(), &[Ok("{}".to_owned())]);
+    }
+}
