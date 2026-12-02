@@ -838,7 +838,8 @@ jobs:
               else
                 CLEAN_BODY=$(awk '!/^<!-- rune-release-(plan|promotion): .* -->$/' <<< "$CUR_BODY")
                 NEW_BODY="${CLEAN_BODY}"$'\n\n'"${PLAN_MARKER}"
-                gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
+                gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+                  -f tag_name="$TAG" -f target_commitish="$SHA" -F draft=true -F prerelease="$PRERELEASE" -f body="$NEW_BODY" >/dev/null
               fi
             fi
           else
@@ -3903,7 +3904,8 @@ jobs:
           CUR_BODY=$(jq -r '(.body // "") | gsub("\r"; "")' <<< "$RELEASE")
           CLEAN_BODY=$(awk '!/^<!-- rune-release-promotion: .* -->$/' <<< "$CUR_BODY")
           NEW_BODY="${CLEAN_BODY}"$'\n'"${PROMO_MARKER}"
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -f tag_name="$TAG" -f target_commitish="$SHA" -F draft=true -F prerelease="$PRERELEASE" -f body="$NEW_BODY" >/dev/null
 
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
@@ -3926,7 +3928,7 @@ jobs:
           fi
           # Keep Tauri's repository-wide stable feed independent of Rune releases.
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-            -F draft=false -F prerelease="$PRERELEASE" -f make_latest=false
+            -f tag_name="$TAG" -f target_commitish="$SHA" -F draft=false -F prerelease="$PRERELEASE" -f make_latest=false
 
   update-winget:
     needs: [gate, prepare-release, sign-rune-windows, publish-rune-updater]
