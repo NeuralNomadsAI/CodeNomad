@@ -60,6 +60,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_REF: ${{ inputs.ref }}
           CHANNEL: ${{ inputs.channel }}
+          INCLUDE_ANDROID: ${{ inputs.include_android != false }}
+          HAS_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY != '' }}
           HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           RESTORE_OUTCOME: ${{ steps.restore-plan.outcome }}
         run: |
@@ -116,6 +118,40 @@ jobs:
           if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "Failed to resolve release commit SHA" >&2
             exit 1
+          fi
+
+          if [[ "$CHANNEL" == alpha ]]; then
+            COMPARE_STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${SHA}...rust" | jq -r '.status')
+            if [[ "$COMPARE_STATUS" != identical && "$COMPARE_STATUS" != ahead ]]; then
+              echo "Refusing alpha commit ${SHA}: not reachable from rust (status=${COMPARE_STATUS})" >&2
+              exit 1
+            fi
+          else
+            REACHABLE=false
+            for branch in rust dev main; do
+              if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${SHA}...${branch}" 2>/dev/null | jq -r '.status'); then
+                if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
+                  REACHABLE=true
+                  break
+                fi
+              fi
+            done
+            if [[ "$REACHABLE" != true ]]; then
+              echo "Refusing stable commit ${SHA}: not reachable from rust, dev, or main" >&2
+              exit 1
+            fi
+          fi
+
+          if [[ "$HAS_UPDATER_PUBKEY" == true ]]; then
+            UPDATER_SCRIPT=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/scripts/rune/updater-artifacts.mjs?ref=${SHA}" | jq -r '.content' | base64 -d)
+            if ! grep -Fq '"merge-signed"' <<< "$UPDATER_SCRIPT" || ! grep -Fq '"verify"' <<< "$UPDATER_SCRIPT"; then
+              echo "Refusing release commit ${SHA}: scripts/rune/updater-artifacts.mjs predates merge-signed/verify support" >&2
+              exit 1
+            fi
+            if [[ "$INCLUDE_ANDROID" == true ]] && ! grep -Fq '"android-arm64"' <<< "$UPDATER_SCRIPT"; then
+              echo "Refusing Android release commit ${SHA}: scripts/rune/updater-artifacts.mjs predates android-arm64 updater support" >&2
+              exit 1
+            fi
           fi
 
           BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${SHA}" | jq -r '.content' | base64 -d | jq -r '.version')
@@ -463,7 +499,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
+          $ErrorActionPreference = "Stop"
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $rel.draft -or $rel.tag_name -ne $env:TAG) {
+            throw "Refusing to upload Windows asset: release $env:RELEASE_ID is not a matching draft for $env:TAG"
+          }
           $artifact = "target/rune-release/CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
           gh release upload $env:TAG $artifact --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
@@ -612,8 +654,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            | jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' >/dev/null
           ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
           gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -780,8 +825,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
         run: |
           set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            | jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' >/dev/null
           APPIMAGE="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
           gh release upload "$TAG" "$APPIMAGE" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -878,6 +926,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
           set -euo pipefail
           cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
@@ -1003,10 +1052,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if ! grep -Fq 'android-arm64' scripts/rune/updater-artifacts.mjs; then
-            echo "::notice::updater-artifacts.mjs at ${GITHUB_SHA} does not support android-arm64; skipping Android updater fragment."
-            exit 0
-          fi
           mkdir -p target/rune-updater
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           node scripts/rune/updater-artifacts.mjs sign "$APK" --version "$VERSION" --out "${APK}.sig"
@@ -1198,9 +1243,12 @@ jobs:
           APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
           if [[ "$ANDROID_SIGNED" != true ]]; then
             rm -f updater-rune-receipts/android-arm64.json{,.sig}
+          elif [[ ! -f updater-rune-receipts/android-arm64.json || ! -f updater-rune-receipts/android-arm64.json.sig ]]; then
+            echo "Signed Android APK requires verified android-arm64 updater fragments" >&2
+            exit 1
           fi
           INCLUDE_ANDROID_PAYLOAD=false
-          if [[ "$ANDROID_SIGNED" == true && -f updater-rune-receipts/android-arm64.json ]]; then
+          if [[ "$ANDROID_SIGNED" == true ]]; then
             INCLUDE_ANDROID_PAYLOAD=true
           fi
           mkdir updater-rune-payloads
