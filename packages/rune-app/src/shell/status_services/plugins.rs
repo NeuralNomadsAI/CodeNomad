@@ -587,7 +587,7 @@ impl PluginsPanel {
         out
     }
 
-    pub(super) fn reading(&self) -> bool {
+    pub(in crate::shell) fn reading(&self) -> bool {
         self.read.is_some()
     }
 

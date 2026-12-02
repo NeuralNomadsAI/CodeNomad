@@ -285,8 +285,8 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         .and_then(|l| l.project.as_ref())
         .map(|p| p.path.clone());
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
-    let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     let missions_activation_changed = super::right_panel_customize::poll(s);
+    let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     if let Some((key, error)) = s
         .status_services
         .plugins

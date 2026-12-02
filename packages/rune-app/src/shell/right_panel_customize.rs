@@ -1776,4 +1776,131 @@ mod tests {
         });
         reset();
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn missions_activation_fallback_dispatches_plugins_revalidation_in_same_poll_tick() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        reset();
+        crate::platform::block_on(async {
+            let http = crate::files::test_http::Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+
+            let mut s = crate::init();
+            let mut launcher = crate::launcher::Launcher::fixture();
+            launcher.project = Some(crate::catalog::Project {
+                id: "owned".into(),
+                path: "/repo".into(),
+                temporary: false,
+            });
+            s.screen = crate::Screen::Chat {
+                launcher: Some(Box::new(launcher)),
+            };
+            s.status_services.bind(&backend);
+            s.status_services.online(true);
+            let mut tx = Tx::default();
+            let _ = s.shell.measure(1400.0, 880.0, false, false, &mut tx);
+            assert!(
+                crate::shell::right_panel_visible(&s),
+                "right panel must be visible for status_services::poll"
+            );
+
+            let woken = Arc::new(AtomicBool::new(false));
+            let wake_flag = woken.clone();
+            s.wake = Arc::new(move || {
+                wake_flag.store(true, Ordering::Release);
+            });
+
+            // 1. Complete initial Status panel reads so PluginsPanel is settled and idle.
+            let _ = crate::strings::with_locale("en", || {
+                crate::shell::status_services::poll(&mut s, 1.0, &mut tx)
+            });
+            let mut initial_plugins_replied = false;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !initial_plugins_replied || s.status_services.plugins.reading() {
+                if let Ok(req) =
+                    tokio::time::timeout(std::time::Duration::from_millis(20), http.accept()).await
+                {
+                    if req
+                        .header
+                        .starts_with("GET /api/workspaces/owned/plugin-controls?directory=%2Frepo ")
+                    {
+                        let snapshot =
+                            sample_missions_activation_reply("/repo", true)["snapshot"].clone();
+                        req.reply(200, snapshot).await;
+                        initial_plugins_replied = true;
+                    } else {
+                        req.reply(501, serde_json::json!({})).await;
+                    }
+                }
+                let _ = crate::strings::with_locale("en", || {
+                    crate::shell::status_services::poll(&mut s, 1.1, &mut tx)
+                });
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for initial plugin controls snapshot"
+                );
+            }
+            assert!(!s.status_services.plugins.reading());
+
+            // 2. Dispatch Missions Global disable PATCH and return HTTP 500 (fallback Err(_) path).
+            woken.store(false, Ordering::Release);
+            dispatch_missions_activation(&mut s, false);
+            let patch_req = http.accept().await;
+            assert!(
+                patch_req
+                    .header
+                    .starts_with("PATCH /api/workspaces/owned/plugin-controls "),
+                "{}",
+                patch_req.header
+            );
+            patch_req
+                .reply(500, serde_json::json!({ "error": "boom" }))
+                .await;
+
+            // Wait for the background task's single wake().
+            let wake_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !woken.load(Ordering::Acquire) {
+                assert!(
+                    std::time::Instant::now() < wake_deadline,
+                    "timed out waiting for Missions activation wake"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+
+            // 3. A SINGLE status_services::poll call must settle Missions AND immediately start
+            //    the follow-up GET /api/workspaces/owned/plugin-controls in the same tick.
+            let changed = crate::strings::with_locale("en", || {
+                crate::shell::status_services::poll(&mut s, 2.0, &mut tx)
+            });
+            assert!(changed);
+            assert!(s.status_services.customize.missions_activation.is_none());
+            assert!(
+                s.status_services.plugins.reading(),
+                "PluginsPanel must start revalidation GET during the same status_services::poll tick"
+            );
+
+            let revalidation_get = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                http.accept(),
+            )
+            .await
+            .expect("follow-up GET /api/workspaces/owned/plugin-controls was not dispatched on the same poll tick");
+            assert!(
+                revalidation_get
+                    .header
+                    .starts_with("GET /api/workspaces/owned/plugin-controls?directory=%2Frepo "),
+                "{}",
+                revalidation_get.header
+            );
+            let snapshot = sample_missions_activation_reply("/repo", true)["snapshot"].clone();
+            revalidation_get.reply(200, snapshot).await;
+        });
+        reset();
+    }
 }
