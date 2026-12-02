@@ -69,6 +69,32 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
     content.text().is_empty()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_choose<E>(
+    s: &mut State,
+    scope: &std::rc::Rc<()>,
+    generation: u64,
+    result: Result<Option<Vec<rune::file_dialog::FileHandle>>, E>,
+) {
+    if s.composer.device.generation != generation {
+        return;
+    }
+    s.composer.device.choosing = false;
+    if !s.current_scope(scope) {
+        return;
+    }
+    match result {
+        Ok(Some(files)) => {
+            device::enqueue(s, files.into_iter().take(MAX_FILES + 1).map(document_offer))
+        }
+        Ok(None) => {}
+        Err(_) => s
+            .composer
+            .device
+            .set_notice(t("promptInput.attachFiles.errorTitle").into()),
+    }
+}
+
 pub fn choose(s: &mut State, tx: &mut Tx) {
     if !device::available(s) || s.composer.device.busy() {
         return;
@@ -84,23 +110,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
                 title: t("promptInput.attachFiles.ariaLabel").into(),
                 ..Default::default()
             },
-            move |s: &mut State, result, _| {
-                if !s.current_scope(&scope) || s.composer.device.generation != generation {
-                    return;
-                }
-                s.composer.device.choosing = false;
-                match result {
-                    Ok(Some(files)) => device::enqueue(
-                        s,
-                        files.into_iter().take(MAX_FILES + 1).map(document_offer),
-                    ),
-                    Ok(None) => {}
-                    Err(_) => s
-                        .composer
-                        .device
-                        .set_notice(t("promptInput.attachFiles.errorTitle").into()),
-                }
-            },
+            move |s: &mut State, result, _| finish_choose(s, &scope, generation, result),
         );
     }
     #[cfg(target_arch = "wasm32")]
@@ -173,6 +183,35 @@ mod tests {
             Err(Error::Limit)
         ));
         assert_eq!(&*runtime.block_on(read(&offer.source, 3)).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn renew_scope_during_native_file_picker_clears_choosing_without_enqueueing() {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        let (tx, _rx) = codenomad_client::bounded(4);
+        s.commands = Some(tx);
+        s.composer.picker.set_attachments_supported(true);
+        s.draft = rune::edit::TextEdit::new("ready to send");
+        let scope = s.input_scope.clone();
+        let generation = s.composer.device.generation;
+        s.composer.device.choosing = true;
+        assert!(!crate::composer::can_send(&s));
+
+        // Simulate Event::Connected renewing input_scope while the native file dialog is open.
+        s.renew_scope();
+        finish_choose::<()>(
+            &mut s,
+            &scope,
+            generation,
+            Ok(Some(vec![rune::file_dialog::FileHandle::from_bytes(
+                "note.txt", b"abc",
+            )])),
+        );
+        assert!(!s.composer.device.choosing);
+        assert!(!s.composer.device.busy());
+        assert!(s.composer.draft.attachments.is_empty());
+        assert!(crate::composer::can_send(&s));
     }
 }
 

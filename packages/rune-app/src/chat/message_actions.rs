@@ -241,7 +241,11 @@ impl Actions {
     }
 
     pub(crate) fn pending(&self) -> bool {
-        self.job.is_some() || self.confirmation.is_some()
+        self.job.is_some()
+            || self
+                .confirmation
+                .as_ref()
+                .is_some_and(|(owner, ..)| owner.strong_count() > 0)
     }
 
     #[cfg(test)]
@@ -296,6 +300,20 @@ impl Actions {
                 None,
             )
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_turn_confirmation(&mut self, scope: &Rc<()>) {
+        self.confirmation = Some((
+            Rc::downgrade(scope),
+            PruneConfirmation::Turn {
+                anchor: "msg_1".into(),
+                tools: 1,
+                reasoning: 0,
+                targets: Vec::new(),
+            },
+            None,
+        ));
     }
 
     #[cfg(test)]
@@ -587,6 +605,14 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = menu::poll(s, tx) | super::speech::poll(s);
     let owner = &mut s.transcript_display.messages;
+    if owner
+        .confirmation
+        .as_ref()
+        .is_some_and(|(scope, ..)| !scope.ptr_eq(&Rc::downgrade(&s.input_scope)))
+    {
+        owner.confirmation = None;
+        changed = true;
+    }
     if let Some(job) = &owner.job {
         if let Ok(result) = job.returned.try_recv() {
             let current =

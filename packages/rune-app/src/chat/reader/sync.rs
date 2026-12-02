@@ -128,6 +128,7 @@ impl Reader {
     pub(crate) fn stop_content(&mut self) {
         self.prefetched = None;
         self.hidden = true;
+        self.settling = false;
         self.pending_scroll = false;
         self.last_taken = None;
         self.discard_deferred_sync();

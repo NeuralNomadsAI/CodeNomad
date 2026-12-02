@@ -3598,3 +3598,171 @@ fn permission_badge_pruning_is_independent_of_dock_cap_across_partial_scans() {
         "once worktree A scans clean without perm_a, its badge must prune"
     );
 }
+
+#[test]
+fn transient_session_refresh_failure_keeps_known_session_sendable_and_retries_unknown_or_reconciling()
+ {
+    let (jobs_tx, jobs_rx) = super::bounded(4);
+    let (perm_tx, perm_rx) = super::bounded(4);
+    let (forms_tx, forms_rx) = super::bounded(4);
+    let (cat_tx, _cat_rx) = super::bounded(4);
+    let (stop_tx, _stop_rx) = super::bounded(4);
+    let (out, results) = super::bounded(8);
+    let handle = super::Handle {
+        connection: None,
+        workspace_id: None,
+        session_id: "ses_live".into(),
+        jobs: jobs_tx,
+        permissions: perm_tx,
+        permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
+        forms: forms_tx,
+        catalog: cat_tx,
+        stop: stop_tx,
+        results,
+    };
+    let mut ui = super::Ui::new(handle);
+    ui.online = true;
+    while jobs_rx.try_recv().is_ok() {}
+    while perm_rx.try_recv().is_ok() {}
+    while forms_rx.try_recv().is_ok() {}
+    ui.reading = false;
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+
+    let mut tx = rune::Tx::default();
+
+    // 1. Initial failed session read leaves `known == false` (`blocks_prompt == true`);
+    //    `poll_recovery_reads` must automatically schedule and dispatch a read-only retry.
+    out.try_send(super::Result::Session(
+        super::Snapshot {
+            models: None,
+            current: None,
+            agent: None,
+            directory: None,
+            root_directory: None,
+            usage: None,
+            is_child: false,
+            session_known: false,
+            running: false,
+            permissions: None,
+            forms: None,
+        },
+        None,
+        false,
+        0,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.known);
+    assert!(ui.blocks_prompt(false));
+
+    ui.poll_recovery_reads(10.0, &mut tx);
+    assert!(jobs_rx.try_recv().is_err());
+    ui.poll_recovery_reads(11.1, &mut tx);
+    assert!(
+        matches!(jobs_rx.try_recv(), Ok(super::Job::Read(false, _))),
+        "unknown session must schedule an automatic read-only retry"
+    );
+
+    // Recovery read succeeds and settles permissions/forms -> composer unblocks.
+    out.try_send(super::Result::Session(
+        super::Snapshot {
+            models: None,
+            current: None,
+            agent: None,
+            directory: Some("/repo".into()),
+            root_directory: Some("/repo".into()),
+            usage: None,
+            is_child: false,
+            session_known: true,
+            running: false,
+            permissions: None,
+            forms: None,
+        },
+        Some("/repo".into()),
+        false,
+        0,
+    ))
+    .unwrap();
+    out.try_send(super::Result::Permissions(
+        Some(vec![]),
+        ui.permissions_lane.generation,
+    ))
+    .unwrap();
+    out.try_send(super::Result::Forms(
+        Some(crate::agent_api::FormsSnapshot::complete(vec![])),
+        ui.forms_lane.generation,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.known);
+    assert_eq!(ui.directory.as_deref(), Some("/repo"));
+    assert!(!ui.blocks_prompt(false));
+
+    // 2. Subsequent transient failed GET /session/{id} (e.g. triggered by observe_running)
+    //    must preserve `known == true` and `directory` so sending never gets wedged.
+    ui.observe_running(true);
+    assert!(matches!(jobs_rx.try_recv(), Ok(super::Job::Read(false, _))));
+    out.try_send(super::Result::Session(
+        super::Snapshot {
+            models: None,
+            current: None,
+            agent: None,
+            directory: None,
+            root_directory: None,
+            usage: None,
+            is_child: false,
+            session_known: false,
+            running: false,
+            permissions: None,
+            forms: None,
+        },
+        None,
+        false,
+        0,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.known);
+    assert_eq!(ui.directory.as_deref(), Some("/repo"));
+    assert!(!ui.blocks_prompt(false));
+
+    // 3. Failed post-reply permission reconciliation (`reconciling == true`) must stay locked
+    //    immediately and automatically schedule a read-only PendingJob::Read retry without
+    //    replaying the reply POST.
+    ui.permissions = vec![super::Permission {
+        id: "perm_retry".into(),
+        session_id: "ses_live".into(),
+        action: "bash".into(),
+        resources: vec![],
+        message: String::new(),
+        supported: true,
+        tool: None,
+        diff: None,
+    }];
+    ui.reply_permission("perm_retry".into(), "once");
+    let act_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::Act(_, g) => g,
+        _ => panic!("expected permission act"),
+    };
+    out.try_send(super::Result::ActPermission(false, None, None, act_gen))
+        .unwrap();
+    assert!(ui.poll());
+    assert!(ui.permissions_lane.reconciling);
+    assert!(ui.blocks_prompt(false));
+
+    ui.poll_recovery_reads(20.0, &mut tx);
+    assert!(perm_rx.try_recv().is_err());
+    ui.poll_recovery_reads(21.1, &mut tx);
+    let retry_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::Read(g) => g,
+        _ => panic!("expected read-only reconciliation retry, never a replayed Act"),
+    };
+    out.try_send(super::Result::Permissions(Some(vec![]), retry_gen))
+        .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.permissions_lane.reconciling);
+    assert!(!ui.blocks_prompt(false));
+}

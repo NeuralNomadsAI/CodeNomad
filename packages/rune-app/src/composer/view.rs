@@ -823,7 +823,11 @@ pub fn view(
             )
         }))
         .children(
-            (s.composer.unconfirmed_id().is_some() || super::actions::command_held(s)).then(|| {
+            (s.composer.unconfirmed_id().is_some()
+                || crate::workspace::has_unconfirmed(s)
+                || crate::workspace::prompt_receipts_full(s)
+                || super::actions::command_held(s))
+            .then(|| {
                 theme_composer::notice_slot(
                     "composer-unconfirmed-notice-slot",
                     form_controls::field_error(

@@ -41,6 +41,15 @@ fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
     assert!(prompt_receipts_full(&state));
     assert!(!crate::composer::can_send(&state));
     assert!(commands.is_empty());
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (800.0, 600.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("composer-unconfirmed-notice").is_some());
+    let state = rt.state;
     let snapshot = state.workspace.as_ref().unwrap().snapshot();
     let bytes = crate::workspace::encode(&snapshot).unwrap();
     let restored = crate::workspace::decode(&bytes).unwrap();

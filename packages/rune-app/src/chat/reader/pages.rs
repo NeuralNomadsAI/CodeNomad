@@ -232,6 +232,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
         reader.resume_pending = false;
         reader.pending_scroll = false;
         reader.install(s.history_detached);
+        reader.sync_activity(false, false);
     }
     s.composer.clear_optimistic(None);
     s.composer

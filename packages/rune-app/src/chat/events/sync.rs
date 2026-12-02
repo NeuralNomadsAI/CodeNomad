@@ -123,7 +123,7 @@ pub(super) fn handle_sync(
             );
         }
         reader.install(page.newer.is_some());
-        reader.sync_activity(stale_activity);
+        reader.sync_activity(stale_activity, page.running);
     }
     s.composer
         .picker
@@ -134,7 +134,7 @@ pub(super) fn handle_sync(
     }
     if let Some(a) = s.agent.as_mut()
         && !a.is_scope_missing()
-        && (!a.online || a.running != page.running)
+        && (!a.online || !a.known || a.running != page.running)
     {
         a.online = true;
         if !s.composer.picker.commands_settled() {
@@ -185,7 +185,7 @@ pub(super) fn handle_sync(
     let running = if stale_activity {
         s.reader
             .as_ref()
-            .is_some_and(|reader| !reader.independent_status() || reader.running() == Some(true))
+            .is_some_and(|reader| reader.running() == Some(true) || reader.is_settling())
     } else {
         page.running
     };

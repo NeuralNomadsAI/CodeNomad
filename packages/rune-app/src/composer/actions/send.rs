@@ -107,8 +107,10 @@ pub(crate) fn refuse_send(s: &mut State) {
     eprintln!("Composer submission failed locally");
 }
 
+const QUEUED_INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(in crate::composer) fn refuse_send_if_transport_failed(s: &mut State) {
-    if matches!(s.phase, Phase::Failed) {
+    if matches!(s.phase, Phase::Failed) || s.commands.as_ref().is_some_and(|tx| tx.is_closed()) {
         refuse_send(s);
     }
 }
@@ -129,7 +131,11 @@ fn enqueue_input(s: &mut State, command: Command) -> bool {
         Ok(()) => true,
         Err(error) if error.is_full() => {
             // Only one composer submission can wait; refreshes share the bounded command pipe.
-            s.composer.queued_input = Some((pipe.clone(), error.into_inner()));
+            s.composer.queued_input = Some((
+                pipe.clone(),
+                error.into_inner(),
+                codenomad_client::runtime::Instant::now(),
+            ));
             (s.wake)();
             true
         }
@@ -138,7 +144,7 @@ fn enqueue_input(s: &mut State, command: Command) -> bool {
 }
 
 pub(crate) fn poll_queued_input(s: &mut State, tx: &mut Tx) -> bool {
-    let Some((pipe, command)) = s.composer.queued_input.take() else {
+    let Some((pipe, command, queued_at)) = s.composer.queued_input.take() else {
         return false;
     };
     if s.commands
@@ -148,9 +154,15 @@ pub(crate) fn poll_queued_input(s: &mut State, tx: &mut Tx) -> bool {
         match pipe.try_send(command) {
             Ok(()) => return true,
             Err(error) if error.is_full() => {
-                s.composer.queued_input = Some((pipe, error.into_inner()));
-                tx.wake_after(std::time::Duration::from_millis(16));
-                return false;
+                if queued_at.elapsed() < QUEUED_INPUT_TIMEOUT {
+                    s.composer.queued_input = Some((pipe, error.into_inner(), queued_at));
+                    tx.wake_after(std::time::Duration::from_millis(16));
+                    return false;
+                }
+                eprintln!(
+                    "Composer queued submission timed out after {:?} waiting for command pipe",
+                    QUEUED_INPUT_TIMEOUT
+                );
             }
             Err(_) => {}
         }
@@ -317,6 +329,14 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         }
     }
     if !can_send(s) {
+        let has_payload = if s.composer.shell_mode {
+            s.composer.draft.can_send_shell(&s.draft)
+        } else {
+            s.composer.draft.can_send(&s.draft)
+        };
+        if has_payload {
+            refuse_send_if_transport_failed(s);
+        }
         return;
     }
     let Ok(id) = message_id() else {
