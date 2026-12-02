@@ -256,6 +256,11 @@ impl Display {
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
     }
+    #[cfg(test)]
+    pub(crate) fn reading(&self) -> &super::reading::Reading {
+        &self.active.reading
+    }
+    #[cfg(not(test))]
     pub(super) fn reading(&self) -> &super::reading::Reading {
         &self.active.reading
     }

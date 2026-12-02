@@ -1175,3 +1175,4 @@ fn m4_active_catalog_shortcuts_are_wired() {
 
 mod detached;
 mod help_links;
+mod session_scope;

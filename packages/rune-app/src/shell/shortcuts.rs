@@ -130,6 +130,43 @@ fn focused_text_field(s: &State, tx: &Tx) -> bool {
     false
 }
 
+fn focused_non_composer_text_field(s: &State, tx: &Tx) -> bool {
+    focused_text_field(s, tx) && !s.draft.focused && !tx.focus_within("composer")
+}
+
+fn composer_popup_open(s: &State) -> bool {
+    crate::composer::menu::more_open(s)
+        || crate::settings::transcript_filters::is_open(s)
+        || super::session_actions::sort_open(s)
+        || super::session_actions::worktree_filter_open(s)
+        || super::session_actions::archive_filter_open(s)
+}
+
+fn user_message_jump_allowed(s: &State, tx: &Tx) -> bool {
+    if !crate::timeline::conversation_shown(s)
+        || composer_popup_open(s)
+        || tx.focus_within("file-editor")
+        || tx.focus_within("mission-followed-picker")
+        || tx.focus_within("session-sort-filter")
+        || tx.focus_within("session-worktree-filter")
+        || tx.focus_within("session-archive-filter")
+    {
+        return false;
+    }
+    let Some(focused) = tx.focused() else {
+        return true;
+    };
+    !matches!(
+        focused,
+        "composer-more" | "composer-more:trigger" | "worktree-selector"
+    ) && !focused.ends_with("-selector")
+        && !focused.ends_with("-filter")
+        && !focused.ends_with("-trigger")
+        && !focused.starts_with("mission-picker")
+        && !focused.starts_with("mission-one-time-agent-")
+        && !focused.starts_with("mission-one-time-model-")
+}
+
 pub(super) fn field_key_blocked(s: &State, event: &KeyEvent, tx: &Tx) -> bool {
     let no_command_mod = !event.mods.ctrl && !event.mods.cmd && !event.mods.alt && !event.mods.logo;
     let is_field_nav = matches!(
@@ -222,6 +259,9 @@ enum Action {
     SwitchToInfo,
     SessionAbort,
     PromptBlur,
+    PreviousUserMessage,
+    NextUserMessage,
+    ClearInput,
     FocusInput,
     SessionBackground,
     CloseSession,
@@ -271,10 +311,14 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let can_open_workspace = super::workspace_open::can_open(s);
     let has_workspace = s.workspace.is_some();
     let project_open = has_project(s);
+    let in_chat = !launcher_replaces_project(s) && !s.screen.is_launcher();
     let session_open = project_open && has_active_session(s);
+    let conversation_open =
+        in_chat && (s.workspace.is_none() || workspace::active_session(s).is_some());
+    let cold_switching = crate::launcher::pending_selection(s).is_some();
     let composer_visible =
-        project_open && (!s.screen.is_launcher() || s.no_session_composer_active());
-    let session_busy = session_open && is_session_busy(s);
+        !launcher_replaces_project(s) && s.composer_active() && !cold_switching;
+    let session_busy = conversation_open && is_session_busy(s);
     let composer_focused = composer_visible && s.draft.focused;
     let opencode_admin = s
         .screen
@@ -357,6 +401,22 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if composer_focused && !session_busy && matches("prompt-blur") {
             return Some(Action::PromptBlur);
         }
+        if conversation_open && user_message_jump_allowed(s, tx) {
+            if matches("user-message-prev") && crate::chat::reading::can_jump_user(s, true) {
+                return Some(Action::PreviousUserMessage);
+            }
+            if matches("user-message-next") && crate::chat::reading::can_jump_user(s, false) {
+                return Some(Action::NextUserMessage);
+            }
+        }
+        if composer_visible
+            && !composer_popup_open(s)
+            && !s.composer.picker.open()
+            && !focused_non_composer_text_field(s, tx)
+            && matches("clear-input")
+        {
+            return Some(Action::ClearInput);
+        }
         if composer_visible && matches("focus-input") {
             return Some(Action::FocusInput);
         }
@@ -369,7 +429,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if project_open && can_cleanup_blank && matches("cleanup-blank-sessions") {
             return Some(Action::CleanupBlankSessions);
         }
-        if !launcher_replaces_project(s) && !s.screen.is_launcher() && s.agent.is_some() {
+        if in_chat && !cold_switching && s.agent.is_some() {
             if matches("open-agent-selector") {
                 return Some(Action::OpenAgentSelector);
             }
@@ -465,6 +525,13 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.draft.focused = false;
             rune_theme_codenomad::layout::clear_focus(tx);
         }
+        Action::PreviousUserMessage => {
+            crate::chat::reading::jump_user(s, true, tx);
+        }
+        Action::NextUserMessage => {
+            crate::chat::reading::jump_user(s, false, tx);
+        }
+        Action::ClearInput => crate::composer::menu::clear(s, tx),
         Action::FocusInput => {
             tx.focus("composer", false);
             tx.scroll_into_view("composer");
