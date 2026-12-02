@@ -47,7 +47,11 @@ pub struct Owner {
     pub(super) resize_viewport_height: std::cell::Cell<f32>,
     pub(super) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
-    queued_input: Option<(codenomad_client::Sender<Command>, Command)>,
+    queued_input: Option<(
+        codenomad_client::Sender<Command>,
+        Command,
+        codenomad_client::runtime::Instant,
+    )>,
     pub send_error: bool,
     pub(crate) deferred_prompt_receipt: Option<(String, PromptOutcome)>,
     settled_slash: Option<(String, bool)>,
@@ -428,6 +432,14 @@ impl Owner {
     #[cfg(test)]
     pub fn pending_text(&self) -> Option<&str> {
         self.sending.as_ref().map(|send| send.edit.text.as_str())
+    }
+    #[cfg(test)]
+    pub(crate) fn expire_queued_input_for_test(&mut self) {
+        if let Some((_, _, queued_at)) = &mut self.queued_input {
+            *queued_at = codenomad_client::runtime::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(60))
+                .unwrap_or(*queued_at);
+        }
     }
 }
 

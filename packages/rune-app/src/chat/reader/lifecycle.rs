@@ -128,6 +128,7 @@ impl Reader {
         self.cached_preview = false;
         self.tail_fallback = None;
         self.installed = true;
+        self.pending_placement = false;
         self.cold_initial = false;
         self.gap = gap;
         self.parked = false;
@@ -152,6 +153,7 @@ impl Reader {
 
     pub(crate) fn failed(&mut self) {
         self.parked = true;
+        self.settling = false;
         self.offline_send = false;
         if self.provisional_empty {
             self.revoke_prefetch();
@@ -169,13 +171,20 @@ impl Reader {
         self.activity.map(|(running, _)| running)
     }
 
+    pub(crate) fn is_settling(&self) -> bool {
+        self.settling
+    }
+
     pub(crate) fn activity_after(&self, version: u64) -> bool {
         self.activity
             .is_some_and(|(_, observed)| observed > version)
     }
 
-    pub(crate) fn sync_activity(&mut self, stale: bool) {
-        self.settling = stale && !self.independent_status();
+    pub(crate) fn sync_activity(&mut self, stale: bool, page_running: bool) {
+        self.settling = stale
+            && !self.independent_status()
+            && self.running() == Some(false)
+            && (self.settling || page_running);
     }
 
     fn reconnecting(

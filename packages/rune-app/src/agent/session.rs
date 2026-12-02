@@ -52,6 +52,7 @@ impl Ui {
         self.forms_mutation_reading = false;
         self.pending_form_mutation_id = None;
         self.reset_forms_followup();
+        self.reset_recovery_retries();
         self.pending_deferred_submission = None;
         self.pending_field_rejection = None;
         self.attention.disconnected();
@@ -160,6 +161,7 @@ impl Ui {
         self.sync_error();
         self.running = false;
         self.known = false;
+        self.reset_recovery_retries();
         self.sync_pending_known();
         self.online = false;
         self.scope_missing = false;
@@ -215,6 +217,7 @@ impl Ui {
     pub(crate) fn stream_opened(&mut self) {
         let was_online = self.online;
         self.online = true;
+        self.reset_recovery_retries();
         let refresh_catalog =
             !std::mem::take(&mut self.skip_initial_catalog_refresh) && !was_online;
         self.refresh(refresh_catalog);
@@ -235,8 +238,79 @@ impl Ui {
         self.stop_error = false;
         self.agents_directory = None;
         self.providers_directory = None;
+        self.reset_recovery_retries();
         self.sync_error();
         self.refresh(true)
+    }
+
+    pub(super) fn reset_recovery_retries(&mut self) {
+        self.session_retry_attempts = 0;
+        self.session_retry_at = None;
+        self.reconcile_retry_attempts = 0;
+        self.reconcile_retry_at = None;
+    }
+
+    pub(crate) fn poll_recovery_reads(&mut self, now: f64, tx: &mut rune::Tx) {
+        const MAX_RECOVERY_ATTEMPTS: u8 = 5;
+        const BASE_DELAY_SECS: f64 = 1.0;
+        const MAX_DELAY_SECS: f64 = 8.0;
+
+        if self.scope_missing || !self.online {
+            return;
+        }
+        let needs_session = !self.known || self.model_pick_pending();
+        if !needs_session {
+            self.session_retry_attempts = 0;
+            self.session_retry_at = None;
+        } else if !self.reading
+            && !self.busy
+            && self.trailing.is_none()
+            && self.session_retry_attempts < MAX_RECOVERY_ATTEMPTS
+        {
+            let delay = (BASE_DELAY_SECS * (1u32 << self.session_retry_attempts.min(3)) as f64)
+                .min(MAX_DELAY_SECS);
+            let retry_at = *self.session_retry_at.get_or_insert(now + delay);
+            if now < retry_at {
+                tx.wake_at(retry_at);
+            } else {
+                self.session_retry_at = None;
+                self.session_retry_attempts = self.session_retry_attempts.saturating_add(1);
+                self.refresh_session(false);
+            }
+        }
+        let needs_perm = self.permissions_lane.reconciling
+            && !self.permissions_lane.reading
+            && !self.permissions_lane.busy
+            && !self.permissions_lane.trailing;
+        let needs_form = self.forms_lane.reconciling
+            && !self.forms_lane.reading
+            && !self.forms_lane.busy
+            && !self.forms_mutation_reading
+            && !self.forms_lane.trailing
+            && !self.session_forms_reading;
+        if !self.permissions_lane.reconciling && !self.forms_lane.reconciling {
+            self.reconcile_retry_attempts = 0;
+            self.reconcile_retry_at = None;
+        } else if (needs_perm || needs_form)
+            && self.reconcile_retry_attempts < MAX_RECOVERY_ATTEMPTS
+        {
+            let delay = (BASE_DELAY_SECS * (1u32 << self.reconcile_retry_attempts.min(3)) as f64)
+                .min(MAX_DELAY_SECS);
+            let retry_at = *self.reconcile_retry_at.get_or_insert(now + delay);
+            if now < retry_at {
+                tx.wake_at(retry_at);
+            } else {
+                self.reconcile_retry_at = None;
+                self.reconcile_retry_attempts = self.reconcile_retry_attempts.saturating_add(1);
+                if needs_perm {
+                    self.dispatch_permissions_read(self.permissions_lane.generation);
+                }
+                if needs_form {
+                    self.dispatch_session_forms_read(self.forms_lane.generation);
+                    self.queue_forms_read(self.forms_lane.generation);
+                }
+            }
+        }
     }
     pub fn record_recent_model(&mut self, reference: &serde_json::Value) {
         const MAX_RECENT_MODELS: usize = 8;
@@ -524,21 +598,23 @@ impl Ui {
             self.attention
                 .observe_session(s.session_known, s.root_directory.as_deref());
         }
-        self.known = s.session_known;
-        if generation == self.model_generation {
+        if s.session_known {
+            self.known = true;
+            self.session_retry_attempts = 0;
+            self.session_retry_at = None;
+        }
+        if generation == self.model_generation && s.session_known {
             self.directory = s.directory;
-            if s.session_known {
-                if !self.busy && self.trailing.is_none() {
-                    self.model_pick = false;
-                }
-                if let Some(ref current) = s.current {
-                    self.record_recent_model(current);
-                }
-                self.current = s.current;
-                self.current_agent = s.agent;
-                self.is_child = s.is_child;
-                self.confirmed_model_generation = generation;
+            if !self.busy && self.trailing.is_none() {
+                self.model_pick = false;
             }
+            if let Some(ref current) = s.current {
+                self.record_recent_model(current);
+            }
+            self.current = s.current;
+            self.current_agent = s.agent;
+            self.is_child = s.is_child;
+            self.confirmed_model_generation = generation;
         }
         if s.session_known {
             if current_usage {

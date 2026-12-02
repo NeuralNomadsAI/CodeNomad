@@ -472,3 +472,77 @@ fn send_attaches_voice_and_worktree_session_instructions_to_prompt_slash_and_she
         )
     );
 }
+
+#[test]
+fn queued_input_timeout_restores_draft_and_reports_send_error() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    sender.try_send(Command::SyncInbox(1)).unwrap();
+    let mut s = crate::init();
+    s.phase = Phase::Streaming;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("stuck on full pipe");
+    let mut rt = Runtime::new(s, crate::view, (600.0, 600.0), Env::new(false, 1.0));
+    rt.update(|s, tx| send(s, tx, false));
+    assert!(rt.state.composer.input_waiting());
+    assert!(rt.state.composer.pending());
+    assert!(!rt.state.composer.send_error);
+
+    rt.state.composer.expire_queued_input_for_test();
+    rt.update(|s, tx| assert!(poll_queued_input(s, tx)));
+    assert!(!rt.state.composer.input_waiting());
+    assert!(!rt.state.composer.pending());
+    assert!(rt.state.composer.send_error);
+    assert_eq!(rt.state.draft.text, "stuck on full pipe");
+    assert!(matches!(receiver.try_recv(), Ok(Command::SyncInbox(1))));
+    assert!(receiver.is_empty());
+    assert!(can_send(&rt.state));
+}
+
+#[test]
+fn enter_send_reports_error_when_transport_failed_or_pipe_closed() {
+    // 1. Phase::Failed: Enter (`send`) must surface send_error and keep the draft.
+    let (sender, _receiver) = codenomad_client::bounded(1);
+    let mut s = crate::init();
+    s.phase = Phase::Failed;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("offline message");
+    let mut tx = Tx::default();
+    send(&mut s, &mut tx, false);
+    assert!(s.composer.send_error);
+    assert_eq!(s.draft.text, "offline message");
+
+    // 2. Closed command pipe: Enter (`send`) and `send_button` must surface send_error and keep the draft.
+    let (sender, receiver) = codenomad_client::bounded(1);
+    drop(receiver);
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("closed pipe message");
+    send(&mut s, &mut tx, false);
+    assert!(s.composer.send_error);
+    assert_eq!(s.draft.text, "closed pipe message");
+}
+
+#[test]
+fn renew_scope_unblocks_stale_message_prune_confirmation() {
+    let (sender, _receiver) = codenomad_client::bounded(4);
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("send after scope renewal");
+    let scope = s.input_scope.clone();
+    s.transcript_display
+        .messages
+        .fixture_turn_confirmation(&scope);
+    assert!(s.transcript_display.messages.pending());
+    assert!(!can_send(&s));
+
+    // Renewing scope (e.g. Event::Connected) dismisses the confirmation dialog and must unblock send.
+    drop(scope);
+    s.renew_scope();
+    assert!(!s.transcript_display.messages.pending());
+    assert!(can_send(&s));
+    let mut tx = Tx::default();
+    assert!(crate::chat::message_actions::poll(&mut s, &mut tx));
+    assert!(!s.transcript_display.messages.pending());
+}

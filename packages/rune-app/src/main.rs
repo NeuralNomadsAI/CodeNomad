@@ -440,6 +440,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         && agent.online
     {
         agent.poll_forms_followup(now, tx);
+        agent.poll_recovery_reads(now, tx);
     }
     changed |= composer::view::sync_remembered_thinking(s);
     if s.revision != transcript_revision {

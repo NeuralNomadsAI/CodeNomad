@@ -204,7 +204,7 @@ fn a_page_queued_before_an_activity_change_cannot_reopen_admission() {
         .unwrap();
         assert!(poll_chat(&mut state, 8));
         assert!(state.phase == Phase::Streaming);
-        assert!(state.reader.as_ref().unwrap().blocks_send());
+        assert_eq!(state.reader.as_ref().unwrap().blocks_send(), previous);
         out.try_send(Event::ObservedRunning {
             running: false,
             version: 3,
@@ -215,6 +215,161 @@ fn a_page_queued_before_an_activity_change_cannot_reopen_admission() {
         assert!(state.phase == Phase::Ready);
         assert!(!state.reader.as_ref().unwrap().blocks_send());
     }
+}
+
+#[test]
+fn streaming_step_started_ahead_of_reader_sync_never_wedges_composer() {
+    // 1. Warm streaming ReaderSync(running=true, v=1) followed in the same poll by
+    //    ObservedRunning(running=true, v=2) (session.step.started): must stay Phase::Streaming
+    //    and keep follow-ups sendable instead of wedging reader.settling = true.
+    let mut state = init();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Streaming;
+    let (cmd_tx, _cmd_rx) = bounded(4);
+    state.commands = Some(cmd_tx);
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    state.draft = rune::edit::TextEdit::new("follow up while streaming");
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: vec![],
+                    older: None,
+                    newer: None,
+                    running: true,
+                    user_file_references: false,
+                },
+                version: 1,
+            },
+        ))
+        .unwrap();
+    out.try_send(Event::ObservedRunning {
+        running: true,
+        version: 2,
+    })
+    .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Streaming);
+    assert!(!state.reader.as_ref().unwrap().blocks_send());
+    assert!(crate::composer::can_send(&state));
+
+    // 2. Cold Phase::Loading ReaderSync(running=true, v=0) while ObservedRunning(running=true, v=1)
+    //    arrived ahead of the initial snapshot: must install, enter Phase::Streaming, and stay sendable.
+    let mut state = init();
+    let (reader, lane) = Reader::open();
+    state.reader = Some(reader);
+    state.phase = Phase::Loading;
+    let (cmd_tx, _cmd_rx) = bounded(4);
+    state.commands = Some(cmd_tx);
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    state.draft = rune::edit::TextEdit::new("cold streaming follow up");
+    out.try_send(Event::ObservedRunning {
+        running: true,
+        version: 1,
+    })
+    .unwrap();
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: vec![],
+                    older: None,
+                    newer: None,
+                    running: true,
+                    user_file_references: false,
+                },
+                version: 0,
+            },
+        ))
+        .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Streaming);
+    assert!(!state.reader.as_ref().unwrap().blocks_send());
+    assert!(crate::composer::can_send(&state));
+
+    // 3. Idle ReaderSync(running=false, v=1) with newer idle ObservedRunning(running=false, v=2):
+    //    must stay Phase::Ready and sendable (never falsely flip to Phase::Streaming / settling).
+    let mut state = init();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Ready;
+    let (cmd_tx, _cmd_rx) = bounded(4);
+    state.commands = Some(cmd_tx);
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    state.draft = rune::edit::TextEdit::new("idle prompt");
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: vec![],
+                    older: None,
+                    newer: None,
+                    running: false,
+                    user_file_references: false,
+                },
+                version: 1,
+            },
+        ))
+        .unwrap();
+    out.try_send(Event::ObservedRunning {
+        running: false,
+        version: 2,
+    })
+    .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Ready);
+    assert!(!state.reader.as_ref().unwrap().blocks_send());
+    assert!(crate::composer::can_send(&state));
+}
+
+#[test]
+fn anchor_install_clears_settling_and_cold_install_clears_pending_placement() {
+    let mut state = init();
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Streaming;
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    out.try_send(Event::ObservedRunning {
+        running: false,
+        version: 1,
+    })
+    .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.reader.as_ref().unwrap().blocks_send());
+
+    // Authoritative anchor install at the live tail clears stale settling so sending unblocks.
+    install_anchor(
+        &mut state,
+        crate::history::Page {
+            rows: vec![],
+            older: None,
+            newer: None,
+            running: false,
+            user_file_references: false,
+        },
+    );
+    assert!(!state.reader.as_ref().unwrap().blocks_send());
+
+    // Cold install clears pending_placement even if a previous placement was still pending.
+    let (mut reader, _lane) = Reader::open();
+    reader.pending_placement = true;
+    assert!(reader.blocks_send());
+    reader.install(false);
+    assert!(!reader.blocks_send());
 }
 
 #[test]

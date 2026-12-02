@@ -148,6 +148,10 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     if let Some(read) = &s.composer.device.read {
         let Ok((offer, result)) = read.try_recv() else {
+            if read.is_closed() {
+                s.composer.device.read = None;
+                return true;
+            }
             return changed;
         };
         s.composer.device.read = None;
