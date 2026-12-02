@@ -151,7 +151,6 @@ async fn no_blockers_handles_large_daemon_inventory_above_legacy_caps() {
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let target = Tree::test_stub(target_dir.clone(), main_dir.join(".git"), "worktree-feature", Some("feature"));
     let cat = Catalogue::new("prj_00".into(), vec![target.clone()], dir.clone(), main_dir, 0);
@@ -368,7 +367,6 @@ async fn create_completes_when_caller_disconnects_mid_flight() {
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let ws_id = Uuid::new_v4();
     let ws = Workspace {

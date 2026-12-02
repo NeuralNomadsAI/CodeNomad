@@ -3,7 +3,7 @@ use super::{
     creation_admission::{self, Attempt, Scope},
 };
 use crate::shared::js_trim;
-use crate::{App, Error, Shared, Workspace, error, files, worktrees::linked};
+use crate::{App, Error, Shared, Workspace, error};
 use axum::{
     Extension, Json,
     extract::{Path, RawQuery, State},
@@ -29,7 +29,7 @@ pub(super) fn playbook_details(task_mode: &str) -> &'static Value {
 
 pub async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     let invalid = || error(Status::BAD_REQUEST, "Invalid playbook request");
-    let query = super::recurrence::query(raw.as_deref()).ok_or_else(invalid)?;
+    let query = super::wire::query(raw.as_deref()).ok_or_else(invalid)?;
     if query.keys().any(|k| k != "taskMode") {
         return Err(invalid());
     }
@@ -60,27 +60,6 @@ pub(super) fn token(s: &str, n: usize) -> String {
 }
 pub fn directory(w: &Workspace) -> Result<&str, Error> {
     w.location["directory"].as_str().ok_or_else(foreign)
-}
-
-pub async fn project_owner(app: &App, w: &Workspace) -> Result<(String, String), Error> {
-    files::root(w)?;
-    let dir = directory(w)?;
-    let here =
-        linked::native(app, Method::GET, "/api/location", &[("location[directory]", dir)], None, 128 * 1024).await?;
-    let current = |value: &Value| value.as_str().and_then(|p| dunce::canonicalize(p).ok()).as_ref() == Some(&w.path);
-    if !current(&here["directory"])
-        || !current(&here["project"]["directory"])
-        || !current(&here["project"]["canonical"])
-    {
-        return Err(foreign());
-    }
-    let id = here["project"]["id"]
-        .as_str()
-        .filter(|v| *v != "global" && id(v, 240))
-        .map(str::to_owned)
-        .ok_or_else(foreign)?;
-    let canonical = here["project"]["canonical"].as_str().ok_or_else(foreign)?;
-    Ok((id, canonical.to_owned()))
 }
 pub(super) fn ordinary(m: &Value) -> bool {
     let doc = &m["document"];
@@ -658,9 +637,6 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
         .await
         .map_err(|_| error(Status::PAYLOAD_TOO_LARGE, "Mission bridge payload too large"))?;
     let req: Bridge = serde_json::from_slice(&data).map_err(|_| bad())?;
-    if req.mode == "recurrence-control-verify" {
-        return crate::missions::calendar::verify(&app, &req.session_id, req.command.ok_or_else(bad)?).await;
-    }
     if req.mode.starts_with("memory-") && req.purpose.is_none() {
         return crate::memory::bridge(&app, &req.mode, &req.session_id, req.command).await;
     }
@@ -704,7 +680,7 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
         "project-control-verify" | "project-update" => {
             super::agent_control::verify(&app, scope, co, &command.kind, command.input).await
         }
-        "schedule" => super::calendar::agent_command(app.clone(), scope, co, command.input).await,
+        "schedule" => super::calendars::agent_schedule(app.clone(), scope, co, command.input).await,
         "prompt" | "synthetic" => super::inputs::admit(&app, scope, co, &command.kind, command.input).await,
         "lifecycle" => lifecycle(&app, scope, co, command.input).await,
         _ => Err(error(Status::NOT_IMPLEMENTED, "Mission bridge operation unavailable")),

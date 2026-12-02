@@ -316,9 +316,6 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
                     Json(json!([{"directory": root}, {"directory": linked}])).into_response()
                 }
                 (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-                (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-                    Json(json!({"output": {"owned": false}})).into_response()
-                }
                 (Method::DELETE, "/api/session/ses_a") => {
                     move_entered.notify_one();
                     move_release.notified().await;

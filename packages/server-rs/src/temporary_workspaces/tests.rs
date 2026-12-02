@@ -50,7 +50,6 @@ struct NativeMock {
     parent_only_sessions: Vec<Value>,
     active: serde_json::Map<String, Value>,
     malformed_active: bool,
-    carrier: Option<String>,
     removed: Vec<String>,
     repeat_cursor: bool,
     malformed_cursor: bool,
@@ -67,7 +66,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or_default().to_owned();
-    let body = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.unwrap_or_default();
 
     if method == Method::GET && path == "/api/location" {
         let dir = reqwest::Url::parse(&format!("http://127.0.0.1/?{query}"))
@@ -112,12 +110,6 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             return Json(json!({ "data": null })).into_response();
         }
         return Json(json!({ "data": active })).into_response();
-    }
-    if method == Method::POST && path == "/api/rpc/codenomad.missions/scheduleCarrierRead" {
-        let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let sid = parsed["input"]["sessionID"].as_str().unwrap_or_default();
-        let owned = mock.lock().unwrap().carrier.as_deref() == Some(sid);
-        return Json(json!({ "output": { "owned": owned } })).into_response();
     }
     if method == Method::GET
         && let Some(sid) = path.strip_prefix("/api/session/")
@@ -218,7 +210,6 @@ impl Harness {
             PathBuf::new(),
             None,
             files::watch::Watches::new(tx),
-            None,
         ));
         let router = Router::new()
             .merge(meta::routes())
@@ -585,17 +576,15 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
     assert_eq!(running.json::<Value>().await.unwrap()["error"], "temporary_running");
     h.mock.lock().unwrap().active.clear();
 
-    // 4. Unmarked technical schedule carrier blocks discard before deleting ANY session or folder.
+    // 4. Technical schedule carrier blocks discard before deleting ANY session or folder.
     h.mock.lock().unwrap().sessions = vec![
         json!({ "id": "ses_ordinary", "location": { "directory": folder } }),
-        json!({ "id": "ses_carrier", "location": { "directory": folder } }),
+        json!({ "id": "ses_carrier", "title": "Mission schedule carrier", "location": { "directory": folder } }),
     ];
-    h.mock.lock().unwrap().carrier = Some("ses_carrier".into());
     let carrier = h.client.post(format!("{}/api/workspaces/{id}/discard", h.base)).send().await.unwrap();
     assert_eq!(carrier.status(), Status::FORBIDDEN);
     assert!(h.mock.lock().unwrap().removed.is_empty());
     assert!(Path::new(&folder).is_dir());
-    h.mock.lock().unwrap().carrier = None;
 
     // 5. Duplicate open tab (and descendant tab) blocks discard without removing anything.
     let nested = Path::new(&folder).join("nested");
@@ -811,7 +800,6 @@ async fn unavailable_registry_returns_empty_list_on_get_and_503_on_mutations() {
         PathBuf::new(),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
     assert!(app.temporary_workspaces.is_none());
 

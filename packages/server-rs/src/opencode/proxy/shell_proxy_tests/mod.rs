@@ -93,20 +93,15 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             f.worktree_refreshes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Status::NO_CONTENT.into_response()
         }
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let owned = parsed["input"]["sessionID"].as_str() == Some("ses_shell_carrier_rpc");
-            ok(json!({"output": {"owned": owned}}))
-        }
         (Method::GET, p) if p.starts_with("/api/session/") => {
             let id = p.trim_start_matches("/api/session/");
-            let session = |dir: &Path, extra_meta: Option<Value>| {
+            let session = |dir: &Path, extra_meta: Option<Value>, title: &str| {
                 let mut data = json!({
                     "id": id,
                     "projectID": "project_shell_proxy",
                     "location": {"directory": dir},
                     "model": {"providerID": "openai", "id": "gpt-5"},
-                    "title": id,
+                    "title": title,
                     "time": {"created": 1, "busy": 2}
                 });
                 if let Some(meta) = extra_meta {
@@ -115,13 +110,13 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 ok(json!({"data": data}))
             };
             match id {
-                "ses_shell_owned" => session(&f.root, None),
-                "ses_shell_sub" => session(&f.root_sub, None),
-                "ses_shell_linked" => session(&f.linked, None),
-                "ses_shell_foreign" => session(&f.foreign, None),
-                "ses_shell_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true}))),
-                "ses_shell_carrier_rpc" => session(&f.root, None),
-                "ses_cn_schedule_1" => session(&f.root, None),
+                "ses_shell_owned" => session(&f.root, None, id),
+                "ses_shell_sub" => session(&f.root_sub, None, id),
+                "ses_shell_linked" => session(&f.linked, None, id),
+                "ses_shell_foreign" => session(&f.foreign, None, id),
+                "ses_shell_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true})), id),
+                "ses_shell_carrier_rpc" => session(&f.root, None, "Mission schedule carrier"),
+                "ses_cn_schedule_1" => session(&f.root, None, id),
                 _ => (
                     Status::NOT_FOUND,
                     Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
@@ -303,7 +298,6 @@ impl Harness {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let ws = Workspace {

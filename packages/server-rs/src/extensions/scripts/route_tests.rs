@@ -67,7 +67,6 @@ impl Profile {
             PathBuf::new(),
             None,
             Watches::new(tx),
-            None,
         ))
     }
 }

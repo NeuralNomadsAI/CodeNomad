@@ -84,7 +84,6 @@ impl Harness {
             PathBuf::new(),
             Some(dev),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         Self { dir, app }
     }

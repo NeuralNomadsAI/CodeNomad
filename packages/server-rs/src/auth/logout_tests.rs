@@ -61,7 +61,6 @@ async fn local_logout_revokes_session_clears_cookie_and_is_idempotent_without_co
         PathBuf::new(),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
 
     let router =
@@ -159,7 +158,6 @@ async fn remote_logout_clears_paired_browser_device_cookie_and_admits_temporary_
         PathBuf::new(),
         Some(devices_lock),
         files::watch::Watches::new(tx),
-        None,
     ));
 
     // Issue a direct pairing link and exchange it for a paired browser device cookie.
@@ -375,7 +373,6 @@ async fn remote_logout_clears_paired_browser_device_cookie_and_admits_temporary_
         PathBuf::new(),
         Some(ingress_devices),
         files::watch::Watches::new(tx2),
-        None,
     ));
     let ingress_issued = devices::issue(State(ingress_app.clone()), axum::body::Bytes::new()).await;
     assert_eq!(ingress_issued.status(), Status::OK);

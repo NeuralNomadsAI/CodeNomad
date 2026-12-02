@@ -301,7 +301,6 @@ mod tests {
             PathBuf::new(),
             None,
             Watches::new(tx),
-            None,
         ));
         (app, rx)
     }

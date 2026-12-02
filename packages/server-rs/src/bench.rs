@@ -159,9 +159,6 @@ pub fn missions_run() -> bool {
 pub fn missions_read() -> bool {
     !crate::config::serve() && on("CNRS_FIXTURE_MISSIONS_READ")
 }
-pub fn missions_calendar() -> bool {
-    !crate::config::serve() && on("CNRS_FIXTURE_MISSIONS_CALENDAR")
-}
 pub fn family_trace() -> bool {
     on("CNRS_FIXTURE_FAMILY_TRACE")
 }

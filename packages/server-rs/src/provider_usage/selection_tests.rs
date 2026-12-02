@@ -358,7 +358,6 @@ async fn setup_harness_with_timeout(
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     );
     app.provider_usage = Arc::new(UsageState::with_test_accounts_timeout(
         reqwest::Url::parse(&format!("http://{quota_addr}/")).unwrap(),

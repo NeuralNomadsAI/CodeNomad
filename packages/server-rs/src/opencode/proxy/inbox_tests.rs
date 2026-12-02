@@ -48,7 +48,6 @@ struct FakeNative {
     error_override: Mutex<Option<(Status, Value)>>,
     stall_session_get: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     stall_session_get_nth: Mutex<Option<(usize, usize, Arc<Notify>, Arc<Notify>)>>,
-    stall_carrier_read: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     stall_inbox_get: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     stall_inbox_write: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
 }
@@ -76,16 +75,6 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             {"directory": f.linked}
         ])),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            let stall = f.stall_carrier_read.lock().unwrap().clone();
-            if let Some((entered, release)) = stall {
-                entered.notify_one();
-                release.notified().await;
-            }
-            let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let owned = parsed["input"]["sessionID"].as_str() == Some("ses_inb_carrier_rpc");
-            ok(json!({"output": {"owned": owned}}))
-        }
         (Method::GET, p) if p.starts_with("/api/session/") && p.ends_with("/inbox") => {
             let stall = f.stall_inbox_get.lock().unwrap().clone();
             if let Some((entered, release)) = stall {
@@ -137,12 +126,12 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 release.notified().await;
             }
             let id = &p[13..];
-            let session = |dir: &Path, extra_meta: Option<Value>| {
+            let session = |dir: &Path, extra_meta: Option<Value>, title: &str| {
                 let mut data = json!({
                     "id": id,
                     "projectID": "project_inb",
                     "location": {"directory": dir},
-                    "title": id,
+                    "title": title,
                     "time": {"created": 1}
                 });
                 if let Some(meta) = extra_meta {
@@ -151,14 +140,14 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 ok(json!({"data": data}))
             };
             match id {
-                "ses_inb_owned" => session(&f.root, None),
-                "ses_inb_sub" => session(&f.root_sub, None),
-                "ses_inb_linked" => session(&f.linked, None),
-                "ses_inb_linked_sub" => session(&f.linked_sub, None),
-                "ses_inb_foreign" => session(&f.foreign, None),
-                "ses_inb_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true}))),
-                "ses_inb_carrier_rpc" => session(&f.root, None),
-                "ses_cn_schedule_1" => session(&f.root, None),
+                "ses_inb_owned" => session(&f.root, None, id),
+                "ses_inb_sub" => session(&f.root_sub, None, id),
+                "ses_inb_linked" => session(&f.linked, None, id),
+                "ses_inb_linked_sub" => session(&f.linked_sub, None, id),
+                "ses_inb_foreign" => session(&f.foreign, None, id),
+                "ses_inb_carrier_marker" => session(&f.root, Some(json!({"codenomad.schedule-carrier": true})), id),
+                "ses_inb_carrier_rpc" => session(&f.root, None, "Mission schedule carrier"),
+                "ses_cn_schedule_1" => session(&f.root, None, id),
                 _ => (
                     Status::NOT_FOUND,
                     Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
@@ -237,7 +226,6 @@ impl Harness {
             error_override: Mutex::new(None),
             stall_session_get: Mutex::new(None),
             stall_session_get_nth: Mutex::new(None),
-            stall_carrier_read: Mutex::new(None),
             stall_inbox_get: Mutex::new(None),
             stall_inbox_write: Mutex::new(None),
         });
@@ -280,7 +268,6 @@ impl Harness {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let ws = Workspace {
@@ -707,31 +694,6 @@ async fn inbox_enforces_allowlist_ownership_carriers_validation_fences_and_revoc
     release.notify_waiters();
     *h.native.stall_session_get.lock().unwrap() = None;
 
-    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    *h.native.stall_carrier_read.lock().unwrap() = Some((entered.clone(), release.clone()));
-    let cancel = CancellationToken::new();
-    let req = h.req(
-        Method::PATCH,
-        "/api/session/ses_inb_owned/inbox/inb_1",
-        Some("application/json"),
-        Some(br#"{"delivery":"steer"}"#.to_vec()),
-        None,
-        cancel.clone(),
-    );
-    let app = h.app.clone();
-    let mut task = tokio::spawn(async move { proxy::relay(State(app), req).await });
-    tokio::select! {
-        res = &mut task => panic!("relay exited before scheduleCarrierRead stall: {res:?}"),
-        waited = tokio::time::timeout(Duration::from_secs(15), entered.notified()) => {
-            waited.expect("timed out waiting for scheduleCarrierRead stall");
-        }
-    }
-    cancel.cancel();
-    let err = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap().unwrap_err();
-    assert_eq!(err.0, Status::UNAUTHORIZED, "revocation during scheduleCarrierRead must abort with 401");
-    release.notify_waiters();
-    *h.native.stall_carrier_read.lock().unwrap() = None;
-
     // 7. Principal revocation during the final under-fence `session_record_at` (#3) aborts immediately with 401.
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     *h.native.stall_session_get_nth.lock().unwrap() = Some((3, 0, entered.clone(), release.clone()));
@@ -815,7 +777,7 @@ async fn inbox_enforces_allowlist_ownership_carriers_validation_fences_and_revoc
 
     // 8. Replacing the session checkout at the same path before under-fence recheck fails closed with 403.
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    *h.native.stall_carrier_read.lock().unwrap() = Some((entered.clone(), release.clone()));
+    *h.native.stall_session_get_nth.lock().unwrap() = Some((2, 0, entered.clone(), release.clone()));
     let req = h.req(
         Method::PATCH,
         "/api/session/ses_inb_linked/inbox/inb_1",
@@ -827,9 +789,9 @@ async fn inbox_enforces_allowlist_ownership_carriers_validation_fences_and_revoc
     let app = h.app.clone();
     let mut task = tokio::spawn(async move { proxy::relay(State(app), req).await });
     tokio::select! {
-        res = &mut task => panic!("relay exited before checkout-replacement carrier stall: {res:?}"),
+        res = &mut task => panic!("relay exited before checkout-replacement stall: {res:?}"),
         waited = tokio::time::timeout(Duration::from_secs(15), entered.notified()) => {
-            waited.expect("timed out waiting for checkout-replacement carrier stall");
+            waited.expect("timed out waiting for checkout-replacement stall");
         }
     }
     let linked_backup = h.dir.join("linked_replaced_backup");
@@ -839,7 +801,7 @@ async fn inbox_enforces_allowlist_ownership_carriers_validation_fences_and_revoc
     let err = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap().unwrap_err();
     let _ = std::fs::remove_dir(&h.linked);
     std::fs::rename(&linked_backup, &h.linked).unwrap();
-    *h.native.stall_carrier_read.lock().unwrap() = None;
+    *h.native.stall_session_get_nth.lock().unwrap() = None;
     assert_eq!(err.0, Status::FORBIDDEN, "replaced checkout at same path must be rejected under fence");
 
     assert!(h.recorded().is_empty(), "none of the rejected or pre-dispatch revoked calls may reach native inbox");

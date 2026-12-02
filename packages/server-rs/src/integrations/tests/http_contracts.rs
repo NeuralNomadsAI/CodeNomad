@@ -259,7 +259,6 @@ async fn fastify_parsing_strict_native_contracts_unmatched_404_and_revoked_statu
         PathBuf::new(),
         None,
         files::watch::Watches::new(wtx),
-        None,
     ));
     let local_router = super::super::routes()
         .layer(axum::middleware::from_fn_with_state(local_app.clone(), auth::admit))
@@ -449,7 +448,6 @@ async fn round2_pinning_body_cancel_content_type_param_limit_trailing_slash_and_
         PathBuf::new(),
         None,
         files::watch::Watches::new(wtx),
-        None,
     ));
     let local_router = super::super::routes()
         .layer(axum::middleware::from_fn_with_state(local_app.clone(), auth::admit))

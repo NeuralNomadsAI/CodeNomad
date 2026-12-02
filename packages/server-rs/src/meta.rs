@@ -323,7 +323,6 @@ mod tests {
             std::path::PathBuf::from(&stub_cli),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         app.native.pin_binary();
         assert_eq!(crate::opencode::update::selected_binary(&app).await.0, stub_cli);
@@ -522,7 +521,6 @@ mod tests {
             std::path::PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let channel = tls::Channel {
             origin: "https://remote.example".into(),
@@ -634,7 +632,6 @@ mod tests {
             std::path::PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let channel = tls::Channel {
             origin,

@@ -168,7 +168,6 @@ fn test_app(dir: &Path, binary: &str) -> (Arc<App>, Router) {
         PathBuf::from(binary),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
     let router = Router::new()
         .merge(opencode::routes())
@@ -347,7 +346,6 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
         PathBuf::from(&cli),
         None,
         files::watch::Watches::new(tx),
-        None,
     ));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

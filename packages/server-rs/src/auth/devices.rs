@@ -1134,7 +1134,6 @@ mod tests {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
 
         // 1. Explicit revocation increments the device's preview logout epoch.
@@ -1292,7 +1291,6 @@ mod tests {
             PathBuf::new(),
             Some(devices.clone()),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let (file, device_id) = {
             let mut d = devices.lock().unwrap();

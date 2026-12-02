@@ -3,9 +3,8 @@ use super::{
     bridge::{current_agent, find},
     configuration,
     creation_admission::Scope,
-    recurrence_contract::{PANEL_PAGE_BYTES, PANEL_REQUEST_BYTES, SAFE, bytes, rid, same_location, units},
-    recurrence_selector,
     run::{bad, foreign, held, playbook_details},
+    wire::{PANEL_PAGE_BYTES, PANEL_REQUEST_BYTES, SAFE, bytes, same_location, units},
 };
 use crate::{App, Error, shared::{js_trim, read_capped}, worktrees::fence};
 use axum::http::Method;
@@ -15,18 +14,6 @@ use std::{path::Path, process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{process::Command, sync::Semaphore};
 
 const MAX_PLAYBOOK_CHARS: usize = 100_000;
-const CONTENT_SECTIONS: [&str; 10] = [
-    "summary",
-    "objective",
-    "notes",
-    "evidence",
-    "next",
-    "brief",
-    "artifact",
-    "achieved",
-    "ongoing",
-    "obstacles",
-];
 static REPO_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
 fn obj_keys(o: &Map<String, Value>, allowed: &[&str], required: &[&str]) -> bool {
@@ -155,69 +142,6 @@ fn parse_panel_request(raw: &Value) -> Option<Value> {
         _ => false,
     };
     (ok && bytes(&input) <= PANEL_REQUEST_BYTES).then_some(input)
-}
-
-fn parse_current_input(raw: &Value) -> Option<Value> {
-    let o = raw.as_object()?;
-    if !obj_keys(o, &["scheduleID", "owner"], &["scheduleID"]) {
-        return None;
-    }
-    let schedule_id = o["scheduleID"].as_str().filter(|s| rid(s))?;
-    if !opt(o, "owner", |v| v == "scheduled") {
-        return None;
-    }
-    Some(json!({ "scheduleID": schedule_id, "owner": "scheduled" }))
-}
-
-fn parse_current_content_input(raw: &Value) -> Option<Value> {
-    let o = raw.as_object()?;
-    if !obj_keys(
-        o,
-        &["scheduleID", "owner", "passageID", "kind", "itemId", "section", "page", "revision"],
-        &["scheduleID", "passageID", "kind"],
-    ) {
-        return None;
-    }
-    let schedule_id = o["scheduleID"].as_str().filter(|s| rid(s))?;
-    let passage_id = o["passageID"].as_str().filter(|s| rid(s))?;
-    if !opt(o, "owner", |v| v == "scheduled") {
-        return None;
-    }
-    let kind = o["kind"].as_str().filter(|k| matches!(*k, "overview" | "task" | "report" | "change"))?;
-    let item_id = match o.get("itemId") {
-        None => None,
-        Some(v) => Some(v.as_str().filter(|s| (1..=240).contains(&units(s)))?),
-    };
-    if (kind == "overview") != item_id.is_none() {
-        return None;
-    }
-    let section = match o.get("section") {
-        None => "summary",
-        Some(v) => v.as_str().filter(|s| CONTENT_SECTIONS.contains(s))?,
-    };
-    let page = match o.get("page") {
-        None => 0,
-        Some(v) => v.as_u64().filter(|n| *n <= SAFE)?,
-    };
-    let revision = match o.get("revision") {
-        None => None,
-        Some(v) => Some(v.as_u64().filter(|n| (1..=SAFE).contains(n))?),
-    };
-    let mut out = json!({
-        "scheduleID": schedule_id,
-        "owner": "scheduled",
-        "passageID": passage_id,
-        "kind": kind,
-        "section": section,
-        "page": page,
-    });
-    if let Some(id) = item_id {
-        out["itemId"] = json!(id);
-    }
-    if let Some(rev) = revision {
-        out["revision"] = json!(rev);
-    }
-    Some(out)
 }
 
 async fn read_git(directory: &Path, args: &[&str]) -> Option<String> {
@@ -408,9 +332,6 @@ pub(super) async fn read(app: &App, scope: Scope, co: Value, input: Value) -> Re
         let inner = &o["input"];
         let (method, normalized) = match kind {
             "panel" => ("panelPage", parse_panel_request(inner).ok_or_else(bad)?),
-            "current" => ("recurrenceCurrent", parse_current_input(inner).ok_or_else(bad)?),
-            "current-page" => ("recurrenceCurrentPage", recurrence_selector::page_input(inner).ok_or_else(bad)?),
-            "current-content" => ("recurrenceCurrentContent", parse_current_content_input(inner).ok_or_else(bad)?),
             _ => return Err(bad()),
         };
         ReadPlan::Rpc { method, input: normalized }
@@ -518,7 +439,7 @@ mod tests {
     use axum::{extract::RawQuery, http::StatusCode};
 
     #[test]
-    fn panel_and_current_schemas_validate_all_sources_and_refinements() {
+    fn panel_schema_validates_all_sources_and_refinements() {
         assert!(parse_panel_request(&json!({"source":"summaries","initial":true})).is_some());
         assert!(parse_panel_request(&json!({"source":"cleanups"})).is_some());
         assert!(parse_panel_request(&json!({"source":"marks","missionOffset":0})).is_some());
@@ -527,15 +448,6 @@ mod tests {
         assert!(parse_panel_request(&json!({"source":"mission","missionID":"msn_1","header":true,"field":"body"})).is_none());
         assert!(parse_panel_request(&json!({"source":"mission","missionID":"msn_1","field":"control","part":"pending"})).is_some());
         assert!(parse_panel_request(&json!({"source":"mission","missionID":"msn_1","field":"body","part":"pending"})).is_none());
-
-        assert_eq!(
-            parse_current_input(&json!({"scheduleID":"rcs_123"})),
-            Some(json!({"scheduleID":"rcs_123","owner":"scheduled"}))
-        );
-        assert!(parse_current_content_input(&json!({"scheduleID":"rcs_123","passageID":"rcp_1","kind":"overview"})).is_some());
-        assert!(parse_current_content_input(&json!({"scheduleID":"rcs_123","passageID":"rcp_1","kind":"overview","itemId":"x"})).is_none());
-        assert!(parse_current_content_input(&json!({"scheduleID":"rcs_123","passageID":"rcp_1","kind":"task","itemId":"tsk_1"})).is_some());
-        assert!(parse_current_content_input(&json!({"scheduleID":"rcs_123","passageID":"rcp_1","kind":"task"})).is_none());
     }
 
     #[test]

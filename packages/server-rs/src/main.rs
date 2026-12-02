@@ -161,7 +161,6 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         native.pin_binary();
     }
     let (watch_tx, watch_rx) = tokio::sync::mpsc::channel(512);
-    let calendar_profile = missions::calendar::setup(&data, &settings.location.config)?;
     let watches = files::watch::Watches::new(watch_tx);
     let state = Arc::new(App::new(
         auth,
@@ -175,7 +174,6 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         binary.into(),
         devices,
         watches,
-        calendar_profile,
     ));
 
     let shutdown = CancellationToken::new();

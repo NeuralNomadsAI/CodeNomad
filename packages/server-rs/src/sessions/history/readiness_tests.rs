@@ -181,7 +181,6 @@ impl Harness {
             PathBuf::new(),
             None,
             files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let now = crate::now();

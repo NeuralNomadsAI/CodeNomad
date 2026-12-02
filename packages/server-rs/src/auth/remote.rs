@@ -37,12 +37,6 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions/msn_[a-z0-9]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
-    ("GET POST",r"^/api/workspaces/[^/]+/missions/recurrence$"),
-    ("GET",r"^/api/workspaces/[^/]+/missions/recurrence/[^/]+/(?:current|run-now/status|passages/[^/]+|current/[^/]+/content)$"),
-    ("POST",r"^/api/workspaces/[^/]+/missions/recurrence/[^/]+/(?:control(?:/status)?|run-now|current/[^/]+/page)$"),
-    ("GET POST",r"^/api/workspaces/[^/]+/missions/(?:scheduled|msn_[a-z0-9]+/schedule)$"),
-    ("GET",r"^/api/workspaces/[^/]+/missions/scheduled/(?:capabilities|requests/[a-zA-Z0-9_-]+)$"),
-    ("GET POST",r"^/api/workspaces/[^/]+/missions/msn_[a-z0-9]+/schedule-settings$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),
     ("POST",r"^/api/workspaces/[^/]+/missions(?:/panel-page|/msn_[a-z0-9]+/(?:control|recover))?$"),
     ("GET PUT DELETE",r"^/api/storage/instances/[^/]+$"),
@@ -627,7 +621,6 @@ mod tests {
             PathBuf::new(),
             Some(devices),
             files::watch::Watches::new(tx),
-            None,
         ));
 
         // 1. Local status lists both non-loopback directOrigins and excludes loopback.

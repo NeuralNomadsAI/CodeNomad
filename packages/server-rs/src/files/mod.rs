@@ -588,7 +588,6 @@ mod tests {
             PathBuf::new(),
             None,
             watch::Watches::new(tx),
-            None,
         ));
         let id = Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -664,7 +663,6 @@ mod tests {
             PathBuf::new(),
             None,
             watch::Watches::new(tx),
-            None,
         ));
         let ws_id = uuid::Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -818,7 +816,6 @@ mod tests {
             PathBuf::new(),
             None,
             watch::Watches::new(tx),
-            None,
         ));
         let id = uuid::Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -923,7 +920,6 @@ mod tests {
             PathBuf::new(),
             None,
             watch::Watches::new(tx),
-            None,
         ));
         let id = uuid::Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {

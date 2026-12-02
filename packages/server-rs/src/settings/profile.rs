@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use crate::files::node_path::Style;
 
 pub struct Scope {
-    pub channel: String,
+    #[cfg(test)]
     pub identity: String,
     pub key: String,
 }
@@ -53,7 +53,11 @@ fn profile_scope(style: Style, config: &str, channel: &str, default: &str, expec
         Some(_) => return None,
     };
     let key = format!("{:x}", Sha256::digest(format!("{channel}\0{identity}")));
-    Some(Scope { channel: channel.into(), identity: identity.into(), key })
+    Some(Scope {
+        #[cfg(test)]
+        identity: identity.into(),
+        key,
+    })
 }
 
 #[cfg(test)]

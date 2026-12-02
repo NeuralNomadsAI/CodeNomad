@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::Path as RoutePath,
     http::{Method, StatusCode},
-    routing::{get, post},
+    routing::get,
 };
 use serde_json::{Value, json};
 
@@ -24,10 +24,6 @@ async fn first_sends_sync_the_migrated_profile_and_reject_a_later_legacy_documen
     let native_url = format!("http://{}/", native.local_addr().unwrap());
     let stub = Router::new()
         .route("/api/location", get(move || async move { Json(location()) }))
-        .route(
-            "/api/rpc/codenomad.missions/scheduleCarrierRead",
-            post(|| async { Json(json!({"output": {"owned": false}})) }),
-        )
         .route(
             "/api/session/{id}",
             get(move |RoutePath(id): RoutePath<String>| {

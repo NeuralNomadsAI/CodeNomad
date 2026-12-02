@@ -375,7 +375,6 @@ async fn remote_control_admits_all_seven_integration_routes_for_direct_and_ingre
             PathBuf::new(),
             Some(devs),
             files::watch::Watches::new(tx),
-            None,
         ));
         app.inner.lock().unwrap().workspaces.push(h.app.workspace(&h.ws_id.to_string()).unwrap());
         app.integration_catalog

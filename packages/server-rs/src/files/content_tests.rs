@@ -74,7 +74,6 @@ fn make_app(data_dir: &Path, root_dir: &Path, unrestricted: bool, native: openco
         PathBuf::new(),
         None,
         files::watch::Watches::new(tx),
-        None,
     ))
 }
 

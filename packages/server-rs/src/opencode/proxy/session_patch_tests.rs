@@ -48,7 +48,6 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         })),
         (Method::GET, "/api/worktree") => ok(json!([{"directory": f.root}])),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => ok(json!({"output": {"owned": false}})),
         (Method::GET, p) if p.starts_with("/api/session/") => {
             let id = p.trim_start_matches("/api/session/");
             let dir = match id {
@@ -157,7 +156,6 @@ impl Harness {
             PathBuf::new(),
             Some(devices),
             crate::files::watch::Watches::new(tx),
-            None,
         ));
         let ws_id = Uuid::new_v4();
         let ws = Workspace {

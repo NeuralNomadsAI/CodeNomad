@@ -51,7 +51,6 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
         std::path::PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let dest = saved_origin(&app, "build").unwrap();
     let forward = Arc::new(ssh::tests::fake(dest.origin.clone(), "ready"));

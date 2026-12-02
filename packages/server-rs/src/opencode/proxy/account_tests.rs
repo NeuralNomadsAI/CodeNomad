@@ -79,9 +79,6 @@ async fn fake_opencode(State(state): State<Arc<Mutex<MockUpstream>>>, req: Reque
         .into_response(),
         (Method::GET, "/api/worktree") => Json(json!([{"directory": s.root}, {"directory": s.linked}])).into_response(),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
-        (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
-            Json(json!({"output": {"owned": false}})).into_response()
-        }
         (Method::GET, "/api/session/ses_owned") => Json(json!({
             "data": {
                 "id": "ses_owned",
@@ -349,7 +346,6 @@ async fn setup_proxy_fixture() -> (TempDir, Arc<App>, String, PathBuf, PathBuf, 
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     );
     app.provider_usage = Arc::new(crate::provider_usage::State::with_test_accounts(
         reqwest::Url::parse(&format!("http://{quota_addr}/")).unwrap(),

@@ -279,7 +279,6 @@ async fn start_app(dir: &PathBuf, dir_str: &str, addr: std::net::SocketAddr) -> 
         PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     );
     let secret = "cal-bridge-secret".to_owned();
     app.mission_bridge = Some(secret.clone());
@@ -760,7 +759,6 @@ async fn remote_control_admits_calendar_routes_and_rejects_unlisted_actions() {
         PathBuf::new(),
         Some(dev_store),
         crate::files::watch::Watches::new(tx),
-        None,
     ));
     let wid = uuid::Uuid::new_v4();
     app.inner.lock().unwrap().workspaces.push(Workspace {

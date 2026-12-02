@@ -103,7 +103,6 @@ mod tests {
                 PathBuf::new(),
                 None,
                 files::watch::Watches::new(tx),
-                None,
             ));
             let router = Router::new()
                 .merge(auth::routes())

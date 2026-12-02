@@ -78,7 +78,6 @@ fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared
         Default::default(),
         None,
         crate::files::watch::Watches::new(tx),
-        None,
     ))
 }
 

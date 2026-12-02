@@ -2,11 +2,10 @@
 //! (reference `mission-agent-control.ts`, `project-control-tool.ts`, `project-control-proof.ts`, `briefing-request.ts`).
 use super::{
     bridge::{self, current_agent, dir, find, session, snapshot},
-    configuration,
     creation_admission::{self, Scope},
-    recurrence_contract::{self, SAFE, same_location, sign},
     run::{bad, foreign, held, token},
     task_sessions::valid_key,
+    wire::{self, SAFE, same_location, sign},
 };
 use crate::{App, Error, Shared, shared::js_trim, worktrees::fence};
 use axum::{Json, http::Method};
@@ -78,28 +77,6 @@ fn trimmed_request_id(v: Option<&Value>) -> Result<Option<String>, ()> {
     }
 }
 
-fn parse_schedule_tool_configuration(raw: &Value) -> Result<Value, ()> {
-    let o = raw.as_object().ok_or(())?;
-    for forbidden in ["roots", "profileID", "executionHost", "coordinatorSelectionAuthor"] {
-        if o.contains_key(forbidden) {
-            return Err(());
-        }
-    }
-    if !o.get("launch").and_then(|l| l.get("when")).is_some_and(Value::is_array) {
-        return Err(());
-    }
-    let mut synthetic = o.clone();
-    synthetic.insert("roots".into(), json!([{"mode":"directory-only","directory":"/"}]));
-    synthetic.insert("profileID".into(), Value::Null);
-    synthetic.insert("executionHost".into(), Value::Null);
-    let mut parsed = configuration::shape(&Value::Object(synthetic))?;
-    let out = parsed.as_object_mut().ok_or(())?;
-    out.remove("roots");
-    out.remove("profileID");
-    out.remove("executionHost");
-    Ok(parsed)
-}
-
 fn parse_project_tool_command(raw: &Value) -> Result<Value, ()> {
     let o = raw.as_object().ok_or(())?;
     if o.len() != 2 || !o.contains_key("tool") || !o.contains_key("input") {
@@ -167,7 +144,7 @@ fn parse_project_tool_command(raw: &Value) -> Result<Value, ()> {
             if input.keys().any(|k| {
                 !matches!(
                     k.as_str(),
-                    "missionID" | "requestID" | "expectedRevision" | "retry" | "action" | "objective" | "notes" | "configuration"
+                    "missionID" | "requestID" | "expectedRevision" | "retry" | "action" | "objective" | "notes"
                 )
             }) {
                 return Err(());
@@ -175,7 +152,7 @@ fn parse_project_tool_command(raw: &Value) -> Result<Value, ()> {
             let action = input.get("action").and_then(Value::as_str).filter(|a| matches!(*a, "read" | "save")).ok_or(())?;
             let expected_revision = match input.get("expectedRevision") {
                 None => None,
-                Some(v) => Some(v.as_u64().filter(|n| *n <= SAFE).ok_or(())?),
+                Some(v) => Some(v.as_u64().filter(|n| (1..=SAFE).contains(n)).ok_or(())?),
             };
             let objective = match input.get("objective") {
                 None => None,
@@ -198,19 +175,10 @@ fn parse_project_tool_command(raw: &Value) -> Result<Value, ()> {
                     Some(s.to_owned())
                 }
             };
-            let configuration = match input.get("configuration") {
-                None => None,
-                Some(c) => Some(parse_schedule_tool_configuration(c)?),
-            };
-            if (action == "save"
-                && (request_id.is_none()
-                    || expected_revision.is_none()
-                    || (configuration.is_none() && expected_revision == Some(0))
-                    || (configuration.is_none() == objective.is_none())))
-                || (configuration.is_some() && (objective.is_some() || notes.is_some()))
-                || (action == "read" && (configuration.is_some() || objective.is_some() || notes.is_some() || retry.is_some()))
+            if (action == "save" && (request_id.is_none() || expected_revision.is_none() || objective.is_none()))
+                || (action == "read" && (objective.is_some() || notes.is_some()))
                 || (action == "read" && expected_revision.is_some() && request_id.is_none())
-                || (retry.is_some() && configuration.is_none())
+                || retry.is_some()
             {
                 return Err(());
             }
@@ -223,9 +191,6 @@ fn parse_project_tool_command(raw: &Value) -> Result<Value, ()> {
             }
             if let Some(n) = notes {
                 out.insert("notes".into(), json!(n));
-            }
-            if let Some(cfg) = configuration {
-                out.insert("configuration".into(), cfg);
             }
             Ok(json!({ "tool": "configure", "input": Value::Object(out) }))
         }
@@ -268,7 +233,7 @@ fn fingerprint_of(command: &Value) -> String {
     if let Some(input) = copy.get_mut("input").and_then(Value::as_object_mut) {
         input.remove("retry");
     }
-    recurrence_contract::canonical(&copy)
+    wire::canonical(&copy)
 }
 
 fn refusal_reply(code: &str, mid: &str, request_id: Option<&str>) -> Value {
@@ -310,7 +275,7 @@ async fn rpc_project_control(
         "command": command,
         "issuedAt": now_ms(),
     });
-    if recurrence_contract::canonical(&body).len() > MAX_PROOF_BYTES {
+    if wire::canonical(&body).len() > MAX_PROOF_BYTES {
         return Err(RpcErr::PreDispatch);
     }
     let proof = sign(&body, bridge_token);
@@ -349,34 +314,6 @@ pub(super) async fn control(app: &Shared, scope: Scope, co: Value, input: Value)
     let Some(bridge_token) = app.mission_bridge.as_deref() else {
         return Err(held());
     };
-    let tool = command["tool"].as_str().unwrap_or_default();
-    if tool == "configure" && command["input"].get("configuration").is_some() {
-        let mut sched = command["input"].as_object().cloned().unwrap_or_default();
-        sched.remove("objective");
-        sched.remove("notes");
-        sched.insert("action".into(), json!("configure"));
-        return super::calendar::agent_command(app.clone(), scope, co, Value::Object(sched)).await;
-    }
-    if tool == "configure" && command["input"]["action"] == "read" {
-        let mid = command["input"]["missionID"].as_str().unwrap_or_default();
-        let req = command["input"].get("requestID").and_then(Value::as_str);
-        let mut sched_read = json!({ "action": "read", "missionID": mid });
-        if let Some(r) = req {
-            sched_read["requestID"] = json!(r);
-        }
-        let schedule = super::calendar::agent_command(app.clone(), scope.clone(), co.clone(), sched_read).await?;
-        if let Some(r) = req
-            && schedule["document"]["control"]["requestID"].as_str() == Some(r)
-            && schedule["document"]["control"]["action"] == "configure"
-        {
-            return Ok(json!({ "schedule": schedule }));
-        }
-        let mut executed = execute(app, &scope, &co, bridge_token, command).await?;
-        if let Some(obj) = executed.as_object_mut() {
-            obj.insert("schedule".into(), schedule);
-        }
-        return Ok(executed);
-    }
     execute(app, &scope, &co, bridge_token, command).await
 }
 
@@ -560,7 +497,7 @@ fn verify_proof(raw: &Value, bridge_token: &str, now: u64) -> Result<VerifiedPro
         "command": command,
         "issuedAt": issued_at,
     });
-    if recurrence_contract::canonical(&unsigned).len() > MAX_PROOF_BYTES {
+    if wire::canonical(&unsigned).len() > MAX_PROOF_BYTES {
         return Err(());
     }
     let expected = sign(&unsigned, bridge_token);
