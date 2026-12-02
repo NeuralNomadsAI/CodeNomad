@@ -21,7 +21,7 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
 use super::ssh;
-use crate::{Shared, auth::Principal, settings::Kind};
+use crate::{Shared, auth::Principal};
 
 mod relay;
 pub(crate) use relay::has_event_proof;
@@ -813,6 +813,7 @@ fn publish_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Kind;
 
     #[tokio::test]
     async fn ssh_connect_browse_and_forget_own_one_exact_forward() {

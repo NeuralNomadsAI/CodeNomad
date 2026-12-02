@@ -97,6 +97,7 @@ impl Fence {
         Some(MutationGuard { inner: self.inner.clone(), id: id.to_owned() })
     }
 
+    #[cfg(test)]
     pub fn mark_uncertain(&self, id: &str) {
         self.inner.lock().unwrap().uncertain.insert(id.to_owned());
     }
