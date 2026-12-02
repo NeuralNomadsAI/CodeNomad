@@ -44,6 +44,7 @@ pub struct PairedConnection {
 }
 
 impl PairedConnection {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(
         backend: crate::backend::Backend,
         origin: String,

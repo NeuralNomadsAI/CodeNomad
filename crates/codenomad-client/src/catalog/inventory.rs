@@ -235,7 +235,7 @@ fn session_updated(row: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Parse native `outcome == "interrupted"` idle boundary (`BA30`), matching Solid
+/// Parse native `outcome == "interrupted"` idle boundary, matching Solid
 /// `session-generation-recovery.ts` and `session-interruption-seen.ts`.
 fn session_interrupted_idle(row: &Value) -> Option<u64> {
     let outcome = row["outcome"].as_str()?;
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn ba30_decode_page_parses_interrupted_outcome_idle_boundary() {
+    fn decode_page_parses_interrupted_outcome_idle_boundary() {
         let payload = json!({
             "data": [
                 {

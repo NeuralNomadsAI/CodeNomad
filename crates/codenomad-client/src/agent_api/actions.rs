@@ -1,0 +1,336 @@
+use super::CONTROL_READ_BUDGET;
+use super::decode::forms;
+use super::pending_accumulator::PendingRequestsOutcome;
+use super::types::{Action, Form, FormOwner, FormReplyOutcome, PermissionDiff, Snapshot};
+use crate::{
+    backend::Backend,
+    history::{Result, valid_id},
+};
+use futures_lite::StreamExt;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+impl Backend {
+    async fn pending_forms_for_owner(&self, owner: &FormOwner) -> Result<Vec<Form>> {
+        match owner {
+            FormOwner::Session => forms(
+                &self
+                    .control_get(&format!("session/{}/form", self.session))
+                    .await?,
+                &self.session,
+            ),
+            FormOwner::OtherSession(session_id) => {
+                if !valid_id(session_id) {
+                    return Err("invalid session id".into());
+                }
+                forms(
+                    &self
+                        .control_get(&format!("session/{session_id}/form"))
+                        .await?,
+                    session_id,
+                )
+            }
+            FormOwner::Global(location) => {
+                let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
+                match self
+                    .list_global_forms_at(location.as_ref(), false, deadline)
+                    .await
+                {
+                    Ok((found, _, _))
+                        if !found.is_empty()
+                            || location.as_ref().is_none_or(|l| l.workspace_id.is_none()) =>
+                    {
+                        Ok(found)
+                    }
+                    result => {
+                        if let Some(loc) = location
+                            && loc.workspace_id.is_some()
+                            && let PendingRequestsOutcome::Supported(scan) = self
+                                .pending_requests_global_forms(
+                                    std::slice::from_ref(&loc.directory),
+                                    true,
+                                    deadline,
+                                )
+                                .await
+                            && (scan.complete
+                                || scan
+                                    .scanned_directories
+                                    .iter()
+                                    .any(|d| crate::same_server_path(d, &loc.directory)))
+                        {
+                            return Ok(scan
+                                .forms
+                                .into_iter()
+                                .filter(|f| f.owner == *owner)
+                                .collect());
+                        }
+                        result.map(|(found, _, _)| found)
+                    }
+                }
+            }
+        }
+    }
+
+    fn owner_form_base(&self, owner: &FormOwner) -> String {
+        match owner {
+            FormOwner::Session => format!("session/{}", self.session),
+            FormOwner::OtherSession(session_id) => format!("session/{session_id}"),
+            FormOwner::Global(_) => "session/global".into(),
+        }
+    }
+
+    fn apply_owner_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        owner: &FormOwner,
+    ) -> reqwest::RequestBuilder {
+        if let FormOwner::Global(Some(location)) = owner {
+            for (name, value) in location.request_headers() {
+                req = req.header(name, value);
+            }
+        }
+        req
+    }
+    pub(super) async fn action_model_within(
+        &self,
+        reference: &Value,
+        budget: Duration,
+    ) -> Result<(Snapshot, Option<String>)> {
+        let path = format!("session/{}", self.session);
+        let deadline = crate::runtime::Instant::now() + budget;
+        let session = self
+            .control_get_within(&path, budget)
+            .await
+            .map_err(|_| "model catalogue changed")?;
+        let directory = session["data"]["location"]["directory"]
+            .as_str()
+            .ok_or("model catalogue changed")?;
+        let remaining = deadline.saturating_duration_since(crate::runtime::Instant::now());
+        let rows = self
+            .model_catalog_within(directory, remaining)
+            .await
+            .ok_or("model catalogue changed")?;
+        if !rows.iter().any(|m| m.reference == *reference) {
+            return Err("model catalogue changed".into());
+        }
+        self.control_post(&format!("{path}/model"), json!({"model":reference}))
+            .await?;
+        let fresh = self.control_get(&path).await?;
+        if fresh["data"]["model"] != *reference {
+            return Err("model change is unconfirmed".into());
+        }
+        Ok(self.decode_session_snapshot(&Ok(fresh), None, None, None))
+    }
+    pub async fn apply_model(&self, reference: &Value) -> Result<(Snapshot, Option<String>)> {
+        self.action_model_within(reference, CONTROL_READ_BUDGET)
+            .await
+    }
+    async fn action_agent_within(
+        &self,
+        agent: &str,
+        budget: Duration,
+    ) -> Result<(Snapshot, Option<String>)> {
+        if agent.trim().is_empty() || agent.len() > 256 {
+            return Err("invalid agent selection".into());
+        }
+        let path = format!("session/{}", self.session);
+        let session = self
+            .control_get_within(&path, budget)
+            .await
+            .map_err(|_| "agent catalogue changed")?;
+        let directory = session["data"]["location"]["directory"]
+            .as_str()
+            .ok_or("agent catalogue changed")?;
+        let is_child = !session["data"]["parentID"].is_null();
+        let current_agent = session["data"]["agent"].as_str();
+        let rows = self
+            .prompt_agent_catalog(directory)
+            .await
+            .ok_or("agent catalogue changed")?;
+        let allowed = rows.iter().any(|entry| {
+            entry.id == agent
+                && (is_child || entry.primary || current_agent == Some(entry.id.as_str()))
+        });
+        if !allowed {
+            return Err("agent catalogue changed".into());
+        }
+        self.control_post(&format!("{path}/agent"), json!({"agent": agent}))
+            .await?;
+        let fresh = self.control_get(&path).await?;
+        if fresh["data"]["agent"].as_str() != Some(agent) {
+            return Err("agent change is unconfirmed".into());
+        }
+        Ok(self.decode_session_snapshot(&Ok(fresh), None, None, None))
+    }
+    pub async fn apply_agent(&self, agent: &str) -> Result<(Snapshot, Option<String>)> {
+        self.action_agent_within(agent, CONTROL_READ_BUDGET).await
+    }
+    pub async fn apply_agent_and_model(
+        &self,
+        agent: &str,
+        reference: &Value,
+    ) -> Result<(Snapshot, Option<String>)> {
+        let _first = self.action_agent_within(agent, CONTROL_READ_BUDGET).await?;
+        self.action_model_within(reference, CONTROL_READ_BUDGET)
+            .await
+    }
+    pub async fn agent_action(&self, action: &Action) -> Result<()> {
+        match action {
+            Action::Model(reference) => self.apply_model(reference).await.map(|_| ()),
+            Action::Agent(agent) => self.apply_agent(agent).await.map(|_| ()),
+            Action::AgentModel(agent, reference) => self
+                .apply_agent_and_model(agent, reference)
+                .await
+                .map(|_| ()),
+            Action::Permission(id, decision, message, expected_diff, target_session) => {
+                let session = target_session.as_deref().unwrap_or(&self.session);
+                if !matches!(decision.as_str(), "once" | "always" | "reject")
+                    || !valid_id(id)
+                    || !valid_id(session)
+                    || message.encode_utf16().count() > 4096
+                {
+                    return Err("invalid permission reply".into());
+                }
+                let target_path = format!("session/{session}");
+                if decision != "reject" {
+                    let pending = self
+                        .control_get_permissions_for_within(
+                            session,
+                            &format!("{target_path}/permission"),
+                            CONTROL_READ_BUDGET,
+                        )
+                        .await?;
+                    let Some(permission) = pending.iter().find(|p| p.id == *id) else {
+                        return Err("permission is no longer pending".into());
+                    };
+                    if !permission.supported {
+                        return Err("invalid permission reply".into());
+                    }
+                    let current = if permission.diff == Some(PermissionDiff::Deferred) {
+                        let detail = self.permission_detail_for(Some(session), id).await?;
+                        if !detail.supported {
+                            return Err("invalid permission reply".into());
+                        }
+                        detail.diff
+                    } else {
+                        permission.diff.clone()
+                    };
+                    if current != *expected_diff {
+                        return Err("permission diff changed".into());
+                    }
+                }
+                // Denial only needs the relay's exact pending-request check.
+                let mut reply = self
+                    .client
+                    .post(self.control_url(&format!("{target_path}/permission/{id}/reply")))
+                    .header("x-codenomad-permission-review", "v1");
+                if decision != "reject" {
+                    let patch = PermissionDiff::fingerprint(expected_diff.as_ref())?;
+                    reply = reply.header(
+                        "x-codenomad-permission-diff",
+                        format!("{:x}", Sha256::digest(format!("{session}\0{id}\0{patch}"))),
+                    );
+                }
+                reply
+                    .json(&json!({"decision":decision,"message":message}))
+                    .timeout(Duration::from_secs(10))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                Ok(())
+            }
+            Action::Answer(id, answer, fields, owner) => {
+                let pending = self.pending_forms_for_owner(owner).await?;
+                if !pending.iter().any(|f| f.id == *id && f.fields == *fields) {
+                    return Err("question changed".into());
+                }
+                let base = self.owner_form_base(owner);
+                let req = self
+                    .client
+                    .post(self.control_url(&format!("{base}/form/{id}/reply")))
+                    .json(&json!({"answer": answer}))
+                    .timeout(Duration::from_secs(10));
+                self.apply_owner_headers(req, owner)
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                Ok(())
+            }
+            Action::Cancel(id, owner) => {
+                let pending = self.pending_forms_for_owner(owner).await?;
+                if !pending.iter().any(|f| f.id == *id) {
+                    return Err("question is no longer pending".into());
+                }
+                let base = self.owner_form_base(owner);
+                let req = self
+                    .client
+                    .delete(self.control_url(&format!("{base}/form/{id}")))
+                    .timeout(Duration::from_secs(10));
+                self.apply_owner_headers(req, owner)
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                Ok(())
+            }
+        }
+    }
+    pub async fn agent_form_action(&self, action: &Action) -> FormReplyOutcome {
+        let Action::Answer(id, answer, fields, owner) = action else {
+            return match self.agent_action(action).await {
+                Ok(()) => FormReplyOutcome::Ok,
+                Err(_) => FormReplyOutcome::Failed,
+            };
+        };
+        let Ok(pending) = self.pending_forms_for_owner(owner).await else {
+            return FormReplyOutcome::Failed;
+        };
+        if !pending.iter().any(|f| f.id == *id && f.fields == *fields) {
+            return FormReplyOutcome::Failed;
+        }
+        let base = self.owner_form_base(owner);
+        let req = self
+            .client
+            .post(self.control_url(&format!("{base}/form/{id}/reply")))
+            .json(&json!({"answer": answer}))
+            .timeout(Duration::from_secs(10));
+        let Ok(response) = self.apply_owner_headers(req, owner).send().await else {
+            return FormReplyOutcome::Failed;
+        };
+        let status = response.status();
+        if status.is_success() {
+            return FormReplyOutcome::Ok;
+        }
+        if matches!(status.as_u16(), 400 | 422) {
+            const MAX_REJECTION_BODY_BYTES: usize = 16_384;
+            let mut buf = Vec::new();
+            let mut chunks = response.bytes_stream();
+            while let Some(chunk) = chunks.next().await {
+                let Ok(chunk) = chunk else {
+                    break;
+                };
+                let remaining = MAX_REJECTION_BODY_BYTES.saturating_sub(buf.len());
+                if remaining == 0 {
+                    break;
+                }
+                let take = chunk.len().min(remaining);
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.len() >= MAX_REJECTION_BODY_BYTES {
+                    break;
+                }
+            }
+            drop(chunks);
+            let text = String::from_utf8_lossy(&buf).trim().to_string();
+            let body = (!text.is_empty()).then_some(text);
+            return FormReplyOutcome::ValidationRejected(body);
+        }
+        FormReplyOutcome::Failed
+    }
+    pub async fn interrupt(&self) -> Result<()> {
+        self.control_post(
+            &format!("session/{}/interrupt", self.session),
+            json!({"resume":true}),
+        )
+        .await
+    }
+}

@@ -1929,7 +1929,7 @@ pub(crate) async fn run_with_reading_fenced(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn ba106_reader_stop_refuses_commands_on_both_admission_queues() {
+fn reader_stop_refuses_commands_on_both_admission_queues() {
     let (commands_tx, commands) = crate::bounded(2);
     let (forward_tx, forward_rx) = crate::bounded(2);
     let (finished, forward_done) = crate::bounded(1);
@@ -1964,7 +1964,7 @@ fn ba106_reader_stop_refuses_commands_on_both_admission_queues() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn ba106_close_drains_inbox_and_waits_for_an_admitted_shell_receipt() {
+fn close_drains_inbox_and_waits_for_an_admitted_shell_receipt() {
     futures_lite::future::block_on(async {
         let (tx, rx) = crate::bounded(2);
         let (out, events) = crate::bounded(4);
@@ -2013,7 +2013,7 @@ fn ba106_close_drains_inbox_and_waits_for_an_admitted_shell_receipt() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn ba106_auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
+fn auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
     let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.session = "ses_active".into();
     let (_command, commands) = crate::bounded(1);
