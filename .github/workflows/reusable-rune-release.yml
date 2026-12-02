@@ -52,6 +52,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_REF: ${{ inputs.ref }}
           CHANNEL: ${{ inputs.channel }}
+          WINDOWS_SIGNING_POLICY: ${{ inputs.windows_signing_policy }}
+          HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
           INCLUDE_ANDROID: ${{ inputs.include_android != false }}
           HAS_ANDROID_KEYSTORE_ANY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' || secrets.ANDROID_KEYSTORE_PASSWORD != '' || secrets.ANDROID_KEY_ALIAS != '' || secrets.ANDROID_KEY_PASSWORD != '' }}
           HAS_ANDROID_KEYSTORE_ALL: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
@@ -180,6 +182,16 @@ jobs:
           if [[ "$HAS_UPDATER_PUBKEY" == true && "$HAS_UPDATER_KEYS" != true ]]; then
             echo "TAURI_UPDATER_PUBKEY is set but TAURI_SIGNING_PRIVATE_KEY is missing" >&2
             exit 1
+          fi
+          if [[ -n "$WINDOWS_SIGNING_POLICY" ]]; then
+            if [[ "$WINDOWS_SIGNING_POLICY" != test-signing && "$WINDOWS_SIGNING_POLICY" != release-signing ]]; then
+              echo "Unknown SignPath signing policy: ${WINDOWS_SIGNING_POLICY}" >&2
+              exit 1
+            fi
+            if [[ "$HAS_SIGNPATH_TOKEN" != true ]]; then
+              echo "SignPath signing (${WINDOWS_SIGNING_POLICY}) was requested but SIGNPATH_API_TOKEN is not configured" >&2
+              exit 1
+            fi
           fi
 
           ANDROID_RELEASE=false
@@ -403,6 +415,7 @@ jobs:
         with:
           name: rune-release-plan
           path: ${{ runner.temp }}/rune-release-plan.txt
+          overwrite: false
           retention-days: 30
           if-no-files-found: error
 
@@ -556,6 +569,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.bundle.outputs.sha256 }}
     env:
       CARGO_INCREMENTAL: "0"
     steps:
@@ -593,6 +609,7 @@ jobs:
           done
 
       - name: Build Rune Web/WASM bundle
+        id: bundle
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -606,14 +623,17 @@ jobs:
             --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
           tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/server/dist/plugins
+          read -r WEB_SHA256 _ < <(sha256sum "$RUNNER_TEMP/rune-web.tar")
+          echo "sha256=${WEB_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Upload shared desktop resources
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-web
+          name: rune-web-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/rune-web.tar
           if-no-files-found: error
-          overwrite: true
+          overwrite: false
           retention-days: 7
 
   build-rune-windows:
@@ -622,15 +642,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     outputs:
-      release_signed: ${{ steps.authenticode.outputs.release_signed }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     permissions:
       actions: read
       contents: read
-      id-token: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-      HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
@@ -638,14 +657,6 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-
-      - name: Resolve SignPath signing (Rune Windows)
-        id: signing
-        shell: pwsh
-        env:
-          POLICY: ${{ inputs.windows_signing_policy }}
-          HAS_TOKEN: ${{ env.HAS_SIGNPATH_TOKEN }}
-        run: ./.github/scripts/windows-signing.ps1 -Policy $env:POLICY -HasToken $env:HAS_TOKEN -Version "$env:VERSION" -PackageJson package.json
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
@@ -673,11 +684,68 @@ jobs:
         with:
           kind: cargo
 
-      - name: Download shared desktop resources
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-web
-          path: ${{ runner.temp }}
+      - name: Download and verify shared desktop resources
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:ARTIFACT_ID -notmatch '^[0-9]+$') { throw "Invalid rune-web artifact_id: $env:ARTIFACT_ID" }
+          if ($env:EXPECTED_SHA256 -notmatch '^[0-9a-f]{64}$') { throw "Invalid rune-web expected sha256" }
+
+          $meta = (& gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID") | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch rune-web artifact metadata" }
+          if ([string]$meta.id -ne $env:ARTIFACT_ID) { throw "rune-web artifact id mismatch" }
+          if ([string]$meta.workflow_run.id -ne $env:GITHUB_RUN_ID) { throw "rune-web artifact does not belong to run $env:GITHUB_RUN_ID" }
+          if ($meta.expired -ne $false) { throw "rune-web artifact is expired" }
+          if ($meta.name -notmatch '^rune-web-a[1-9][0-9]*$') { throw "Unexpected rune-web artifact name: $($meta.name)" }
+          if (-not $meta.digest -or $meta.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "Missing or invalid rune-web artifact digest" }
+
+          $zipPath = Join-Path $env:RUNNER_TEMP "rune-web-$env:ARTIFACT_ID.zip"
+          $outPath = Join-Path $env:RUNNER_TEMP "rune-web.tar"
+          try {
+            $redirectInfo = @(& curl.exe -sS -o NUL -w '%{http_code}\n%{redirect_url}' `
+              -H "Authorization: Bearer $env:GH_TOKEN" `
+              -H "Accept: application/vnd.github+json" `
+              -H "X-GitHub-Api-Version: 2022-11-28" `
+              "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip")
+            if ($LASTEXITCODE -ne 0 -or $redirectInfo.Count -lt 2) { throw "Failed to resolve rune-web artifact download URL" }
+            $httpCode = $redirectInfo[0].Trim()
+            $redirectUrl = $redirectInfo[1].Trim()
+            if ($httpCode -ne "302" -or -not $redirectUrl.StartsWith("https://")) {
+              throw "Unexpected redirect response for rune-web artifact (HTTP $httpCode)"
+            }
+            & curl.exe --fail --silent --show-error --proto "=https" -o $zipPath $redirectUrl
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download rune-web artifact zip" }
+
+            $zipSha = "sha256:$((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant())"
+            if ($zipSha -ne $meta.digest) {
+              throw "rune-web artifact zip digest mismatch (got $zipSha, expected $($meta.digest))"
+            }
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+              if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -ne "rune-web.tar") {
+                throw "Unexpected entries in rune-web artifact zip"
+              }
+              if ((($zip.Entries[0].ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
+                throw "Refusing symlink entry in rune-web artifact zip"
+              }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zip.Entries[0], $outPath, $true)
+            } finally {
+              $zip.Dispose()
+            }
+
+            $fileSha = (Get-FileHash -LiteralPath $outPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($fileSha -ne $env:EXPECTED_SHA256) {
+              throw "rune-web.tar SHA-256 mismatch (got $fileSha, expected $env:EXPECTED_SHA256)"
+            }
+          } finally {
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Extract shared desktop resources
         shell: pwsh
@@ -704,6 +772,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rune build failed" }
 
       - name: Package Windows installer (codenomad-rune-setup.exe)
+        id: package
         shell: pwsh
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
@@ -722,48 +791,200 @@ jobs:
             --version $env:VERSION `
             --setup-out $setupOut
           if ($LASTEXITCODE -ne 0) { throw "Windows installer packaging failed" }
+          $sha256 = (Get-FileHash -LiteralPath $setupOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$sha256" >> $env:GITHUB_OUTPUT
+
+      - name: Upload unsigned Windows installer
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-windows-unsigned-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-rune-windows:
+    needs: [gate, prepare-release, build-rune-windows]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    outputs:
+      artifact_id: ${{ steps.finalize.outputs.artifact_id }}
+      sha256: ${{ steps.finalize.outputs.sha256 }}
+      release_signed: ${{ steps.finalize.outputs.release_signed }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      POLICY: ${{ inputs.windows_signing_policy }}
+      HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+    steps:
+      - name: Validate SignPath signing policy and version
+        if: ${{ inputs.windows_signing_policy != '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:POLICY -notin @("test-signing", "release-signing")) {
+            throw "Unknown SignPath signing policy: $env:POLICY"
+          }
+          if ($env:HAS_SIGNPATH_TOKEN -ne "true") {
+            throw "SignPath signing ($env:POLICY) was requested but the SIGNPATH_API_TOKEN secret is not available"
+          }
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$') {
+            throw "Invalid version: $env:VERSION"
+          }
+
+      - name: Checkout trusted SignPath helpers
+        if: ${{ inputs.windows_signing_policy != '' }}
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/actions/signpath-sign/action.yml
+            .github/scripts/verify-authenticode.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download and verify unsigned Windows installer
+        if: ${{ inputs.windows_signing_policy != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-windows.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-windows.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:ARTIFACT_ID -notmatch '^[0-9]+$') { throw "Invalid unsigned Windows artifact_id: $env:ARTIFACT_ID" }
+          if ($env:EXPECTED_SHA256 -notmatch '^[0-9a-f]{64}$') { throw "Invalid unsigned Windows expected sha256" }
+
+          $meta = (& gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID") | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch unsigned Windows artifact metadata" }
+          if ([string]$meta.id -ne $env:ARTIFACT_ID) { throw "Unsigned Windows artifact id mismatch" }
+          if ([string]$meta.workflow_run.id -ne $env:GITHUB_RUN_ID) { throw "Unsigned Windows artifact does not belong to run $env:GITHUB_RUN_ID" }
+          if ($meta.expired -ne $false) { throw "Unsigned Windows artifact is expired" }
+          if ($meta.name -notmatch '^rune-windows-unsigned-a[1-9][0-9]*$') { throw "Unexpected unsigned Windows artifact name: $($meta.name)" }
+          if (-not $meta.digest -or $meta.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "Missing or invalid unsigned Windows artifact digest" }
+
+          $expectedName = "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "target\rune-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $unsignedPath = Join-Path $outDir $expectedName
+          $zipPath = Join-Path $env:RUNNER_TEMP "rune-windows-unsigned-$env:ARTIFACT_ID.zip"
+          try {
+            $redirectInfo = @(& curl.exe -sS -o NUL -w '%{http_code}\n%{redirect_url}' `
+              -H "Authorization: Bearer $env:GH_TOKEN" `
+              -H "Accept: application/vnd.github+json" `
+              -H "X-GitHub-Api-Version: 2022-11-28" `
+              "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip")
+            if ($LASTEXITCODE -ne 0 -or $redirectInfo.Count -lt 2) { throw "Failed to resolve unsigned Windows artifact download URL" }
+            $httpCode = $redirectInfo[0].Trim()
+            $redirectUrl = $redirectInfo[1].Trim()
+            if ($httpCode -ne "302" -or -not $redirectUrl.StartsWith("https://")) {
+              throw "Unexpected redirect response for unsigned Windows artifact (HTTP $httpCode)"
+            }
+            & curl.exe --fail --silent --show-error --proto "=https" -o $zipPath $redirectUrl
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download unsigned Windows artifact zip" }
+
+            $zipSha = "sha256:$((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant())"
+            if ($zipSha -ne $meta.digest) {
+              throw "Unsigned Windows artifact zip digest mismatch (got $zipSha, expected $($meta.digest))"
+            }
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+              if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -ne $expectedName) {
+                throw "Unexpected entries in unsigned Windows artifact zip"
+              }
+              if ((($zip.Entries[0].ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
+                throw "Refusing symlink entry in unsigned Windows artifact zip"
+              }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zip.Entries[0], $unsignedPath, $true)
+            } finally {
+              $zip.Dispose()
+            }
+
+            $fileSha = (Get-FileHash -LiteralPath $unsignedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($fileSha -ne $env:EXPECTED_SHA256) {
+              throw "Unsigned Windows installer SHA-256 mismatch (got $fileSha, expected $env:EXPECTED_SHA256)"
+            }
+          } finally {
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+          }
+
+          ./.github/scripts/verify-authenticode.ps1 -Path $unsignedPath -ProductName "CodeNomad Rune" -ProductVersion $env:VERSION -Unsigned
 
       - name: Sign Rune Windows installer (SignPath)
-        if: ${{ steps.signing.outputs.enabled == 'true' && inputs.windows_signing_policy != '' && env.HAS_SIGNPATH_TOKEN == 'true' }}
+        if: ${{ inputs.windows_signing_policy != '' }}
         uses: ./.github/actions/signpath-sign
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           signing-policy: ${{ inputs.windows_signing_policy }}
           artifact-configuration: rune-windows-installer
           artifact-name: signpath-${{ github.run_id }}-${{ github.run_attempt }}-rune-windows
-          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ steps.signing.outputs.version }}-setup.exe
+          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
           parameters: |
-            version: ${{ toJSON(steps.signing.outputs.version) }}
+            version: ${{ toJSON(needs.gate.outputs.version) }}
           output-directory: ${{ runner.temp }}/signpath/rune-windows-signed
 
-      - name: Verify and install Authenticode-signed installer
+      - name: Verify and stage Authenticode-signed installer
         id: authenticode
-        if: ${{ steps.signing.outputs.enabled == 'true' && inputs.windows_signing_policy != '' && env.HAS_SIGNPATH_TOKEN == 'true' }}
+        if: ${{ inputs.windows_signing_policy != '' }}
         shell: pwsh
-        env:
-          POLICY: ${{ inputs.windows_signing_policy }}
-          SIGNING_VERSION: ${{ steps.signing.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          if ($env:SIGNING_VERSION -ne $env:VERSION) {
-            throw "SignPath version '$env:SIGNING_VERSION' does not match release version '$env:VERSION'"
-          }
-          $name = "CodeNomad-Rune-windows-x64-$env:SIGNING_VERSION-setup.exe"
+          $name = "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
           $signed = Join-Path $env:RUNNER_TEMP "signpath/rune-windows-signed/$name"
-          ./.github/scripts/verify-authenticode.ps1 -Path $signed -ProductName "CodeNomad Rune" -ProductVersion $env:SIGNING_VERSION -Policy $env:POLICY
-          Copy-Item $signed "target/rune-release/$name" -Force
+          ./.github/scripts/verify-authenticode.ps1 -Path $signed -ProductName "CodeNomad Rune" -ProductVersion $env:VERSION -Policy $env:POLICY
+          $dest = Join-Path $env:GITHUB_WORKSPACE "target\rune-release\$name"
+          Copy-Item -LiteralPath $signed -Destination $dest -Force
+          $sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$sha256" >> $env:GITHUB_OUTPUT
           "release_signed=$($env:POLICY -eq 'release-signing')".ToLowerInvariant() >> $env:GITHUB_OUTPUT
 
-      - name: Upload Windows release artifact
+      - name: Upload signed Windows release artifact
+        id: upload-signed
+        if: ${{ inputs.windows_signing_policy != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-windows-x64
+          name: rune-release-windows-x64-a${{ github.run_attempt }}
           path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
-          overwrite: true
+          overwrite: false
           if-no-files-found: error
           retention-days: 7
 
+      - name: Finalize Windows artifact handoff
+        id: finalize
+        shell: pwsh
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.build-rune-windows.outputs.artifact_id }}
+          UNSIGNED_SHA256: ${{ needs.build-rune-windows.outputs.sha256 }}
+          SIGNED_ARTIFACT_ID: ${{ steps.upload-signed.outputs.artifact-id }}
+          SIGNED_SHA256: ${{ steps.authenticode.outputs.sha256 }}
+          SIGNED_RELEASE_FLAG: ${{ steps.authenticode.outputs.release_signed }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:POLICY) {
+            $artifactId = $env:SIGNED_ARTIFACT_ID
+            $sha256 = $env:SIGNED_SHA256
+            $releaseSigned = $env:SIGNED_RELEASE_FLAG
+          } else {
+            $artifactId = $env:UNSIGNED_ARTIFACT_ID
+            $sha256 = $env:UNSIGNED_SHA256
+            $releaseSigned = "false"
+          }
+          if ($artifactId -notmatch '^[0-9]+$') { throw "Invalid Windows handoff artifact_id: $artifactId" }
+          if ($sha256 -notmatch '^[0-9a-f]{64}$') { throw "Invalid Windows handoff sha256: $sha256" }
+          if ($releaseSigned -notin @("true", "false")) { throw "Invalid release_signed flag: $releaseSigned" }
+          "artifact_id=$artifactId" >> $env:GITHUB_OUTPUT
+          "sha256=$sha256" >> $env:GITHUB_OUTPUT
+          "release_signed=$releaseSigned" >> $env:GITHUB_OUTPUT
+
   build-rune-macos:
+    name: build-rune-macos-${{ matrix.arch_label }}
     needs: [gate, prepare-release, build-rune-web]
     if: ${{ needs.gate.outputs.run == 'true' }}
     strategy:
@@ -777,6 +998,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
+      actions: read
       contents: read
     env:
       BASE_VERSION: ${{ needs.gate.outputs.base_version }}
@@ -815,11 +1037,46 @@ jobs:
         with:
           kind: cargo
 
-      - name: Download shared desktop resources
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-web
-          path: ${{ runner.temp }}
+      - name: Download and verify shared desktop resources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+          jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+            '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-web-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+            <<< "$META" >/dev/null
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp "${RUNNER_TEMP}/rune-web-XXXXXX.zip")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(shasum -a 256 "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "rune-web artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          python3 - "$ZIP_PATH" "rune-web.tar" "${RUNNER_TEMP}/rune-web.tar" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          read -r ACTUAL_SHA256 _ < <(shasum -a 256 "${RUNNER_TEMP}/rune-web.tar")
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "rune-web.tar SHA-256 mismatch (got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256})" >&2
+            exit 1
+          fi
 
       - name: Extract shared desktop resources
         shell: bash
@@ -835,7 +1092,7 @@ jobs:
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
-      - name: Assemble macOS .app bundle and .app.tar.gz archive
+      - name: Assemble unsigned macOS .app bundle
         shell: bash
         run: |
           set -euo pipefail
@@ -846,8 +1103,8 @@ jobs:
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/MacOS/plugins"
-          cp -R target/rune-web "${APP}/Contents/MacOS/public"
+          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          cp -R target/rune-web "${APP}/Contents/Resources/public"
           cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -869,20 +1126,351 @@ jobs:
           </plist>
           EOF
           plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
-          codesign --force --deep --sign - "$APP"
-          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+          xattr -cr "$APP"
+          MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+          if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
+            echo "Unexpected entries in Contents/MacOS (only Mach-O binaries are permitted):" >&2
+            printf '%s\n' "$MACOS_ENTRIES" >&2
+            exit 1
+          fi
+          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
 
-      - name: Upload macOS release artifact
+      - name: Upload unsigned macOS bundle artifact
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-macos-${{ matrix.arch_label }}
-          path: target/rune-release/CodeNomad-Rune-macos-${{ matrix.arch_label }}-${{ env.VERSION }}.app.tar.gz
-          overwrite: true
+          name: rune-macos-unsigned-${{ matrix.arch_label }}-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-macos-${{ matrix.arch_label }}-${{ env.VERSION }}-unsigned.app.tar.gz
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-rune-macos:
+    needs: [gate, prepare-release, build-rune-macos]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    outputs:
+      arm64_artifact_id: ${{ steps.upload-arm64.outputs.artifact-id }}
+      arm64_sha256: ${{ steps.sign-macos.outputs.arm64_sha256 }}
+      x64_artifact_id: ${{ steps.upload-x64.outputs.artifact-id }}
+      x64_sha256: ${{ steps.sign-macos.outputs.x64_sha256 }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - name: Download and verify unsigned macOS bundles
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100")
+          ARTIFACTS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")
+          UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
+          rm -rf "$UNSIGNED_DIR"
+          mkdir -p "$UNSIGNED_DIR"
+
+          for ARCH_LABEL in arm64 x64; do
+            JOB_NAME="build-rune-macos-${ARCH_LABEL}"
+            ATTEMPT=$(jq -r --arg job "$JOB_NAME" '
+              [.[].jobs[] | select((.name == $job or (.name | endswith(" / " + $job))) and .conclusion == "success") | .run_attempt]
+              | if length == 1 then .[0] else error("Expected exactly one succeeded job for " + $job) end
+            ' <<< "$JOBS")
+            [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+
+            ART_NAME="rune-macos-unsigned-${ARCH_LABEL}-a${ATTEMPT}"
+            META=$(jq -c --arg name "$ART_NAME" --argjson run_id "$GITHUB_RUN_ID" '
+              [.[].artifacts[] | select(.name == $name and .expired == false and .workflow_run.id == $run_id)]
+              | if length == 1 then .[0] else error("Expected exactly one non-expired artifact for " + $name) end
+            ' <<< "$ARTIFACTS")
+            ARTIFACT_ID=$(jq -r '.id' <<< "$META")
+            EXPECTED_DIGEST=$(jq -r '.digest // empty' <<< "$META")
+            [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+            [[ "$EXPECTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+            ZIP_PATH=$(mktemp "${RUNNER_TEMP}/macos-unsigned-${ARCH_LABEL}-XXXXXX.zip")
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+            read -r ZIP_SHA256 _ < <(shasum -a 256 "$ZIP_PATH")
+            if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+              rm -f "$ZIP_PATH"
+              echo "Digest mismatch for ${ART_NAME} (${ARTIFACT_ID}): got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST}" >&2
+              exit 1
+            fi
+            EXPECTED_TAR="CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+            python3 - "$ZIP_PATH" "$EXPECTED_TAR" "${UNSIGNED_DIR}/${EXPECTED_TAR}" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+            rm -f "$ZIP_PATH"
+          done
+
+      - name: Sign, optionally notarize, package, and verify macOS .app bundles
+        id: sign-macos
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
+          RELEASE_DIR="${RUNNER_TEMP}/rune-macos-release"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
+          CERT_PATH="${RUNNER_TEMP}/codenomad-rune-signing.p12"
+          ENTITLEMENTS_PATH="${RUNNER_TEMP}/codenomad-rune-entitlements.plist"
+          NOTARY_KEY_PATH="${RUNNER_TEMP}/codenomad-rune-notary-key.p8"
+          rm -rf "$RELEASE_DIR"
+          mkdir -p "$RELEASE_DIR"
+
+          SIGN_SECRETS=0
+          [[ -n "${APPLE_CERTIFICATE:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+          [[ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+          [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] && SIGN_SECRETS=$((SIGN_SECRETS + 1))
+
+          NOTARY_SECRETS=0
+          [[ -n "${APPLE_API_KEY_BASE64:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+          [[ -n "${APPLE_API_KEY_ID:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+          [[ -n "${APPLE_API_ISSUER_ID:-}" ]] && NOTARY_SECRETS=$((NOTARY_SECRETS + 1))
+
+          if [[ "$SIGN_SECRETS" -ne 0 && "$SIGN_SECRETS" -ne 3 ]]; then
+            echo "Incomplete Apple Developer signing secrets: configure all of APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, and APPLE_SIGNING_IDENTITY" >&2
+            exit 1
+          fi
+
+          if [[ "$SIGN_SECRETS" -eq 3 ]]; then
+            if [[ "$NOTARY_SECRETS" -ne 0 && "$NOTARY_SECRETS" -ne 3 ]]; then
+              echo "Incomplete Apple notarization secrets: configure all of APPLE_API_KEY_BASE64, APPLE_API_KEY_ID, and APPLE_API_ISSUER_ID" >&2
+              exit 1
+            fi
+
+            KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+            echo "::add-mask::${KEYCHAIN_PASSWORD}"
+
+            printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -P "$APPLE_CERTIFICATE_PASSWORD" \
+              -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            rm -f "$CERT_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+            KEYCHAINS=("$KEYCHAIN_PATH")
+            while IFS= read -r kc; do
+              kc="$(printf '%s' "$kc" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//')"
+              if [[ -n "$kc" && "$kc" != "$KEYCHAIN_PATH" ]]; then
+                KEYCHAINS+=("$kc")
+              fi
+            done < <(security list-keychains -d user)
+            security list-keychains -d user -s "${KEYCHAINS[@]}"
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+            cat > "$ENTITLEMENTS_PATH" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.device.audio-input</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+            if [[ "$NOTARY_SECRETS" -eq 3 ]]; then
+              printf '%s' "$APPLE_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$NOTARY_KEY_PATH"
+              chmod 600 "$NOTARY_KEY_PATH"
+            else
+              echo "::warning::Apple notarization secrets (APPLE_API_KEY_BASE64, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID) are not configured; skipping notarization and stapling."
+            fi
+          else
+            echo "::warning::Apple Developer signing secrets (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY) are not configured; applying ad-hoc signature."
+            if [[ "$NOTARY_SECRETS" -ne 0 ]]; then
+              echo "::warning::Ignoring Apple notarization secrets because Developer ID signing secrets are not configured."
+            fi
+          fi
+
+          for ARCH_LABEL in arm64 x64; do
+            UNSIGNED_TAR="${UNSIGNED_DIR}/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+            STAGE="${RUNNER_TEMP}/rune-macos-stage-${ARCH_LABEL}"
+            APP="${STAGE}/CodeNomad Rune.app"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+
+            python3 - "$UNSIGNED_TAR" <<'PY'
+          import os, posixpath, sys, tarfile
+          with tarfile.open(sys.argv[1], "r:gz") as tf:
+              for m in tf.getmembers():
+                  if m.isdev():
+                      raise SystemExit(f"Refusing device entry in macOS tarball: {m.name}")
+                  norm = posixpath.normpath(m.name)
+                  if posixpath.isabs(m.name) or norm == ".." or norm.startswith("../"):
+                      raise SystemExit(f"Refusing unsafe path in macOS tarball: {m.name}")
+                  if norm != "CodeNomad Rune.app" and not norm.startswith("CodeNomad Rune.app/"):
+                      raise SystemExit(f"Refusing out-of-bundle entry in macOS tarball: {m.name}")
+                  if m.issym() or m.islnk():
+                      base = posixpath.dirname(norm) if m.issym() else ""
+                      target = posixpath.normpath(posixpath.join(base, m.linkname))
+                      if posixpath.isabs(m.linkname) or (target != "CodeNomad Rune.app" and not target.startswith("CodeNomad Rune.app/")):
+                          raise SystemExit(f"Refusing out-of-bundle link in macOS tarball: {m.name} -> {m.linkname}")
+          PY
+
+            tar -xzf "$UNSIGNED_TAR" -C "$STAGE"
+            if [[ ! -d "$APP" || -L "$APP" || ! -d "${APP}/Contents/MacOS" || -L "${APP}/Contents/MacOS" ]]; then
+              echo "Invalid macOS .app bundle structure for ${ARCH_LABEL}" >&2
+              exit 1
+            fi
+            xattr -cr "$APP"
+            MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+            EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+            if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
+              echo "Unexpected entries in Contents/MacOS for ${ARCH_LABEL} (only Mach-O binaries are permitted):" >&2
+              printf '%s\n' "$MACOS_ENTRIES" >&2
+              exit 1
+            fi
+            for bin in codenomad-rs codenomad-rune; do
+              if [[ ! -f "${APP}/Contents/MacOS/${bin}" || -L "${APP}/Contents/MacOS/${bin}" ]]; then
+                echo "Expected regular executable at Contents/MacOS/${bin} for ${ARCH_LABEL}" >&2
+                exit 1
+              fi
+              chmod 755 "${APP}/Contents/MacOS/${bin}"
+            done
+            if [[ ! -d "${APP}/Contents/Resources/plugins" || ! -d "${APP}/Contents/Resources/public" ]]; then
+              echo "Missing Contents/Resources/{plugins,public} in ${ARCH_LABEL} bundle" >&2
+              exit 1
+            fi
+
+            NOTARIZED=false
+            if [[ "$SIGN_SECRETS" -eq 3 ]]; then
+              codesign --force --options runtime --timestamp \
+                --keychain "$KEYCHAIN_PATH" \
+                --sign "$APPLE_SIGNING_IDENTITY" \
+                "${APP}/Contents/MacOS/codenomad-rs"
+              codesign --force --options runtime --timestamp \
+                --entitlements "$ENTITLEMENTS_PATH" \
+                --keychain "$KEYCHAIN_PATH" \
+                --sign "$APPLE_SIGNING_IDENTITY" \
+                "${APP}/Contents/MacOS/codenomad-rune"
+              codesign --force --options runtime --timestamp \
+                --entitlements "$ENTITLEMENTS_PATH" \
+                --keychain "$KEYCHAIN_PATH" \
+                --sign "$APPLE_SIGNING_IDENTITY" \
+                "$APP"
+              codesign --verify --deep --strict --verbose=2 "$APP"
+
+              if [[ "$NOTARY_SECRETS" -eq 3 ]]; then
+                NOTARY_ZIP="${RUNNER_TEMP}/codenomad-rune-notary-${ARCH_LABEL}.zip"
+                ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+
+                if ! NOTARY_JSON="$(xcrun notarytool submit "$NOTARY_ZIP" \
+                  --key "$NOTARY_KEY_PATH" \
+                  --key-id "$APPLE_API_KEY_ID" \
+                  --issuer "$APPLE_API_ISSUER_ID" \
+                  --wait \
+                  --output-format json)"; then
+                  echo "Apple notarization submission failed for ${ARCH_LABEL}" >&2
+                  printf '%s\n' "$NOTARY_JSON" >&2
+                  exit 1
+                fi
+                NOTARY_STATUS="$(jq -r '.status // empty' <<< "$NOTARY_JSON")"
+                NOTARY_ID="$(jq -r '.id // empty' <<< "$NOTARY_JSON")"
+                echo "Notarization status (${ARCH_LABEL}): ${NOTARY_STATUS:-unknown} (id: ${NOTARY_ID:-unknown})"
+                if [[ "$NOTARY_STATUS" != "Accepted" ]]; then
+                  if [[ -n "$NOTARY_ID" ]]; then
+                    xcrun notarytool log "$NOTARY_ID" \
+                      --key "$NOTARY_KEY_PATH" \
+                      --key-id "$APPLE_API_KEY_ID" \
+                      --issuer "$APPLE_API_ISSUER_ID" || true
+                  fi
+                  echo "Apple notarization rejected (${ARCH_LABEL}) with status: ${NOTARY_STATUS:-unknown}" >&2
+                  exit 1
+                fi
+                rm -f "$NOTARY_ZIP"
+
+                xcrun stapler staple "$APP"
+                xcrun stapler validate "$APP"
+                codesign --verify --deep --strict --verbose=2 "$APP"
+                spctl --assess --type execute --verbose=4 "$APP"
+                NOTARIZED=true
+              fi
+            else
+              codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rs"
+              codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rune"
+              codesign --force --sign - "$APP"
+              codesign --verify --deep --strict --verbose=2 "$APP"
+            fi
+
+            ARCHIVE="${RELEASE_DIR}/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+            COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+
+            VERIFY_DIR="$(mktemp -d)"
+            tar -xzf "$ARCHIVE" -C "$VERIFY_DIR"
+            codesign --verify --deep --strict --verbose=2 "${VERIFY_DIR}/CodeNomad Rune.app"
+            if [[ "$NOTARIZED" == "true" ]]; then
+              xcrun stapler validate "${VERIFY_DIR}/CodeNomad Rune.app"
+              spctl --assess --type execute --verbose=4 "${VERIFY_DIR}/CodeNomad Rune.app"
+            fi
+            rm -rf "$VERIFY_DIR" "$STAGE"
+
+            read -r ARCHIVE_SHA256 _ < <(shasum -a 256 "$ARCHIVE")
+            echo "${ARCH_LABEL}_sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
+          done
+          rm -f "$ENTITLEMENTS_PATH" "$NOTARY_KEY_PATH"
+
+      - name: Clean up temporary macOS signing material
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
+          if [[ -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f \
+            "${RUNNER_TEMP}/codenomad-rune-signing.p12" \
+            "${RUNNER_TEMP}/codenomad-rune-entitlements.plist" \
+            "${RUNNER_TEMP}/codenomad-rune-notary-key.p8" \
+            "${RUNNER_TEMP}/codenomad-rune-notary-arm64.zip" \
+            "${RUNNER_TEMP}/codenomad-rune-notary-x64.zip"
+
+      - name: Upload macOS arm64 release artifact
+        id: upload-arm64
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-release-macos-arm64-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-Rune-macos-arm64-${{ env.VERSION }}.app.tar.gz
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload macOS x64 release artifact
+        id: upload-x64
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-release-macos-x64-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-Rune-macos-x64-${{ env.VERSION }}.app.tar.gz
+          overwrite: false
           if-no-files-found: error
           retention-days: 7
 
   build-rune-linux:
+    name: build-rune-linux-${{ matrix.arch_label }}
     needs: [gate, prepare-release, build-rune-web]
     if: ${{ needs.gate.outputs.run == 'true' }}
     strategy:
@@ -900,6 +1488,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
+      actions: read
       contents: read
     env:
       VERSION: ${{ needs.gate.outputs.version }}
@@ -949,11 +1538,46 @@ jobs:
         with:
           kind: cargo
 
-      - name: Download shared desktop resources
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-web
-          path: ${{ runner.temp }}
+      - name: Download and verify shared desktop resources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+          jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+            '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-web-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+            <<< "$META" >/dev/null
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-web-XXXXXX")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "rune-web artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          python3 - "$ZIP_PATH" "rune-web.tar" "${RUNNER_TEMP}/rune-web.tar" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          read -r ACTUAL_SHA256 _ < <(sha256sum "${RUNNER_TEMP}/rune-web.tar")
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "rune-web.tar SHA-256 mismatch (got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256})" >&2
+            exit 1
+          fi
 
       - name: Extract shared desktop resources
         shell: bash
@@ -1014,9 +1638,9 @@ jobs:
       - name: Upload Linux release artifact
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-linux-${{ matrix.arch_label }}
+          name: rune-release-linux-${{ matrix.arch_label }}-a${{ github.run_attempt }}
           path: target/rune-release/CodeNomad-Rune-linux-${{ matrix.arch_label }}-${{ env.VERSION }}.AppImage
-          overwrite: true
+          overwrite: false
           if-no-files-found: error
           retention-days: 7
 
@@ -1027,6 +1651,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build-apk.outputs.sha256 }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
@@ -1097,6 +1724,7 @@ jobs:
           kind: cargo
 
       - name: Build Android library and package APK
+        id: build-apk
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -1136,34 +1764,79 @@ jobs:
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           fi
           mkdir -p target/rune-release
-          cp "$APK" "target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          OUT_APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          cp "$APK" "$OUT_APK"
+          read -r APK_SHA256 _ < <(sha256sum "$OUT_APK")
+          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Retain the Android APK for signing
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-android-apk
+          name: rune-android-apk-a${{ github.run_attempt }}
           path: target/rune-release/CodeNomad-Rune-android-arm64-${{ env.VERSION }}.apk
           if-no-files-found: error
-          overwrite: true
+          overwrite: false
           retention-days: 7
 
   sign-rune-android:
     needs: [gate, prepare-release, build-rune-android]
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      actions: read
     outputs:
       signed: ${{ steps.android-signing.outputs.signed }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.android-verify.outputs.sha256 }}
     env:
       CHANNEL: ${{ inputs.channel }}
       VERSION: ${{ needs.gate.outputs.version }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
       ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
     steps:
-      - name: Download the Android APK
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-android-apk
-          path: target/rune-release
+      - name: Download and verify unsigned Android APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-android.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-android.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+          jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+            '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-android-apk-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+            <<< "$META" >/dev/null
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-android-apk-XXXXXX")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "Android APK artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          mkdir -p target/rune-release
+          EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          OUT_APK="target/rune-release/${EXPECTED_APK}"
+          python3 - "$ZIP_PATH" "$EXPECTED_APK" "$OUT_APK" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          read -r ACTUAL_SHA256 _ < <(sha256sum "$OUT_APK")
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "Unsigned Android APK SHA-256 mismatch (got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256})" >&2
+            exit 1
+          fi
 
       - name: Install Android build tools
         shell: bash
@@ -1218,9 +1891,20 @@ jobs:
           fi
           KEYSTORE="${RUNNER_TEMP}/rune-alpha.keystore"
           ALIGNED="${RUNNER_TEMP}/CodeNomad-Rune-android-arm64-aligned.apk"
-          trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
+          CERT_DER="${RUNNER_TEMP}/rune-android-cert.der"
+          trap 'rm -f "$KEYSTORE" "$ALIGNED" "$CERT_DER"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           chmod 600 "$KEYSTORE"
+          keytool -exportcert \
+            -keystore "$KEYSTORE" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -file "$CERT_DER" >/dev/null
+          read -r EXPECTED_CERT_SHA256 _ < <(sha256sum "$CERT_DER")
+          if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Failed to derive expected Android signing certificate SHA-256 from keystore" >&2
+            exit 1
+          fi
           "${ANDROID_BUILD_TOOLS}/zipalign" -f -P 16 4 "$APK" "$ALIGNED"
           "${ANDROID_BUILD_TOOLS}/apksigner" sign \
             --ks "$KEYSTORE" \
@@ -1229,15 +1913,23 @@ jobs:
             --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$APK" \
             "$ALIGNED"
-          "${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK"
+          CERT_INFO=$("${ANDROID_BUILD_TOOLS}/apksigner" verify --print-certs "$APK")
+          ACTUAL_CERT_SHA256=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest: /{print tolower($NF)}' <<< "$CERT_INFO")
+          if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "Signed APK certificate SHA-256 mismatch (got '${ACTUAL_CERT_SHA256}', expected '${EXPECTED_CERT_SHA256}')" >&2
+            exit 1
+          fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "apk_path=${APK}" >> "$GITHUB_OUTPUT"
+          echo "expected_cert_sha256=${EXPECTED_CERT_SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify the Android APK metadata and alignment
+      - name: Verify the Android APK identity, metadata, alignment, and signature
+        id: android-verify
         shell: bash
         env:
           ANDROID_SIGNED: ${{ steps.android-signing.outputs.signed }}
           APK_PATH: ${{ steps.android-signing.outputs.apk_path }}
+          EXPECTED_CERT_SHA256: ${{ steps.android-signing.outputs.expected_cert_sha256 }}
         run: |
           set -euo pipefail
           if [[ "$CHANNEL" == stable && "$ANDROID_SIGNED" != true ]]; then
@@ -1245,49 +1937,75 @@ jobs:
             exit 1
           fi
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK_PATH")
-          grep -Fq "versionCode='$ANDROID_VERSION_CODE' versionName='$VERSION'" <<< "$BADGING"
+          if ! grep -Fq "package: name='ai.neuralnomads.codenomad.rune' versionCode='${ANDROID_VERSION_CODE}' versionName='${VERSION}'" <<< "$BADGING"; then
+            echo "APK badging does not match expected package ai.neuralnomads.codenomad.rune, versionCode=${ANDROID_VERSION_CODE}, versionName=${VERSION}" >&2
+            exit 1
+          fi
           if [[ "$ANDROID_SIGNED" == true ]]; then
             if grep -Fq "application-debuggable" <<< "$BADGING"; then
               echo "Refusing to publish a debuggable signed Android APK" >&2
               exit 1
             fi
+            if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Missing expected Android signing certificate SHA-256 digest" >&2
+              exit 1
+            fi
+            CERT_INFO=$("${ANDROID_BUILD_TOOLS}/apksigner" verify --print-certs "$APK_PATH")
+            ACTUAL_CERT_SHA256=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest: /{print tolower($NF)}' <<< "$CERT_INFO")
+            if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+              echo "Verified APK certificate SHA-256 mismatch (got '${ACTUAL_CERT_SHA256}', expected '${EXPECTED_CERT_SHA256}')" >&2
+              exit 1
+            fi
           fi
           "${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK_PATH"
           "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$APK_PATH"
+          read -r APK_SHA256 _ < <(sha256sum "$APK_PATH")
+          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android release artifact
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-android-arm64
+          name: rune-release-android-arm64-a${{ github.run_attempt }}
           path: ${{ steps.android-signing.outputs.apk_path }}
           if-no-files-found: error
-          overwrite: true
+          overwrite: false
           retention-days: 7
 
   publish-rune-updater:
-    needs: [gate, prepare-release, build-rune-windows, build-rune-macos, build-rune-linux, sign-rune-android]
+    needs: [gate, prepare-release, sign-rune-windows, sign-rune-macos, build-rune-linux, sign-rune-android]
     if: >-
       !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-windows.result == 'success'
-      && needs.build-rune-macos.result == 'success'
+      && needs.sign-rune-windows.result == 'success'
+      && needs.sign-rune-macos.result == 'success'
       && needs.build-rune-linux.result == 'success'
       && (needs.sign-rune-android.result == 'success'
           || (inputs.include_android == false && needs.sign-rune-android.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     env:
       CHANNEL: ${{ inputs.channel }}
+      WINDOWS_SIGNING_POLICY: ${{ inputs.windows_signing_policy }}
       INCLUDE_ANDROID: ${{ inputs.include_android != false }}
       SHA: ${{ needs.gate.outputs.sha }}
       TAG: ${{ needs.gate.outputs.tag }}
       VERSION: ${{ needs.gate.outputs.version }}
       PRERELEASE: ${{ needs.gate.outputs.prerelease }}
       RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+      WIN_ARTIFACT_ID: ${{ needs.sign-rune-windows.outputs.artifact_id }}
+      WIN_SHA256: ${{ needs.sign-rune-windows.outputs.sha256 }}
+      MACOS_ARM64_ARTIFACT_ID: ${{ needs.sign-rune-macos.outputs.arm64_artifact_id }}
+      MACOS_ARM64_SHA256: ${{ needs.sign-rune-macos.outputs.arm64_sha256 }}
+      MACOS_X64_ARTIFACT_ID: ${{ needs.sign-rune-macos.outputs.x64_artifact_id }}
+      MACOS_X64_SHA256: ${{ needs.sign-rune-macos.outputs.x64_sha256 }}
       ANDROID_ENABLED: ${{ needs.sign-rune-android.result == 'success' }}
       ANDROID_SIGNED: ${{ needs.sign-rune-android.outputs.signed }}
+      ANDROID_ARTIFACT_ID: ${{ needs.sign-rune-android.outputs.artifact_id }}
+      ANDROID_SHA256: ${{ needs.sign-rune-android.outputs.sha256 }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
       HAS_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY != '' }}
       HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
@@ -1399,42 +2117,117 @@ jobs:
           jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" \
             '.draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre' <<< "$RELEASE" >/dev/null
 
-      - name: Download Windows x64 artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-windows-x64
-          path: ${{ runner.temp }}/rune-release-artifacts/windows-x64
+      - name: Download and verify immutable release artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
+          rm -rf "$ART_ROOT"
+          mkdir -p "$ART_ROOT"
 
-      - name: Download macOS arm64 artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-macos-arm64
-          path: ${{ runner.temp }}/rune-release-artifacts/macos-arm64
+          extract_verified_zip() {
+            local zip_path="$1" expected_file="$2" out_file="$3"
+            python3 - "$zip_path" "$expected_file" "$out_file" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          }
 
-      - name: Download macOS x64 artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-macos-x64
-          path: ${{ runner.temp }}/rune-release-artifacts/macos-x64
+          download_by_id() {
+            local slot="$1" artifact_id="$2" name_regex="$3" expected_file="$4" expected_sha256="$5"
+            [[ "$artifact_id" =~ ^[0-9]+$ ]]
+            [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]
+            local meta expected_digest zip_path zip_sha256 dest_dir out_file actual_sha256
+            meta=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}")
+            jq -e --argjson id "$artifact_id" --argjson run_id "$GITHUB_RUN_ID" --arg rx "$name_regex" \
+              '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test($rx)) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+              <<< "$meta" >/dev/null
+            expected_digest=$(jq -r '.digest' <<< "$meta")
+            zip_path=$(mktemp --suffix=.zip "${RUNNER_TEMP}/artifact-${slot}-XXXXXX")
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            read -r zip_sha256 _ < <(sha256sum "$zip_path")
+            if [[ "sha256:${zip_sha256}" != "$expected_digest" ]]; then
+              rm -f "$zip_path"
+              echo "Artifact zip digest mismatch for ${slot} (${artifact_id}): got sha256:${zip_sha256}, expected ${expected_digest}" >&2
+              exit 1
+            fi
+            dest_dir="${ART_ROOT}/${slot}"
+            mkdir -p "$dest_dir"
+            out_file="${dest_dir}/${expected_file}"
+            extract_verified_zip "$zip_path" "$expected_file" "$out_file"
+            rm -f "$zip_path"
+            read -r actual_sha256 _ < <(sha256sum "$out_file")
+            if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "Payload SHA-256 mismatch for ${slot} (${expected_file}): got ${actual_sha256}, expected ${expected_sha256}" >&2
+              exit 1
+            fi
+          }
 
-      - name: Download Linux x64 artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-linux-x64
-          path: ${{ runner.temp }}/rune-release-artifacts/linux-x64
+          if [[ -n "$WINDOWS_SIGNING_POLICY" ]]; then
+            WIN_NAME_REGEX='^rune-release-windows-x64-a[1-9][0-9]*$'
+          else
+            WIN_NAME_REGEX='^rune-windows-unsigned-a[1-9][0-9]*$'
+          fi
+          download_by_id "windows-x64" "$WIN_ARTIFACT_ID" "$WIN_NAME_REGEX" \
+            "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe" "$WIN_SHA256"
+          download_by_id "macos-arm64" "$MACOS_ARM64_ARTIFACT_ID" '^rune-release-macos-arm64-a[1-9][0-9]*$' \
+            "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz" "$MACOS_ARM64_SHA256"
+          download_by_id "macos-x64" "$MACOS_X64_ARTIFACT_ID" '^rune-release-macos-x64-a[1-9][0-9]*$' \
+            "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz" "$MACOS_X64_SHA256"
 
-      - name: Download Linux arm64 artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-linux-arm64
-          path: ${{ runner.temp }}/rune-release-artifacts/linux-arm64
+          if [[ "$ANDROID_ENABLED" == true ]]; then
+            EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            if [[ "$ANDROID_SIGNED" != true ]]; then
+              EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}-debug.apk"
+            fi
+            download_by_id "android-arm64" "$ANDROID_ARTIFACT_ID" '^rune-release-android-arm64-a[1-9][0-9]*$' \
+              "$EXPECTED_APK" "$ANDROID_SHA256"
+          fi
 
-      - name: Download Android arm64 artifact
-        if: ${{ inputs.include_android != false }}
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: rune-release-android-arm64
-          path: ${{ runner.temp }}/rune-release-artifacts/android-arm64
+          JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100")
+          ARTIFACTS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")
+          for ARCH_LABEL in x64 arm64; do
+            JOB_NAME="build-rune-linux-${ARCH_LABEL}"
+            ATTEMPT=$(jq -r --arg job "$JOB_NAME" '
+              [.[].jobs[] | select((.name == $job or (.name | endswith(" / " + $job))) and .conclusion == "success") | .run_attempt]
+              | if length == 1 then .[0] else error("Expected exactly one succeeded job for " + $job) end
+            ' <<< "$JOBS")
+            [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+
+            ART_NAME="rune-release-linux-${ARCH_LABEL}-a${ATTEMPT}"
+            META=$(jq -c --arg name "$ART_NAME" --argjson run_id "$GITHUB_RUN_ID" '
+              [.[].artifacts[] | select(.name == $name and .expired == false and .workflow_run.id == $run_id)]
+              | if length == 1 then .[0] else error("Expected exactly one non-expired artifact for " + $name) end
+            ' <<< "$ARTIFACTS")
+            ARTIFACT_ID=$(jq -r '.id' <<< "$META")
+            EXPECTED_DIGEST=$(jq -r '.digest // empty' <<< "$META")
+            [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+            [[ "$EXPECTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+            ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/artifact-linux-${ARCH_LABEL}-XXXXXX")
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+            read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
+            if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+              rm -f "$ZIP_PATH"
+              echo "Artifact zip digest mismatch for ${ART_NAME} (${ARTIFACT_ID}): got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST}" >&2
+              exit 1
+            fi
+            EXPECTED_FILE="CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+            DEST_DIR="${ART_ROOT}/linux-${ARCH_LABEL}"
+            mkdir -p "$DEST_DIR"
+            extract_verified_zip "$ZIP_PATH" "$EXPECTED_FILE" "${DEST_DIR}/${EXPECTED_FILE}"
+            rm -f "$ZIP_PATH"
+          done
 
       - name: Upload desktop and Android release assets to draft
         shell: bash
@@ -1886,17 +2679,60 @@ jobs:
               gh api -X DELETE "${asset_api}/${id}"
             done
           fi
+          ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
+          EXPECTED_FILES=(
+            "${ART_ROOT}/windows-x64/CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
+            "${ART_ROOT}/macos-arm64/CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
+            "${ART_ROOT}/macos-x64/CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
+            "${ART_ROOT}/linux-x64/CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
+            "${ART_ROOT}/linux-arm64/CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+          )
+          if [[ "$ANDROID_ENABLED" == true ]]; then
+            EXPECTED_FILES+=("${ART_ROOT}/android-arm64/${APK_NAME}")
+          fi
+          if [[ "$VERIFIED_MANIFEST" == true ]]; then
+            EXPECTED_FILES+=(
+              "${RUNNER_TEMP}/latest-rune.json"
+              "${RUNNER_TEMP}/latest-rune.json.sig"
+            )
+          fi
+          EXPECTED_JSON=$(
+            for file in "${EXPECTED_FILES[@]}"; do
+              if [[ ! -f "$file" || -L "$file" ]]; then
+                echo "Missing local verified release file before promotion: ${file}" >&2
+                exit 1
+              fi
+              name="${file##*/}"
+              size=$(stat -c '%s' "$file")
+              read -r sha _ < <(sha256sum "$file")
+              jq -cn --arg name "$name" --argjson size "$size" --arg digest "sha256:${sha}" \
+                '{name: $name, size: $size, digest: $digest}'
+            done | jq -s '.'
+          )
+
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
           jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" \
             '.draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre' <<< "$RELEASE" >/dev/null
+          ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
+          if ! jq -e --argjson expected "$EXPECTED_JSON" '
+            . as $assets
+            | (length == ($expected | length))
+            and all(.[]; .state == "uploaded")
+            and all($expected[]; . as $e |
+              ([ $assets[] | select(.name == $e.name and .state == "uploaded" and .size == $e.size and .digest == $e.digest) ] | length == 1)
+            )
+          ' <<< "$ASSETS_JSON" >/dev/null; then
+            echo "Draft release asset set, sizes, or digests failed pre-promotion verification" >&2
+            exit 1
+          fi
           # Keep Tauri's repository-wide stable feed independent of Rune releases.
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
             -F draft=false -F prerelease="$PRERELEASE" -f make_latest=false
 
   update-winget:
-    needs: [gate, prepare-release, build-rune-windows, publish-rune-updater]
-    if: ${{ inputs.channel == 'stable' && needs.build-rune-windows.outputs.release_signed == 'true' }}
+    needs: [gate, prepare-release, sign-rune-windows, publish-rune-updater]
+    if: ${{ inputs.channel == 'stable' && needs.sign-rune-windows.outputs.release_signed == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/update-winget.yml
