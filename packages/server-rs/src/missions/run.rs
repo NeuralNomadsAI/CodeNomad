@@ -647,10 +647,7 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
     let got = headers.get("x-codenomad-automation-token").map(|v| v.as_bytes()).unwrap_or_default();
     if got.len() != secret.len()
         || !bool::from(secret.as_bytes().ct_eq(got))
-        || headers.keys().any(|k| {
-            matches!(k.as_str(), "origin" | "referer" | "cookie" | "forwarded" | "x-forwarded-for")
-                || k.as_str().starts_with("sec-")
-        })
+        || crate::automation::browser_or_forwarded(headers)
     {
         return Err(error(Status::UNAUTHORIZED, "Unauthorized Mission bridge"));
     }
