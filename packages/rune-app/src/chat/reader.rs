@@ -885,6 +885,9 @@ impl Reader {
     pub(crate) fn failed(&mut self) {
         self.parked = true;
         self.offline_send = false;
+        if self.provisional_empty {
+            self.revoke_prefetch();
+        }
     }
 
     pub(crate) fn observed_running(&mut self, running: bool, version: u64, was_streaming: bool) {

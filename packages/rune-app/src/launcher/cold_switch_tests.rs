@@ -163,7 +163,7 @@ async fn fixture(
                             let _ = request.try_reply(500, json!({"error":"boom"})).await;
                             return;
                         }
-                        if !prefetched && mode == 1 {
+                        if mode == 1 {
                             json!({"status":"window","messages":[{"id":"live-after-empty","type":"user","text":"Live arrived after empty preview"}],"older":null,"newer":null,"latest":true})
                         } else {
                             json!({"status":"window","messages":[],"older":null,"newer":null,"latest":true})

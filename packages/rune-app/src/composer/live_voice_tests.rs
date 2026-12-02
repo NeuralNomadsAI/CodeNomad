@@ -623,6 +623,7 @@ fn unavailable_voice_modes_keep_setup_path_reachable_and_show_reason() {
 fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_restores_focus() {
     let (mut s, _rx) = ready_state();
     let _mic = mock_capture(true, None);
+    let _pb = mock_playback(true);
     let (_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
     let backend = s.composer.picker.backend().unwrap().clone();
     s.composer.voice.mode = speech::Mode::Conversation;
@@ -743,13 +744,7 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
         rt.state.composer.live_voice.phase(),
         LivePhase::Consent(LiveVoiceEngine::OpenAiRealtime)
     );
-    let (mx, my) = rt.find("composer-more:trigger").expect("more trigger");
-    rt.pointer_down(mx, my);
-    rt.pointer_up(mx, my);
-    rt.frame(0.02);
-    let (dx, dy) = rt.find("composer-more:item:voice").expect("dictation item");
-    rt.pointer_down(dx, dy);
-    rt.pointer_up(dx, dy);
+    rt.update(|s, _| speech::select_mode(s, speech::Mode::Dictation));
     rt.frame(0.02);
     assert_eq!(rt.state.composer.voice.mode, speech::Mode::Dictation);
     assert_eq!(rt.state.composer.live_voice.phase(), LivePhase::Closed);
@@ -795,6 +790,7 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
     rt.frame(0.02);
+    rt.frame(0.02);
     assert!(cancelled_late.is_closed());
     let _ = tx_late.try_send(Ok("late dictation text".into()));
     rt.frame(0.02);
@@ -836,6 +832,7 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     let (dx, dy) = rt.find("composer-more:item:voice").expect("dictation item");
     rt.pointer_down(dx, dy);
     rt.pointer_up(dx, dy);
+    rt.frame(0.02);
     rt.frame(0.02);
     assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
     assert!(

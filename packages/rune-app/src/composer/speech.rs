@@ -615,7 +615,7 @@ pub(crate) fn button(s: &State) -> El {
     )
 }
 
-fn select_mode(s: &mut State, requested: Mode) {
+pub(super) fn select_mode(s: &mut State, requested: Mode) {
     let current = s.composer.voice.mode;
     match current {
         Mode::Conversation => {
