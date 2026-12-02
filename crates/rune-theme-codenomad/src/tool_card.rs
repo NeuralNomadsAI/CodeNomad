@@ -107,6 +107,7 @@ pub fn tool_header<S: 'static>(
         .w_full()
         .items_center()
         .gap(t.space(Space::Xxs).px())
+        .pr(t.space(Space::Md).px())
         .hover_group()
         .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .hover(t.color("message-part-hover"))
@@ -131,30 +132,36 @@ pub fn tool_header<S: 'static>(
 /// Solid `.tool-call-body` (zero outer padding so IO headers sit edge-to-edge without double borders).
 pub fn card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
     let t = tokens(dark());
+    let inset = t.space(Space::Md).px();
     let card = col()
         .w_full()
         .fill(t.color("message-assistant-bg"))
         .child(header);
     let card = if let Some(body) = body {
         card.child(
-            col()
-                .w_full()
-                .pl(t.space(Space::Md).px())
-                .pr(t.space(Space::Xs).px())
-                .pb(t.space(Space::Xs).px())
-                .child(
-                    col()
-                        .w_full()
-                        .fill(t.color("surface-code"))
-                        .border(1.0, t.color("border-base"))
-                        .border_layout()
-                        .child(body),
-                ),
+            col().w_full().px(inset).pb(t.space(Space::Xs).px()).child(
+                col()
+                    .w_full()
+                    .fill(t.color("surface-code"))
+                    .border(1.0, t.color("border-base"))
+                    .border_layout()
+                    .child(body),
+            ),
         )
     } else {
         card
     };
-    card.children(diagnostics)
+    if let Some(diagnostics) = diagnostics {
+        card.child(
+            col()
+                .w_full()
+                .px(inset)
+                .pb(t.space(Space::Xs).px())
+                .child(diagnostics),
+        )
+    } else {
+        card
+    }
 }
 
 /// Collapsible IO section header matching Solid `.tool-call-io-header`: chevron, title, optional
@@ -718,5 +725,82 @@ mod tests {
                 "tool output font must be monospace"
             );
         });
+    }
+
+    #[test]
+    fn tool_card_and_header_right_margin_match_reasoning_card() {
+        let mut rt = Runtime::new(
+            (),
+            |_: &(), _| {
+                col()
+                    .w_full()
+                    .child(transcript::reasoning_card(
+                        transcript::reasoning_header(
+                            "reasoning-toggle".into(),
+                            "Reasoning",
+                            text("Thinking"),
+                            None,
+                            vec![
+                                transcript::copy_action("Copy", |_: &mut (), _| {})
+                                    .key("reasoning-copy"),
+                            ],
+                            true,
+                            true,
+                            false,
+                            |_: &mut ()| {},
+                        ),
+                        Some(text("Thought body").key("reasoning-body")),
+                    ))
+                    .child(card(
+                        tool_header(
+                            "tool-toggle".into(),
+                            "tool-actions".into(),
+                            "Shell",
+                            None,
+                            true,
+                            transcript::tool_status(transcript::ToolStatus::Completed, "Completed"),
+                            Vec::new(),
+                            vec![
+                                transcript::copy_action("Copy", |_: &mut (), _| {})
+                                    .key("tool-copy"),
+                            ],
+                            true,
+                            |_: &mut ()| {},
+                        ),
+                        Some(col().w_full().key("tool-body").child(text("output"))),
+                        Some(col().w_full().key("tool-diag").child(text("diag"))),
+                    ))
+            },
+            (520.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let inset = tokens(true).space(Space::Md).px();
+        let right_edge = |key: &str| {
+            let rect = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+                .rect;
+            rect[0] + rect[2]
+        };
+        let expected_right = 520.0 - inset;
+        let reasoning_copy_right = right_edge("reasoning-copy");
+        let tool_copy_right = right_edge("tool-copy");
+        let tool_body_right = right_edge("tool-body");
+        let tool_diag_right = right_edge("tool-diag");
+        assert!(
+            (tool_copy_right - reasoning_copy_right).abs() <= 1.0,
+            "tool header right edge ({tool_copy_right}) must match reasoning header ({reasoning_copy_right})"
+        );
+        assert!(
+            (tool_body_right - expected_right).abs() <= 2.0,
+            "tool body right edge ({tool_body_right}) must leave Space::Md ({inset}px) margin like reasoning card (expected <= {expected_right})"
+        );
+        assert!(
+            (tool_diag_right - expected_right).abs() <= 1.0,
+            "tool diagnostics right edge ({tool_diag_right}) must leave Space::Md ({inset}px) margin (expected {expected_right})"
+        );
     }
 }

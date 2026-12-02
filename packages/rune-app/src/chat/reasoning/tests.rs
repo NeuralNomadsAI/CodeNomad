@@ -258,6 +258,25 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
     assert!(rt.find(&block_key("step1", 0)).is_some());
     assert!(rt.find(&block_key("step2", 0)).is_some());
     assert!(rt.find("toggle-reasoning-step2:0").is_none());
+    let elements = rt.elements();
+    let step2_block = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("step2"))
+        .expect("step2 message block");
+    let step2_part = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(&block_key("step2", 0)))
+        .expect("step2 continuation reasoning passage");
+    let assistant_bg = rune_theme_codenomad::tokens(false).color("message-assistant-bg");
+    assert!(
+        elements.iter().any(|el| {
+            el.fill == assistant_bg
+                && el.rect[0] <= step2_block.rect[0] + 0.5
+                && el.rect[1] <= step2_part.rect[1] + 0.5
+                && el.rect[1] + el.rect[3] >= step2_part.rect[1] + step2_part.rect[3] - 0.5
+        }),
+        "continuation reasoning chunk must fill message-assistant-bg behind its indented margin"
+    );
 
     // Prepending an older page with a contiguous reasoning message keeps the group open under
     // the new head key, and clicking the new head collapses the whole group.

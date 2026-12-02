@@ -300,7 +300,7 @@ pub(super) fn view_chunk<'a>(
                 block_marker,
             ));
         }
-        return any.then_some(container);
+        return any.then(|| transcript::technical_group(None, Some(container)));
     }
     let distinct_title = group
         .title

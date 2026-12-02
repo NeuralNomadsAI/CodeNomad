@@ -1282,7 +1282,7 @@
   },
   "sources": {
     "packages/ui/postcss.config.js": "aca4c5d8a44abcaa54e72615c5d31f28b24d2e1f5651e22be318eadaf1d57144",
-    "packages/ui/src/components/instance/instance-shell2.tsx": "66cc2da5e0b8f3c56cd71be6e7914cfaf7efbc938ed1863fe8cb480b6ac67c60",
+    "packages/ui/src/components/instance/instance-shell2.tsx": "73d38c762743d6f5d0fdbf5c581324bf4b15efc4c716766eab373b01eb7e6091",
     "packages/ui/src/components/instance/shell/right-panel/components/WorkspaceTree.tsx": "d7a5fece63b366f70f2cd8b6826700c1a052812eda50dd518dcae07721d2d568",
     "packages/ui/src/components/instance/shell/right-panel/row-compact-actions.ts": "805d85e79b9279be23495643d69e5efcafef3b946819a1b488e2fb7b9abf7bad",
     "packages/ui/src/components/instance/shell/storage.ts": "b16b0b05343896ec3b7f069431942064aa8912bd85e528ce534d5649e6c55740",
