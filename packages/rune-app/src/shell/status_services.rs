@@ -261,6 +261,11 @@ impl Services {
             .or(self.plugins.backend.as_ref())
             .is_some_and(|backend| backend.client.supports(capability))
     }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(in crate::shell) fn fold_mcp(&mut self) {
+        self.mcp.expanded = false;
+    }
 }
 
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {

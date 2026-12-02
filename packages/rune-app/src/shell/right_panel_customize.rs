@@ -1789,6 +1789,7 @@ mod tests {
         crate::platform::block_on(async {
             let http = crate::files::test_http::Http::new().await;
             let mut backend = http.backend.clone();
+            backend.session.clear();
             backend.session_directory = Some("/repo".into());
 
             let mut s = crate::init();
@@ -1801,6 +1802,8 @@ mod tests {
             s.screen = crate::Screen::Chat {
                 launcher: Some(Box::new(launcher)),
             };
+            s.status_services.fold_mcp();
+            s.status_services.background_shells.expanded = false;
             s.status_services.bind(&backend);
             s.status_services.online(true);
             let mut tx = Tx::default();
@@ -1816,36 +1819,31 @@ mod tests {
                 wake_flag.store(true, Ordering::Release);
             });
 
-            // 1. Complete initial Status panel reads so PluginsPanel is settled and idle.
+            // 1. Complete the sole initial PluginsPanel GET so it is settled and idle.
             let _ = crate::strings::with_locale("en", || {
                 crate::shell::status_services::poll(&mut s, 1.0, &mut tx)
             });
-            let mut initial_plugins_replied = false;
+            let initial_get = http.accept().await;
+            assert!(
+                initial_get
+                    .header
+                    .starts_with("GET /api/workspaces/owned/plugin-controls?directory=%2Frepo "),
+                "{}",
+                initial_get.header
+            );
+            let snapshot = sample_missions_activation_reply("/repo", true)["snapshot"].clone();
+            initial_get.reply(200, snapshot).await;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-            while !initial_plugins_replied || s.status_services.plugins.reading() {
-                if let Ok(req) =
-                    tokio::time::timeout(std::time::Duration::from_millis(20), http.accept()).await
-                {
-                    if req
-                        .header
-                        .starts_with("GET /api/workspaces/owned/plugin-controls?directory=%2Frepo ")
-                    {
-                        let snapshot =
-                            sample_missions_activation_reply("/repo", true)["snapshot"].clone();
-                        req.reply(200, snapshot).await;
-                        initial_plugins_replied = true;
-                    } else {
-                        req.reply(501, serde_json::json!({})).await;
-                    }
-                }
-                let _ = crate::strings::with_locale("en", || {
-                    crate::shell::status_services::poll(&mut s, 1.1, &mut tx)
-                });
+            while !woken.load(Ordering::Acquire) {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "timed out waiting for initial plugin controls snapshot"
                 );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
+            let _ = crate::strings::with_locale("en", || {
+                crate::shell::status_services::poll(&mut s, 1.1, &mut tx)
+            });
             assert!(!s.status_services.plugins.reading());
 
             // 2. Dispatch Missions Global disable PATCH and return HTTP 500 (fallback Err(_) path).
