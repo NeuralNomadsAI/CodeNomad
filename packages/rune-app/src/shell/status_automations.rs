@@ -1,6 +1,6 @@
-//! Right-panel Status: Session `/automation` block (ST1).
+//! Right-panel Status: session `/automation` block.
 //! Lists live automations (sorted failed -> active by nextDueAt -> paused) above the Status
-//! sections, with pause/resume, delete confirmation, detail card, and collapsible `Terminées (N)`.
+//! sections, with pause/resume, delete confirmation, detail card, and collapsible finished list.
 
 use crate::{
     State,

@@ -86,6 +86,53 @@ fn assert_loopback_command(command: &std::process::Command) {
     }
 }
 
+fn is_isolated_test_root(
+    resolved: &Path,
+    actual_home: Option<&Path>,
+    temp_dir: Option<&Path>,
+    allow_temp_under_home: bool,
+) -> bool {
+    let Some(home) = actual_home else { return false };
+    if !resolved.starts_with(home) {
+        return true;
+    }
+    // On Windows, default `%TEMP%` lives under `%USERPROFILE%` (`AppData\Local\Temp`).
+    // Allow a dedicated child strictly inside that temp tree, never the home directory,
+    // `%TEMP%` itself, or user config/data folders.
+    allow_temp_under_home
+        && temp_dir.is_some_and(|temp| {
+            let under_temp_component = temp.strip_prefix(home).is_ok_and(|rel| {
+                rel.components().any(|component| {
+                    component
+                        .as_os_str()
+                        .to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("temp") || name.eq_ignore_ascii_case("tmp"))
+                })
+            });
+            temp != home && under_temp_component && resolved != temp && resolved.starts_with(temp)
+        })
+}
+
+fn scratch_base() -> PathBuf {
+    let temp = std::env::temp_dir();
+    let actual_home = std::env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
+    let outside_home = |path: &Path| {
+        dunce::canonicalize(path)
+            .ok()
+            .is_some_and(|canonical| actual_home.as_ref().is_none_or(|home| !canonical.starts_with(home)))
+    };
+    if outside_home(&temp) {
+        return temp;
+    }
+    if let Some(cargo_tmp) = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from)
+        && fs::create_dir_all(&cargo_tmp).is_ok()
+        && outside_home(&cargo_tmp)
+    {
+        return cargo_tmp;
+    }
+    temp
+}
+
 struct Server {
     child: Child,
     lines: mpsc::UnboundedReceiver<String>,
@@ -109,7 +156,12 @@ impl Server {
         let resolved = dunce::canonicalize(&root)
             .unwrap_or_else(|_| dunce::canonicalize(root.parent().unwrap()).unwrap().join(root.file_name().unwrap()));
         let actual_home = std::env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
-        assert!(actual_home.is_some_and(|home| !resolved.starts_with(home)), "Test root is under the user's home");
+        let actual_temp = dunce::canonicalize(std::env::temp_dir()).ok();
+        assert!(
+            is_isolated_test_root(&resolved, actual_home.as_deref(), actual_temp.as_deref(), cfg!(windows)),
+            "Test root is under the user's home: {}",
+            resolved.display()
+        );
         let (home, config, cwd) = (root.join("home"), root.join("config"), root.join("cwd"));
         for dir in [&home, &config, &cwd] {
             fs::create_dir_all(dir).unwrap();
@@ -205,7 +257,7 @@ fn user_bridges() -> Option<PathBuf> {
 
 fn scratch(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    std::env::temp_dir().join(format!("cnrs-{name}-{}-{nanos}", std::process::id()))
+    scratch_base().join(format!("cnrs-{name}-{}-{nanos}", std::process::id()))
 }
 
 /// The request `cli_manager.rs` writes on a raw socket; the whole answer, which needs `Connection: close`.
@@ -747,6 +799,32 @@ async fn serve_declares_missions_capability_without_bench_env() {
         }
         server.stop(b"").await;
     }
+}
+
+#[test]
+fn test_root_isolation_guard_rejects_home_and_allows_windows_temp_children() {
+    let home = Path::new("/users/dev");
+    let temp = Path::new("/users/dev/AppData/Local/Temp");
+    let nested_temp = Path::new("/users/dev/AppData/Local/Temp/session-2");
+    assert!(is_isolated_test_root(Path::new("/tmp/cnrs-1"), Some(home), Some(Path::new("/tmp")), false));
+    assert!(!is_isolated_test_root(home, Some(home), Some(temp), true));
+    assert!(!is_isolated_test_root(temp, Some(home), Some(temp), true));
+    assert!(!is_isolated_test_root(Path::new("/users/dev/.config/codenomad"), Some(home), Some(temp), true));
+    assert!(!is_isolated_test_root(
+        Path::new("/users/dev/AppData/Local/CodeNomad/cnrs-1"),
+        Some(home),
+        Some(Path::new("/users/dev/AppData/Local/CodeNomad")),
+        true,
+    ));
+    assert!(is_isolated_test_root(Path::new("/users/dev/AppData/Local/Temp/cnrs-1"), Some(home), Some(temp), true));
+    assert!(is_isolated_test_root(
+        Path::new("/users/dev/AppData/Local/Temp/session-2/cnrs-1"),
+        Some(home),
+        Some(nested_temp),
+        true,
+    ));
+    assert!(!is_isolated_test_root(Path::new("/users/dev/AppData/Local/Temp/cnrs-1"), Some(home), Some(temp), false));
+    assert!(!is_isolated_test_root(Path::new("/tmp/cnrs-1"), None, Some(Path::new("/tmp")), false));
 }
 
 #[test]

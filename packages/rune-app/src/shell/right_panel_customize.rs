@@ -1,4 +1,4 @@
-//! Right-panel customization (ST5 & ST6): tab and Status section order/visibility,
+//! Right-panel customization: tab and Status section order/visibility,
 //! drag-reorder and keyboard-reorder state, Solid-compatible JSON persistence, and popover view.
 
 use crate::{State, strings::t, workspace::RightPanelTab};

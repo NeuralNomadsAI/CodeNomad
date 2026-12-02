@@ -1,4 +1,4 @@
-//! Right-panel Status: Background Shells section (`ST2`), mirroring Solid `StatusTab.tsx`
+//! Right-panel Status: Background Shells section, mirroring Solid `StatusTab.tsx`
 //! (`renderBackgroundProcesses`) and `background-shell-row.tsx`.
 
 mod label;
