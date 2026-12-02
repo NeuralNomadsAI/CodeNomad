@@ -902,7 +902,7 @@ fn source_key_with_origin(
 }
 
 /// Compact user-message image attachment chip matching Solid `message-item.tsx` `.attachment-chip`
-/// (20×20 thumbnail + truncated filename + download icon + hover preview + click-to-enlarge, BA2).
+/// (20×20 thumbnail, truncated filename, download icon, hover preview, and click-to-enlarge).
 pub fn attachment_chip(
     s: &State,
     key: String,
