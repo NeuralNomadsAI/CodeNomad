@@ -1,0 +1,589 @@
+use super::{
+    Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Workspace, activate, capture,
+    drafts, new_tab, recover_missing_session_draft, same_folder, temporary,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform;
+use std::collections::HashSet;
+
+pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
+    let ui = s.workspace.as_ref()?;
+    let entry = ui.entries.get(ui.active)?;
+    let Tab::Workspace(saved) = &entry.saved else {
+        return None;
+    };
+    Some((&entry.key, saved))
+}
+
+pub(crate) fn contains_project(s: &State, id: &str) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| {
+        ui.entries.iter().any(|entry| {
+            entry
+                .project
+                .as_ref()
+                .is_some_and(|project| project.id == id)
+        })
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn revoke_cached_sessions(s: &mut State) {
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    for entry in &mut ui.entries {
+        if let Some(cache) = &mut entry.cache {
+            cache.revoke_pairing();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn has_wake_lock_eligible_work(s: &State) -> bool {
+    if !s.screen.is_launcher()
+        && super::super::cache::has_wake_lock_eligible_work(&s.phase, s.agent.as_ref())
+    {
+        return true;
+    }
+    s.workspace.as_ref().is_some_and(|ui| {
+        ui.entries.iter().any(|entry| {
+            entry
+                .cache
+                .as_ref()
+                .is_some_and(Cache::has_wake_lock_eligible_work)
+        })
+    })
+}
+
+pub(super) fn busy(s: &State) -> bool {
+    s.status_permissions.settling()
+        || s.transcript_display.messages.pending()
+        || s.temporary.in_flight()
+        || s.screen
+            .launcher()
+            .is_some_and(|l| l.pending || crate::launcher::saved_server::saving_recents(l))
+        || s.workspace.as_ref().is_some_and(|ui| !ui.ready)
+}
+
+pub fn input_ready(s: &State) -> bool {
+    s.workspace.as_ref().is_none_or(|ui| ui.ready)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store> {
+    s.workspace.as_ref()?.persistence.store.clone()
+}
+
+pub fn active_session(s: &State) -> Option<&str> {
+    let ui = s.workspace.as_ref()?;
+    match &ui.entries[ui.active].saved {
+        Tab::Workspace(w) => w.active_session_id.as_deref(),
+        Tab::Blank | Tab::SideCar(_) => None,
+    }
+}
+
+pub fn unselect_session(s: &mut State, id: &str) -> bool {
+    if active_session(s) != Some(id) {
+        return false;
+    }
+    let stream_deleted = crate::chat::events::drain_outgoing_incoming_deleted(s);
+    drafts::settle_outgoing_prompt(s);
+    capture(s);
+    drafts::drain_window_deleted_sessions(s);
+    let was_pending_deleted = {
+        let Some(ui) = &mut s.workspace else {
+            return false;
+        };
+        let entry = &mut ui.entries[ui.active];
+        let Tab::Workspace(saved) = &mut entry.saved else {
+            return false;
+        };
+        saved.active_session_id = None;
+        saved.view.restore_parent_session = None;
+        let pending = entry.pending_deleted.remove(id) || stream_deleted;
+        ui.changed();
+        ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
+        pending
+    };
+    if was_pending_deleted {
+        recover_missing_session_draft(s, id);
+    }
+    true
+}
+
+pub fn unselect_missing(s: &mut State, id: &str) -> bool {
+    if active_session(s) != Some(id) {
+        return false;
+    }
+    capture(s);
+    let stashed = s.temporary.stashed_for_snapshot();
+    {
+        let Some(ui) = &mut s.workspace else {
+            return false;
+        };
+        let entry = &mut ui.entries[ui.active];
+        let Tab::Workspace(saved) = &mut entry.saved else {
+            return false;
+        };
+        saved.active_session_id = None;
+        saved.view.restore_parent_session = None;
+        entry.pending_deleted.remove(id);
+        ui.changed();
+        ui.stage_with_stashed(stashed);
+    }
+    recover_missing_session_draft(s, id);
+    true
+}
+
+pub fn prepare_open(s: &mut State, tx: &mut Tx) -> bool {
+    if busy(s) {
+        return false;
+    }
+    if s.workspace
+        .as_ref()
+        .is_some_and(|ui| matches!(ui.entries[ui.active].saved, Tab::Workspace(_)))
+    {
+        if s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.entries.len() >= super::super::MAX_TABS)
+        {
+            return false;
+        }
+        let folder = s
+            .screen
+            .launcher()
+            .map(|l| l.folder.text.clone())
+            .unwrap_or_default();
+        new_tab(s, tx);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.folder = TextEdit::new(folder);
+        }
+    }
+    true
+}
+
+pub fn connected(s: &mut State) {
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    if let Some(l) = s.screen.launcher_mut() {
+        l.openings = ui.openings.clone();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let booting = s
+        .screen
+        .launcher()
+        .is_some_and(crate::launcher::Launcher::booting);
+    #[cfg(not(target_arch = "wasm32"))]
+    let directory = s
+        .screen
+        .launcher()
+        .and_then(|l| l.state_directory())
+        .or_else(|| {
+            #[cfg(not(target_os = "android"))]
+            if s.screen.launcher().is_some_and(|l| l.local_connection()) {
+                return platform::window_restore::profile_directory();
+            }
+            None
+        })
+        .or_else(platform::storage::configured_directory)
+        .or_else(|| {
+            let launcher = s.screen.launcher()?;
+            if launcher.booting() || launcher.local_connection() {
+                return None;
+            }
+            let base = launcher.connection.as_ref()?.base.as_str();
+            platform::storage::standalone_directory(base)
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    let connected_without_storage = !booting
+        && directory.is_none()
+        && !platform::storage::suppress_unbacked_warning()
+        && s.screen
+            .launcher()
+            .is_some_and(|l| l.connection.is_some() && !l.has_owned_server());
+    #[cfg(target_arch = "wasm32")]
+    let directory = None;
+    ui.persistence
+        .start(directory, &s.documents, s.wake.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    if connected_without_storage {
+        ui.persistence.mark_unbacked(&s.documents);
+    }
+    if ui.persistence.loading {
+        ui.ready = false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if booting && !ui.persistence.loading && ui.persistence.store.is_none() {
+        ui.ready = false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !booting && !ui.persistence.loading {
+        ui.ready = true;
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn profile_policy_changed(
+    s: &mut State,
+    policy: platform::storage::windows::RestorePolicy,
+) {
+    if let Some(ui) = s.workspace.as_mut() {
+        if let Some(store) = &ui.persistence.store {
+            store.refresh_profile_control();
+        }
+        ui.persistence.profile_policy = Some(policy);
+    }
+}
+
+pub(crate) fn renew_connection(s: &mut State) {
+    let Some(current) = s.screen.launcher().and_then(|l| l.connection.as_ref()) else {
+        return;
+    };
+    if let Some(ui) = &mut s.workspace {
+        for (index, item) in ui.entries.iter_mut().enumerate() {
+            if let Some(backend) = &mut item.binding
+                && backend.base == current.base
+                && backend.client.server_identity().is_some()
+                && backend.client.server_identity() == current.client.server_identity()
+            {
+                backend.client = current.client.clone();
+                backend.client_id.clone_from(&current.client_id);
+                if index != ui.active
+                    && item.cache.is_some()
+                    && let Tab::Workspace(w) = &item.saved
+                    && let Some(id) = &w.active_session_id
+                {
+                    item.rebind_after_send = Some(id.clone());
+                }
+            }
+        }
+    }
+}
+
+pub fn resume(s: &mut State, tx: &mut Tx) {
+    if s.screen.launcher().is_some_and(|l| {
+        l.project.is_none() && l.server_id.is_none() && (l.pending || l.error.is_some())
+    }) {
+        return;
+    }
+    if s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.ready && ui.entries[ui.active].project.is_none())
+    {
+        activate(s, tx);
+    }
+}
+
+pub(crate) fn waiting_saved_server(s: &State) -> Option<(&str, &str)> {
+    let l = s.screen.launcher()?;
+    let ui = s.workspace.as_ref().filter(|ui| ui.ready)?;
+    if l.saved_server.is_some() || l.project.is_some() || l.pending {
+        return None;
+    }
+    let active = &ui.entries[ui.active];
+    if active.server_restore_cancelled {
+        return None;
+    }
+    let Tab::Workspace(saved) = &active.saved else {
+        return None;
+    };
+    let id = saved.backend_id.as_deref()?;
+    (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
+}
+
+pub(crate) fn cancel_saved_server_restore(s: &mut State) {
+    if let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].server_restore_cancelled = true;
+    }
+}
+
+pub(crate) fn resume_saved_server(s: &mut State) {
+    let Some(ui) = s.workspace.as_mut() else {
+        return;
+    };
+    let Some(l) = s.screen.launcher() else { return };
+    let item = &mut ui.entries[ui.active];
+    item.selected_server = crate::launcher::saved_server::capture(l);
+    if l.project.is_none()
+        && item.project.is_none()
+        && let Tab::Workspace(saved) = &item.saved
+        && saved.backend_id.as_deref()
+            == l.saved_server
+                .as_ref()
+                .map(|selected| selected.profile.id.as_str())
+    {
+        let saved = saved.clone();
+        crate::launcher::restore(s, saved);
+    }
+}
+
+pub fn retry(s: &mut State, tx: &mut Tx) {
+    if let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].server_restore_cancelled = false;
+        ui.persistence.retry();
+        ui.persistence.retry_file_drafts(s.wake.clone());
+    }
+    tx.wake_after(std::time::Duration::ZERO);
+    connected(s);
+    resume(s, tx);
+}
+
+pub(in crate::workspace) fn backend_scope(
+    l: &crate::launcher::Launcher,
+) -> (Option<String>, Option<String>) {
+    if let Some(selected) = &l.saved_server {
+        return (Some(selected.profile.id.clone()), l.server_id.clone());
+    }
+    if l.local_connection() {
+        (None, None)
+    } else {
+        let backend_id = Some(if cfg!(target_arch = "wasm32") {
+            "web".into()
+        } else {
+            "external".into()
+        });
+        (backend_id, l.server_id.clone())
+    }
+}
+
+pub fn opened(s: &mut State, project: &Project) {
+    let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
+        return;
+    };
+    let (backend_id, _) = backend_scope(l);
+    let occurrence = (0..super::super::MAX_TABS as u64).find(|ordinal| !ui.entries.iter().any(|entry| {
+        matches!(&entry.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id) && w.occurrence == *ordinal)
+    })).unwrap_or(0);
+    let inherited_name = ui
+        .entries
+        .iter()
+        .find_map(|entry| match &entry.saved {
+            Tab::Workspace(w)
+                if same_folder(&w.folder, &project.path)
+                    && w.backend_id == backend_id
+                    && (backend_id.is_none() || w.server_id == l.server_id) =>
+            {
+                w.project_name.clone()
+            }
+            _ => None,
+        })
+        .or_else(|| {
+            ui.closed.iter().rev().find_map(|w| {
+                (same_folder(&w.folder, &project.path)
+                    && w.backend_id == backend_id
+                    && (backend_id.is_none() || w.server_id == l.server_id))
+                    .then(|| w.project_name.clone())
+                    .flatten()
+            })
+        });
+    let initial_name = inherited_name.or_else(|| {
+        if project.temporary {
+            let base = crate::shell::temporary::base_name();
+            Some(temporary::next_temporary_name(ui, &base))
+        } else {
+            None
+        }
+    });
+    let item = &mut ui.entries[ui.active];
+    if matches!(&item.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id))
+    {
+        if let Tab::Workspace(w) = &mut item.saved {
+            w.workspace_id = Some(project.id.clone());
+            w.temporary = project.temporary;
+            if w.temporary && w.project_name.is_none() {
+                w.project_name = initial_name;
+            }
+        }
+    } else {
+        let reopen_scope = ProjectScope {
+            backend_id: backend_id.clone(),
+            server_id: if backend_id.is_some() {
+                l.server_id.clone()
+            } else {
+                None
+            },
+            folder: project.path.clone(),
+        };
+        let closed_keys: std::collections::BTreeSet<String> = ui
+            .closed
+            .iter()
+            .filter(|w| reopen_scope.matches(w))
+            .flat_map(|w| {
+                w.drafts
+                    .keys()
+                    .chain(w.attachment_drafts.iter())
+                    .chain(w.attachment_parts.keys())
+            })
+            .cloned()
+            .collect();
+        let pending_keys: HashSet<String> = closed_keys.iter().cloned().collect();
+        let reopened_workspace = Workspace {
+            backend_id: backend_id.clone(),
+            server_id: if backend_id.is_some() {
+                l.server_id.clone()
+            } else {
+                None
+            },
+            folder: project.path.clone(),
+            project_name: initial_name,
+            temporary: project.temporary,
+            occurrence,
+            workspace_id: Some(project.id.clone()),
+            active_session_id: None,
+            drafts: std::collections::BTreeMap::new(),
+            attachment_drafts: std::collections::BTreeSet::new(),
+            attachment_parts: std::collections::BTreeMap::new(),
+            view: Default::default(),
+        };
+        let pending_deleted: Vec<String> = ui
+            .closed_pending_deleted
+            .iter()
+            .filter_map(|(scope, id)| scope.matches(&reopened_workspace).then(|| id.clone()))
+            .collect();
+        let item = &mut ui.entries[ui.active];
+        item.blank_cleanup.clear();
+        item.idle_markers.clear();
+        item.cleared.clear();
+        item.pending_drafts = pending_keys;
+        item.restored_drafts.clear();
+        item.derived_from.clear();
+        item.clear_authority.clear();
+        item.superseded_on_delete.clear();
+        item.pending_deleted.extend(pending_deleted);
+        item.saved = Tab::Workspace(reopened_workspace);
+        item.live_drafts.clear();
+        for id in &closed_keys {
+            drafts::sync_pending_closed_projections(ui, &reopen_scope, id);
+        }
+    }
+    let item = &mut ui.entries[ui.active];
+    item.project = Some(project.clone());
+    item.binding = l.connection.clone();
+    if cfg!(target_os = "windows") {
+        item.catalogue.schedule(ui.clock);
+    }
+    ui.changed();
+    s.command_palette.dismiss();
+    s.tab_rename.dismiss();
+}
+
+pub fn schedule_catalogue(s: &mut State) {
+    let allow = cfg!(target_os = "windows")
+        || cfg!(not(target_arch = "wasm32"))
+            && s.screen
+                .launcher()
+                .is_some_and(|l| l.creation_uncertain_linked.is_some());
+    if allow && let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].catalogue.schedule(ui.clock);
+    }
+}
+
+pub fn schedule_catalogue_refresh(s: &mut State) {
+    if let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].catalogue.schedule_urgent(ui.clock);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(l) = s.screen.launcher_mut() {
+        l.linked.mark_reload();
+    }
+}
+
+fn active_stream_matches_backend(s: &State, backend: &Backend) -> bool {
+    let active_binding = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .and_then(|entry| entry.binding.as_ref())
+        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()));
+    match active_binding {
+        Some(binding) => binding.client.same_connection(&backend.client),
+        None => s.screen.launcher().is_none(),
+    }
+}
+
+#[cfg(test)]
+pub fn has_conversation_stream(s: &State) -> bool {
+    s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        || s.workspace.as_ref().is_some_and(|ui| {
+            ui.entries.iter().any(|entry| {
+                entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(Cache::has_conversation_stream)
+            })
+        })
+}
+
+pub fn has_conversation_stream_for(s: &State, backend: &Backend) -> bool {
+    (s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend))
+        || s.workspace.as_ref().is_some_and(|ui| {
+            ui.entries.iter().any(|entry| {
+                entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(Cache::has_conversation_stream)
+                    && entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.client.same_connection(&backend.client))
+            })
+        })
+}
+
+#[cfg(test)]
+pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
+    let mut clients = Vec::new();
+    if s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && let Some(id) = &s.conversation_client_id
+    {
+        clients.push((id.clone(), s.conversation_stream_connected));
+    }
+    if let Some(ui) = &s.workspace {
+        for entry in &ui.entries {
+            if let Some(cache) = &entry.cache
+                && cache.has_conversation_stream()
+                && let Some(id) = cache.conversation_client_id()
+                && !clients.iter().any(|(existing, _)| existing == id)
+            {
+                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
+            }
+        }
+    }
+    clients
+}
+
+pub fn conversation_stream_clients_for(s: &State, backend: &Backend) -> Vec<(String, bool)> {
+    let mut clients = Vec::new();
+    if s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend)
+        && let Some(id) = &s.conversation_client_id
+    {
+        clients.push((id.clone(), s.conversation_stream_connected));
+    }
+    if let Some(ui) = &s.workspace {
+        for entry in &ui.entries {
+            if let Some(cache) = &entry.cache
+                && cache.has_conversation_stream()
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
+                && let Some(id) = cache.conversation_client_id()
+                && !clients.iter().any(|(existing, _)| existing == id)
+            {
+                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
+            }
+        }
+    }
+    clients
+}
