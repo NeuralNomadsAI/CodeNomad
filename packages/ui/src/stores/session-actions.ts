@@ -406,7 +406,12 @@ async function sendMessage(
       }
       // Preparation can establish the view predicate (for example, load the latest message window).
       operation.signal.throwIfAborted()
-      if (options.prepareAdmission) await options.prepareAdmission()
+      if (options.prepareAdmission) {
+        await options.prepareAdmission()
+        assertCurrent()
+        // Shown on the latest page as soon as it is loaded, while profile writes may still hold it.
+        projectSend()
+      }
       assertCurrent()
       const currentInstance = instances().get(instanceId)
       const currentSession = sessions().get(instanceId)?.get(sessionId)
@@ -435,12 +440,13 @@ async function sendMessage(
         } else break
         assertCurrent()
       }
+      // Released first so the final trim counts the dispatching row.
+      releaseSend(instanceId, messageId)
       reconcileSend()
       const input = { sessionID: sessionId, ...requestBody, ...(delivery ? { delivery } : {}),
         ...(delivery === "queue" ? { resume: false } : {}) }
       log.info("session.prompt", { instanceId, sessionId, requestBody: input })
       const onAccepted = delivery !== "queue" ? capturePromptAcknowledgement(instanceId, sessionId) : undefined
-      releaseSend(instanceId, messageId)
       dispatched()
       const result = await client.session.prompt(input, { signal })
       const confirmedId = result?.id || messageId

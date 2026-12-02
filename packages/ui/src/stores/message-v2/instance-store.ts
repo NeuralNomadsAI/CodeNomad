@@ -1986,7 +1986,8 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
   }
 
   function trimSessionMessages(sessionId: string, limit: number) {
-    const ids = state.sessions[sessionId]?.messageIds ?? []
+    // A send CodeNomad still holds may be removed or queued: it takes no loaded row's place.
+    const ids = (state.sessions[sessionId]?.messageIds ?? []).filter((id) => !isSendHeld(instanceId, id))
     const overflow = ids.length - Math.max(1, Math.floor(limit))
     for (const messageId of ids.slice(0, Math.max(0, overflow))) removeMessage(messageId, sessionId)
   }

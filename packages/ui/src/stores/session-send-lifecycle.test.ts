@@ -178,6 +178,8 @@ describe("optimistic send lifecycle", () => {
       const second = sendMessage(instanceId, sessionId, "second")
       const [firstId, secondId] = store.getSessionMessageIds(sessionId)
       assert.equal(heldSendDelivery(instanceId, secondId), "steer")
+      store.trimSessionMessages(sessionId, 1)
+      assert.deepEqual(store.getSessionMessageIds(sessionId), [firstId, secondId], "held rows take no loaded row's place")
 
       // The second send waits behind the first: cancelling it settles at once.
       cancelHeldSend(instanceId, secondId)
