@@ -24,7 +24,8 @@ export default function VersionPill() {
     if (refreshedUpdate !== undefined) {
       return refreshedUpdate
     }
-    return meta()?.update ?? null
+    const fallback = meta()?.update
+    return fallback && !fallback.rune ? fallback : null
   }
 
   const uiLabel = () => (uiVersion() ? t("versionPill.uiWithVersion", { version: uiVersion() }) : t("versionPill.ui"))

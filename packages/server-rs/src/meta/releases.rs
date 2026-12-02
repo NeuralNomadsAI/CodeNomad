@@ -46,7 +46,7 @@ struct InFlightGuard {
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        let mut state = self.app.releases.state.lock().unwrap();
+        let mut state = self.app.releases.state.lock().unwrap_or_else(|e| e.into_inner());
         state.in_flight = state.in_flight.saturating_sub(1);
         if state.feed == "stable" && !state.stable_checked && state.in_flight == 0 && !state.stable_due {
             state.stable_due = true;
