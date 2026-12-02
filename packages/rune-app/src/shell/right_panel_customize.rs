@@ -464,7 +464,7 @@ pub(super) fn popover_view(
             if s.current_scope(&scope_dismiss) {
                 s.status_services.customize.popover_open = false;
                 s.panel_scripts.forget_pending();
-                tx.return_focus("right-panel-customize-toggle", false);
+                tx.return_focus("right-panel-customize-toggle", tx.focus_visible());
             }
         },
         extensions,
@@ -1176,5 +1176,61 @@ mod tests {
         assert!(!from_newer_rune.is_section_hidden(SECTION_MCP));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keyboard_escape_from_customization_popover_restores_visible_focus_on_toggle() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut rt =
+            rune::Runtime::new(s, crate::view, (1400.0, 880.0), rune::Env::new(false, 1.0));
+        rt.poll = Some(crate::shell::status_services::poll);
+        rt.on_key = Some(crate::shell::keys);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Open customization popover via keyboard so keyboard focus visibility is active.
+        rt.update(|_, tx| tx.focus("right-panel-customize-toggle", true));
+        rt.frame(1.0 / 60.0);
+        let enter: rune::KeyEvent = rune::Key::Enter.into();
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.state.status_services.customize.popover_open,
+            "Enter on customize toggle must open customization popover"
+        );
+        assert!(rt.find("right-panel-customization-popover").is_some());
+
+        // Dismiss via Escape and verify focus returns to the toggle with visible focus ring.
+        let esc: rune::KeyEvent = rune::Key::Escape.into();
+        rt.key(esc.clone());
+        rt.key_up(esc);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            !rt.state.status_services.customize.popover_open,
+            "Escape must dismiss customization popover"
+        );
+        assert!(rt.find("right-panel-customization-popover").is_none());
+        let mut focused = None;
+        let mut focus_visible = false;
+        rt.update(|_, tx| {
+            focused = tx.focused().map(str::to_owned);
+            focus_visible = tx.focus_visible();
+        });
+        assert_eq!(
+            focused.as_deref(),
+            Some("right-panel-customize-toggle"),
+            "Escape must return focus to right-panel-customize-toggle"
+        );
+        assert!(
+            focus_visible,
+            "Escape from customization popover must preserve focus_visible() == true"
+        );
     }
 }

@@ -423,12 +423,16 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
     let available = h - 2.0 * inset;
     // Anchor the search popover to the left edge of the transcript instead of centering it.
     let [x, y] = position.unwrap_or([left + inset, top + inset]);
-    panel.w(width).max_h(available).pin(
-        Some((x - left).clamp(inset, (w - width - inset).max(inset))),
-        Some((y - top).clamp(inset, (h - height.min(available) - inset).max(inset))),
-        None,
-        None,
-    )
+    panel
+        .w(width)
+        .max_h(available)
+        .pin(
+            Some((x - left).clamp(inset, (w - width - inset).max(inset))),
+            Some((y - top).clamp(inset, (h - height.min(available) - inset).max(inset))),
+            None,
+            None,
+        )
+        .unmirrored()
 }
 
 pub fn close<S: 'static>(label: &str, action: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
@@ -740,4 +744,97 @@ fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() 
         .expect("query input");
     assert_eq!(query.border_color, None);
     assert_eq!(query.fill.a, 0.0);
+}
+
+#[cfg(test)]
+#[test]
+fn floating_history_search_drags_physically_right_in_rtl_without_teleportation() {
+    #[derive(Default)]
+    struct DragState {
+        position: Option<[f32; 2]>,
+        drag: Option<([f32; 2], Option<[f32; 2]>)>,
+        frame: std::rc::Rc<std::cell::Cell<[f32; 4]>>,
+    }
+
+    let mut rt = rune::Runtime::new(
+        DragState::default(),
+        |s, cx| {
+            let host = cx.window_layout("history-search-host").unwrap_or_default();
+            let height = cx
+                .layout_with("history-search", |rect| rect[3])
+                .unwrap_or_default();
+            let frame = s.frame.clone();
+            layout::with_appearance(true, || {
+                let handle = drag_handle(|s: &mut DragState, gesture, tx| match gesture {
+                    WindowDrag::Start => {
+                        let [x, y, _, _] = s.frame.get();
+                        s.drag = Some(([x, y], s.position));
+                    }
+                    WindowDrag::Move([dx, dy]) => {
+                        if let Some(([x, y], _)) = s.drag {
+                            s.position = Some([x + dx, y + dy]);
+                            tx.instant();
+                        }
+                    }
+                    WindowDrag::End(at) => {
+                        if let Some(([x, y], original)) = s.drag.take() {
+                            s.position = at.map(|[dx, dy]| [x + dx, y + dy]).or(original);
+                            tx.instant();
+                        }
+                    }
+                })
+                .key("history-search-drag");
+                let search_panel = panel()
+                    .key("history-search")
+                    .on_layout(move |_: &mut DragState, rect| frame.set(rect))
+                    .child(toolbar_row([handle]));
+                let overlay = floating(search_panel, s.position, host, height);
+                let host_box = layout::with_overlays(
+                    rune::el().key("history-search-host").w(760.0).h(360.0),
+                    vec![overlay],
+                );
+                rune::col()
+                    .w(800.0)
+                    .h(400.0)
+                    .pl(24.0)
+                    .pt(20.0)
+                    .dir(rune::Direction::Rtl)
+                    .child(host_box)
+            })
+        },
+        (800.0, 400.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    rt.frame(0.016);
+    rt.frame(0.016);
+
+    let panel_rect = |rt: &rune::Runtime<DragState>| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("history-search"))
+            .expect("history search panel")
+            .visible
+    };
+    let before = panel_rect(&rt);
+
+    let (hx, hy) = rt.find("history-search-drag").expect("drag handle");
+    rt.pointer_down(hx, hy);
+    rt.frame(0.016);
+    let on_down = panel_rect(&rt);
+    assert!(
+        (on_down[0] - before[0]).abs() <= 0.5 && (on_down[1] - before[1]).abs() <= 0.5,
+        "pointer_down in RTL must not teleport history search: before={before:?} on_down={on_down:?}"
+    );
+
+    rt.pointer_move(hx + 30.0, hy + 20.0);
+    rt.frame(0.016);
+    rt.pointer_up(hx + 30.0, hy + 20.0);
+    rt.frame(0.016);
+    let after = panel_rect(&rt);
+    assert!(
+        (after[0] - (before[0] + 30.0)).abs() <= 1.5
+            && (after[1] - (before[1] + 20.0)).abs() <= 1.5,
+        "RTL drag right (+dx) must move history search physically right: before={before:?} after={after:?}"
+    );
 }

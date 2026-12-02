@@ -235,9 +235,6 @@ pub fn customization_popover<S: 'static>(
                 .font(customize_font("font-weight-medium"))
                 .color(t.color("text-secondary")),
         );
-    let dismiss = Rc::new(on_dismiss);
-    let modal_dismiss = dismiss.clone();
-    let key_dismiss = dismiss;
     let popover = col()
         .key("right-panel-customization-popover")
         .role("dialog")
@@ -245,7 +242,7 @@ pub fn customization_popover<S: 'static>(
         .focusable(true)
         .tab_index(-1)
         .focus_return("right-panel-customize-toggle")
-        .modal_tx(true, move |s, tx| modal_dismiss(s, tx))
+        .modal_tx(true, on_dismiss)
         .w_full()
         .shrink()
         .min_h(0.0)
@@ -261,14 +258,6 @@ pub fn customization_popover<S: 'static>(
             tx.focus("right-panel-customization-popover", tx.focus_visible());
         })
         .on_background_press_tx(|_: &mut S, tx| tx.live_only())
-        .on_key(move |s, key, tx| {
-            if key.mods == rune::Mods::default() && key.key == rune::Key::Escape {
-                key_dismiss(s, tx);
-                true
-            } else {
-                false
-            }
-        })
         .child(
             col()
                 .key("right-panel-customization-grid")

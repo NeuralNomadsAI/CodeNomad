@@ -523,8 +523,7 @@ pub fn dock<S: 'static>(
     let default_left = (vw - width - margin).max(margin);
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
     let max_height = (vh - 2.0 * margin).max(0.0);
-    let panel_escape = close_rc.clone();
-    let panel_on_escape = close_rc;
+    let panel_escape = close_rc;
     let panel = floating
         .track_frame::<S>(
             col()
@@ -541,7 +540,6 @@ pub fn dock<S: 'static>(
                 .border(1.0, t.color("border-base"))
                 .on_press(|_: &mut S| {})
                 .on_mount(|_: &mut S, tx| tx.focus("live-voice-close", tx.focus_visible()))
-                .on_escape(move |s: &mut S, tx| panel_on_escape(s, tx))
                 .on_key_preview(move |s: &mut S, event, tx| {
                     if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
                         if !tx.key_repeat() {
