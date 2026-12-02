@@ -55,11 +55,23 @@ impl Device {
     }
 }
 
-/// Keeps `notice`, raised by a pasted image, while the paste's text lands as `text`.
-pub fn hold_notice(s: &mut State, notice: Option<String>, text: String) {
+/// Attaches `content`'s files or image; returns whether that consumed the paste and the notice
+/// this paste raised. An earlier notice stays as it was when the paste raises none.
+pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> (bool, Option<String>) {
+    let earlier = s.composer.device.notice.take();
+    let consumed = platform::device_picker::paste(s, content);
+    let raised = s.composer.device.notice.clone();
+    if raised.is_none() {
+        s.composer.device.notice = earlier;
+    }
+    (consumed, raised)
+}
+
+/// Keeps `notice`, raised by a pasted image, while the draft holds the text its paste landed.
+pub fn hold_notice(s: &mut State, notice: Option<String>) {
     if notice.is_some() {
         s.composer.device.notice = notice;
-        s.composer.device.keep_notice = Some(text);
+        s.composer.device.keep_notice = Some(s.draft.text.clone());
     }
 }
 

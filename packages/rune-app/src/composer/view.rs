@@ -900,22 +900,22 @@ fn editor(
             }
             // Native Ctrl+V reads the clipboard itself (`clipboard::request`); this hook hears the
             // field's edit-menu paste (the Android selection toolbar) and every web paste.
-            if platform::device_picker::paste(s, content) {
+            let (consumed, notice) = super::device::paste(s, content);
+            if consumed {
                 return true;
             }
             // A refused image's notice outlives the edits that land the text beside it.
-            let notice = content.image().and(s.composer.device.notice.clone());
             if super::long_paste::paste(s, content.text(), tx) {
-                super::device::hold_notice(s, notice, s.draft.text.clone());
+                super::device::hold_notice(s, notice);
                 return true;
             }
-            // Rune replaces the selection with the text once this hook returns.
-            let (a, b) = s.draft.range();
-            if let (Some(head), Some(tail)) = (s.draft.text.get(..a), s.draft.text.get(b..)) {
-                let landed = [head, content.text(), tail].concat();
-                super::device::hold_notice(s, notice, landed);
+            if notice.is_none() {
+                return false;
             }
-            false
+            s.draft.paste(content.text());
+            changed(s, tx);
+            super::device::hold_notice(s, notice);
+            true
         });
     #[cfg(not(target_arch = "wasm32"))]
     let input = {
