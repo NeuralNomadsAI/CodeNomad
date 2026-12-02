@@ -316,10 +316,9 @@ mod tests {
 
     #[test]
     fn background_shell_row_and_output_dialog_expose_accessible_controls() {
-        let position = output_window::Position::default();
         let mut rt = Runtime::new(
-            false,
-            move |dialog_open, _| {
+            (false, output_window::Position::default()),
+            |(dialog_open, position), _| {
                 layout::with_appearance(true, || {
                     let row_el = background_shell_row(
                         "sh_1",
@@ -331,8 +330,8 @@ mod tests {
                         "npm run dev --port 3000\nRunning",
                         "Stop and remove",
                         false,
-                        |_: &mut bool, _| {},
-                        |_: &mut bool, _| {},
+                        |_: &mut (bool, output_window::Position), _| {},
+                        |_: &mut (bool, output_window::Position), _| {},
                     );
                     let mut overlays = Vec::new();
                     if *dialog_open {
@@ -349,12 +348,12 @@ mod tests {
                             "\x1b[32mready\x1b[0m\n",
                             false,
                             false,
-                            &position,
+                            position,
                             None,
-                            |_: &mut bool, _| {},
-                            |_: &mut bool, _| {},
-                            Some(Box::new(|_: &mut bool, _| {})),
-                            |_: &mut bool| {},
+                            |_: &mut (bool, output_window::Position), _| {},
+                            |_: &mut (bool, output_window::Position), _| {},
+                            Some(Box::new(|_: &mut (bool, output_window::Position), _| {})),
+                            |_: &mut (bool, output_window::Position)| {},
                             &mut overlays,
                         );
                     }
@@ -372,7 +371,7 @@ mod tests {
         );
         assert!(row_a11y.contains("Stop and remove"), "{row_a11y}");
 
-        rt.update(|open, tx| {
+        rt.update(|(open, _), tx| {
             *open = true;
             tx.instant();
         });

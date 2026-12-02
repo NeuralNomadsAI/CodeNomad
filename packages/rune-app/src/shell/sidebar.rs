@@ -3480,6 +3480,12 @@ mod visual_parity_tests {
                 tx.focus("composer", false);
             });
             settle(&mut rt);
+            let before_edit = rt
+                .elements()
+                .into_iter()
+                .filter(|el| el.focused || el.path.contains("/composer"))
+                .map(|el| (el.path, el.role, el.focusable, el.focused, el.inert))
+                .collect::<Vec<_>>();
             let is_disabled = |item: &Value| {
                 item["states"]
                     .as_array()
@@ -3504,7 +3510,7 @@ mod visual_parity_tests {
                 let item = find_node(&edit_tree, id).unwrap_or_else(|| panic!("missing {id}"));
                 assert!(
                     !is_disabled(item),
-                    "SH10 Edit {id} must be enabled when composer text is selected: {item}"
+                    "Edit {id} must be enabled when composer text is selected: {item}; focus={before_edit:?}"
                 );
             }
             click(&mut rt, "titlebar-menu-cut");
@@ -3513,9 +3519,7 @@ mod visual_parity_tests {
                 "SH10 Edit Cut must remove selected composer text via TextEdit"
             );
 
-            // Opening Edit while a non-composer input (sidebar search, whose inner kit field is
-            // also keyed "input") is focused must keep composer Edit actions disabled and never
-            // mutate `s.draft`.
+            // Sidebar search and the composer both key their text input "input".
             click(&mut rt, "session-search-toggle");
             settle(&mut rt);
             rt.update(|s, tx| {
@@ -3537,8 +3541,8 @@ mod visual_parity_tests {
             ] {
                 let item = find_node(&other_tree, id).unwrap_or_else(|| panic!("missing {id}"));
                 assert!(
-                    is_disabled(item),
-                    "SH10 Edit {id} must stay disabled outside composer focus: {item}"
+                    !is_disabled(item),
+                    "Edit {id} must be enabled when search is focused: {item}"
                 );
             }
             rt.key(rune::KeyEvent {

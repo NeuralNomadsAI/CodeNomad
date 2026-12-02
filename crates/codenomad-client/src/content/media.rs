@@ -386,8 +386,8 @@ fn tool_pictures_decodes_screenshot_deferred_and_read_png_and_attachments() {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn tool_pictures_retains_non_image_files_from_content_and_attachments() {
+#[test]
+fn tool_pictures_retains_non_image_files_from_content_and_attachments() {
     use serde_json::json;
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
     let mixed = json!({
@@ -420,8 +420,14 @@ async fn tool_pictures_retains_non_image_files_from_content_and_attachments() {
         non_img_items[0].source,
         PictureSource::Inline("bm90ZXM=".into())
     );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     assert_eq!(
-        non_img_items[0].source.download().await.unwrap().as_slice(),
+        rt.block_on(non_img_items[0].source.download())
+            .unwrap()
+            .as_slice(),
         b"notes"
     );
     assert_eq!(

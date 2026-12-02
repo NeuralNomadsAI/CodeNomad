@@ -1362,7 +1362,6 @@ fn anchored_popover_gaps_match_solid() {
                         "Filter message types",
                         el().size(120.0, 24.0),
                         el().size(120.0, 48.0),
-                        viewport_rect,
                         240.0,
                         500.0,
                         |_, _| {},

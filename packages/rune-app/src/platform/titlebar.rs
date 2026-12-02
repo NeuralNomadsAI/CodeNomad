@@ -37,9 +37,19 @@ pub(crate) struct MenuState {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone)]
-struct EditTarget {
-    anchor: String,
-    path: String,
+enum EditTarget {
+    Composer,
+    Field { anchor: String, path: String },
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl EditTarget {
+    fn anchor(&self) -> &str {
+        match self {
+            Self::Composer => "composer",
+            Self::Field { anchor, .. } => anchor,
+        }
+    }
 }
 
 impl MenuState {
@@ -279,13 +289,19 @@ pub(crate) fn native_locale_for_test(state: &State) -> Option<&'static str> {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
+    let composer =
+        tx.focus_within("composer") && s.composer_active() && !s.composer_editing_locked();
     s.titlebar_menu.open = Some(menu);
     s.titlebar_menu.open_in_submenu = false;
     s.titlebar_menu.scope = Some(s.input_scope.clone());
-    tx.read_elements(|s: &mut State, elements, tx| {
+    tx.read_elements(move |s: &mut State, elements, tx| {
         if s.titlebar_menu.is_open() {
-            s.titlebar_menu.edit_target = shell::focused_titlebar_editor(elements)
-                .map(|(anchor, path)| EditTarget { anchor, path });
+            s.titlebar_menu.edit_target = if composer {
+                Some(EditTarget::Composer)
+            } else {
+                shell::focused_titlebar_editor(elements)
+                    .map(|(anchor, path)| EditTarget::Field { anchor, path })
+            };
             tx.focus_when_shown("titlebar-menu-popover", false);
         }
     });
@@ -293,17 +309,13 @@ fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-fn send_edit_key(s: &mut State, target: EditTarget, key: rune::KeyEvent, tx: &mut Tx) {
+fn send_edit_key(s: &mut State, anchor: String, path: String, key: rune::KeyEvent, tx: &mut Tx) {
     let scope = s.input_scope.clone();
-    tx.focus(target.anchor, false);
+    tx.focus(anchor, false);
     tx.read_elements(move |_: &mut State, _, tx| {
         // The menu's focus return and the editor's focus must settle before routing the key.
         tx.read_elements(move |s: &mut State, elements, tx| {
-            if s.current_scope(&scope)
-                && elements
-                    .iter()
-                    .any(|el| el.path == target.path && el.focused)
-            {
+            if s.current_scope(&scope) && elements.iter().any(|el| el.path == path && el.focused) {
                 tx.send_key(key);
             }
         });
@@ -439,7 +451,7 @@ fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
         s.titlebar_menu
             .edit_target
             .as_ref()
-            .map_or(anchor, |target| target.anchor.as_str()),
+            .map_or(anchor, EditTarget::anchor),
         label,
         entries(s, menu, desktop),
         |s: &mut State, tx| {
@@ -562,13 +574,20 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
         }
         Menu::Edit => {
             let has_editor = s.titlebar_menu.edit_target.is_some();
-            let edit_action = |action: Action| {
+            let edit_action = |action: Action, command: &'static str| {
                 let target = s.titlebar_menu.edit_target.clone();
                 let event = action.edit_key(desktop);
-                move |s: &mut State, tx: &mut Tx| {
-                    if let (Some(target), Some(event)) = (target.clone(), event.clone()) {
-                        send_edit_key(s, target, event, tx);
+                move |s: &mut State, tx: &mut Tx| match target.clone() {
+                    Some(EditTarget::Composer) => {
+                        tx.focus("composer", false);
+                        crate::composer::clipboard::apply_edit_action(s, command, tx);
                     }
+                    Some(EditTarget::Field { anchor, path }) => {
+                        if let Some(event) = event.clone() {
+                            send_edit_key(s, anchor, path, event, tx);
+                        }
+                    }
+                    None => {}
                 }
             };
             vec![
@@ -578,7 +597,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::Undo),
-                    edit_action(Action::Undo),
+                    edit_action(Action::Undo, "undo"),
                 ),
                 menu_item(
                     "titlebar-menu-redo",
@@ -586,7 +605,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::Redo),
-                    edit_action(Action::Redo),
+                    edit_action(Action::Redo, "redo"),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -595,7 +614,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::Cut),
-                    edit_action(Action::Cut),
+                    edit_action(Action::Cut, "cut"),
                 ),
                 menu_item(
                     "titlebar-menu-copy",
@@ -603,7 +622,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::Copy),
-                    edit_action(Action::Copy),
+                    edit_action(Action::Copy, "copy"),
                 ),
                 menu_item(
                     "titlebar-menu-paste",
@@ -611,7 +630,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::Paste),
-                    edit_action(Action::Paste),
+                    edit_action(Action::Paste, "paste"),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -620,7 +639,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     has_editor,
                     None,
                     hint(Action::SelectAll),
-                    edit_action(Action::SelectAll),
+                    edit_action(Action::SelectAll, "select-all"),
                 ),
             ]
         }
@@ -814,6 +833,11 @@ pub(crate) fn handle_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> 
     }
     let _ = (s, event, tx);
     false
+}
+
+#[cfg(windows)]
+pub(crate) fn handle_new_window_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    accelerators::dispatch_windows_new_window(s, event, tx)
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

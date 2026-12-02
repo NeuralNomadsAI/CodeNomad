@@ -90,6 +90,17 @@ impl Action {
     }
 }
 
+#[cfg(windows)]
+pub(super) fn dispatch_windows_new_window(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !Action::NewWindow.matches(Desktop::Windows, event, tx) {
+        return false;
+    }
+    if !tx.key_repeat() {
+        new_window(s, tx);
+    }
+    true
+}
+
 #[test]
 fn keyboard_routes_match_each_targets_displayed_chords() {
     use rune::{Key, Mods};

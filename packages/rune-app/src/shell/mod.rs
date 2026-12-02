@@ -472,7 +472,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     #[cfg(windows)]
-    if crate::platform::titlebar::handle_key(s, event, tx) {
+    if crate::platform::titlebar::handle_new_window_key(s, event, tx) {
         return true;
     }
     if shortcuts::dispatch(s, event, tx) {
@@ -481,7 +481,6 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if handle_zoom_key(s, event, tx) {
         return true;
     }
-    #[cfg(not(windows))]
     if crate::platform::titlebar::handle_key(s, event, tx) {
         return true;
     }

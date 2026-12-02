@@ -28,6 +28,13 @@ fn primary_mods(shift: bool) -> Mods {
     }
 }
 
+fn session_new_mods() -> Mods {
+    Mods {
+        alt: cfg!(windows),
+        ..primary_mods(!cfg!(windows))
+    }
+}
+
 fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     let event = KeyEvent { key, mods };
     rt.key(event.clone());
@@ -200,10 +207,7 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
         l.project = Some(project.clone());
         workspace::opened(&mut s, &project);
         let mut rt = project_runtime(s);
-        let session_new = Mods {
-            alt: cfg!(windows),
-            ..primary_mods(!cfg!(windows))
-        };
+        let session_new = session_new_mods();
 
         // Uncertain prior creation blocks session-new.
         rt.state.phase = Phase::Ready;

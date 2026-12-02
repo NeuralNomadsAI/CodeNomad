@@ -31,7 +31,7 @@ fn session_new_resolves_authoritative_directory_and_honors_placement_hold() {
         let mut rt = project_runtime(s);
 
         // Unconfirmed worktree move hold blocks session-new.
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new_mods());
         assert!(!rt.state.screen.launcher().unwrap().pending);
 
         // Once released, Ready session-new queries the active session's authoritative directory
@@ -41,7 +41,7 @@ fn session_new_resolves_authoritative_directory_and_honors_placement_hold() {
             crate::git::session_directory(&rt.state),
             crate::git::SessionDirectory::ResolveSession(ref id) if id == "s-linked"
         ));
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new_mods());
         assert!(rt.state.screen.launcher().unwrap().pending);
 
         let mut saw_lookup = false;
