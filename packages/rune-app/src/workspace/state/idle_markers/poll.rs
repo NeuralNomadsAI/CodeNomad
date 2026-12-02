@@ -1,0 +1,382 @@
+use super::super::{State, Tab, Tx, Ui};
+use super::hints::{
+    apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration, spawn_parent_lookup,
+};
+use super::{
+    ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS, ACTIVE_HYDRATION_MAX_BACKOFF_SECS, ActiveContinuation,
+    ActiveHydrationReply, MAX_ACTIVE_CONTINUATION_RETRIES, MAX_ACTIVE_CONTINUATIONS,
+    MAX_TRACKED_SESSIONS, ParentLookupOutcome,
+};
+use crate::settings;
+use codenomad_client::TryRecvError;
+use std::collections::HashSet;
+
+pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
+    let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
+    let mut changed = false;
+    if let Some((generation, hints)) = s
+        .screen
+        .launcher()
+        .and_then(|l| l.catalogue_watch.as_ref())
+        .map(|watch| watch.take_session_activity())
+    {
+        changed |= apply_hints(ui, s, generation, hints, now, keep_unseen);
+    }
+    let active_index = ui.active;
+    let window_focused = s.notifications.main_window_focused();
+    let has_pending_interruption = s.agent.as_ref().is_some_and(|a| {
+        a.has_own_permissions() || a.has_own_forms() || (!a.dock_collapsed && !a.ids().is_empty())
+    });
+    let viewing_chat = window_focused && !s.screen.is_launcher() && !has_pending_interruption;
+    let shared_conn = s.screen.launcher().and_then(|l| l.connection.clone());
+    let auth_required = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+
+    for index in 0..ui.entries.len() {
+        let is_active = index == active_index;
+        observe_bound_tab(&mut ui.entries[index], is_active, s, now, keep_unseen);
+        if is_active {
+            if let Some(agent) = s.agent.as_ref() {
+                changed |=
+                    ui.entries[index]
+                        .idle_markers
+                        .reconcile_agent_pending(agent, now, keep_unseen);
+            }
+        } else {
+            let entry = &mut ui.entries[index];
+            if let Some(agent) = entry
+                .cache
+                .as_ref()
+                .and_then(crate::workspace::cache::Cache::agent)
+            {
+                changed |= entry
+                    .idle_markers
+                    .reconcile_agent_pending(agent, now, keep_unseen);
+            }
+        }
+        let (retry_changed, retry_deadline) =
+            ui.entries[index].idle_markers.poll_retry_deadlines(now);
+        changed |= retry_changed;
+        if is_active && let Some(deadline) = retry_deadline {
+            tx.wake_at(deadline);
+        }
+
+        let entry_backend = ui.entries[index]
+            .binding
+            .clone()
+            .or_else(|| shared_conn.clone());
+        let entry_project = ui.entries[index].project.clone();
+
+        // Drain `/api/session/active` hydration and launch initial/reconnect hydration when needed.
+        if let Some(hydration) = ui.entries[index].idle_markers.active_hydration.take() {
+            match hydration.reply.try_recv() {
+                Ok(ActiveHydrationReply::Snapshot(snapshot)) => {
+                    let still_current = entry_project
+                        .as_ref()
+                        .is_some_and(|p| p.id == hydration.workspace_id)
+                        && ui.entries[index].idle_markers.watch_generation == hydration.generation;
+                    if still_current {
+                        let prior_continuation =
+                            ui.entries[index].idle_markers.active_continuation.take();
+                        let next_steps = prior_continuation
+                            .as_ref()
+                            .map_or(1, |c| c.steps.saturating_add(1));
+                        let continue_cursor = snapshot
+                            .next_cursor
+                            .as_ref()
+                            .filter(|_| next_steps <= MAX_ACTIVE_CONTINUATIONS)
+                            .cloned();
+                        let applied_snapshot = if let Some(cursor) = continue_cursor {
+                            let mut merged_ids = prior_continuation
+                                .as_ref()
+                                .map_or_else(HashSet::new, |c| c.ids.clone());
+                            let mut merged_unresolved = prior_continuation
+                                .as_ref()
+                                .is_some_and(|c| c.had_unresolved)
+                                || snapshot.had_unresolved;
+                            for id in &snapshot.ids {
+                                if !merged_ids.contains(id)
+                                    && merged_ids.len() >= MAX_TRACKED_SESSIONS
+                                {
+                                    merged_unresolved = true;
+                                    break;
+                                }
+                                merged_ids.insert(id.clone());
+                            }
+                            ui.entries[index].idle_markers.active_continuation =
+                                Some(ActiveContinuation {
+                                    started_at: hydration.started_at,
+                                    ids: merged_ids,
+                                    had_unresolved: merged_unresolved,
+                                    next_cursor: cursor,
+                                    steps: next_steps,
+                                    retries: 0,
+                                });
+                            codenomad_client::catalog::ActiveSessions {
+                                ids: snapshot.ids,
+                                complete: false,
+                                next_cursor: snapshot.next_cursor,
+                                had_unresolved: merged_unresolved,
+                            }
+                        } else if let Some(mut cont) = prior_continuation {
+                            for id in snapshot.ids {
+                                if !cont.ids.contains(&id) && cont.ids.len() >= MAX_TRACKED_SESSIONS
+                                {
+                                    cont.had_unresolved = true;
+                                    break;
+                                }
+                                cont.ids.insert(id);
+                            }
+                            let merged_unresolved = cont.had_unresolved || snapshot.had_unresolved;
+                            let merged_complete = snapshot.next_cursor.is_none()
+                                && snapshot.complete
+                                && !merged_unresolved;
+                            codenomad_client::catalog::ActiveSessions {
+                                ids: cont.ids,
+                                complete: merged_complete,
+                                next_cursor: None,
+                                had_unresolved: merged_unresolved,
+                            }
+                        } else {
+                            snapshot
+                        };
+                        let mut roots = HashSet::new();
+                        for id in &applied_snapshot.ids {
+                            if entry_knows_root(&ui.entries[index], is_active, s, id) {
+                                roots.insert(id.clone());
+                            }
+                        }
+                        let proj_ref = entry_project.as_ref();
+                        let conn_ref = entry_backend.as_ref();
+                        let entry = &mut ui.entries[index];
+                        changed |= entry.idle_markers.apply_active_snapshot(
+                            &applied_snapshot,
+                            hydration.started_at,
+                            now,
+                            keep_unseen,
+                            |sid| {
+                                if roots.contains(sid) {
+                                    Some(None)
+                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
+                                    conn.session_parent_id(proj, sid).map(Some)
+                                } else {
+                                    None
+                                }
+                            },
+                        );
+                        entry.idle_markers.active_hydration_workspace =
+                            Some(hydration.workspace_id);
+                        if applied_snapshot.complete {
+                            entry.idle_markers.active_hydration_needed = false;
+                            entry.idle_markers.active_retry_after = None;
+                            entry.idle_markers.active_retry_backoff = 0.0;
+                        } else if entry.idle_markers.active_continuation.is_some() {
+                            // Forward cursor progress: continue promptly without backoff.
+                            entry.idle_markers.active_hydration_needed = true;
+                            entry.idle_markers.active_retry_after = None;
+                            entry.idle_markers.active_retry_backoff = 0.0;
+                        } else {
+                            entry.idle_markers.active_hydration_needed = true;
+                            let next_backoff = if entry.idle_markers.active_retry_backoff <= 0.0 {
+                                ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                            } else {
+                                (entry.idle_markers.active_retry_backoff * 2.0)
+                                    .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                            };
+                            entry.idle_markers.active_retry_backoff = next_backoff;
+                            let retry_at = now + next_backoff;
+                            entry.idle_markers.active_retry_after = Some(retry_at);
+                            tx.wake_at(retry_at);
+                        }
+                    }
+                }
+                Ok(ActiveHydrationReply::CursorRejected) => {
+                    let tracker = &mut ui.entries[index].idle_markers;
+                    if entry_project
+                        .as_ref()
+                        .is_some_and(|p| p.id == hydration.workspace_id)
+                        && tracker.watch_generation == hydration.generation
+                    {
+                        tracker.active_continuation = None;
+                        tracker.active_hydration_needed = true;
+                        let next_backoff = if tracker.active_retry_backoff <= 0.0 {
+                            ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                        } else {
+                            (tracker.active_retry_backoff * 2.0)
+                                .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                        };
+                        tracker.active_retry_backoff = next_backoff;
+                        let retry_at = now + next_backoff;
+                        tracker.active_retry_after = Some(retry_at);
+                        tx.wake_at(retry_at);
+                    }
+                }
+                Ok(ActiveHydrationReply::TransientFailure) | Err(TryRecvError::Closed) => {
+                    let tracker = &mut ui.entries[index].idle_markers;
+                    if entry_project
+                        .as_ref()
+                        .is_some_and(|p| p.id == hydration.workspace_id)
+                        && tracker.watch_generation == hydration.generation
+                    {
+                        // Retain an active cursor across bounded transient retries so a single
+                        // 503 on a resumed page does not restart from page 1.
+                        if let Some(cont) = tracker.active_continuation.as_mut() {
+                            if cont.retries < MAX_ACTIVE_CONTINUATION_RETRIES {
+                                cont.retries = cont.retries.saturating_add(1);
+                            } else {
+                                tracker.active_continuation = None;
+                            }
+                        }
+                        tracker.active_hydration_needed = true;
+                        let next_backoff = if tracker.active_retry_backoff <= 0.0 {
+                            ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                        } else {
+                            (tracker.active_retry_backoff * 2.0)
+                                .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                        };
+                        tracker.active_retry_backoff = next_backoff;
+                        let retry_at = now + next_backoff;
+                        tracker.active_retry_after = Some(retry_at);
+                        tx.wake_at(retry_at);
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    let still_current = entry_project
+                        .as_ref()
+                        .is_some_and(|p| p.id == hydration.workspace_id)
+                        && ui.entries[index].idle_markers.watch_generation == hydration.generation;
+                    if still_current {
+                        ui.entries[index].idle_markers.active_hydration = Some(hydration);
+                    }
+                }
+            }
+        }
+        if !auth_required
+            && let (Some(backend), Some(project)) = (entry_backend.clone(), entry_project.clone())
+        {
+            let tracker = &mut ui.entries[index].idle_markers;
+            if tracker.active_hydration_workspace.as_deref() != Some(project.id.as_str()) {
+                tracker.active_hydration_workspace = Some(project.id.clone());
+                tracker.active_continuation = None;
+                tracker.active_hydration_needed = true;
+                tracker.active_retry_after = None;
+                tracker.active_retry_backoff = 0.0;
+            }
+            if tracker.active_hydration.is_none() && tracker.active_hydration_needed {
+                let launch = if let Some(retry_at) = tracker.active_retry_after {
+                    if now < retry_at {
+                        tx.wake_at(retry_at);
+                        false
+                    } else {
+                        tracker.active_retry_after = None;
+                        true
+                    }
+                } else {
+                    true
+                };
+                if launch {
+                    let generation = tracker.watch_generation;
+                    let (after, started_at) = match &tracker.active_continuation {
+                        Some(cont) => (Some(cont.next_cursor.clone()), cont.started_at),
+                        None => (None, codenomad_client::stream::pending_observation()),
+                    };
+                    tracker.active_hydration = Some(spawn_active_hydration(
+                        s, backend, project, generation, after, started_at,
+                    ));
+                }
+            }
+        }
+
+        // Drain parent lookup completion and launch next queued lookup if needed.
+        if let Some(lookup) = ui.entries[index].idle_markers.parent_lookup.take() {
+            match lookup.reply.try_recv() {
+                Ok(outcome) => {
+                    let keep_changed = !matches!(outcome, ParentLookupOutcome::TransientFailure);
+                    if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
+                        &lookup.session_id,
+                        outcome,
+                        now,
+                    ) {
+                        tx.wake_at(retry_at);
+                    }
+                    changed |= keep_changed;
+                }
+                Err(TryRecvError::Closed) => {
+                    if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
+                        &lookup.session_id,
+                        ParentLookupOutcome::TransientFailure,
+                        now,
+                    ) {
+                        tx.wake_at(retry_at);
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    ui.entries[index].idle_markers.parent_lookup = Some(lookup);
+                }
+            }
+        }
+        if ui.entries[index].idle_markers.parent_lookup.is_none()
+            && let (Some(backend), Some(project)) = (entry_backend, entry_project)
+        {
+            for _ in 0..2 {
+                if let Some(wake) = ui.entries[index].idle_markers.refill_pending_parents(now) {
+                    tx.wake_at(wake);
+                }
+                while let Some(next_id) = ui.entries[index].idle_markers.pending_parents.pop_front()
+                {
+                    let Some(marker) = ui.entries[index].idle_markers.sessions.get(&next_id) else {
+                        continue;
+                    };
+                    if marker.parent_known {
+                        continue;
+                    }
+                    if let Some(retry_at) = marker.parent_retry_after
+                        && now < retry_at
+                    {
+                        tx.wake_at(retry_at);
+                        continue;
+                    }
+                    ui.entries[index].idle_markers.parent_lookup = Some(spawn_parent_lookup(
+                        s,
+                        backend.clone(),
+                        project.clone(),
+                        next_id,
+                    ));
+                    break;
+                }
+                if ui.entries[index].idle_markers.parent_lookup.is_some()
+                    || !ui.entries[index].idle_markers.pending_parents.is_empty()
+                {
+                    break;
+                }
+            }
+        }
+
+        if is_active && viewing_chat {
+            let active_session = match &ui.entries[index].saved {
+                Tab::Workspace(saved) => saved.active_session_id.clone(),
+                Tab::Blank | Tab::SideCar(_) => None,
+            };
+            if let Some(viewed_id) = active_session {
+                let known_root = entry_knows_root(&ui.entries[index], true, s, &viewed_id);
+                ui.entries[index]
+                    .idle_markers
+                    .mark_viewed(&viewed_id, keep_unseen, known_root);
+            }
+        }
+
+        let (visible, wake_deadline) = ui.entries[index]
+            .idle_markers
+            .idle_presentation(now, keep_unseen);
+        if let Some(deadline) = wake_deadline {
+            tx.wake_at(deadline);
+        }
+        if ui.entries[index].idle_markers.last_visible != visible {
+            ui.entries[index].idle_markers.last_visible = visible;
+            changed = true;
+        }
+    }
+    changed
+}

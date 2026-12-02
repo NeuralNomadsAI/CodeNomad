@@ -1,0 +1,160 @@
+//! Unseen session and subagent idle markers (`keepUnseenSubagentIdleStatus`), matching Solid
+//! `types/session.ts:getIdleSinceForStatusTransition`, `stores/session-status.ts`, and
+//! `stores/session-state.ts:markViewedSessionIdleSeen`.
+mod api;
+mod hints;
+mod hydration;
+mod poll;
+mod reconcile;
+#[cfg(test)]
+mod tests;
+mod tracker;
+
+#[cfg(test)]
+pub(crate) use api::fixture_session_marker;
+pub(crate) use api::{
+    clear_session_badge, session_badge_state, session_children_ids, session_parent_id,
+};
+pub(super) use poll::poll;
+
+use codenomad_client::{Receiver, Sender};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Matches Solid `IDLE_STATUS_VISIBILITY_MS = 5000`.
+pub(crate) const IDLE_STATUS_VISIBILITY_SECS: f64 = 5.0;
+const MAX_TRACKED_SESSIONS: usize = 4096;
+const MAX_PENDING_PARENTS: usize = 512;
+const ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS: f64 = 2.0;
+const ACTIVE_HYDRATION_MAX_BACKOFF_SECS: f64 = 30.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SessionRowStatus {
+    NeedsPermission,
+    NeedsInput,
+    Retrying {
+        seconds: u64,
+        attempt: u32,
+        message: String,
+    },
+    Working,
+    Compacting,
+    Interrupted,
+    Idle,
+}
+
+#[derive(Clone, Debug)]
+struct RetryMarker {
+    next_at: f64,
+    attempt: u32,
+    message: String,
+    last_seconds: u64,
+    recovering: bool,
+}
+
+const MAX_RETRY_REMAINING_SECS: f64 = 365.0 * 86_400.0;
+
+/// Computes remaining retry seconds and next wake deadline, matching Solid `getRetrySeconds`.
+pub(crate) fn retry_seconds_and_wake(next_at: f64, now: f64) -> (u64, Option<f64>) {
+    if !next_at.is_finite() || !now.is_finite() {
+        return (0, None);
+    }
+    let remaining = (next_at - now).clamp(0.0, MAX_RETRY_REMAINING_SECS);
+    let seconds = remaining.round() as u64;
+    let clamped_target = now + remaining;
+    let wake =
+        (seconds > 0).then(|| (clamped_target - (seconds as f64 - 0.5) + 0.001).max(now + 0.05));
+    (seconds, wake)
+}
+
+#[derive(Clone, Debug, Default)]
+struct SessionMarker {
+    parent_id: Option<String>,
+    parent_known: bool,
+    parent_retry_after: Option<f64>,
+    parent_retry_backoff: f64,
+    working: bool,
+    compacting: bool,
+    interrupted: bool,
+    idle_since: Option<f64>,
+    activity_observed: u64,
+    pending_permissions: HashMap<String, u64>,
+    pending_forms: HashMap<String, u64>,
+    retry: Option<RetryMarker>,
+}
+
+impl SessionMarker {
+    fn has_live_activity(&self) -> bool {
+        self.working
+            || self.retry.is_some()
+            || !self.pending_permissions.is_empty()
+            || !self.pending_forms.is_empty()
+    }
+}
+
+enum ParentLookupOutcome {
+    Resolved(Option<String>),
+    ConfirmedAbsent,
+    TransientFailure,
+}
+
+struct ParentLookup {
+    session_id: String,
+    reply: Receiver<ParentLookupOutcome>,
+    _cancel: Sender<()>,
+}
+
+enum ActiveHydrationReply {
+    Snapshot(codenomad_client::catalog::ActiveSessions),
+    CursorRejected,
+    TransientFailure,
+}
+
+struct ActiveHydration {
+    workspace_id: String,
+    generation: u64,
+    started_at: u64,
+    reply: Receiver<ActiveHydrationReply>,
+    _cancel: Sender<()>,
+}
+
+struct ActiveContinuation {
+    started_at: u64,
+    ids: HashSet<String>,
+    had_unresolved: bool,
+    next_cursor: String,
+    steps: u8,
+    retries: u8,
+}
+
+const MAX_ACTIVE_CONTINUATIONS: u8 = 16;
+const MAX_ACTIVE_CONTINUATION_RETRIES: u8 = 4;
+
+#[derive(Default)]
+pub(crate) struct Tracker {
+    sessions: HashMap<String, SessionMarker>,
+    seen_interrupted: HashMap<String, u64>,
+    /// Monotonic observation stamp per session (including untracked Idle and Deleted events)
+    /// so an in-flight `/api/session/active` snapshot started earlier cannot resurrect them.
+    recent_activity: HashMap<String, u64>,
+    /// Directory provenance `(is_form, request_id) -> directory` learned from SSE hints or
+    /// `agent.external_request_dirs` so partial directory scans can prune settled requests.
+    request_dirs: HashMap<(bool, String), String>,
+    pending_parents: VecDeque<String>,
+    parent_lookup: Option<ParentLookup>,
+    active_hydration: Option<ActiveHydration>,
+    active_continuation: Option<ActiveContinuation>,
+    active_hydration_workspace: Option<String>,
+    active_hydration_needed: bool,
+    active_retry_after: Option<f64>,
+    active_retry_backoff: f64,
+    bound_working: Option<(String, bool)>,
+    last_visible: bool,
+    watch_generation: u64,
+    reconciled_agent_instance: u64,
+    reconciled_external_perms_rev: u64,
+    reconciled_forms_rev: u64,
+    reconciled_own_perms_rev: u64,
+    reconciled_own_forms_rev: u64,
+    reconciled_external_requests_rev: u64,
+    settled_requests: crate::agent::SettledRequests,
+}
