@@ -261,6 +261,21 @@ fn create_view<S: 'static>(
     )
     .key("mission-one-time-goal");
 
+    let goal_hint_owner = owner.clone();
+    let goal_info = chrome::info_tip(
+        goal_label,
+        t("missions.scheduling.coordinatorGoalHint"),
+        draft.coordinator_goal_hint_open,
+        move |state: &mut S| {
+            if let Some(panel) = goal_hint_owner.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.coordinator_goal_hint_open = !d.coordinator_goal_hint_open;
+            }
+        },
+    )
+    .key("mission-one-time-goal-info");
+
     let mut body = mtheme::editor_body()
         .child(briefs_view::choose_button(
             BriefEditor::Create,
@@ -312,7 +327,7 @@ fn create_view<S: 'static>(
         body = body
             .child(chrome::setting_row_with_info(
                 goal_label,
-                None,
+                Some(goal_info),
                 goal_checkbox,
             ))
             .child(followed_sources(draft, locked, owner.clone()));

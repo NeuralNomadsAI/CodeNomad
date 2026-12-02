@@ -83,6 +83,12 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
+        let prev_cal_missions: Vec<(String, Option<String>)> = self
+            .calendars
+            .entries
+            .iter()
+            .map(|cal| (cal.id.clone(), cal.current_mission_id().map(str::to_owned)))
+            .collect();
         let (cal_changed, cal_mutated, cal_created) =
             self.calendars
                 .poll(self.visible, &self.backend, &self.reads, &self.wake);
@@ -115,6 +121,26 @@ impl Panel {
                 } else {
                     self.start(kind, Read::Refresh);
                 }
+            }
+        } else if cal_changed
+            && self.visible
+            && self.calendars.loaded
+            && !self.calendars.failed
+            && !self.calendars.unavailable
+            && self.loaded(Kind::Summaries)
+            && self.calendars.entries.iter().any(|cal| {
+                cal.current_mission_id().is_some_and(|mid| {
+                    !self.summaries.iter().any(|row| row.id == mid)
+                        && !prev_cal_missions.iter().any(|(cid, prev_mid)| {
+                            cid == &cal.id && prev_mid.as_deref() == Some(mid)
+                        })
+                })
+            })
+        {
+            if self.busy(Kind::Summaries) {
+                self.lanes[Kind::Summaries as usize].owed = true;
+            } else {
+                self.start(Kind::Summaries, Read::Refresh);
             }
         }
         let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);

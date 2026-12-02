@@ -321,6 +321,7 @@ pub(crate) struct CalendarEditor {
     pub(crate) task_mode: TaskMode,
     pub(crate) coordinator_session_id: Option<String>,
     pub(crate) coordinator_goal: bool,
+    pub(crate) coordinator_goal_hint_open: bool,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -452,6 +453,7 @@ impl CalendarEditor {
             task_mode: view.mission.task_mode.unwrap_or(TaskMode::Native),
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
             coordinator_goal: view.coordinator_goal(),
+            coordinator_goal_hint_open: false,
             schedule: ScheduleDraft {
                 default_zone,
                 retained_opaque,

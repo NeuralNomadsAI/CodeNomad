@@ -997,3 +997,56 @@ mod http_tests {
         });
     }
 }
+
+#[test]
+fn calendar_last_outcome_unread_deserializes_cleanly() {
+    let payload = json!({
+        "calendars": [{
+            "id": "cal_events",
+            "title": "PR watcher",
+            "paused": false,
+            "missionID": "msn_1",
+            "mission": {
+                "title": "PR watcher",
+                "objective": "Watch PRs",
+                "template": "custom",
+                "taskMode": "native",
+                "profiles": {
+                    "coordinator": {
+                        "agent": "build",
+                        "model": {"providerID": "anthropic", "id": "claude-sonnet"}
+                    },
+                    "roles": {
+                        "specialist": {
+                            "agent": "build",
+                            "model": {"providerID": "anthropic", "id": "claude-sonnet"}
+                        }
+                    }
+                }
+            },
+            "rules": [{
+                "automationID": "aut_1",
+                "trigger": {"type": "every", "every": "15 minutes", "tz": "UTC"},
+                "tz": "UTC",
+                "runCount": 3
+            }],
+            "last": {
+                "outcome": "unread",
+                "missionID": "msn_1",
+                "status": "completed",
+                "coordinatorSessionID": "ses_coord_1",
+                "launches": 1,
+                "history": [{"at": 1700000000000u64, "outcome": "completed"}],
+                "at": 1700000900000u64
+            }
+        }]
+    });
+    let outcome = settle_calendar(StatusCode::OK, payload).expect("unread outcome must decode");
+    let CalendarOutcome::Ok(views) = outcome else {
+        panic!("expected Ok calendar list");
+    };
+    assert_eq!(views.len(), 1);
+    let last = views[0].last.as_ref().expect("last run present");
+    assert_eq!(last.outcome, CalendarLastOutcome::Unread);
+    assert_eq!(last.mission_id.as_deref(), Some("msn_1"));
+}

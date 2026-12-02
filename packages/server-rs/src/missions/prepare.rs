@@ -143,15 +143,47 @@ struct Prepare {
     watched: Option<Vec<String>>,
     #[serde(rename = "coordinatorSessionID")]
     coordinator: Option<String>,
+    #[serde(rename = "coordinatorGoal")]
+    coordinator_goal: Option<bool>,
     start_on_creation: Option<bool>,
     launch: Option<Value>,
     observe_only: Option<bool>,
+}
+
+fn select_source_mission(missions: &[Value], who: &Value) -> Result<Option<String>, Error> {
+    let marker = who["metadata"].get("codenomad.mission");
+    if marker.is_some_and(|m| !m["missionID"].is_string()) {
+        return Err(refusal(REFUSED));
+    }
+    let marker_id = marker.and_then(|m| m["missionID"].as_str());
+    let memberships: Vec<&Value> = missions.iter().filter(|m| bridge::recorded(m, who)).collect();
+    // A conversation may take part in several active Missions. The source stays stable
+    // across rereads: the marked one when active, otherwise the oldest by (createdAt, id).
+    let mut active: Vec<&Value> = memberships.iter().copied().filter(|m| m["status"] == "active").collect();
+    active.sort_by(|a, b| {
+        let a_at = a["createdAt"].as_f64().unwrap_or(f64::INFINITY);
+        let b_at = b["createdAt"].as_f64().unwrap_or(f64::INFINITY);
+        let a_id = a["id"].as_str().unwrap_or_default();
+        let b_id = b["id"].as_str().unwrap_or_default();
+        a_at.total_cmp(&b_at).then_with(|| a_id.cmp(b_id))
+    });
+    let primary = marker_id
+        .and_then(|mid| active.iter().copied().find(|m| m["id"].as_str() == Some(mid)))
+        .or_else(|| active.first().copied());
+    let selected = primary
+        .map(|m| &m["id"])
+        .or_else(|| marker.map(|m| &m["missionID"]))
+        .or_else(|| memberships.into_iter().max_by_key(|m| m["updatedAt"].as_u64()).map(|m| &m["id"]));
+    selected
+        .map(|mid| mid.as_str().ok_or_else(|| refusal(REFUSED)).map(str::to_owned))
+        .transpose()
 }
 
 /// The actual author may be an ordinary descendant; the source is the nearest
 /// proven Mission membership, not a user-supplied ancestor or a graph edge.
 async fn source(app: &App, scope: &Scope, author: &Value) -> Result<Option<String>, Error> {
     let s = snapshot(app, scope).await?;
+    let missions = s["missions"].as_array().ok_or_else(|| refusal(REFUSED))?;
     let mut who = author.clone();
     let mut seen = HashSet::new();
     for _ in 0..=32 {
@@ -163,22 +195,8 @@ async fn source(app: &App, scope: &Scope, author: &Value) -> Result<Option<Strin
         {
             return Err(refusal(REFUSED));
         }
-        let memberships = s["missions"].as_array().unwrap().iter().filter(|m| bridge::recorded(m, &who));
-        let mut active = memberships.clone().filter(|m| m["status"] == "active");
-        let primary = active.next();
-        if active.next().is_some() {
-            return Err(refusal(REFUSED));
-        }
-        let marker = who["metadata"].get("codenomad.mission");
-        if marker.is_some_and(|m| !m["missionID"].is_string()) {
-            return Err(refusal(REFUSED));
-        }
-        let selected = primary
-            .map(|m| &m["id"])
-            .or_else(|| marker.map(|m| &m["missionID"]))
-            .or_else(|| memberships.max_by_key(|m| m["updatedAt"].as_u64()).map(|m| &m["id"]));
-        if let Some(mid) = selected {
-            return Ok(Some(mid.as_str().ok_or_else(|| refusal(REFUSED))?.to_owned()));
+        if let Some(mid) = select_source_mission(missions, &who)? {
+            return Ok(Some(mid));
         }
         if who["parentID"].is_null() {
             return Ok(None);
@@ -272,11 +290,12 @@ pub(super) async fn prepare(
             "launch":launch,"watchedConversationIDs":watched});
         if let Some(notes) = &q.notes { config["notes"] = json!(notes); }
         if let Some(coordinator) = &q.coordinator { config["coordinatorSessionID"] = json!(coordinator); }
+        if q.coordinator_goal == Some(true) { config["coordinatorGoal"] = json!(true); }
         let start = q.start_on_creation == Some(true);
         let mut original = json!({"objective":objective,"template":q.template,"launch":launch,
             "watchedConversationIDs":watched,"startOnCreation":start});
         if let Some(title) = title { original["title"] = json!(title); }
-        for name in ["notes","coordinatorSessionID"] {
+        for name in ["notes","coordinatorSessionID","coordinatorGoal"] {
             if let Some(value) = config.get(name) { original[name] = value.clone(); }
         }
         let defaults = q.creation_defaults.unwrap_or(Value::Null);
@@ -335,6 +354,7 @@ pub(super) async fn prepare(
         if let Some(title) = title { input["title"] = json!(title); }
         if let Some(notes) = q.notes { input["notes"] = json!(notes); }
         if let Some(profiles) = profiles { input["profiles"] = profiles; }
+        if q.coordinator_goal == Some(true) { input["coordinatorGoal"] = json!(true); }
         if let Some(defaults) = q.creation_defaults {
             if defaults["profiles"] != input["profiles"] || defaults["taskMode"] != input["taskMode"] {
                 return Err(invalid());
@@ -420,4 +440,85 @@ pub(super) async fn prepare(
         Some("compare-models-required" | "compare-models-identical") => (Status::CONFLICT, e.1),
         _ => refusal(REFUSED),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mission(id: &str, status: &str, created_at: u64, updated_at: u64, session_id: &str) -> Value {
+        json!({
+            "id": id,
+            "status": status,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+            "actors": [{"sessionId": session_id, "location": {"directory": "/repo"}}]
+        })
+    }
+
+    #[test]
+    fn source_selects_marked_or_oldest_active_mission_when_in_multiple_active_missions() {
+        let missions = vec![
+            mission("msn_newer", "active", 200, 300, "ses_co"),
+            mission("msn_tie_b", "active", 100, 400, "ses_co"),
+            mission("msn_tie_a", "active", 100, 150, "ses_co"),
+            mission("msn_done", "completed", 50, 999, "ses_co"),
+        ];
+
+        // No marker -> oldest active by (createdAt, id) wins deterministically.
+        let unmarked = json!({"id": "ses_co", "location": {"directory": "/repo"}});
+        assert_eq!(select_source_mission(&missions, &unmarked).unwrap(), Some("msn_tie_a".into()));
+
+        // Marker naming an active mission -> marked active mission wins even when newer.
+        let marked_active = json!({
+            "id": "ses_co",
+            "location": {"directory": "/repo"},
+            "metadata": {"codenomad.mission": {"missionID": "msn_newer"}}
+        });
+        assert_eq!(select_source_mission(&missions, &marked_active).unwrap(), Some("msn_newer".into()));
+
+        // Marker naming a non-active mission -> falls back to oldest active mission.
+        let marked_done = json!({
+            "id": "ses_co",
+            "location": {"directory": "/repo"},
+            "metadata": {"codenomad.mission": {"missionID": "msn_done"}}
+        });
+        assert_eq!(select_source_mission(&missions, &marked_done).unwrap(), Some("msn_tie_a".into()));
+
+        // Invalid marker is still refused.
+        let bad_marker = json!({
+            "id": "ses_co",
+            "location": {"directory": "/repo"},
+            "metadata": {"codenomad.mission": {"missionID": 42}}
+        });
+        assert!(select_source_mission(&missions, &bad_marker).is_err());
+    }
+
+    #[test]
+    fn prepare_deserializes_optional_coordinator_goal_strictly() {
+        let with_goal: Prepare = serde_json::from_value(json!({
+            "requestID": "req_goal_1",
+            "objective": "Ship parity",
+            "template": "custom",
+            "coordinatorGoal": true
+        }))
+        .expect("coordinatorGoal: true must deserialize");
+        assert_eq!(with_goal.coordinator_goal, Some(true));
+
+        let without_goal: Prepare = serde_json::from_value(json!({
+            "requestID": "req_goal_2",
+            "objective": "Ship parity",
+            "template": "custom"
+        }))
+        .expect("omitted coordinatorGoal must deserialize");
+        assert_eq!(without_goal.coordinator_goal, None);
+
+        let invalid_goal = serde_json::from_value::<Prepare>(json!({
+            "requestID": "req_goal_3",
+            "objective": "Ship parity",
+            "template": "custom",
+            "coordinatorGoal": "yes"
+        }));
+        assert!(invalid_goal.is_err());
+    }
 }

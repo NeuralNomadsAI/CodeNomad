@@ -8,13 +8,15 @@ use super::{
     view::Scoped,
 };
 use crate::strings::t;
-use codenomad_client::missions::{
-    ActorState, BriefingDoc, BriefingItem, ContentSelector, Report, Task, TaskStatus,
+use codenomad_client::{
+    missions::{ActorState, BriefingDoc, BriefingItem, ContentSelector, Report, Task, TaskStatus},
+    session_goal::{Action as GoalAction, GoalStatus},
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     layout,
     missions::{self as mtheme, StatusTone},
+    status_panel::{self, AutomationBadgeTone, GoalLine},
 };
 use std::collections::HashSet;
 
@@ -27,6 +29,11 @@ pub(super) fn overview_body<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     let root = &snapshot.header.root;
+    if root.coordinator_goal()
+        && let Some(goal_el) = coordinator_goal_line(panel, scoped)
+    {
+        body = body.child(goal_el);
+    }
     let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
     let has_briefing = !has_summary && root.body("briefing").is_some_and(|b| b.characters > 0);
 
@@ -173,6 +180,70 @@ pub(super) fn overview_body<S: 'static>(
         ));
     }
     body
+}
+
+fn coordinator_goal_line<S: 'static>(panel: &Panel, scoped: &Scoped<S>) -> Option<El> {
+    let goal = panel.reader.coordinator_goal.goal()?;
+    let (status, tone) = match goal.status {
+        GoalStatus::Active => (
+            "instanceShell.goal.status.active",
+            AutomationBadgeTone::Active,
+        ),
+        GoalStatus::Paused => (
+            "instanceShell.goal.status.paused",
+            AutomationBadgeTone::Paused,
+        ),
+        GoalStatus::Complete => (
+            "instanceShell.goal.status.complete",
+            AutomationBadgeTone::Done,
+        ),
+    };
+    let rounds = goal.rounds.to_string();
+    let max = goal.max_rounds.to_string();
+    let rounds_label = t("instanceShell.goal.rounds")
+        .replace("{rounds}", &rounds)
+        .replace("{max}", &max);
+    let action_handler = |action: GoalAction| {
+        let owner = scoped.clone();
+        let goal_id = goal.id.clone();
+        move |s: &mut S, _: &mut Tx| {
+            if let Some(p) = owner.get(s) {
+                p.reader
+                    .coordinator_goal
+                    .run(&p.backend, &p.wake, &goal_id, action);
+            }
+        }
+    };
+    let toggle = match goal.status {
+        GoalStatus::Active => Some((
+            &status_panel::PAUSE,
+            t("instanceShell.goal.actions.pause"),
+            action_handler(GoalAction::Pause),
+        )),
+        GoalStatus::Paused => Some((
+            &status_panel::PLAY,
+            t("instanceShell.goal.actions.resume"),
+            action_handler(GoalAction::Resume),
+        )),
+        GoalStatus::Complete => None,
+    };
+    Some(status_panel::goal_line_with_prefix(
+        "mission-reader-goal",
+        GoalLine {
+            label: t("instanceShell.goal.label"),
+            status: t(status),
+            tone,
+            objective: &goal.objective,
+            reason: goal.reason.as_deref().unwrap_or_default(),
+            rounds: &format!("{rounds}/{max}"),
+            rounds_label: &rounds_label,
+            disabled: panel.reader.coordinator_goal.disabled(),
+            busy: panel.reader.coordinator_goal.busy(),
+        },
+        toggle,
+        t("instanceShell.goal.actions.clear"),
+        action_handler(GoalAction::Clear),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

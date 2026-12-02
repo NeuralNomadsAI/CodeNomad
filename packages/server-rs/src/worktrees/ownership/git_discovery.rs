@@ -76,6 +76,9 @@ pub async fn common_directory(dir: &Path) -> Option<PathBuf> {
 }
 
 pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
+    if let Ok(discovered) = strict_common_directory(dir).await {
+        return Ok(discovered);
+    }
     let out = crate::git::run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024)
         .await
         .map_err(|_| ())?;

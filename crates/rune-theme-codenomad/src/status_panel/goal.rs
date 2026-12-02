@@ -27,6 +27,16 @@ pub fn goal_line<S: 'static>(
     clear_label: &str,
     clear: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    goal_line_with_prefix("status-goal", line, toggle, clear_label, clear)
+}
+
+pub fn goal_line_with_prefix<S: 'static>(
+    prefix: &str,
+    line: GoalLine<'_>,
+    toggle: Option<(&'static Icon, &str, impl Fn(&mut S, &mut Tx) + 'static)>,
+    clear_label: &str,
+    clear: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let t = tokens(layout::dark());
     let (bg, fg) = line.tone.colors();
     let mut badge_text = t.text(TextRole::Small);
@@ -38,7 +48,11 @@ pub fn goal_line<S: 'static>(
         .radius(t.length(Length::ChipRadius).px())
         .fill(t.color(bg))
         .child(text(line.status).font(badge_text).color(t.color(fg)));
-    let summary_key = SUMMARY_KEY;
+    let summary_key = if prefix == "status-goal" {
+        SUMMARY_KEY.to_owned()
+    } else {
+        format!("{prefix}-summary")
+    };
     let single_line = single_line_summary(line.objective);
     let summary_label = if single_line.is_empty() {
         line.status.to_owned()
@@ -46,7 +60,7 @@ pub fn goal_line<S: 'static>(
         format!("{}: {}", line.status, single_line)
     };
     let summary = row()
-        .key(summary_key)
+        .key(summary_key.clone())
         .grow(1.0)
         .min_w(0.0)
         .items_center()
@@ -66,9 +80,9 @@ pub fn goal_line<S: 'static>(
                 .a11y_hidden(),
         );
     let summary =
-        super::overlays::passive_summary::<S>(summary_key, summary, line.objective, line.reason);
+        super::overlays::passive_summary::<S>(&summary_key, summary, line.objective, line.reason);
     row()
-        .key("status-goal-line")
+        .key(format!("{prefix}-line"))
         .full_width()
         .items_center()
         .gap(t.space(Space::Xs).px())
@@ -91,9 +105,11 @@ pub fn goal_line<S: 'static>(
                 .help(line.rounds_label),
         )
         .children(toggle.map(|(glyph, label, action)| {
-            goal_button(glyph, label, line.disabled, action).key("status-goal-toggle")
+            goal_button(glyph, label, line.disabled, action).key(format!("{prefix}-toggle"))
         }))
-        .child(goal_button(&TRASH_2, clear_label, line.disabled, clear).key("status-goal-clear"))
+        .child(
+            goal_button(&TRASH_2, clear_label, line.disabled, clear).key(format!("{prefix}-clear")),
+        )
 }
 
 fn single_line_summary(raw: &str) -> String {

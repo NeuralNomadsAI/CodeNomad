@@ -43,7 +43,9 @@ pub(crate) fn display_status(calendar: &CalendarView, summaries: &[Summary]) -> 
     }
     match calendar.last.as_ref().map(|last| last.outcome) {
         Some(CalendarLastOutcome::Launched) => DisplayStatus::InProgress,
-        Some(CalendarLastOutcome::Waiting | CalendarLastOutcome::Idle) => DisplayStatus::Waiting,
+        Some(
+            CalendarLastOutcome::Waiting | CalendarLastOutcome::Idle | CalendarLastOutcome::Unread,
+        ) => DisplayStatus::Waiting,
         None if linked.is_some() => DisplayStatus::Waiting,
         None => DisplayStatus::Running,
     }

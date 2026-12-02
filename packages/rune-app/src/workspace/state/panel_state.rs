@@ -852,6 +852,13 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
         Some(WorkspaceEvent::SessionMoved { workspace_id, .. }) if workspace_id == &project.id => {
             panel.activity_changed(ui.clock, None);
         }
+        Some(WorkspaceEvent::SessionGoalChanged {
+            workspace_id,
+            session_id,
+            snapshot,
+        }) if workspace_id == &project.id => {
+            panel.on_goal_changed(workspace_id, session_id, snapshot);
+        }
         None => panel.invalidate(None, ui.clock),
         _ => {}
     }
