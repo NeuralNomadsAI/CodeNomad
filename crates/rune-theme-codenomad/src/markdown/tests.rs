@@ -330,3 +330,102 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         "markdown table must draw horizontal row rules, bottom rule, and vertical column rules"
     );
 }
+
+#[test]
+fn prose_exposes_h1_through_h6_a11y_levels_and_keeps_deep_heading_typography() {
+    let source = concat!(
+        "# One\n\n",
+        "## Two\n\n",
+        "### Three\n\n",
+        "#### Four\n\n",
+        "##### Five\n\n",
+        "###### Six\n\n",
+        "> #### Nested Four\n",
+        "> ##### Nested Five\n",
+        "> ###### Nested Six\n",
+    );
+    let mut rt = rune::Runtime::new(
+        source,
+        |source, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                prose(
+                    source,
+                    false,
+                    false,
+                    false,
+                    None,
+                    |_: &mut &str, _, _| {},
+                    |_: &mut &str, _, _, _| {},
+                    |_| None,
+                    |_, _| true,
+                    |card, _| card,
+                    |card, _| card,
+                )
+            })
+        },
+        (720.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+
+    fn collect_headings<'a>(node: &'a serde_json::Value, out: &mut Vec<(&'a str, u64)>) {
+        if node.get("role").and_then(|r| r.as_str()) == Some("heading")
+            && let (Some(name), Some(level)) = (
+                node.get("name").and_then(|n| n.as_str()),
+                node.get("level").and_then(|l| l.as_u64()),
+            )
+        {
+            out.push((name, level));
+        }
+        if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
+            for child in children {
+                collect_headings(child, out);
+            }
+        }
+    }
+
+    let expected = [
+        ("One", 1),
+        ("Two", 2),
+        ("Three", 3),
+        ("Four", 4),
+        ("Five", 5),
+        ("Six", 6),
+        ("Nested Four", 4),
+        ("Nested Five", 5),
+        ("Nested Six", 6),
+    ];
+
+    let tree = rt.accessibility_json();
+    let mut ak_headings = Vec::new();
+    collect_headings(&tree, &mut ak_headings);
+    assert_eq!(
+        ak_headings, expected,
+        "AccessKit must preserve heading levels 1..=6 across split and nested headings"
+    );
+
+    let mirror: Vec<serde_json::Value> =
+        serde_json::from_str(&rt.a11y_json()).expect("valid web a11y_json");
+    let mirror_headings: Vec<(&str, u64)> = mirror
+        .iter()
+        .filter(|v| v["k"] == "heading")
+        .map(|v| (v["t"].as_str().unwrap(), v["l"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        mirror_headings, expected,
+        "web a11y mirror must preserve heading levels 1..=6 across split and nested headings"
+    );
+
+    let elements = rt.elements();
+    let height_of = |label: &str| {
+        elements
+            .iter()
+            .find(|el| el.role == "heading" && el.text.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("missing heading {label:?}"))
+            .rect[3]
+    };
+    assert!(
+        height_of("Four") > height_of("Five") && height_of("Five") > height_of("Six"),
+        "deep-heading segmentation must preserve descending H4 > H5 > H6 line heights"
+    );
+}

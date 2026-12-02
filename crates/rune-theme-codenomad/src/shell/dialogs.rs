@@ -486,4 +486,144 @@ mod tests {
             "clicking the dark overlay scrim outside the card must dismiss the dialog"
         );
     }
+
+    #[test]
+    fn modal_dialogs_trap_window_and_modal_scope_isolates_host_only() {
+        #[derive(Default)]
+        struct ScopeApp {
+            outside_clicks: usize,
+            host_clicks: usize,
+            modal_clicks: usize,
+            scoped: bool,
+        }
+        fn press_key(rt: &mut rune::Runtime<ScopeApp>, key: rune::Key) {
+            rt.key(rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            });
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+        }
+        fn click_key(rt: &mut rune::Runtime<ScopeApp>, key: &str) {
+            let (x, y) = rt
+                .find(key)
+                .unwrap_or_else(|| panic!("missing clickable element {key:?}"));
+            rt.pointer_move(x, y);
+            rt.frame(0.016);
+            rt.pointer_down(x, y);
+            rt.frame(0.016);
+            rt.pointer_up(x, y);
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+        }
+        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node["key"] == key {
+                return Some(node);
+            }
+            node["children"]
+                .as_array()?
+                .iter()
+                .find_map(|c| find_a11y(c, key))
+        }
+        fn focused_key(rt: &rune::Runtime<ScopeApp>) -> Option<String> {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.focused)
+                .and_then(|el| el.key)
+        }
+
+        let mut rt = rune::Runtime::new(
+            ScopeApp::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let outside = layout::button_tx("Outside", false, |s: &mut ScopeApp, _| {
+                        s.outside_clicks += 1;
+                    })
+                    .key("outside-btn");
+                    let host_btn = layout::button_tx("Host", false, |s: &mut ScopeApp, _| {
+                        s.host_clicks += 1;
+                    })
+                    .key("host-btn");
+                    let modal_a = layout::button_tx("Modal A", false, |s: &mut ScopeApp, _| {
+                        s.modal_clicks += 1;
+                    })
+                    .key("modal-a")
+                    .autofocus();
+                    let modal_b = layout::button_tx("Modal B", false, |s: &mut ScopeApp, _| {
+                        s.modal_clicks += 1;
+                    })
+                    .key("modal-b");
+                    let mut card = col()
+                        .key("scoped-dialog")
+                        .role("dialog")
+                        .label("Scoped Dialog")
+                        .w(220.0)
+                        .pad(Space::Sm)
+                        .separate(Space::Xs)
+                        .fill(tokens(true).color("surface-overlay"))
+                        .child(modal_a)
+                        .child(modal_b)
+                        .modal_tx(false, |_: &mut ScopeApp, _| {});
+                    if s.scoped {
+                        card = card.modal_scope("dialog-host");
+                    }
+                    let host = col()
+                        .key("dialog-host")
+                        .w(360.0)
+                        .h(260.0)
+                        .child(host_btn)
+                        .child(centered_modal_backdrop("scoped-dialog", card));
+                    col()
+                        .w_full()
+                        .h_full()
+                        .separate(Space::Sm)
+                        .child(outside)
+                        .child(host)
+                })
+            },
+            (600.0, 400.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.016);
+
+        // Whole-window modal (default): outside and host controls are both inert, Tab stays inside modal.
+        let tree = rt.accessibility_json();
+        assert!(find_a11y(&tree, "outside-btn").is_none());
+        assert!(find_a11y(&tree, "host-btn").is_none());
+        assert!(find_a11y(&tree, "modal-a").is_some());
+        click_key(&mut rt, "outside-btn");
+        assert_eq!(rt.state.outside_clicks, 0);
+        press_key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("modal-b"));
+        press_key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("modal-a"));
+
+        // Host-scoped modal (`El::modal_scope`): only "dialog-host" is inert; "outside-btn" stays live.
+        rt.update(|s, _| s.scoped = true);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let scoped_tree = rt.accessibility_json();
+        assert!(
+            find_a11y(&scoped_tree, "outside-btn").is_some(),
+            "controls outside modal_scope host must remain exposed in AccessKit"
+        );
+        assert!(
+            find_a11y(&scoped_tree, "host-btn").is_none(),
+            "controls inside modal_scope host outside the dialog must remain inert"
+        );
+        click_key(&mut rt, "outside-btn");
+        assert_eq!(
+            rt.state.outside_clicks, 1,
+            "controls outside modal_scope host must stay clickable"
+        );
+        click_key(&mut rt, "modal-a");
+        assert_eq!(rt.state.modal_clicks, 1);
+        press_key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("modal-b"));
+        press_key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("modal-a"));
+    }
 }

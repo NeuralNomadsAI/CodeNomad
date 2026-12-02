@@ -365,6 +365,8 @@ pub(crate) fn build_from(
         blend_over: Some(c("surface-canvas")),
         ring: None,
         invalid_text: false,
+        segments_fit_labels: false,
+        popover_escape: false,
         forced: None,
         metrics,
     }
