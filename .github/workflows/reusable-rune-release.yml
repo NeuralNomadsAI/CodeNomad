@@ -44,6 +44,8 @@ jobs:
       tag: ${{ steps.gate.outputs.tag }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
       android_release: ${{ steps.gate.outputs.android_release }}
+      plan_artifact_id: ${{ steps.plan-ref.outputs.plan_artifact_id }}
+      plan_sha256: ${{ steps.plan-ref.outputs.plan_sha256 }}
     steps:
       - name: Decide whether to run and resolve release metadata
         id: gate
@@ -226,29 +228,36 @@ jobs:
 
           PLAN="$RUNNER_TEMP/rune-release-plan.txt"
           if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
-            ARTIFACTS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=rune-release-plan&per_page=100")
-            EARLIEST=$(jq -c '[.[].artifacts[] | select(.name == "rune-release-plan")] | sort_by(.id) | .[0] // empty' <<< "$ARTIFACTS")
-            if [[ -n "$EARLIEST" ]]; then
-              if ! jq -e '.expired == false' <<< "$EARLIEST" >/dev/null; then
-                echo "Original Rune release plan artifact has expired and cannot be restored" >&2
+            RELEASES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100")
+            PLAN_RECORD=$(jq -r --arg run_id "$GITHUB_RUN_ID" '
+              [ .[][]
+                | (.body // "") | gsub("\r"; "") | split("\n")[]
+                | capture("^<!-- rune-release-plan: run_id=(?<run_id>[0-9]+) plan_artifact_id=(?<plan_artifact_id>[0-9]+) plan_sha256=(?<plan_sha256>[0-9a-f]{64}) sha=(?<sha>[0-9a-f]{40}) tag=(?<tag>[^ ]+) channel=(?<channel>alpha|stable) -->$")
+                | select(.run_id == $run_id)
+              ]
+              | if length == 0 then "" elif length == 1 then (.[0] | @json) else error("Ambiguous authenticated rune-release-plan markers for run " + $run_id) end
+            ' <<< "$RELEASES")
+            if [[ -n "$PLAN_RECORD" ]]; then
+              ARTIFACT_ID=$(jq -r '.plan_artifact_id' <<< "$PLAN_RECORD")
+              AUTH_PLAN_SHA256=$(jq -r '.plan_sha256' <<< "$PLAN_RECORD")
+              AUTH_SHA=$(jq -r '.sha' <<< "$PLAN_RECORD")
+              AUTH_TAG=$(jq -r '.tag' <<< "$PLAN_RECORD")
+              AUTH_CHANNEL=$(jq -r '.channel' <<< "$PLAN_RECORD")
+              if ! [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || ! [[ "$AUTH_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "Malformed authenticated rune-release-plan marker" >&2
                 exit 1
               fi
-              ARTIFACT_ID=$(jq -r '.id' <<< "$EARLIEST")
-              ARTIFACT_DIGEST=$(jq -r '.digest // empty' <<< "$EARLIEST")
-              if ! [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
-                echo "Invalid rune-release-plan artifact id: '${ARTIFACT_ID}'" >&2
-                exit 1
-              fi
+              META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+              jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+                '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-release-plan-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+                <<< "$META" >/dev/null
+              ARTIFACT_DIGEST=$(jq -r '.digest' <<< "$META")
               PLAN_ZIP=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-release-plan-XXXXXX")
               trap 'rm -f "$PLAN_ZIP"' EXIT
               gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$PLAN_ZIP"
-              if ! [[ "$ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                echo "Missing or invalid digest for rune-release-plan artifact ${ARTIFACT_ID}" >&2
-                exit 1
-              fi
               read -r ZIP_SHA256 _ < <(sha256sum "$PLAN_ZIP")
               if [[ "sha256:${ZIP_SHA256}" != "$ARTIFACT_DIGEST" ]]; then
-                echo "Digest mismatch for rune-release-plan artifact ${ARTIFACT_ID}" >&2
+                echo "Digest mismatch for authenticated rune-release-plan artifact ${ARTIFACT_ID}" >&2
                 exit 1
               fi
               if [[ "$(unzip -Z1 "$PLAN_ZIP")" != "rune-release-plan.txt" ]]; then
@@ -257,6 +266,11 @@ jobs:
               fi
               unzip -p "$PLAN_ZIP" rune-release-plan.txt > "$PLAN"
               rm -f "$PLAN_ZIP"
+              read -r ACTUAL_PLAN_SHA256 _ < <(sha256sum "$PLAN")
+              if [[ "$ACTUAL_PLAN_SHA256" != "$AUTH_PLAN_SHA256" ]]; then
+                echo "Payload SHA-256 mismatch for restored rune-release-plan (${ACTUAL_PLAN_SHA256} != ${AUTH_PLAN_SHA256})" >&2
+                exit 1
+              fi
 
               PLAN_RUN_ID="" PLAN_CHANNEL="" PLAN_INPUT_REF="" PLAN_ANDROID_RELEASE=""
               SHOULD_RUN="" SHA="" BASE_VERSION="" VERSION="" TAG="" PRERELEASE=""
@@ -301,8 +315,12 @@ jobs:
                 echo "Restored Rune release plan run_id '${PLAN_RUN_ID}' does not match current run '${GITHUB_RUN_ID}'" >&2
                 exit 1
               fi
-              if [[ "$PLAN_CHANNEL" != "$CHANNEL" ]]; then
+              if [[ "$PLAN_CHANNEL" != "$CHANNEL" || "$PLAN_CHANNEL" != "$AUTH_CHANNEL" ]]; then
                 echo "Restored Rune release plan channel '${PLAN_CHANNEL}' does not match '${CHANNEL}'" >&2
+                exit 1
+              fi
+              if [[ "$SHA" != "$AUTH_SHA" || "$TAG" != "$AUTH_TAG" ]]; then
+                echo "Restored Rune release plan sha/tag does not match authenticated release record" >&2
                 exit 1
               fi
               if [[ "$PLAN_INPUT_REF" != "$INPUT_REF" ]]; then
@@ -310,7 +328,7 @@ jobs:
                 exit 1
               fi
               if [[ "$PLAN_ANDROID_RELEASE" != "$ANDROID_RELEASE" ]]; then
-                echo "Restored Rune release plan android_release '${PLAN_ANDROID_RELEASE}' does not match current configuration '${ANDROID_RELEASE}'" >&2
+                echo "Restored Rune release plan android_release '${PLAN_ANDROID_RELEASE}' does not match current configuration '${ANDROID_RELEASE}'. Start a new workflow dispatch pinned to ${SHA} to change Android signing mode." >&2
                 exit 1
               fi
               if [[ "$INPUT_REF" =~ ^[0-9a-fA-F]{40}$ && "$SHA" != "${INPUT_REF,,}" ]]; then
@@ -345,19 +363,20 @@ jobs:
                 fi
               fi
               printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" >> "$GITHUB_OUTPUT"
+                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+                "restored_plan_artifact_id=$ARTIFACT_ID" "plan_sha256=$AUTH_PLAN_SHA256" >> "$GITHUB_OUTPUT"
               exit 0
             fi
 
-            # A fresh plan is safe only when no earlier attempt reached draft preparation.
+            # A fresh plan is safe only when no earlier attempt succeeded in prepare-release or ran any build job.
             JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100")
             if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" '
                 [.[].jobs[] | select(.run_attempt < $attempt) | select(
-                  (.name == "prepare-release" or (.name | endswith(" / prepare-release")))
-                  and .conclusion != "skipped"
+                  ((.name == "prepare-release" or (.name | endswith(" / prepare-release"))) and .conclusion == "success")
+                  or ((.name | test("(^| / )build-rune-")) and .conclusion != "skipped")
                 )] | length == 0
               ' <<< "$JOBS" >/dev/null; then
-              echo "The original Rune release plan is required to resume an admitted draft" >&2
+              echo "The original authenticated Rune release plan is required to resume an admitted run" >&2
               exit 1
             fi
           fi
@@ -418,19 +437,41 @@ jobs:
             "tag=$TAG" \
             "prerelease=$PRERELEASE" \
             "android_release=$ANDROID_RELEASE" > "$PLAN"
+          read -r PLAN_SHA256 _ < <(sha256sum "$PLAN")
           printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" >> "$GITHUB_OUTPUT"
+            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+            "plan_sha256=$PLAN_SHA256" >> "$GITHUB_OUTPUT"
           echo 'new_plan=true' >> "$GITHUB_OUTPUT"
 
       - name: Retain the release plan for reruns
+        id: upload-plan
         if: ${{ steps.gate.outputs.new_plan == 'true' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-plan
+          name: rune-release-plan-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/rune-release-plan.txt
           overwrite: false
           retention-days: 30
           if-no-files-found: error
+
+      - name: Finalize release plan reference
+        id: plan-ref
+        shell: bash
+        env:
+          NEW_PLAN: ${{ steps.gate.outputs.new_plan }}
+          UPLOADED_ID: ${{ steps.upload-plan.outputs.artifact-id }}
+          RESTORED_ID: ${{ steps.gate.outputs.restored_plan_artifact_id }}
+          PLAN_SHA256: ${{ steps.gate.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ "$NEW_PLAN" == true ]]; then
+            PLAN_ID="$UPLOADED_ID"
+          else
+            PLAN_ID="$RESTORED_ID"
+          fi
+          [[ "$PLAN_ID" =~ ^[0-9]+$ ]]
+          [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf 'plan_artifact_id=%s\nplan_sha256=%s\n' "$PLAN_ID" "$PLAN_SHA256" >> "$GITHUB_OUTPUT"
 
   prepare-release:
     needs: gate
@@ -447,11 +488,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ inputs.channel }}
           SHA: ${{ needs.gate.outputs.sha }}
           TAG: ${{ needs.gate.outputs.tag }}
           PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+          PLAN_ARTIFACT_ID: ${{ needs.gate.outputs.plan_artifact_id }}
+          PLAN_SHA256: ${{ needs.gate.outputs.plan_sha256 }}
         run: |
           set -euo pipefail
+          [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
 
           check_tag_binding() {
             local encoded_tag body_file status curl_rc=0 exact obj_type obj_sha hops=0
@@ -525,26 +571,57 @@ jobs:
 
           check_tag_binding
 
+          PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           EXISTING=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -c --arg tag "$TAG" '
             [.[][] | select(.tag_name == $tag)] | if length <= 1 then .[0] // empty else error("Ambiguous release tag") end
           ')
           if [[ -n "$EXISTING" ]]; then
-            if ! jq -e --arg sha "$SHA" --arg tag "$TAG" --argjson pre "$PRERELEASE" \
-                '.draft == true and .tag_name == $tag and .prerelease == $pre and .target_commitish == $sha' \
-                <<< "$EXISTING" >/dev/null; then
-              echo "Refusing to overwrite ${TAG}: only a matching draft for ${SHA} can be reused" >&2
-              exit 1
+            IS_DRAFT=$(jq -r '.draft' <<< "$EXISTING")
+            if [[ "$IS_DRAFT" == false ]]; then
+              if jq -e --arg sha "$SHA" --arg tag "$TAG" --argjson pre "$PRERELEASE" --arg pre_str "$PRERELEASE" --arg run_id "$GITHUB_RUN_ID" '
+                  .tag_name == $tag and .prerelease == $pre and .target_commitish == $sha
+                  and (([ (.body // "") | gsub("\r"; "") | split("\n")[]
+                    | capture("^<!-- rune-release-promotion: run_id=(?<run_id>[0-9]+) sha=(?<sha>[0-9a-f]{40}) tag=(?<tag>[^ ]+) prerelease=(?<pre>true|false) assets_sha256=(?<assets_sha256>[0-9a-f]{64}) -->$")
+                    | select(.run_id == $run_id and .sha == $sha and .tag == $tag and .pre == $pre_str)
+                  ] | length) == 1)
+                ' <<< "$EXISTING" >/dev/null; then
+                RELEASE_ID=$(jq -r '.id' <<< "$EXISTING")
+              else
+                echo "Refusing to overwrite published release ${TAG}" >&2
+                exit 1
+              fi
+            else
+              if ! jq -e --arg sha "$SHA" --arg tag "$TAG" --argjson pre "$PRERELEASE" \
+                  '.draft == true and .tag_name == $tag and .prerelease == $pre and .target_commitish == $sha' \
+                  <<< "$EXISTING" >/dev/null; then
+                echo "Refusing to overwrite ${TAG}: only a matching draft for ${SHA} can be reused" >&2
+                exit 1
+              fi
+              RELEASE_ID=$(jq -r '.id' <<< "$EXISTING")
+              CUR_BODY=$(jq -r '.body // ""' <<< "$EXISTING")
+              if grep -Fq "<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} " <<< "$CUR_BODY"; then
+                if ! grep -Fq "$PLAN_MARKER" <<< "$CUR_BODY"; then
+                  echo "Draft release ${RELEASE_ID} plan marker does not match current run's authenticated plan" >&2
+                  exit 1
+                fi
+              else
+                CLEAN_BODY=$(awk '!/^<!-- rune-release-(plan|promotion): .* -->$/' <<< "$CUR_BODY")
+                NEW_BODY="${CLEAN_BODY}"$'\n\n'"${PLAN_MARKER}"
+                gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
+              fi
             fi
-            RELEASE_ID=$(jq -r '.id' <<< "$EXISTING")
           else
-            RELEASE_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+            CREATED=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$TAG" \
               -f target_commitish="$SHA" \
               -f name="$TAG" \
               -F draft=true \
               -F prerelease="$PRERELEASE" \
-              -F generate_release_notes=true \
-              --jq '.id')
+              -F generate_release_notes=true)
+            RELEASE_ID=$(jq -r '.id' <<< "$CREATED")
+            CUR_BODY=$(jq -r '.body // ""' <<< "$CREATED")
+            NEW_BODY="${CUR_BODY}"$'\n\n'"${PLAN_MARKER}"
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
           fi
           if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
             echo "Failed to resolve GitHub release id for ${TAG}" >&2
@@ -2156,6 +2233,7 @@ jobs:
       sha256: ${{ steps.android-verify.outputs.sha256 }}
     env:
       CHANNEL: ${{ inputs.channel }}
+      SHA: ${{ needs.gate.outputs.sha }}
       VERSION: ${{ needs.gate.outputs.version }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
       ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
@@ -2471,7 +2549,7 @@ jobs:
           fi
           if [[ "$ANDROID_RELEASE" != true ]]; then
             if [[ "$HAS_ANY" == true ]]; then
-              echo "Android keystore secrets are set, but build-rune-android built a debug APK. Re-run all jobs to build a release APK." >&2
+              echo "Android keystore secrets are set, but this run's release plan fixed android_release=false (debug APK). Start a new workflow dispatch pinned to commit ${SHA} instead of rerunning this run." >&2
               exit 1
             fi
             echo "::notice::Android keystore secrets are unset; the debug APK is available for manual installation."
@@ -2482,7 +2560,7 @@ jobs:
             exit 0
           fi
           if [[ "$HAS_ALL" != true ]]; then
-            echo "Android keystore secrets are unset, but build-rune-android built an unsigned release APK. Re-run all jobs." >&2
+            echo "Android keystore secrets are unset, but this run's release plan fixed android_release=true (release APK). Restore all four Android keystore secrets before retrying, or start a new workflow dispatch pinned to commit ${SHA}." >&2
             exit 1
           fi
           KEYSTORE="${RUNNER_TEMP}/rune-alpha.keystore"
@@ -2616,7 +2694,8 @@ jobs:
         with:
           node-version: "24.22.3"
 
-      - name: Verify draft release, tag binding, and channel invariants
+      - name: Verify release state, tag binding, and channel invariants
+        id: release-state
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2714,9 +2793,63 @@ jobs:
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
           jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" \
-            '.draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre' <<< "$RELEASE" >/dev/null
+            '.tag_name == $tag and .target_commitish == $sha and .prerelease == $pre' <<< "$RELEASE" >/dev/null
+          IS_DRAFT=$(jq -r '.draft' <<< "$RELEASE")
+          if [[ "$IS_DRAFT" == true ]]; then
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Recovery path when an earlier attempt's PATCH draft=false succeeded on GitHub
+          # but its HTTP response was lost. Accept read-only ONLY if this exact run wrote
+          # the promotion record and the published asset set matches it completely.
+          PROMO_SHA256=$(jq -r --arg run_id "$GITHUB_RUN_ID" --arg sha "$SHA" --arg tag "$TAG" --arg pre "$PRERELEASE" '
+            [ (.body // "") | gsub("\r"; "") | split("\n")[]
+              | capture("^<!-- rune-release-promotion: run_id=(?<run_id>[0-9]+) sha=(?<sha>[0-9a-f]{40}) tag=(?<tag>[^ ]+) prerelease=(?<pre>true|false) assets_sha256=(?<assets_sha256>[0-9a-f]{64}) -->$")
+              | select(.run_id == $run_id and .sha == $sha and .tag == $tag and .pre == $pre)
+              | .assets_sha256
+            ] | if length == 1 then .[0] else empty end
+          ' <<< "$RELEASE")
+          if [[ ! "$PROMO_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Release ${RELEASE_ID} (${TAG}) is already published without a matching promotion record for run ${GITHUB_RUN_ID}" >&2
+            exit 1
+          fi
+          ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
+          jq -e 'all(.[]; .state == "uploaded" and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))' <<< "$ASSETS_JSON" >/dev/null
+          ACTUAL_SET_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest})' <<< "$ASSETS_JSON" | sha256sum | awk '{print $1}')
+          if [[ "$ACTUAL_SET_SHA256" != "$PROMO_SHA256" ]]; then
+            echo "Published release ${RELEASE_ID} asset set SHA-256 (${ACTUAL_SET_SHA256}) does not match promotion record (${PROMO_SHA256})" >&2
+            exit 1
+          fi
+          EXPECTED_NAMES=(
+            "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
+            "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
+            "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
+            "CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
+            "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+          )
+          if [[ "$ANDROID_ENABLED" == true ]]; then
+            APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            if [[ "$ANDROID_SIGNED" != true ]]; then
+              APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}-debug.apk"
+            fi
+            EXPECTED_NAMES+=("$APK_NAME")
+          fi
+          if [[ "$HAS_UPDATER_KEYS" == true ]]; then
+            EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
+          fi
+          EXPECTED_NAMES_JSON=$(printf '%s\n' "${EXPECTED_NAMES[@]}" | jq -R . | jq -s 'sort')
+          if ! jq -e --argjson names "$EXPECTED_NAMES_JSON" '
+            ([.[].name] | sort) == $names
+          ' <<< "$ASSETS_JSON" >/dev/null; then
+            echo "Published release ${RELEASE_ID} asset names do not match expected channel assets" >&2
+            exit 1
+          fi
+          echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
+          echo "already_published=true" >> "$GITHUB_OUTPUT"
 
       - name: Download and verify immutable release artifacts
+        if: ${{ steps.release-state.outputs.already_published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2798,6 +2931,7 @@ jobs:
           fi
 
       - name: Upload desktop and Android release assets to draft
+        if: ${{ steps.release-state.outputs.already_published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2927,7 +3061,7 @@ jobs:
 
       - name: Fetch pinned reviewed updater signing script
         id: pinned-updater
-        if: ${{ env.HAS_UPDATER_KEYS == 'true' }}
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2956,7 +3090,7 @@ jobs:
           echo "path=${UPDATER_SCRIPT}" >> "$GITHUB_OUTPUT"
 
       - name: Download uploaded draft payloads for signing and verification
-        if: ${{ env.HAS_UPDATER_KEYS == 'true' }}
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -3007,7 +3141,7 @@ jobs:
           done
 
       - name: Sign updater payloads, merge, and sign manifest
-        if: ${{ env.HAS_UPDATER_KEYS == 'true' }}
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         shell: bash
         env:
           UPDATER_SCRIPT: ${{ steps.pinned-updater.outputs.path }}
@@ -3072,7 +3206,7 @@ jobs:
 
       - name: Verify and upload the signed manifest
         id: verified-manifest
-        if: ${{ env.HAS_UPDATER_KEYS == 'true' }}
+        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -3117,6 +3251,7 @@ jobs:
           done
 
       - name: Publish Rune release
+        if: ${{ steps.release-state.outputs.already_published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -3292,6 +3427,29 @@ jobs:
             )
           ' <<< "$ASSETS_JSON" >/dev/null; then
             echo "Draft release asset set, sizes, or digests failed pre-promotion verification" >&2
+            exit 1
+          fi
+          ASSETS_SET_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest})' <<< "$EXPECTED_JSON" | sha256sum | awk '{print $1}')
+          PROMO_MARKER="<!-- rune-release-promotion: run_id=${GITHUB_RUN_ID} sha=${SHA} tag=${TAG} prerelease=${PRERELEASE} assets_sha256=${ASSETS_SET_SHA256} -->"
+          CUR_BODY=$(jq -r '.body // ""' <<< "$RELEASE")
+          CLEAN_BODY=$(awk '!/^<!-- rune-release-promotion: .* -->$/' <<< "$CUR_BODY")
+          NEW_BODY="${CLEAN_BODY}"$'\n'"${PROMO_MARKER}"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
+
+          check_tag_binding
+          RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" \
+            '.draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre' <<< "$RELEASE" >/dev/null
+          ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
+          if ! jq -e --argjson expected "$EXPECTED_JSON" '
+            . as $assets
+            | (length == ($expected | length))
+            and all(.[]; .state == "uploaded")
+            and all($expected[]; . as $e |
+              ([ $assets[] | select(.name == $e.name and .state == "uploaded" and .size == $e.size and .digest == $e.digest) ] | length == 1)
+            )
+          ' <<< "$ASSETS_JSON" >/dev/null; then
+            echo "Draft release asset set changed before final promotion" >&2
             exit 1
           fi
           # Keep Tauri's repository-wide stable feed independent of Rune releases.
