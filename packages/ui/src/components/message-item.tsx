@@ -20,6 +20,7 @@ import { getMessageDurationMs, getMessageStartedAt } from "../lib/message-timing
 import SpeechActionButton from "./speech-action-button"
 import { getUserMessageMenuState, isMessageTextStreaming, shouldShowGeneratingPlaceholder } from "../stores/message-v2/message-status"
 import { deleteMessageTechnicalParts } from "../stores/session-actions"
+import { cancelHeldSend, chooseHeldSendDelivery, heldSendDelivery } from "../stores/held-sends"
 import { assistantAgentMeta } from "../lib/assistant-meta"
 import { showAlertDialog, showConfirmDialog } from "../stores/alerts"
 import type { TechnicalCleanupPart } from "../lib/message-part-grouping"
@@ -148,6 +149,35 @@ export default function MessageItem(props: MessageItemProps) {
   // session, but their values do not, so downstream action-menu item arrays
   // (keyed by reference in <For>) are not rebuilt while nothing changed.
   const canUseHistoryActions = createMemo(() => !isUser() || userMenuState() === "history")
+  // Value-stable: other rows' held sends do not rebuild this row's actions.
+  const heldDelivery = createMemo(() => isUser() && !props.pendingPrompt ? heldSendDelivery(props.instanceId, props.record.id) : undefined)
+  // OpenCode inbox items and sends CodeNomad still holds before dispatch share one set of queue actions.
+  const queueActions = createMemo(() => {
+    const pending = props.pendingPrompt
+    if (pending) {
+      return {
+        delivery: pending.delivery,
+        held: false,
+        busy: props.pendingPromptBusy,
+        toggle: () => props.onPendingPromptDeliveryChange?.(pending),
+        edit: () => props.onPendingPromptEdit?.(pending),
+        remove: () => props.onPendingPromptRemove?.(pending),
+      }
+    }
+    const instanceId = props.instanceId
+    const messageId = props.record.id
+    const delivery = heldDelivery()
+    if (!delivery) return undefined
+    return {
+      delivery,
+      held: true,
+      busy: false,
+      toggle: () => chooseHeldSendDelivery(instanceId, messageId, delivery === "queue" ? "steer" : "queue"),
+      edit: undefined,
+      remove: () => cancelHeldSend(instanceId, messageId),
+    }
+  })
+  const canCopyFromRow = () => canCopyMessage() && (canUseHistoryActions() || Boolean(queueActions()))
   const createdTimestamp = () => getMessageStartedAt(props.messageInfo, props.record.createdAt) ?? props.record.createdAt
   const totalDuration = () => getMessageDurationMs(props.messageInfo, props.record.status, props.record.createdAt)
 
@@ -449,43 +479,45 @@ export default function MessageItem(props: MessageItemProps) {
   const buildActionMenuItems = (includePrimaryActions = false): ActionOverflowMenuItem[] => {
     const items: ActionOverflowMenuItem[] = []
 
-    const pending = props.pendingPrompt
-    if (includePrimaryActions && pending) {
-      items.push(
-        {
-          key: "pending-delivery",
-          label: t(`promptQueue.actions.${pending.delivery === "queue" ? "steer" : "queue"}`),
-          disabled: props.pendingPromptBusy,
-          icon: pending.delivery === "queue"
-            ? <Play class="w-3.5 h-3.5" aria-hidden="true" />
-            : <Undo class="w-3.5 h-3.5" aria-hidden="true" />,
-          onSelect: () => props.onPendingPromptDeliveryChange?.(pending),
-        },
-        {
+    const queue = queueActions()
+    if (includePrimaryActions && canCopyFromRow()) {
+      items.push({
+        key: "copy",
+        label: copyLabel(),
+        icon: <Copy class="w-3.5 h-3.5" aria-hidden="true" />,
+        onSelect: handleCopy,
+      })
+    }
+    if (includePrimaryActions && queue) {
+      items.push({
+        key: "pending-delivery",
+        label: t(`promptQueue.actions.${queue.delivery === "queue" ? "steer" : "queue"}`),
+        disabled: queue.busy,
+        icon: queue.delivery === "queue"
+          ? <Play class="w-3.5 h-3.5" aria-hidden="true" />
+          : <Undo class="w-3.5 h-3.5" aria-hidden="true" />,
+        onSelect: queue.toggle,
+        // A held send can dispatch while the menu closes: act at selection.
+        selectBeforeClose: queue.held,
+      })
+      if (queue.edit) {
+        items.push({
           key: "pending-edit",
           label: t("promptQueue.actions.edit"),
-          disabled: props.pendingPromptBusy,
+          disabled: queue.busy,
           icon: <Pencil class="w-3.5 h-3.5" aria-hidden="true" />,
-          onSelect: () => props.onPendingPromptEdit?.(pending),
-        },
-        {
-          key: "pending-remove",
-          label: t("promptQueue.actions.remove"),
-          disabled: props.pendingPromptBusy,
-          icon: <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />,
-          onSelect: () => props.onPendingPromptRemove?.(pending),
-        },
-      )
-    } else if (includePrimaryActions && canUseHistoryActions()) {
-      if (canCopyMessage()) {
-        items.push({
-          key: "copy",
-          label: copyLabel(),
-          icon: <Copy class="w-3.5 h-3.5" aria-hidden="true" />,
-          onSelect: handleCopy,
+          onSelect: queue.edit,
         })
       }
-
+      items.push({
+        key: "pending-remove",
+        label: t("promptQueue.actions.remove"),
+        disabled: queue.busy,
+        icon: <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />,
+        onSelect: queue.remove,
+        selectBeforeClose: queue.held,
+      })
+    } else if (includePrimaryActions && canUseHistoryActions()) {
       if (canSpeakMessage()) {
         items.push({
           key: "speak",
@@ -619,56 +651,58 @@ export default function MessageItem(props: MessageItemProps) {
           >
             <Show when={isUser()}>
               <div class="message-action-group">
-                <Show when={canUseHistoryActions()}>
-                  <Show when={canCopyMessage()}>
-                    <button
-                      class="message-action-button"
-                      onClick={handleCopy}
-                      title={copyLabel()}
-                      aria-label={copyLabel()}
-                    >
-                      <Copy class="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </Show>
-
-                  <Show when={canSpeakMessage()}>
-                    <SpeechActionButton
-                      class="message-action-button"
-                      onClick={() => void speech.toggle()}
-                      title={speech.buttonTitle()}
-                      isLoading={speech.isLoading()}
-                      isPlaying={speech.isPlaying()}
-                    />
-                  </Show>
+                <Show when={canCopyFromRow()}>
+                  <button
+                    class="message-action-button"
+                    onClick={handleCopy}
+                    title={copyLabel()}
+                    aria-label={copyLabel()}
+                  >
+                    <Copy class="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </Show>
 
-                <Show when={props.pendingPrompt} keyed>
-                  {(pending) => (
+                <Show when={canUseHistoryActions() && canSpeakMessage()}>
+                  <SpeechActionButton
+                    class="message-action-button"
+                    onClick={() => void speech.toggle()}
+                    title={speech.buttonTitle()}
+                    isLoading={speech.isLoading()}
+                    isPlaying={speech.isPlaying()}
+                  />
+                </Show>
+
+                <Show when={queueActions()}>
+                  {(queue) => (
                     <>
                       <button
                         class="message-action-button"
-                        disabled={props.pendingPromptBusy}
-                        onClick={() => props.onPendingPromptDeliveryChange?.(pending)}
-                        title={t(`promptQueue.actions.${pending.delivery === "queue" ? "steer" : "queue"}`)}
-                        aria-label={t(`promptQueue.actions.${pending.delivery === "queue" ? "steer" : "queue"}`)}
+                        disabled={queue().busy}
+                        onClick={() => queue().toggle()}
+                        title={t(`promptQueue.actions.${queue().delivery === "queue" ? "steer" : "queue"}`)}
+                        aria-label={t(`promptQueue.actions.${queue().delivery === "queue" ? "steer" : "queue"}`)}
                       >
-                        <Show when={pending.delivery === "queue"} fallback={<Undo class="w-3.5 h-3.5" aria-hidden="true" />}>
+                        <Show when={queue().delivery === "queue"} fallback={<Undo class="w-3.5 h-3.5" aria-hidden="true" />}>
                           <Play class="w-3.5 h-3.5" aria-hidden="true" />
                         </Show>
                       </button>
+                      <Show when={queue().edit}>
+                        {(edit) => (
+                          <button
+                            class="message-action-button"
+                            disabled={queue().busy}
+                            onClick={() => edit()()}
+                            title={t("promptQueue.actions.edit")}
+                            aria-label={t("promptQueue.actions.edit")}
+                          >
+                            <Pencil class="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </Show>
                       <button
                         class="message-action-button"
-                        disabled={props.pendingPromptBusy}
-                        onClick={() => props.onPendingPromptEdit?.(pending)}
-                        title={t("promptQueue.actions.edit")}
-                        aria-label={t("promptQueue.actions.edit")}
-                      >
-                        <Pencil class="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        class="message-action-button"
-                        disabled={props.pendingPromptBusy}
-                        onClick={() => props.onPendingPromptRemove?.(pending)}
+                        disabled={queue().busy}
+                        onClick={() => queue().remove()}
                         title={t("promptQueue.actions.remove")}
                         aria-label={t("promptQueue.actions.remove")}
                       >

@@ -94,7 +94,7 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 1. En **Configuración → General**, activa **Poner en cola los prompts enviados** para poner en cola los seguimientos enviados mientras la sesión está ocupada; déjalo desactivado (el valor predeterminado) para dirigir la tarea en curso.
 2. Mientras la sesión esté ocupada, envía un seguimiento con ese comportamiento. Para el otro comportamiento, elige **Poner mensaje en cola** o **Intervenir ahora** en el menú **Más acciones** del editor, o usa el atajo de envío alternativo (por defecto **Alt+Enter** en Windows y Linux, **Cmd+Shift+Return** en macOS; consulta [Atajos](shortcuts.md)).
-3. En la cola de mensajes, usa **Intervenir ahora**, **Mover a la cola**, **Editar prompt en cola** o **Eliminar prompt en cola** mientras la entrada siga pendiente.
+3. En la cola de mensajes, usa **Copiar**, **Intervenir ahora**, **Mover a la cola**, **Editar prompt en cola** o **Eliminar prompt en cola** mientras la entrada siga pendiente. Un prompt que CodeNomad aún no ha entregado a OpenCode ofrece las mismas acciones, salvo editar.
 
 | Entrega | Efecto |
 | --- | --- |

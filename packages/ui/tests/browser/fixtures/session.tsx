@@ -20,6 +20,7 @@ const assistantId = "msg_assistant"
 let time = Date.now(), calls = 0
 let delayPrompt = false, admittedPrompt: any
 let releasePrompt: (() => void) | undefined
+let holdModelSwitch = false, releaseModelSwitch: (() => void) | undefined
 const nativeMessages: any[] = []
 /** Prompts parked in the native inbox, as an authoritative resync lists them. */
 const nativeInbox: any[] = []
@@ -35,7 +36,10 @@ const client: any = {
     get: async () => ({ id: sessionId, title: "fixture", location: { directory: "/fixture" }, time: { created: 1, updated: 1 } }),
     instructions: { entry: { remove: async () => {}, put: async () => {} } },
     switchAgent: async (data: any) => emit("session.agent.selected", data),
-    switchModel: async (data: any) => emit("session.model.selected", data),
+    switchModel: async (data: any) => {
+      if (holdModelSwitch) await new Promise<void>(resolve => { releaseModelSwitch = resolve })
+      emit("session.model.selected", data)
+    },
     message: async ({ messageID }: any) => ({ id: messageID, type: "model-switched", model, time: { created: time } }),
     prompt: async (input: any) => {
       if (delayPrompt) {
@@ -113,6 +117,9 @@ render(() => <ConfigProvider><I18nProvider><ThemeProvider>
 ;(window as any).fixture = {
   delayPrompt: () => { delayPrompt = true },
   acceptPrompt: () => releasePrompt?.(),
+  /** Holds sends in CodeNomad's context writes, before any prompt reaches OpenCode. */
+  holdModelSwitch: () => { holdModelSwitch = true },
+  releaseModelSwitch: () => { holdModelSwitch = false; releaseModelSwitch?.() },
   echoPrompt: () => {
     emit("session.inbox.enqueued", { inboxID: admittedPrompt.id, item: { type: "user", payload: { text: admittedPrompt.text }, delivery: "steer" } })
   },

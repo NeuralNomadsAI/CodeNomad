@@ -25,6 +25,7 @@ import LiveVoiceConversationWindow, { LIVE_VOICE_CONVERSATION_WINDOW_ID } from "
 import DictationNotice from "./prompt-input/DictationNotice"
 import DictationButton from "./prompt-input/DictationButton"
 import { sessionPromptAwaitingExecution } from "../stores/session-prompt-ack"
+import { HeldSendCancelled } from "../stores/held-sends"
 import type { PromptInputApi, PromptInputProps, PromptInsertMode, PromptMode } from "./prompt-input/types"
 import type { Attachment } from "../types/attachment"
 import { usePromptState } from "./prompt-input/usePromptState"
@@ -582,6 +583,8 @@ export default function PromptInput(props: PromptInputProps) {
       if (!operation.current()) throw new DOMException("Backend detached", "AbortError")
       restoredQueuedPayload = undefined
     } catch (error) {
+      // Removed by the user from its transcript row before dispatch.
+      if (error instanceof HeldSendCancelled) return
       log.error("Failed to send message:", error)
       if (inputHeight() === null) persistInputHeight(previousInputHeight)
       if (prompt() === retainedDraft) {

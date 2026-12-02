@@ -18,6 +18,7 @@ import { estimateRetainedBytesIncrementally } from "../../lib/retained-size"
 import { clearInstanceMessageRenderCaches, clearSessionMessageRenderCache, peekSessionMessageRenderCache } from "../../lib/message-render-cache"
 import type { MessageWindowState } from "./message-window"
 import { shouldSkipPendingRequestUpsert } from "./pending-request-dedupe"
+import { isSendHeld } from "../held-sends"
 import type {
   InstanceMessageState,
   LatestTodoSnapshot,
@@ -1474,7 +1475,8 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
 
   function failPendingSends(sessionId: string) {
     for (const messageId of Array.from(pendingSendIds)) {
-      if (state.messages[messageId]?.sessionId === sessionId) failSend(messageId)
+      // A send CodeNomad still holds has not reached the turn that ended.
+      if (state.messages[messageId]?.sessionId === sessionId && !isSendHeld(instanceId, messageId)) failSend(messageId)
     }
   }
 
@@ -1984,7 +1986,8 @@ export function createInstanceMessageStore(instanceId: string, hooks?: MessageSt
   }
 
   function trimSessionMessages(sessionId: string, limit: number) {
-    const ids = state.sessions[sessionId]?.messageIds ?? []
+    // A send CodeNomad still holds may be removed or queued: it takes no loaded row's place.
+    const ids = (state.sessions[sessionId]?.messageIds ?? []).filter((id) => !isSendHeld(instanceId, id))
     const overflow = ids.length - Math.max(1, Math.floor(limit))
     for (const messageId of ids.slice(0, Math.max(0, overflow))) removeMessage(messageId, sessionId)
   }
