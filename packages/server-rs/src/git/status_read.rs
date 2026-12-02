@@ -197,6 +197,96 @@ fn assemble_status(
     }
     (map, truncated)
 }
+const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+const MAX_UNTRACKED_COUNT_BYTES: usize = TWO_MIB;
+
+/// Pure-Rust equivalent of `git diff --numstat --no-index -- /dev/null <file>` for untracked
+/// working-tree files. Verifies every path component stays strictly inside `base` with no
+/// symlinks, junctions/reparse points, or special files, caps reads at `max_bytes`, detects
+/// binary files via a NUL byte in the first 8 KiB, and counts lines identically to Git.
+fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Counts> {
+    use std::io::Read;
+
+    crate::files::links::guard(base, rel).ok()?;
+    let mut cur = base.to_path_buf();
+    let mut components = Path::new(rel).components().peekable();
+    while let Some(comp) = components.next() {
+        match comp {
+            std::path::Component::Normal(part) => cur.push(part),
+            _ => return None,
+        }
+        let meta = std::fs::symlink_metadata(&cur).ok()?;
+        let is_reparse = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        };
+        if meta.file_type().is_symlink() || is_reparse {
+            return None;
+        }
+        if components.peek().is_some() {
+            if !meta.is_dir() {
+                return None;
+            }
+        } else if !meta.is_file() || meta.len() > max_bytes as u64 {
+            return None;
+        }
+    }
+    let real = dunce::canonicalize(&cur).ok()?;
+    if !real.starts_with(base) || real == base {
+        return None;
+    }
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let mut file = opts.open(&cur).ok()?;
+    let file_meta = file.metadata().ok()?;
+    if !file_meta.is_file() || file_meta.len() > max_bytes as u64 {
+        return None;
+    }
+
+    let mut buf = [0u8; BINARY_SNIFF_BYTES];
+    let mut total = 0usize;
+    let mut newlines = 0u64;
+    let mut last_byte = 0u8;
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
+        if total < BINARY_SNIFF_BYTES {
+            let sniff_end = n.min(BINARY_SNIFF_BYTES - total);
+            if chunk[..sniff_end].contains(&0) {
+                return Some((0, 0, true));
+            }
+        }
+        total = total.checked_add(n)?;
+        if total > max_bytes {
+            return None;
+        }
+        newlines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
+        last_byte = chunk[n - 1];
+    }
+    if total == 0 {
+        return Some((0, 0, false));
+    }
+    let lines = newlines + u64::from(last_byte != b'\n');
+    Some((lines, 0, false))
+}
+
 async fn new_file(dir: &Path, filter_flags: &[String], p: &str) -> Result<Counts, Error> {
     let full = dir.join(p);
     let full = full.to_str().ok_or_else(|| bad("Invalid path"))?;
@@ -243,27 +333,30 @@ pub(super) async fn status_with_limits(
     let n = status_metadata(p, &["ls-files", "--others", "--exclude-standard", "-z"], max_bytes);
     let sc = read(&["--numstat", "-z", "--cached", "--find-renames", "--find-copies"]);
     let uc = read(&["--numstat", "-z", "--find-renames", "--find-copies"]);
-    let (s, u, n, sc, uc) = tokio::try_join!(s, u, n, sc, uc)?;
-    let ws = if hide_whitespace { read(&["--numstat", "-z", "--ignore-all-space"]).await.ok() } else { None };
+    let ws = async {
+        if hide_whitespace { Ok(read(&["--numstat", "-z", "--ignore-all-space"]).await.ok()) } else { Ok(None) }
+    };
+    let (s, u, n, sc, uc, ws) = tokio::try_join!(s, u, n, sc, uc, ws)?;
     let (mut map, truncated) = assemble_status(&s, &u, &n, &sc, &uc, ws.as_ref(), max_entries);
-    // Keep large untracked inventories usable without queuing a process per row,
-    // and keep link-guard filesystem checks off the single-threaded runtime.
+    // Keep large untracked inventories usable without spawning a git subprocess per row,
+    // and keep filesystem reads off the Tokio async worker threads.
     let untracked_candidates: Vec<String> =
         map.values().filter(|e| e.unstaged_status == Some("untracked")).take(128).map(|e| e.path.clone()).collect();
     if !untracked_candidates.is_empty() {
         let base = w.path.clone();
-        let guarded = tokio::task::spawn_blocking(move || {
+        let counted = tokio::task::spawn_blocking(move || {
             untracked_candidates
                 .into_iter()
-                .filter(|rel| crate::files::links::guard(&base, rel).is_ok())
+                .filter_map(|rel| {
+                    let (a, d, _) = count_untracked_file(&base, &rel, MAX_UNTRACKED_COUNT_BYTES)?;
+                    Some((rel, a, d))
+                })
                 .collect::<Vec<_>>()
         })
         .await
         .unwrap_or_default();
-        for path in guarded {
-            if let Ok((a, d, _)) = new_file(p, &filter_flags, &path).await
-                && let Some(e) = map.get_mut(&path)
-            {
+        for (path, a, d) in counted {
+            if let Some(e) = map.get_mut(&path) {
                 e.unstaged_additions = a;
                 e.unstaged_deletions = d;
             }
@@ -461,5 +554,71 @@ mod tests {
         assert!(!truncated_ws);
         assert_eq!(map_ws["staged.rs"].unstaged_whitespace_only, Some(false));
         assert_eq!(map_ws["dirty.rs"].unstaged_whitespace_only, Some(true));
+    }
+
+    #[test]
+    fn count_untracked_file_matches_git_numstat_and_rejects_links_and_special_paths() {
+        let top = crate::shared::test_dir("untracked-line-counter");
+        let repo = top.join("repo");
+        let outside = top.join("outside");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let base = dunce::canonicalize(&repo).unwrap();
+
+        std::fs::write(base.join("empty.txt"), b"").unwrap();
+        std::fs::write(base.join("single_nl.txt"), b"\n").unwrap();
+        std::fs::write(base.join("trailing_nl.txt"), b"one\ntwo\n").unwrap();
+        std::fs::write(base.join("no_trailing_nl.txt"), b"one\ntwo").unwrap();
+        std::fs::write(base.join("single_no_nl.txt"), b"solo").unwrap();
+        std::fs::write(base.join("crlf_nl.txt"), b"a\r\nb\r\n").unwrap();
+        std::fs::write(base.join("crlf_no_nl.txt"), b"a\r\nb").unwrap();
+        std::fs::write(base.join("sub/nested.txt"), b"x\ny\nz\n").unwrap();
+        std::fs::write(base.join("binary.bin"), b"header\0payload\nline2\n").unwrap();
+        let mut late_nul = vec![b'a'; BINARY_SNIFF_BYTES];
+        late_nul.push(b'\n');
+        late_nul.push(0);
+        std::fs::write(base.join("late_nul.txt"), &late_nul).unwrap();
+        std::fs::write(base.join("oversized.txt"), vec![b'x'; 64]).unwrap();
+        std::fs::write(outside.join("secret.txt"), b"secret\n").unwrap();
+
+        assert_eq!(count_untracked_file(&base, "empty.txt", MAX_UNTRACKED_COUNT_BYTES), Some((0, 0, false)));
+        assert_eq!(count_untracked_file(&base, "single_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((1, 0, false)));
+        assert_eq!(count_untracked_file(&base, "trailing_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((2, 0, false)));
+        assert_eq!(count_untracked_file(&base, "no_trailing_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((2, 0, false)));
+        assert_eq!(count_untracked_file(&base, "single_no_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((1, 0, false)));
+        assert_eq!(count_untracked_file(&base, "crlf_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((2, 0, false)));
+        assert_eq!(count_untracked_file(&base, "crlf_no_nl.txt", MAX_UNTRACKED_COUNT_BYTES), Some((2, 0, false)));
+        assert_eq!(count_untracked_file(&base, "sub/nested.txt", MAX_UNTRACKED_COUNT_BYTES), Some((3, 0, false)));
+        assert_eq!(count_untracked_file(&base, "binary.bin", MAX_UNTRACKED_COUNT_BYTES), Some((0, 0, true)));
+        assert_eq!(count_untracked_file(&base, "late_nul.txt", MAX_UNTRACKED_COUNT_BYTES), Some((2, 0, false)));
+        assert_eq!(count_untracked_file(&base, "oversized.txt", 32), None);
+        assert_eq!(count_untracked_file(&base, "sub", MAX_UNTRACKED_COUNT_BYTES), None);
+        assert_eq!(count_untracked_file(&base, "../outside/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+
+        // Symlink / junction escape must be rejected without reading outside the repository.
+        #[cfg(windows)]
+        {
+            let junction = base.join("out-junction");
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&junction)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "mklink /J failed");
+            assert_eq!(count_untracked_file(&base, "out-junction/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+            if std::os::windows::fs::symlink_file(outside.join("secret.txt"), base.join("sym.txt")).is_ok() {
+                assert_eq!(count_untracked_file(&base, "sym.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+            }
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("secret.txt"), base.join("sym.txt")).unwrap();
+            std::os::unix::fs::symlink(&outside, base.join("sym-dir")).unwrap();
+            assert_eq!(count_untracked_file(&base, "sym.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+            assert_eq!(count_untracked_file(&base, "sym-dir/secret.txt", MAX_UNTRACKED_COUNT_BYTES), None);
+        }
+
+        let _ = std::fs::remove_dir_all(&top);
     }
 }

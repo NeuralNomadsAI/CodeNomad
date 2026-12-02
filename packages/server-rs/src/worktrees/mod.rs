@@ -233,6 +233,17 @@ pub async fn event_ownership(
         return EventOwnership::Owned;
     }
     let external = !path.starts_with(&w.path);
+    // Warm-path: when a Git SSE catalogue is already warm for `(w.id, endpoint)`, verify the
+    // workspace root's in-process layout/markers via `root_live_for` instead of spawning
+    // `git rev-parse` on every event. Fall back to `root_only(w)` whenever the cache is cold,
+    // non-Git/missing-Git, or the root layout changed on disk.
+    if app.linked_events.lock().unwrap().cached(w.id, endpoint).is_some()
+        && let Some(catalogue) = crate::worktrees::linked::event_catalogue_at(app, w, endpoint).await
+        && let Some(owned) =
+            ownership::catalogue_owns_event_if_root_live(catalogue, w.path.clone(), path.clone(), external).await
+    {
+        return if owned { EventOwnership::Owned } else { EventOwnership::NotOwned };
+    }
     match root_only(w).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },
         Ok(Some(false)) => return EventOwnership::NotOwned,

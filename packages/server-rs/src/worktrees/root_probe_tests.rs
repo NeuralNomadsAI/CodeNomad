@@ -447,6 +447,66 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
     assert_eq!(err.0, Status::FORBIDDEN);
 }
 
+#[tokio::test]
+async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_changes() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("warm-event-ownership", true, true).await;
+    let endpoint = h.app.native.endpoint().unwrap();
+    let linked = h.linked.clone().unwrap();
+    let linked_str = linked.to_string_lossy().into_owned();
+    let foreign = h._dir.0.join("foreign");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let foreign_str = foreign.to_string_lossy().into_owned();
+
+    // 1. Cold call warms the SSE catalogue and owns the linked worktree.
+    let first =
+        REQUEST.scope(("cold-event", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str)).await;
+    assert_eq!(first, EventOwnership::Owned);
+    assert!(h.rev_parse_runs("cold-event") >= 1, "cold check runs rev-parse to establish Git root");
+
+    // 2. Subsequent warm checks for both linked worktree and foreign directory must spawn ZERO git processes.
+    let warm_linked =
+        REQUEST.scope(("warm-linked", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str)).await;
+    assert_eq!(warm_linked, EventOwnership::Owned);
+    assert_eq!(
+        h.git_runs("warm-linked"),
+        0,
+        "warm linked event_ownership must not spawn git: {:?}",
+        h.trace.lock().unwrap()
+    );
+    assert_eq!(h.rev_parse_runs("warm-linked"), 0);
+
+    let warm_foreign =
+        REQUEST.scope(("warm-foreign", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &foreign_str)).await;
+    assert_eq!(warm_foreign, EventOwnership::NotOwned);
+    assert_eq!(
+        h.git_runs("warm-foreign"),
+        0,
+        "warm foreign event_ownership must not spawn git: {:?}",
+        h.trace.lock().unwrap()
+    );
+    assert_eq!(h.rev_parse_runs("warm-foreign"), 0);
+
+    // 3. Removing `.git` breaks `root_live_for`, so event_ownership falls back to `root_only`,
+    //    rejecting the former linked worktree and admitting subfolders of the now non-Git root.
+    let subfolder = h.ws.path.join("subdir");
+    std::fs::create_dir_all(&subfolder).unwrap();
+    let subfolder_str = subfolder.to_string_lossy().into_owned();
+    std::fs::remove_dir_all(h.ws.path.join(".git")).unwrap();
+
+    let after_linked = REQUEST
+        .scope(("post-remove-linked", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str))
+        .await;
+    assert_eq!(after_linked, EventOwnership::NotOwned);
+    assert_eq!(h.rev_parse_runs("post-remove-linked"), 1);
+
+    let after_sub = REQUEST
+        .scope(("post-remove-sub", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &subfolder_str))
+        .await;
+    assert_eq!(after_sub, EventOwnership::Owned);
+    assert_eq!(h.rev_parse_runs("post-remove-sub"), 1);
+}
+
 mod active_sessions;
 mod active_sessions_fences;
 mod active_sessions_guards;

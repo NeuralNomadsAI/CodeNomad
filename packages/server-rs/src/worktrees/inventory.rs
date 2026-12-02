@@ -407,13 +407,7 @@ async fn catalogue_in_at(
     })
     .await?;
     checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-    Ok(Catalogue {
-        project: project.into(),
-        parent: main.root.join(".codenomad/worktrees"),
-        main: main.root,
-        trees: checked,
-        observation,
-    })
+    Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
     })
     .await
     .map_err(|_| native_error())?

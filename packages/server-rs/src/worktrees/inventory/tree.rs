@@ -2,7 +2,10 @@ use super::layout::{Physical, identity};
 use crate::worktrees::linked::{missing, physical};
 use crate::{Error, Workspace};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, Hash, PartialEq)]
 pub struct Tree {
@@ -247,16 +250,44 @@ pub struct Catalogue {
     pub parent: PathBuf,
     pub main: PathBuf,
     pub(in crate::worktrees) observation: u64,
+    by_path: HashMap<PathBuf, usize>,
+    by_registered: HashMap<PathBuf, usize>,
+    by_slug: HashMap<String, usize>,
+    has_projected_link: bool,
 }
 
 impl Catalogue {
+    pub(in crate::worktrees) fn new(
+        project: String,
+        trees: Vec<Tree>,
+        parent: PathBuf,
+        main: PathBuf,
+        observation: u64,
+    ) -> Self {
+        let mut by_path = HashMap::with_capacity(trees.len());
+        let mut by_registered = HashMap::with_capacity(trees.len());
+        let mut by_slug = HashMap::with_capacity(trees.len());
+        let mut has_projected_link = false;
+        for (idx, tree) in trees.iter().enumerate() {
+            by_path.entry(tree.path.clone()).or_insert(idx);
+            by_registered.entry(tree.registered().to_path_buf()).or_insert(idx);
+            by_slug.entry(tree.slug.clone()).or_insert(idx);
+            if tree.projected_link.is_some() {
+                has_projected_link = true;
+            }
+        }
+        Self { project, trees, parent, main, observation, by_path, by_registered, by_slug, has_projected_link }
+    }
+
     pub fn get(&self, slug: &str) -> Result<&Tree, Error> {
-        self.trees.iter().find(|t| t.slug == slug).ok_or_else(missing)
+        self.by_slug.get(slug).map(|&idx| &self.trees[idx]).ok_or_else(missing)
     }
 
     pub fn by_directory(&self, dir: &str) -> Option<&Tree> {
         let path = physical(dir)?;
-        self.trees.iter().find(|t| t.owns_path(&path))
+        let &idx = self.by_path.get(&path)?;
+        let tree = &self.trees[idx];
+        tree.owns_path(&path).then_some(tree)
     }
 
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
@@ -270,15 +301,42 @@ impl Catalogue {
             }
             Err(_) => return Err(()),
         };
-        let Some(tree) = self.trees.iter().find(|t| t.path == path) else {
+        let Some(&idx) = self.by_path.get(&path) else {
             return Ok(None);
         };
+        let tree = &self.trees[idx];
         if tree.owns_path(&path) { Ok(Some(tree)) } else { Err(()) }
     }
 
     pub fn by_registered(&self, dir: &str) -> Option<&Tree> {
         let path = physical(dir)?;
-        self.trees.iter().find(|t| t.registered() == path && t.layout.live())
+        let &idx = self.by_registered.get(&path)?;
+        let tree = &self.trees[idx];
+        tree.layout.live().then_some(tree)
+    }
+
+    /// Finds the deepest tree containing `path` matching `pred` in O(path depth) using the
+    /// directory index when no tree uses a `projected_link` and paths are unique.
+    pub(in crate::worktrees) fn deepest_containing(
+        &self,
+        path: &Path,
+        include_projected_links: bool,
+        pred: impl Fn(&Tree) -> bool,
+    ) -> Option<&Tree> {
+        if !(include_projected_links && self.has_projected_link) && self.by_path.len() == self.trees.len() {
+            for ancestor in path.ancestors() {
+                if let Some(&idx) = self.by_path.get(ancestor) {
+                    let tree = &self.trees[idx];
+                    if pred(tree) {
+                        return Some(tree);
+                    }
+                }
+            }
+            return None;
+        }
+        self.trees.iter().filter(|tree| pred(tree)).max_by_key(|tree| {
+            if include_projected_links { tree.media_path_len() } else { tree.path.as_os_str().len() }
+        })
     }
 
     pub fn response(&self) -> Value {
@@ -313,4 +371,93 @@ pub fn scope(mut w: Workspace, tree: &Tree) -> Workspace {
     w.path = tree.path.clone();
     w.location = json!({"directory":tree.service});
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::layout::{checkout, identity};
+    use super::*;
+
+    #[tokio::test]
+    async fn catalogue_index_matches_linear_lookup_for_root_nested_and_external_worktrees() {
+        let _serial = crate::git::test_git_serial().await;
+        let top = crate::shared::test_dir("catalogue-index-parity");
+        let main_dir = top.join("repo");
+        let nested_wt = main_dir.join(".codenomad").join("worktrees").join("nested-a");
+        let external_wt = top.join("external-wt");
+        let foreign_dir = top.join("foreign");
+        std::fs::create_dir_all(&main_dir).unwrap();
+        std::fs::create_dir_all(&foreign_dir).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "init", "--allow-empty"],
+            &["worktree", "add", "--quiet", "--detach", nested_wt.to_str().unwrap(), "HEAD"],
+            &["worktree", "add", "--quiet", "--detach", external_wt.to_str().unwrap(), "HEAD"],
+        ] {
+            let out = crate::git::command(&main_dir, args).output().await.unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+
+        let main_canon = dunce::canonicalize(&main_dir).unwrap();
+        let nested_canon = dunce::canonicalize(&nested_wt).unwrap();
+        let external_canon = dunce::canonicalize(&external_wt).unwrap();
+        let foreign_canon = dunce::canonicalize(&foreign_dir).unwrap();
+        let nested_sub = nested_canon.join("packages").join("app");
+        let main_sub = main_canon.join("src");
+        std::fs::create_dir_all(&nested_sub).unwrap();
+        std::fs::create_dir_all(&main_sub).unwrap();
+
+        let make_tree = |slug: &str, path: PathBuf, layout: Physical| Tree {
+            service: path.to_string_lossy().into_owned(),
+            service_root: layout.root.to_string_lossy().into_owned(),
+            slug: slug.into(),
+            branch: None,
+            head: None,
+            locked: false,
+            nested_missing: false,
+            removable: slug != "root",
+            identity: Some(identity(&path).unwrap()),
+            path,
+            layout,
+            projected_link: None,
+        };
+        let root_tree = make_tree("root", main_canon.clone(), checkout(&main_canon).await.unwrap());
+        let nested_tree = make_tree("worktree-nested", nested_canon.clone(), checkout(&nested_canon).await.unwrap());
+        let external_tree =
+            make_tree("worktree-external", external_canon.clone(), checkout(&external_canon).await.unwrap());
+        let cat = Catalogue::new(
+            "prj_idx".into(),
+            vec![root_tree, nested_tree, external_tree],
+            main_canon.join(".codenomad/worktrees"),
+            main_canon.clone(),
+            1,
+        );
+
+        for slug in ["root", "worktree-nested", "worktree-external"] {
+            let linear = cat.trees.iter().find(|t| t.slug == slug);
+            assert_eq!(cat.get(slug).ok(), linear);
+        }
+        assert!(cat.get("worktree-missing").is_err());
+
+        for dir in [&main_canon, &nested_canon, &external_canon, &foreign_canon, &nested_sub] {
+            let dir_str = dir.to_string_lossy();
+            let linear_dir = physical(&dir_str).and_then(|p| cat.trees.iter().find(|t| t.owns_path(&p)));
+            let linear_reg =
+                physical(&dir_str).and_then(|p| cat.trees.iter().find(|t| t.registered() == p && t.layout.live()));
+            assert_eq!(cat.by_directory(&dir_str), linear_dir, "by_directory parity for {dir_str}");
+            assert_eq!(cat.by_registered(&dir_str), linear_reg, "by_registered parity for {dir_str}");
+            assert_eq!(cat.classify_directory(&dir_str).unwrap(), linear_dir, "classify parity for {dir_str}");
+        }
+
+        // Deepest containing lookup must choose the nested worktree over the enclosing root checkout.
+        let nested_hit = cat.deepest_containing(&nested_sub, true, |t| t.contains_media(&nested_sub));
+        assert_eq!(nested_hit.map(|t| t.slug.as_str()), Some("worktree-nested"));
+        let main_hit = cat.deepest_containing(&main_sub, true, |t| t.contains_media(&main_sub));
+        assert_eq!(main_hit.map(|t| t.slug.as_str()), Some("root"));
+        let ext_hit = cat.deepest_containing(&external_canon, true, |t| t.contains_media(&external_canon));
+        assert_eq!(ext_hit.map(|t| t.slug.as_str()), Some("worktree-external"));
+        assert!(cat.deepest_containing(&foreign_canon, true, |t| t.contains_media(&foreign_canon)).is_none());
+
+        let _ = std::fs::remove_dir_all(&top);
+    }
 }

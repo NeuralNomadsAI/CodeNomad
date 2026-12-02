@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     IntegrationRelay,
-    delivery::GLOBAL,
+    delivery::is_global,
     integration_event_for_relay,
     routes::{CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, Routes, SESSION_RECIPIENT_LIMIT, lane},
 };
@@ -215,7 +215,7 @@ fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
 
 #[test]
 fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
-    assert!(GLOBAL.split_whitespace().any(|kind| kind == "integration.updated"));
+    assert!(is_global("integration.updated"));
     let updated = json!({"type": "integration.updated", "data": {"id": "app-1"}});
     assert_eq!(integration_event_for_relay(updated.clone()), IntegrationRelay::Relay(updated));
 

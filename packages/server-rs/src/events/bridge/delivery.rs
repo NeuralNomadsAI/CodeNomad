@@ -11,10 +11,30 @@ use super::{
 use crate::{App, Shared};
 
 /// Native events without a location that every workspace receives.
-pub(super) const GLOBAL: &str = "agent.updated command.updated config.updated credential.switched credential.updated \
-    integration.updated installation.update-available installation.updated mcp.resources.changed \
-    mcp.status.changed models-dev.refreshed model.updated plugin.updated provider.updated \
-    reference.updated server.connected skill.updated websearch.updated worktree.updated";
+pub(super) fn is_global(kind: &str) -> bool {
+    matches!(
+        kind,
+        "agent.updated"
+            | "command.updated"
+            | "config.updated"
+            | "credential.switched"
+            | "credential.updated"
+            | "integration.updated"
+            | "installation.update-available"
+            | "installation.updated"
+            | "mcp.resources.changed"
+            | "mcp.status.changed"
+            | "models-dev.refreshed"
+            | "model.updated"
+            | "plugin.updated"
+            | "provider.updated"
+            | "reference.updated"
+            | "server.connected"
+            | "skill.updated"
+            | "websearch.updated"
+            | "worktree.updated"
+    )
+}
 
 enum SessionLocationLookup {
     Found(CachedLocation),
@@ -120,7 +140,7 @@ pub(super) async fn route(
     let eligible = is_moved
         || (!foreign_workspace
             && event["location"].get("workspaceID").is_none()
-            && (directory.is_some() || GLOBAL.split(' ').any(|g| g == kind) || kind == "session.deleted"));
+            && (directory.is_some() || is_global(kind) || kind == "session.deleted"));
     let foreign_held_resync =
         !eligible && session_id.is_some() && (foreign_workspace || event["location"].get("workspaceID").is_some());
     if !eligible && !foreign_held_resync {
@@ -266,7 +286,7 @@ pub(super) async fn deliver(
         }
     } else if !foreign_workspace
         && event["location"].get("workspaceID").is_none()
-        && (directory.is_some() || GLOBAL.split(' ').any(|g| g == kind) || kind == "session.deleted")
+        && (directory.is_some() || is_global(kind) || kind == "session.deleted")
     {
         loop {
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
