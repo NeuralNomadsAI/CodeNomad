@@ -163,7 +163,9 @@ async fn fixture(
                             let _ = request.try_reply(500, json!({"error":"boom"})).await;
                             return;
                         }
-                        if mode == 1 {
+                        if mode == 3 {
+                            json!({"status":"blocked","reason":"unavailable"})
+                        } else if mode == 1 {
                             json!({"status":"window","messages":[{"id":"live-after-empty","type":"user","text":"Live arrived after empty preview"}],"older":null,"newer":null,"latest":true})
                         } else {
                             json!({"status":"window","messages":[],"older":null,"newer":null,"latest":true})
@@ -1155,5 +1157,61 @@ fn revoked_window_watch_from_step_started_rejects_stale_empty_prefetch() {
             );
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
+    });
+}
+
+#[test]
+fn blocked_unavailable_prefetch_does_not_repeat_cold_latest_window() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, _frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        // Settle ses-a first so the shared SSE hub is open and prefetch uses an observed fence.
+        rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-a")
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-a");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+
+        trace.2.store(3, std::sync::atomic::Ordering::SeqCst);
+        let switched = Instant::now();
+        rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !rt.state.history_error {
+            pump(&mut rt);
+            assert!(
+                Instant::now() < deadline,
+                "blocked/unavailable prefetch never surfaced history_error"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert_eq!(
+            trace.count_after("window", switched),
+            4,
+            "blocked/unavailable prefetch must count as the initial attempt (1 + 3 retries = 4), not fire an extra immediate cold_latest window request (5)"
+        );
+        assert!(
+            rt.state
+                .reader
+                .as_ref()
+                .is_some_and(crate::chat::reader::Reader::can_retry)
+        );
     });
 }

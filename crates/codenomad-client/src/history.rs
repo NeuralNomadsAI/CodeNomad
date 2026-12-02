@@ -153,6 +153,15 @@ impl std::fmt::Display for AnchorMissing {
 }
 impl std::error::Error for AnchorMissing {}
 
+#[derive(Debug)]
+pub(crate) struct HistoryUnavailable;
+impl std::fmt::Display for HistoryUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("history unavailable or anchor changed")
+    }
+}
+impl std::error::Error for HistoryUnavailable {}
+
 pub fn decode(v: Value) -> Result<Page> {
     decode_target(v, &Value::Null)
 }
@@ -160,6 +169,9 @@ pub fn decode(v: Value) -> Result<Page> {
 pub(crate) fn decode_target(v: Value, target: &Value) -> Result<Page> {
     if v["status"] == "blocked" && v["reason"] == "anchor_missing" {
         return Err(AnchorMissing.into());
+    }
+    if v["status"] == "blocked" && v["reason"] == "unavailable" {
+        return Err(HistoryUnavailable.into());
     }
     if v["status"] != "window" {
         return Err("history unavailable or anchor changed".into());

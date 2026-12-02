@@ -490,18 +490,28 @@ impl Backend {
         Ok((stamp, page, metadata))
     }
 
-    pub async fn prefetch_window_for(&self, fence: &WindowFence) -> Option<PrefetchedWindowPage> {
+    pub async fn prefetch_window_for(
+        &self,
+        fence: &WindowFence,
+    ) -> Option<PrefetchedWindowOutcome> {
         if !fence.placement.is_current() || fence.was_observed() && !fence.is_current() {
             return None;
         }
         futures_lite::future::race(
             async {
-                let (stamp, page, metadata) = self.read_latest_window().await.ok()?;
-                Some(PrefetchedWindowPage {
-                    stamp: stamp?,
-                    page,
-                    metadata,
-                })
+                match self.read_latest_window().await {
+                    Ok((Some(stamp), page, metadata)) => {
+                        Some(PrefetchedWindowOutcome::Page(PrefetchedWindowPage {
+                            stamp,
+                            page,
+                            metadata,
+                        }))
+                    }
+                    Err(error) if error.is::<history::HistoryUnavailable>() => {
+                        Some(PrefetchedWindowOutcome::Unavailable)
+                    }
+                    Ok((None, _, _)) | Err(_) => None,
+                }
             },
             async {
                 fence.changed().await;
@@ -1017,6 +1027,11 @@ pub struct PrefetchedWindowPage {
     pub stamp: String,
     pub page: Page,
     metadata: WindowMetadata,
+}
+
+pub enum PrefetchedWindowOutcome {
+    Page(PrefetchedWindowPage),
+    Unavailable,
 }
 
 #[derive(Debug)]

@@ -10,7 +10,7 @@ const MAX_SESSION_TEXT_BYTES: usize = 24 * 1024 * 1024;
 
 struct WindowPrefetch {
     display: codenomad_client::Receiver<(String, crate::history::Page)>,
-    reader: codenomad_client::Receiver<codenomad_client::backend::PrefetchedWindowPage>,
+    reader: codenomad_client::Receiver<codenomad_client::backend::PrefetchedWindowOutcome>,
     fence: codenomad_client::backend::WindowFence,
 }
 
@@ -855,14 +855,17 @@ fn choose_from_inner(
                 if let Some(drain) = goal_drain {
                     drain.wait().await;
                 }
-                if let Some(Some(page)) = codenomad_client::runtime::until_closed(
+                if let Some(Some(outcome)) = codenomad_client::runtime::until_closed(
                     &window_out,
                     candidate.prefetch_window_for(&current),
                 )
                 .await
                 {
-                    let _ = display_out.try_send((page.stamp.clone(), page.page.clone()));
-                    let _ = window_out.try_send(page);
+                    if let codenomad_client::backend::PrefetchedWindowOutcome::Page(page) = &outcome
+                    {
+                        let _ = display_out.try_send((page.stamp.clone(), page.page.clone()));
+                    }
+                    let _ = window_out.try_send(outcome);
                 }
                 drop(prefetch_done);
                 wake();

@@ -2,7 +2,7 @@
 use super::{Input, authentication::expire_reading, demand};
 use crate::{
     Receiver, Sender, Wake,
-    backend::{Backend, ColdPlacementChanged, HistoryFence, PrefetchedWindowPage, WindowFence},
+    backend::{Backend, ColdPlacementChanged, HistoryFence, PrefetchedWindowOutcome, WindowFence},
     content::{self, Part, TextProvenance},
     history,
     runtime::Instant,
@@ -1054,7 +1054,7 @@ impl Seen {
 }
 pub struct InitialWindow {
     pub stamp: String,
-    pub response: Receiver<PrefetchedWindowPage>,
+    pub response: Receiver<PrefetchedWindowOutcome>,
     pub fence: WindowFence,
 }
 
@@ -1076,16 +1076,27 @@ impl InitialWindow {
             return Ok(None);
         }
         let read = async {
-            let Ok(page) = self.response.recv().await else {
-                return Ok(None);
+            let outcome = match self.response.recv().await {
+                Ok(outcome) => outcome,
+                Err(_) => return Ok(None),
             };
-            if page.stamp != self.stamp {
-                self.fence.invalidate();
+            match outcome {
+                PrefetchedWindowOutcome::Page(page) => {
+                    if page.stamp != self.stamp {
+                        self.fence.invalidate();
+                    }
+                    if !self.fence.is_current() {
+                        return Ok(None);
+                    }
+                    backend.confirm_prefetched_window(page, &self.fence).await
+                }
+                PrefetchedWindowOutcome::Unavailable => {
+                    if !self.fence.is_current() {
+                        return Ok(None);
+                    }
+                    Err(history::HistoryUnavailable.into())
+                }
             }
-            if !self.fence.is_current() {
-                return Ok(None);
-            }
-            backend.confirm_prefetched_window(page, &self.fence).await
         };
         let result = futures_lite::future::race(
             async {

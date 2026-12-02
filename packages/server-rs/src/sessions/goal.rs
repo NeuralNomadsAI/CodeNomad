@@ -122,9 +122,16 @@ async fn read_goal(app: &Shared, id: &str, session_id: &str, deadline: Instant) 
         };
 
         let Ok(plugin_url) = endpoint.url.join("/api/plugin") else { return Ok(unavailable()) };
-        if super::pending::poll_plugin_until(PLUGIN, directory, deadline, || {
-            live().then(|| app.native.client.get(plugin_url.clone()).basic_auth("opencode", Some(&endpoint.password)))
-        })
+        if super::pending::poll_plugin_until_mode(
+            PLUGIN,
+            directory,
+            deadline,
+            super::pending::PluginPollMode::Builtin,
+            || {
+                live()
+                    .then(|| app.native.client.get(plugin_url.clone()).basic_auth("opencode", Some(&endpoint.password)))
+            },
+        )
         .await
         .is_err()
             || !revalidate().await
@@ -187,3 +194,7 @@ fn project(raw: &Value) -> Option<Value> {
         fields.into_iter().filter_map(|key| Some((key.into(), raw.get(key)?.clone()))).collect::<Map<_, _>>(),
     ))
 }
+
+#[cfg(test)]
+#[path = "goal_tests.rs"]
+mod tests;

@@ -366,14 +366,21 @@ async fn prepare_pruning(
         if loc.get("directory").and_then(Value::as_str) != Some(directory) || loc.contains_key("workspaceID") {
             return Err(());
         }
-        let status = catalogue["data"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|p| p["id"] == super::pending::SESSION_PRUNING_PLUGIN))
+        let rows = catalogue["data"].as_array().ok_or(())?;
+        let status = rows
+            .iter()
+            .find(|p| p["id"] == super::pending::SESSION_PRUNING_PLUGIN)
             .and_then(|p| p["state"]["status"].as_str());
         match status {
             Some("active") => break,
-            Some("failed") => return Err(()),
-            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            Some("failed" | "disabled" | "inactive" | "unloaded") => return Err(()),
+            _ => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(());
+                }
+                tokio::time::sleep(Duration::from_millis(50).min(remaining)).await;
+            }
         }
     }
     crate::extensions::lifecycle::ready_strict_at(app, endpoint, directory, deadline, still_valid).await.map_err(|_| ())

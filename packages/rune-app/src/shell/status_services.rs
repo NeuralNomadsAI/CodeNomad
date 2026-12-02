@@ -112,7 +112,12 @@ impl Services {
 
     pub(crate) fn invalidate_plugins(&mut self, directory: Option<&str>) {
         self.plugins.invalidate(directory);
-        self.goal.invalidate();
+        self.goal.invalidate_for_directory(directory);
+    }
+
+    pub(crate) fn invalidate_services_config(&mut self) {
+        self.plugins.invalidate(None);
+        self.mcp.invalidate();
     }
 
     pub(crate) fn confirm_open(&self) -> bool {

@@ -692,6 +692,18 @@ pub fn has_ready_lease(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) 
         && state.current.and_then(|i| state.installations[i].readiness.as_ref()).is_some()
 }
 
+/// Returns true when bundled plugin provisioning is active for `endpoint` (or a test readiness
+/// lease is installed for it), so a Location's catalogue may still be loading late-provisioned
+/// plugins.
+pub fn provisioning_active(endpoint: &Arc<crate::opencode::Endpoint>) -> bool {
+    #[cfg(test)]
+    if test_lease_for(endpoint).is_some() {
+        return true;
+    }
+    let state = STATE.lock().unwrap();
+    state.active && state.prepared.as_ref().is_some_and(|prepared| Arc::ptr_eq(prepared, endpoint))
+}
+
 /// Runs a fresh presence challenge against the lease already bound to this exact captured
 /// endpoint under the caller's deadline, without re-provisioning (TS `desktop-plugin-lifecycle.ts:147-154`).
 pub async fn ready_at(

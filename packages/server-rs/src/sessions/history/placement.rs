@@ -410,7 +410,7 @@ impl Placement {
         owned_ok && self.operation_current_fast(app, id) && self.displays.iter().all(|display| display.load(Relaxed))
     }
 
-    pub(super) async fn ready(&self, app: &Shared, id: &str, session: &str) -> Result<&str, Recheck> {
+    pub(super) async fn prepare_readiness(&self, app: &Shared, id: &str) -> Result<&str, Recheck> {
         let directory = self.source["location"]["directory"].as_str().ok_or(Recheck::Unavailable)?;
         // Share a single 5 s readiness budget across plugin catalogue activation and presence
         // challenge, matching TS `desktop-plugin-lifecycle.ts:135-154`. Provisioning already ran
@@ -424,10 +424,16 @@ impl Placement {
         let still_valid =
             || self.operation_current_fast(app, id) && self.displays.iter().all(|display| display.load(Relaxed));
         let url = self.endpoint.url.join("/api/plugin").map_err(|_| Recheck::Unavailable)?;
-        crate::sessions::pending::await_plugin_with(
+        let mode = if crate::extensions::lifecycle::provisioning_active(&self.endpoint) {
+            crate::sessions::pending::PluginPollMode::Provisioned
+        } else {
+            crate::sessions::pending::PluginPollMode::Builtin
+        };
+        crate::sessions::pending::await_plugin_with_mode(
             crate::sessions::pending::SESSION_PRUNING_PLUGIN,
             directory,
             deadline,
+            mode,
             || {
                 still_valid()
                     .then(|| app.native.client.get(url.clone()).basic_auth("opencode", Some(&self.endpoint.password)))
@@ -444,6 +450,11 @@ impl Placement {
         crate::extensions::lifecycle::ready_at(app, &self.endpoint, directory, deadline, still_valid)
             .await
             .map_err(|_| Recheck::Unavailable)?;
+        Ok(directory)
+    }
+
+    pub(super) async fn ready(&self, app: &Shared, id: &str, session: &str) -> Result<&str, Recheck> {
+        let directory = self.prepare_readiness(app, id).await?;
         match self.current(app, id, session).await {
             Recheck::Current => Ok(directory),
             other => Err(other),
@@ -502,10 +513,16 @@ pub(in crate::sessions) async fn prepare(
         return None;
     }
     let url = endpoint.url.join("/api/plugin").ok()?;
-    crate::sessions::pending::await_plugin_with(
+    let mode = if crate::extensions::lifecycle::provisioning_active(endpoint) {
+        crate::sessions::pending::PluginPollMode::Provisioned
+    } else {
+        crate::sessions::pending::PluginPollMode::Builtin
+    };
+    crate::sessions::pending::await_plugin_with_mode(
         crate::sessions::pending::SESSION_PRUNING_PLUGIN,
         directory,
         deadline,
+        mode,
         || {
             (app.native.current(endpoint) && still_valid())
                 .then(|| app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)))
