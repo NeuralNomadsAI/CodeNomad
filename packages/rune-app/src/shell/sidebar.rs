@@ -5470,6 +5470,16 @@ mod visual_parity_tests {
         }
 
         // Seed inactive session statuses (permission, input, retrying countdown, descendant permission).
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("ses_active"));
+        agent.test_apply_forms(vec![crate::agent_api::Form {
+            id: "form-perm-session".into(),
+            owner: crate::agent_api::FormOwner::OtherSession("ses_perm".into()),
+            title: "Question".into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+        }]);
+        s.agent = Some(agent);
         workspace::fixture_session_marker(
             &mut s,
             "ses_perm",
@@ -5482,16 +5492,6 @@ mod visual_parity_tests {
             None,
             workspace::SessionRowStatus::NeedsInput,
         );
-        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("ses_active"));
-        agent.test_apply_forms(vec![crate::agent_api::Form {
-            id: "form-perm-session".into(),
-            owner: crate::agent_api::FormOwner::OtherSession("ses_perm".into()),
-            title: "Question".into(),
-            fields: vec![],
-            tool: None,
-            infer_websearch: false,
-        }]);
-        s.agent = Some(agent);
         workspace::fixture_session_marker(
             &mut s,
             "ses_retry",

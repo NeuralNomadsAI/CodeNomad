@@ -609,12 +609,12 @@ pub struct Ui {
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
     pub forms: Vec<Form>,
-    settled_requests: SettledRequests,
+    settled_requests: Box<SettledRequests>,
     confirmed_forms_generation: u64,
     pub drafts: Drafts,
     pub reasons: std::collections::HashMap<String, TextEdit>,
     pub selected: String,
-    mission_question: Option<codenomad_client::missions::RequestIdentity>,
+    mission_question: Option<Box<codenomad_client::missions::RequestIdentity>>,
     pub picker: bool,
     pub search: TextEdit,
     pub busy: bool,
@@ -1146,7 +1146,7 @@ impl Ui {
         self.catalog_directory = None;
         self.permissions_lane.reset();
         self.forms_lane.reset();
-        self.settled_requests = SettledRequests::default();
+        self.settled_requests = Box::default();
         self.external_permissions_complete = false;
         self.external_permissions_complete_rev = 0;
         self.forms_complete_rev = 0;
@@ -1513,7 +1513,7 @@ impl Ui {
         question: codenomad_client::missions::RequestIdentity,
     ) {
         let form = question.form;
-        self.mission_question = Some(question);
+        self.mission_question = Some(Box::new(question));
         self.reconcile_mission_question(form, false);
         if self.mission_question.is_some() {
             if form {
@@ -1733,7 +1733,7 @@ impl Ui {
             permission_detail_loaded: None,
             permission_detail_failed: None,
             forms: vec![],
-            settled_requests: SettledRequests::default(),
+            settled_requests: Box::default(),
             confirmed_forms_generation: 0,
             drafts: Default::default(),
             reasons: Default::default(),
@@ -2159,7 +2159,16 @@ impl Ui {
     }
 
     pub(crate) fn refresh_settled_request(&mut self, form: bool, id: &str) {
-        self.forget_pending_request(form, id);
+        let mutation_pending = if form {
+            self.forms_lane.mutation_pending()
+        } else {
+            self.permissions_lane.mutation_pending()
+        };
+        if mutation_pending {
+            self.settled_requests.record(form, id);
+        } else {
+            self.forget_pending_request(form, id);
+        }
         if form {
             self.refresh_forms();
         } else {

@@ -1302,21 +1302,35 @@ pub(crate) fn fixture_session_marker(
     let now = ui.clock;
     match status {
         SessionRowStatus::NeedsPermission => {
+            let id = format!("fixture-perm-{session_id}");
             entry.idle_markers.observe_permission_asked(
                 session_id,
-                format!("fixture-perm-{session_id}"),
+                id.clone(),
                 Some(parent_id),
                 now,
                 keep,
             );
+            entry.idle_markers.stamp_pending_hint(
+                false,
+                session_id,
+                &id,
+                codenomad_client::stream::pending_observation(),
+            );
         }
         SessionRowStatus::NeedsInput => {
+            let id = format!("fixture-form-{session_id}");
             entry.idle_markers.observe_form_created(
                 session_id,
-                format!("fixture-form-{session_id}"),
+                id.clone(),
                 Some(parent_id),
                 now,
                 keep,
+            );
+            entry.idle_markers.stamp_pending_hint(
+                true,
+                session_id,
+                &id,
+                codenomad_client::stream::pending_observation(),
             );
         }
         SessionRowStatus::Retrying {

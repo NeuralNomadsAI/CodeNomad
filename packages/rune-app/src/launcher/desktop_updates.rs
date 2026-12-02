@@ -384,14 +384,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         trigger_check(s, tx);
         return true;
     }
-    if updates.check.is_none() && updates.manual {
-        begin_check(s);
-    }
-    #[cfg(all(target_os = "android", not(test)))]
-    if updates.check.is_none()
+    let apk_due = cfg!(all(target_os = "android", not(test)))
         && updates.apk_refresh.is_none_or(|due| Instant::now() >= due)
-        && !rune_theme_codenomad::shell::is_headless()
-    {
+        && !rune_theme_codenomad::shell::is_headless();
+    if updates.check.is_none() && (updates.manual || apk_due) {
         begin_check(s);
     }
     let opened = poll_apk_open(s, tx);

@@ -280,7 +280,7 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
     assert_eq!(keys.len(), 75);
     assert_eq!(
         keys.iter().filter(|id| active(id)).count(),
-        61 + usize::from(crate::platform::folder_picker_available())
+        68 + usize::from(crate::platform::folder_picker_available())
             + 6 * usize::from(crate::platform::workspace_open::AVAILABLE)
     );
     for def in defs {
