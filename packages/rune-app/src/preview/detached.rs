@@ -33,6 +33,8 @@ pub(crate) struct Detached {
     /// The local binding captured when detaching: the agent keeps this session's browser while
     /// the main window shows another conversation.
     backend: Option<Backend>,
+    /// The tab last confirmed that binding's authority.
+    hold_live: bool,
     hold: native_browser_hold::ViewHold,
     /// Whether the page was last shown: hiding it retires the agent's refs.
     shown: bool,
@@ -122,6 +124,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         bounds: None,
         platform: PlatformHost::default(),
         connection: active_backend(s),
+        hold_live: backend.is_some(),
         backend,
         hold: Default::default(),
         shown: false,
@@ -228,13 +231,22 @@ fn minimized(window: &WindowHandle) -> bool {
         .is_some_and(|placement| placement.minimized)
 }
 
-/// True while the floating window shows `session_id`'s page to the person.
+/// The floating window itself is on screen. Windows hides an owned window while its owner is
+/// minimized without reporting it minimized.
+fn window_shown(s: &State, detached: &Detached) -> bool {
+    let owner_hidden = cfg!(target_os = "windows") && super::window_minimized(s);
+    detached.visible && detached.window.is_ready() && !minimized(&detached.window) && !owner_hidden
+}
+
+/// True while the floating window shows `session_id`'s ready page to the person: the one
+/// visibility check that admits the agent's operations.
 pub(super) fn showing(s: &State, session_id: &str) -> bool {
     s.preview.detached.as_ref().is_some_and(|d| {
+        let document = d.platform.document();
         d.session_id == session_id
-            && d.visible
-            && d.window.is_ready()
-            && !minimized(&d.window)
+            && window_shown(s, d)
+            && document.visible
+            && document.ready
             && d.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.to_owned()))
     })
 }
@@ -242,19 +254,19 @@ pub(super) fn showing(s: &State, session_id: &str) -> bool {
 pub(super) fn sync(s: &mut State) {
     let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
     let wake = s.wake.clone();
+    let Some(shown) = s.preview.detached.as_ref().map(|d| window_shown(s, d)) else {
+        return;
+    };
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
-    if !detached.window.is_ready() {
-        return;
-    }
-    let Some((url, restricted)) = s
+    let target = s
         .preview
         .sessions
         .get(&detached.session_id)
         .filter(|entry| entry.can_navigate_resolved())
-        .map(|entry| (entry.resolved_url.clone(), entry.restricted))
-    else {
+        .map(|entry| (entry.resolved_url.clone(), entry.restricted));
+    let (Some((url, restricted)), true) = (target, detached.window.is_ready()) else {
         detached.platform.hide();
         retire_hidden_refs(detached);
         return;
@@ -272,8 +284,7 @@ pub(super) fn sync(s: &mut State) {
     let entry = s.preview.sessions.get(&detached.session_id);
     let error = entry.is_some_and(|entry| entry.error.is_some());
     let preset = entry.map(|entry| entry.viewport).unwrap_or_default();
-    let visible =
-        detached.visible && !minimized(&detached.window) && !error && detached.bounds.is_some();
+    let visible = shown && !error && detached.bounds.is_some();
     let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
     detached
         .platform
@@ -294,18 +305,40 @@ fn retire_hidden_refs(detached: &mut Detached) {
     detached.shown = shown;
 }
 
-/// Keeps the captured session's browser hold for the life of the floating window, whatever
-/// tab or connection the main window shows.
+/// Keeps the floating session's browser hold on the binding last confirmed for it, revalidated
+/// while its tab is the active one: the tab's binding for the session confirms (or reacquires)
+/// it, the same connection showing another conversation keeps it, and lost authority (offline,
+/// reconnecting, another connection) suspends it. Another active tab cannot judge it.
 pub(super) fn sync_hold(s: &mut State) {
-    if let Some(detached) = &mut s.preview.detached {
-        let desired = detached.backend.clone();
-        detached.hold.sync(desired);
+    let active_tab = active_tab_key(s);
+    let current = native_browser_hold::target(s);
+    let connection = active_backend(s);
+    let Some(detached) = &mut s.preview.detached else {
+        return;
+    };
+    if detached.tab_key == active_tab {
+        detached.hold_live = match current {
+            Some(binding) if binding.session == detached.session_id => {
+                detached.backend = Some(binding);
+                true
+            }
+            Some(binding) => detached.backend.as_ref().is_some_and(|confirmed| {
+                confirmed.client.same_connection(&binding.client)
+                    && confirmed.base == binding.base
+                    && confirmed.workspace == binding.workspace
+            }),
+            None => false,
+        };
+        detached.connection = connection;
     }
+    let desired = detached.backend.clone().filter(|_| detached.hold_live);
+    detached.hold.sync(desired);
 }
 
-/// The agent's binding for the floating session.
+/// The agent's binding for the floating session, while its authority holds.
 pub(super) fn hold_target(s: &State) -> Option<Backend> {
-    s.preview.detached.as_ref()?.backend.clone()
+    let detached = s.preview.detached.as_ref().filter(|d| d.hold_live)?;
+    detached.backend.clone()
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
