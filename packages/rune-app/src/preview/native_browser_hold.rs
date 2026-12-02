@@ -286,6 +286,38 @@ mod tests {
     }
 
     #[test]
+    fn floating_preview_holds_alone_and_refuses_the_agent_as_soon_as_authority_is_lost() {
+        let mut s = shown("http://127.0.0.1:9/");
+        s.preview.sessions.insert(
+            "ses_first".into(),
+            super::super::SessionPreview::new("http://localhost:3000/".into(), false),
+        );
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (960.0, 640.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(super::super::detached::detach_active);
+        assert!(super::super::detached::is_detached(&rt.state, "ses_first"));
+        assert_eq!(
+            super::super::detached::hold_target(&rt.state).map(|b| b.session),
+            Some("ses_first".to_owned())
+        );
+        // The main window's hold leaves the floating session to its window.
+        sync(&mut rt.state);
+        assert!(rt.state.preview.native_browser_hold.0.is_none());
+
+        // A disconnect seen earlier in the turn refuses requests before the hold is refreshed.
+        rt.state.stream_offline = true;
+        assert!(super::super::detached::hold_target(&rt.state).is_none());
+        // Reconnecting with the same binding reacquires it.
+        rt.state.stream_offline = false;
+        assert!(super::super::detached::hold_target(&rt.state).is_some());
+        rt.update(super::super::detached::redock);
+    }
+
+    #[test]
     fn closing_window_sends_release_before_returning() {
         let listener = platform::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap());

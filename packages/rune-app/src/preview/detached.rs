@@ -310,35 +310,48 @@ fn retire_hidden_refs(detached: &mut Detached) {
 /// it, the same connection showing another conversation keeps it, and lost authority (offline,
 /// reconnecting, another connection) suspends it. Another active tab cannot judge it.
 pub(super) fn sync_hold(s: &mut State) {
-    let active_tab = active_tab_key(s);
-    let current = native_browser_hold::target(s);
+    let current = authority(s);
     let connection = active_backend(s);
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
-    if detached.tab_key == active_tab {
-        detached.hold_live = match current {
-            Some(binding) if binding.session == detached.session_id => {
-                detached.backend = Some(binding);
-                true
-            }
-            Some(binding) => detached.backend.as_ref().is_some_and(|confirmed| {
-                confirmed.client.same_connection(&binding.client)
-                    && confirmed.base == binding.base
-                    && confirmed.workspace == binding.workspace
-            }),
-            None => false,
-        };
+    if let Some((confirmed, live)) = current {
+        detached.backend = confirmed;
+        detached.hold_live = live;
         detached.connection = connection;
     }
     let desired = detached.backend.clone().filter(|_| detached.hold_live);
     detached.hold.sync(desired);
 }
 
-/// The agent's binding for the floating session, while its authority holds.
+/// The floating binding as its active tab judges it now, or `None` while another tab is active.
+fn authority(s: &State) -> Option<(Option<Backend>, bool)> {
+    let detached = s.preview.detached.as_ref()?;
+    if detached.tab_key != active_tab_key(s) {
+        return None;
+    }
+    Some(match native_browser_hold::target(s) {
+        Some(binding) if binding.session == detached.session_id => (Some(binding), true),
+        Some(binding) => {
+            let kept = detached.backend.as_ref().is_some_and(|confirmed| {
+                confirmed.client.same_connection(&binding.client)
+                    && confirmed.base == binding.base
+                    && confirmed.workspace == binding.workspace
+            });
+            (detached.backend.clone(), kept)
+        }
+        None => (detached.backend.clone(), false),
+    })
+}
+
+/// The agent's binding for the floating session, judged at the moment a request is admitted
+/// or answered, so authority lost earlier in the same turn refuses it.
 pub(super) fn hold_target(s: &State) -> Option<Backend> {
-    let detached = s.preview.detached.as_ref().filter(|d| d.hold_live)?;
-    detached.backend.clone()
+    let detached = s.preview.detached.as_ref()?;
+    match authority(s) {
+        Some((confirmed, live)) => confirmed.filter(|_| live),
+        None => detached.backend.clone().filter(|_| detached.hold_live),
+    }
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
