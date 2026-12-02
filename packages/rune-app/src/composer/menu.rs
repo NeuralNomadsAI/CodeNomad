@@ -68,11 +68,15 @@ pub(crate) fn clear(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn jump_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     use super::shortcuts::Action;
-    [(Action::PreviousUser, true), (Action::NextUser, false)]
-        .into_iter()
-        .any(|(action, previous)| {
-            action.matches(s, event, tx) && crate::chat::reading::jump_user(s, previous, tx)
-        })
+    for (action, previous) in [(Action::PreviousUser, true), (Action::NextUser, false)] {
+        if action.matches(s, event, tx) {
+            if tx.key_repeat() {
+                return true;
+            }
+            return crate::chat::reading::jump_user(s, previous, tx);
+        }
+    }
+    false
 }
 
 pub(crate) fn view(s: &State) -> (El, Option<El>) {

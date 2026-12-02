@@ -188,13 +188,15 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             })
             .on_change(change)
             .on_key(|s: &mut State, event, tx| {
-                if event.key == rune::Key::Enter
-                    && !event.mods.alt
-                    && !event.mods.ctrl
-                    && !event.mods.cmd
-                {
-                    super::move_match(s, tx, !event.mods.shift);
-                    return true;
+                if !super::state(s).query.is_composing() {
+                    let previous =
+                        crate::settings::matches_shortcut(s, "search-prev-result", event, tx);
+                    if previous
+                        || crate::settings::matches_shortcut(s, "search-next-result", event, tx)
+                    {
+                        super::move_match(s, tx, !previous);
+                        return true;
+                    }
                 }
                 super::keys(s, event, tx)
             }),
@@ -260,6 +262,11 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             !has_hits,
             screen::action_tx(&scope, |s, tx| super::move_match(s, tx, false)),
         )
+        .help(crate::settings::with_shortcut_label(
+            s,
+            t("messageSection.search.previousAriaLabel"),
+            "search-prev-result",
+        ))
         .key("history-search-prev"),
     );
     search_bar_items.push(
@@ -269,6 +276,11 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             !has_hits,
             screen::action_tx(&scope, |s, tx| super::move_match(s, tx, true)),
         )
+        .help(crate::settings::with_shortcut_label(
+            s,
+            t("messageSection.search.nextAriaLabel"),
+            "search-next-result",
+        ))
         .key("history-search-next"),
     );
     let search_bar = search::search_row(search_bar_items, has_body);

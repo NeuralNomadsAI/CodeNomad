@@ -651,3 +651,79 @@ fn invalid_reserved_and_digit_slot_overrides_use_shared_resolver() {
     send_key(&mut rt, Key::Command('k'), primary_mods(false));
     assert!(rt.state.draft.text.is_empty());
 }
+
+#[test]
+fn default_user_message_jump_works_from_composer_and_ignores_key_repeat() {
+    let (mut rt, _rx) = chat_runtime();
+    rt.update(|s, _| {
+        s.messages = vec![
+            std::sync::Arc::new(Message {
+                id: "u1".into(),
+                role: "user".into(),
+                completed: true,
+                body: "first user".into(),
+                usage: None,
+                parts: Vec::new(),
+            }),
+            std::sync::Arc::new(Message {
+                id: "u2".into(),
+                role: "user".into(),
+                completed: true,
+                body: "second user".into(),
+                usage: None,
+                parts: Vec::new(),
+            }),
+            std::sync::Arc::new(Message {
+                id: "u3".into(),
+                role: "user".into(),
+                completed: true,
+                body: "third user".into(),
+                usage: None,
+                parts: Vec::new(),
+            }),
+        ];
+    });
+    rt.frame(0.0);
+
+    let jump_mods = if cfg!(target_os = "macos") {
+        Mods {
+            alt: true,
+            ..primary_mods(false)
+        }
+    } else {
+        Mods {
+            alt: true,
+            ..Mods::default()
+        }
+    };
+
+    // Default Alt+ArrowUp (Cmd+Option+ArrowUp on macOS) jumps from composer focus.
+    send_key(&mut rt, Key::Up, jump_mods);
+    assert_eq!(
+        rt.state.transcript_display.reading().jump_target(),
+        Some("u3")
+    );
+
+    // Key repeat on Alt+ArrowUp must not advance again.
+    rt.repeat_key(KeyEvent {
+        key: Key::Up,
+        mods: jump_mods,
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.transcript_display.reading().jump_target(),
+        Some("u3")
+    );
+
+    // Fresh Alt+ArrowUp advances to u2 and Alt+ArrowDown returns to u3.
+    send_key(&mut rt, Key::Up, jump_mods);
+    assert_eq!(
+        rt.state.transcript_display.reading().jump_target(),
+        Some("u2")
+    );
+    send_key(&mut rt, Key::Down, jump_mods);
+    assert_eq!(
+        rt.state.transcript_display.reading().jump_target(),
+        Some("u3")
+    );
+}

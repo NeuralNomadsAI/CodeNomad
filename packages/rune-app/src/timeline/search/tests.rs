@@ -755,3 +755,171 @@ fn resident_first_hit_auto_selects_once_and_invalidate_does_not_rejump() {
     assert_eq!(state(&mut rt.state).selected, Some(0));
     assert!(rt.find("history-search-match").is_some());
 }
+
+#[test]
+fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let first: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-1",
+        "type": "user",
+        "text": "alpha match one"
+    }))
+    .unwrap()
+    .into();
+    let second: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-2",
+        "type": "assistant",
+        "time": {"completed": 1},
+        "content": [{"type": "text", "text": "alpha match two"}]
+    }))
+    .unwrap()
+    .into();
+    s.messages = vec![first, second];
+    s.phase = crate::Phase::Ready;
+    s.revision += 1;
+
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("alpha");
+        m.query.focused = true;
+        m.text = "alpha".into();
+        m.selected = Some(0);
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: vec![
+                    Hit {
+                        session: "here".into(),
+                        message: "m-1".into(),
+                        role: "user".into(),
+                        part: 0,
+                        kind: Kind::Text,
+                        excerpt: "alpha match one".into(),
+                    },
+                    Hit {
+                        session: "here".into(),
+                        message: "m-2".into(),
+                        role: "assistant".into(),
+                        part: 0,
+                        kind: Kind::Text,
+                        excerpt: "alpha match two".into(),
+                    },
+                ],
+                cursor: None,
+                scanned: 2,
+                skipped: 0,
+            },
+        });
+        tx.focus_when_shown(FOCUS, true);
+    });
+    for _ in 0..6 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.path.contains(FIELD) && el.focused),
+        "history search input should be focused before shortcut dispatch"
+    );
+
+    // Default Enter moves forward (0 -> 1) and Shift+Enter moves backward (1 -> 0).
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(1));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+
+    // Custom overrides remap navigation keys and update nav button tooltips.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({
+                "search-next-result": [{"key": "F3"}],
+                "search-prev-result": [{"key": "F4"}]
+            }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let prev_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-prev"))
+        .and_then(|el| el.help);
+    let next_help = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-next"))
+        .and_then(|el| el.help);
+    assert!(
+        prev_help.as_deref().is_some_and(|h| h.contains("(F4)")),
+        "prev button tooltip must reflect search-prev-result override, got {prev_help:?}"
+    );
+    assert!(
+        next_help.as_deref().is_some_and(|h| h.contains("(F3)")),
+        "next button tooltip must reflect search-next-result override, got {next_help:?}"
+    );
+
+    // Old Enter no longer moves; custom F3 moves forward and F4 moves backward.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+    rt.key(KeyEvent {
+        key: Key::Function(3),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(1));
+    rt.key(KeyEvent {
+        key: Key::Function(4),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+
+    // Explicit disable ([]) disables search navigation keys.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({
+                "search-next-result": [],
+                "search-prev-result": []
+            }),
+        );
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.key(KeyEvent {
+        key: Key::Function(3),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+}

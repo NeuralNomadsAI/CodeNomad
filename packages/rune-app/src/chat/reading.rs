@@ -372,6 +372,11 @@ impl Reading {
         (cur.seq, cur.offset, cur.max)
     }
 
+    #[cfg(test)]
+    pub(crate) fn jump_target(&self) -> Option<&str> {
+        self.jump.as_deref()
+    }
+
     pub(super) fn pending_scroll_commit(&self) -> bool {
         self.scroll_state.get().pending_scroll_commit
     }
