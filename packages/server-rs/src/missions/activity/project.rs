@@ -1001,7 +1001,6 @@ mod tests {
             std::path::PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
         let wid = uuid::Uuid::new_v4();
         let ws = crate::Workspace {

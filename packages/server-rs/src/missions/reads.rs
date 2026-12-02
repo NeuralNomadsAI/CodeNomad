@@ -634,7 +634,6 @@ mod tests {
             PathBuf::new(),
             None,
             crate::files::watch::Watches::new(tx),
-            None,
         );
         app.mission_reads = true;
         let wid = uuid::Uuid::new_v4();

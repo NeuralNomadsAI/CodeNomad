@@ -819,7 +819,6 @@ mod tests {
                     std::path::PathBuf::new(),
                     None,
                     crate::files::watch::Watches::new(tx),
-                    None,
                 ));
                 app.inner.lock().unwrap().workspaces.push(Workspace {
                     id: wid,
