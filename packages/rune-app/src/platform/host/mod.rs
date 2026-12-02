@@ -432,13 +432,16 @@ impl ChildHost {
     fn stop_with_grace(&mut self, grace: Duration) -> io::Result<StopReport> {
         self.pending_renewal.lock().unwrap().take();
         if self.stopped {
+            let status = self.process.try_wait()?;
+            #[cfg(not(test))]
+            let _ = status;
             return Ok(StopReport {
                 #[cfg(test)]
                 forced: false,
                 #[cfg(test)]
                 native_cleanup_confirmed: self.output.lock().unwrap().cleanup == Some(true),
                 #[cfg(test)]
-                exit_code: self.process.try_wait()?.and_then(|s| s.code()),
+                exit_code: status.and_then(|s| s.code()),
             });
         }
         // Keep this generation active during graceful drain so its final cleanup
