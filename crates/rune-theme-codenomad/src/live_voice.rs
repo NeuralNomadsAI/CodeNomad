@@ -2,7 +2,8 @@
 //! matching `live-voice-conversation-window.tsx` and `styles/components/live-voice-conversation.css`.
 use crate::{
     Space,
-    composer::{self as theme_composer, icons as composer_icons},
+    composer as theme_composer,
+    floating_window::{self, FloatingWindow, WindowDrag},
     layout::{self, Layout},
     tokens, window_control,
 };
@@ -14,10 +15,10 @@ type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 pub mod icons {
     use rune::Icon;
 
-    pub const AUDIO_LINES: Icon = Icon {
-        name: "live-voice-audio-lines",
+    pub const VOLUME_2: Icon = Icon {
+        name: "live-voice-volume-2",
         view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></g>"#,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></g>"#,
     };
 
     pub const MIC_OFF: Icon = Icon {
@@ -67,6 +68,7 @@ pub struct DockProps<'a> {
     pub can_interrupt: bool,
     pub activity_level: f32,
     pub compact: bool,
+    pub viewport: [f32; 2],
     pub rows: &'a [TranscriptItem<'a>],
 }
 
@@ -82,6 +84,7 @@ pub struct ConsentProps<'a> {
     pub cancel_label: &'a str,
     pub confirm_label: &'a str,
     pub compact: bool,
+    pub viewport: [f32; 2],
 }
 
 pub struct ClassicBarProps<'a> {
@@ -264,7 +267,7 @@ pub fn conversation_button<S: 'static>(
         .h(size)
         .center()
         .motion(rune::Spring::NONE)
-        .child(icon(&icons::AUDIO_LINES, 16.0).color(fg).a11y_hidden());
+        .child(icon(&icons::VOLUME_2, 16.0).color(fg).a11y_hidden());
     let (active_bg, active_hover) = t.icon_toggle_active_fills();
     if active_on {
         btn = btn.fill(active_bg);
@@ -284,25 +287,6 @@ pub fn conversation_button<S: 'static>(
     btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-/// Joins optional dictation mic and conversation toggle cleanly inside the composer trailing voice slot.
-pub fn join_voice_controls(mic: Option<El>, conversation: Option<El>) -> Option<El> {
-    match (mic, conversation) {
-        (Some(m), Some(c)) => {
-            let t = tokens(layout::dark());
-            Some(
-                row()
-                    .center_y()
-                    .child(m)
-                    .child(el().w(1.0).h(18.0).fill(t.color("border-divider")))
-                    .child(c),
-            )
-        }
-        (Some(m), None) => Some(m),
-        (None, Some(c)) => Some(c),
-        (None, None) => None,
-    }
-}
-
 fn activity_meter(level: f32) -> El {
     let t = tokens(layout::dark());
     let clamped = level.clamp(0.0, 1.0);
@@ -315,10 +299,12 @@ fn activity_meter(level: f32) -> El {
     bars
 }
 
-/// Compact floating Live Voice Conversation dock anchored above the composer.
+/// Floating draggable Live Voice Conversation window over the application window.
 #[allow(clippy::too_many_arguments)]
 pub fn dock<S: 'static>(
     props: DockProps<'_>,
+    floating: &FloatingWindow,
+    on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
     on_stop: impl Fn(&mut S, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &mut Tx) + 'static,
     on_mute: impl Fn(&mut S, &mut Tx) + 'static,
@@ -327,8 +313,27 @@ pub fn dock<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let k = crate::kit(dark);
     let close_rc: Action<S> = Rc::new(on_close);
     let header_close = close_rc.clone();
+
+    let drag_title = floating_window::drag_surface(
+        row()
+            .key("live-voice-drag")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(28.0)
+            .center_y()
+            .child(
+                text(props.title)
+                    .font(title_style())
+                    .color(t.color("text-primary"))
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            ),
+        on_drag,
+    );
 
     let header = row()
         .key("live-voice-header")
@@ -339,12 +344,7 @@ pub fn dock<S: 'static>(
         .center_y()
         .justify_between()
         .separate(Space::Sm)
-        .child(
-            text(props.title)
-                .font(title_style())
-                .color(t.color("text-primary"))
-                .grow(1.0),
-        )
+        .child(drag_title)
         .child(
             row()
                 .center_y()
@@ -424,11 +424,7 @@ pub fn dock<S: 'static>(
                 .child(icon_action(
                     "live-voice-mute",
                     props.mute_label,
-                    if props.muted {
-                        &icons::MIC_OFF
-                    } else {
-                        &composer_icons::MIC
-                    },
+                    &icons::MIC_OFF,
                     props.muted,
                     !props.live,
                     Rc::new(on_mute),
@@ -498,50 +494,72 @@ pub fn dock<S: 'static>(
         .scroll(ScrollSpec { stick_bottom: true })
         .child(list);
 
-    let max_width = 34.0 * t.number("font-size-base").px();
-    let panel = col()
-        .key("live-voice-conversation")
-        .role("dialog")
-        .label(props.title)
-        .w_full()
-        .max_w(max_width)
-        .min_w(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+    let margin = t.space(Space::Md).px();
+    let vw = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {
+        props.viewport[0]
+    } else {
+        960.0
+    };
+    let vh = if props.viewport[1].is_finite() && props.viewport[1] > 0.0 {
+        props.viewport[1]
+    } else {
+        720.0
+    };
+    let max_width = 30.0 * t.number("font-size-base").px();
+    let width = max_width.min((vw - 2.0 * margin).max(0.0));
+    let default_top = (vh * 0.12).round().max(margin);
+    let default_left = (vw - width - margin).max(margin);
+    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
+    let max_height = (vh - 2.0 * margin).max(0.0);
+    let panel = floating
+        .track_frame::<S>(
+            col()
+                .key("live-voice-conversation")
+                .role("dialog")
+                .label(props.title)
+                .w(width)
+                .max_w(width)
+                .max_h(max_height)
+                .min_w(0.0)
+                .min_h(0.0)
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .on_press(|_: &mut S| {}),
+        )
         .child(header)
         .child(divider())
         .child(toolbar)
         .child(divider())
         .child(transcript);
 
-    let pad_x = t
-        .space(if props.compact { Space::Sm } else { Space::Md })
-        .px();
-    col()
-        .key("live-voice-anchor")
-        .w_full()
-        .min_w(0.0)
-        .px(pad_x)
-        .pt(t.space(Space::Xs).px())
-        .pb(t.space(Space::Xs).px())
-        .items_end()
-        .child(panel)
+    k.elevate(panel, &k.elevation.floating)
+        .pin(Some(left), Some(top), None, None)
 }
 
-/// First-use Live Voice consent confirmation panel anchored above the composer.
+/// First-use Live Voice consent confirmation floating window.
 pub fn consent_dialog<S: 'static>(
     props: ConsentProps<'_>,
+    floating: &FloatingWindow,
+    on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = crate::kit(dark);
     let cancel_rc: Action<S> = Rc::new(on_cancel);
     let mut body = col()
+        .key("live-voice-consent-body")
         .w_full()
         .min_w(0.0)
+        .min_h(0.0)
+        .shrink()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .separate(Space::Xs)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .child(
             row()
                 .center_y()
@@ -591,18 +609,27 @@ pub fn consent_dialog<S: 'static>(
         );
     }
 
-    let header = row()
-        .w_full()
-        .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .center_y()
-        .child(
-            text(props.title)
-                .font(title_style())
-                .color(t.color("text-primary")),
-        );
+    let header = floating_window::drag_surface(
+        row()
+            .key("live-voice-consent-drag")
+            .w_full()
+            .min_w(0.0)
+            .min_h(28.0)
+            .px(t.space(Space::Md).px())
+            .py(t.space(Space::Xs).px())
+            .center_y()
+            .child(
+                text(props.title)
+                    .font(title_style())
+                    .color(t.color("text-primary"))
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            ),
+        on_drag,
+    );
 
+    let panel_escape = cancel_rc.clone();
     let footer = row()
         .w_full()
         .min_w(0.0)
@@ -628,34 +655,56 @@ pub fn consent_dialog<S: 'static>(
             Some(cancel_rc),
         ));
 
-    let max_width = 34.0 * t.number("font-size-base").px();
-    let panel = col()
-        .key("live-voice-consent")
-        .role("dialog")
-        .label(props.title)
-        .w_full()
-        .max_w(max_width)
-        .min_w(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+    let margin = t.space(Space::Md).px();
+    let vw = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {
+        props.viewport[0]
+    } else {
+        960.0
+    };
+    let vh = if props.viewport[1].is_finite() && props.viewport[1] > 0.0 {
+        props.viewport[1]
+    } else {
+        720.0
+    };
+    let max_width = 30.0 * t.number("font-size-base").px();
+    let width = max_width.min((vw - 2.0 * margin).max(0.0));
+    let default_top = (vh * 0.12).round().max(margin);
+    let default_left = (vw - width - margin).max(margin);
+    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
+    let max_height = (vh - 2.0 * margin).max(0.0);
+    let panel = floating
+        .track_frame::<S>(
+            col()
+                .key("live-voice-consent")
+                .role("dialog")
+                .label(props.title)
+                .w(width)
+                .max_w(width)
+                .max_h(max_height)
+                .min_w(0.0)
+                .min_h(0.0)
+                .shrink()
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .on_press(|_: &mut S| {})
+                .on_key_preview(move |s: &mut S, event, tx| {
+                    if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                        if !tx.key_repeat() {
+                            panel_escape(s, tx);
+                        }
+                        return true;
+                    }
+                    false
+                }),
+        )
         .child(header)
         .child(divider())
         .child(body)
         .child(divider())
         .child(footer);
 
-    let pad_x = t
-        .space(if props.compact { Space::Sm } else { Space::Md })
-        .px();
-    col()
-        .key("live-voice-consent-anchor")
-        .w_full()
-        .min_w(0.0)
-        .px(pad_x)
-        .pt(t.space(Space::Xs).px())
-        .pb(t.space(Space::Xs).px())
-        .items_end()
-        .child(panel)
+    k.elevate(panel, &k.elevation.floating)
+        .pin(Some(left), Some(top), None, None)
 }
 
 /// Compact Classic Conversation Mode bar with global Pause/Resume & Stop playback controls.
@@ -694,7 +743,7 @@ pub fn classic_bar<S: 'static>(
                 .min_w(0.0)
                 .grow(1.0)
                 .child(
-                    icon(&icons::AUDIO_LINES, 14.0)
+                    icon(&icons::VOLUME_2, 14.0)
                         .color(t.color("accent-primary"))
                         .a11y_hidden(),
                 )

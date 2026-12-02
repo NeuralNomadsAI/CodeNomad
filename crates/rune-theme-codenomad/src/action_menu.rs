@@ -14,6 +14,7 @@ pub struct Item<S> {
     pub description: Option<String>,
     pub icon: Option<Rc<dyn Fn() -> El>>,
     pub disabled: bool,
+    pub muted_label: bool,
     pub checked: Option<bool>,
     pub select_before_close: bool,
     pub focus_after_select: Option<Focus<S>>,
@@ -29,6 +30,7 @@ impl<S> Item<S> {
             description: None,
             icon: None,
             disabled: false,
+            muted_label: false,
             checked: None,
             select_before_close: false,
             focus_after_select: None,
@@ -241,7 +243,11 @@ pub(crate) fn item_row<S>(key: String, item: &Item<S>) -> El {
         .font(
             rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight")),
         )
-        .color(t.color("text-primary"))
+        .color(t.color(if item.muted_label {
+            "text-muted"
+        } else {
+            "text-primary"
+        }))
         .wrap_anywhere()
         .shrink()
         .min_w(0.0);

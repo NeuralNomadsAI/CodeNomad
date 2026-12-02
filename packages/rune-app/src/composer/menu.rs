@@ -136,11 +136,8 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     );
     // Browser file selection must run in the original input gesture.
     attach.select_before_close = true;
-    let mut items = vec![Rc::new(queue), super::speech::menu_item(s)];
-    if let Some(cancel_voice) = super::speech::cancel_menu_item(s) {
-        items.push(cancel_voice);
-    }
-    items.push(super::live_voice::menu_item(s));
+    let mut items = vec![Rc::new(queue)];
+    items.extend(super::speech::mode_items(s));
     items.push(Rc::new(attach));
     for (previous, action, label, glyph) in [
         (

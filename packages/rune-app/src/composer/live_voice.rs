@@ -22,10 +22,9 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu::Item,
     catalogue,
+    floating_window::{FloatingWindow, WindowDrag},
     live_voice::{self as theme_live, ClassicBarProps, ConsentProps, DockProps, TranscriptItem},
-    workspace_tree,
 };
 use serde_json::json;
 
@@ -175,6 +174,14 @@ struct ActiveRuntime {
     seen_calls: HashMap<String, bool>,
 }
 
+#[derive(Clone, Debug)]
+struct PendingConsent {
+    engine: LiveVoiceEngine,
+    scope: Weak<()>,
+    origin: String,
+    session_key: (String, String),
+}
+
 pub(crate) struct LiveVoice {
     engine: VoiceConversationEngine,
     engine_loaded: bool,
@@ -183,10 +190,12 @@ pub(crate) struct LiveVoice {
     engine_epoch: u64,
     engine_flight: Option<Receiver<Option<VoiceConversationEngine>>>,
     phase: LivePhase,
+    pending_consent: Option<PendingConsent>,
     runtime: Option<ActiveRuntime>,
     transcript: Vec<TranscriptRow>,
     next_row_id: u64,
     consent_acknowledged_origins: HashSet<(String, VoiceConversationEngine)>,
+    floating: FloatingWindow,
 }
 
 impl Default for LiveVoice {
@@ -199,10 +208,12 @@ impl Default for LiveVoice {
             engine_epoch: 0,
             engine_flight: None,
             phase: LivePhase::Closed,
+            pending_consent: None,
             runtime: None,
             transcript: Vec::new(),
             next_row_id: 1,
             consent_acknowledged_origins: HashSet::new(),
+            floating: FloatingWindow::default(),
         }
     }
 }
@@ -237,15 +248,30 @@ impl LiveVoice {
         self.engine_flight = None;
     }
 
+    #[cfg(test)]
+    pub(crate) fn fixture_engine_for_backend(
+        &mut self,
+        backend: &crate::backend::Backend,
+        engine: VoiceConversationEngine,
+    ) {
+        self.engine_backend_key = Some((backend.base.clone(), backend.client_id.clone()));
+        self.engine_epoch = crate::settings::voice_engine_change_epoch();
+        self.fixture_engine(engine);
+    }
+
     pub(crate) fn dismiss(&mut self) -> bool {
-        let had = self.phase != LivePhase::Closed || self.runtime.is_some();
+        let had = self.phase != LivePhase::Closed
+            || self.runtime.is_some()
+            || self.pending_consent.is_some();
         if let Some(mut rt) = self.runtime.take() {
             let _ = rt.socket.send(&LiveVoiceClientMessage::Stop);
             rt.socket.close();
             rt.audio.close();
         }
+        self.pending_consent = None;
         self.phase = LivePhase::Closed;
         self.transcript.clear();
+        self.floating.reset();
         had
     }
 
@@ -457,10 +483,6 @@ pub(crate) fn is_conversation_running(s: &State) -> bool {
     }
 }
 
-pub(crate) fn show_footer_button(s: &State) -> bool {
-    is_conversation_running(s) || s.composer.live_voice.is_open()
-}
-
 fn current_session_status(s: &State) -> &'static str {
     if s.agent
         .as_ref()
@@ -507,17 +529,26 @@ fn build_context(s: &State) -> LiveVoiceContext {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn toggle_conversation(s: &mut State) {
+    toggle_conversation_inner(s, None);
+}
+
+fn toggle_conversation_tx(s: &mut State, tx: &mut Tx) {
+    toggle_conversation_inner(s, Some(tx));
+}
+
+fn toggle_conversation_inner(s: &mut State, tx: Option<&mut Tx>) {
     if let Some(engine) = LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
         match s.composer.live_voice.phase {
             LivePhase::Consent(_) => {
-                s.composer.live_voice.dismiss();
+                dismiss_inner(s, tx);
             }
             LivePhase::Starting(_) | LivePhase::Live(_) => {
                 stop_live(s);
             }
             LivePhase::Closed | LivePhase::Ended(_, _) => {
-                start_live(s, engine, false);
+                start_live_inner(s, engine, false, tx);
             }
         }
     } else {
@@ -525,15 +556,54 @@ pub(crate) fn toggle_conversation(s: &mut State) {
     }
 }
 
-pub(crate) fn start_live(s: &mut State, engine: LiveVoiceEngine, consent_accepted: bool) {
+fn consent_matches_current(s: &State, engine: LiveVoiceEngine) -> bool {
+    let Some(pending) = &s.composer.live_voice.pending_consent else {
+        return false;
+    };
+    if s.screen.is_launcher()
+        || s.composer.live_voice.phase != LivePhase::Consent(engine)
+        || pending.engine != engine
+        || !pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
+        || !s.composer.live_voice.engine_loaded
+        || LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) != Some(engine)
+    {
+        return false;
+    }
+    let Some(backend) = s.composer.picker.backend() else {
+        return false;
+    };
+    let origin = backend.base.trim().trim_end_matches('/');
+    origin == pending.origin
+        && backend.workspace == pending.session_key.0
+        && backend.session == pending.session_key.1
+}
+
+fn start_live_inner(
+    s: &mut State,
+    engine: LiveVoiceEngine,
+    consent_accepted: bool,
+    tx: Option<&mut Tx>,
+) {
+    if consent_accepted && !consent_matches_current(s, engine) {
+        dismiss_inner(s, tx);
+        return;
+    }
     if live_unavailable_key(s, engine).is_some() {
+        if consent_accepted {
+            dismiss_inner(s, tx);
+        }
         return;
     }
     let Some(backend) = s.composer.picker.backend().cloned() else {
+        if consent_accepted {
+            dismiss_inner(s, tx);
+        }
         return;
     };
     let origin = backend.base.trim().trim_end_matches('/').to_owned();
+    let session_key = (backend.workspace.clone(), backend.session.clone());
     if consent_accepted {
+        s.composer.live_voice.pending_consent = None;
         s.composer
             .live_voice
             .consent_acknowledged_origins
@@ -558,7 +628,17 @@ pub(crate) fn start_live(s: &mut State, engine: LiveVoiceEngine, consent_accepte
         }
     } else if !has_live_consent(s, engine) {
         s.composer.live_voice.transcript.clear();
+        s.composer.live_voice.pending_consent = Some(PendingConsent {
+            engine,
+            scope: Rc::downgrade(&s.input_scope),
+            origin,
+            session_key,
+        });
         s.composer.live_voice.phase = LivePhase::Consent(engine);
+        if let Some(tx) = tx {
+            let visible = tx.focus_visible();
+            tx.focus_when_shown("live-voice-consent-cancel", visible);
+        }
         return;
     }
 
@@ -678,6 +758,26 @@ pub(crate) fn stop_live(s: &mut State) {
 
 pub(crate) fn dismiss(s: &mut State) -> bool {
     s.composer.live_voice.dismiss()
+}
+
+fn dismiss_inner(s: &mut State, tx: Option<&mut Tx>) -> bool {
+    let restore = tx.as_deref().is_some_and(|tx| {
+        s.composer_active()
+            && (tx.focused().is_none()
+                || tx.focus_within("live-voice-consent")
+                || tx.focus_within("live-voice-conversation"))
+    });
+    let had = s.composer.live_voice.dismiss();
+    if restore && let Some(tx) = tx {
+        let visible = tx.focus_visible();
+        let target = if s.composer.voice.mode == super::speech::Mode::Conversation {
+            "composer-conversation"
+        } else {
+            "composer-more:trigger"
+        };
+        tx.focus_when_shown(target, visible);
+    }
+    had
 }
 
 pub(crate) fn toggle_mute(s: &mut State) {
@@ -902,7 +1002,7 @@ fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bo
     changed
 }
 
-pub(crate) fn poll(s: &mut State, _tx: &mut Tx) -> bool {
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let caps = super::speech::loaded_capabilities(s).cloned();
     let mut changed = poll_engine_selection(s, caps.as_ref());
 
@@ -918,13 +1018,26 @@ pub(crate) fn poll(s: &mut State, _tx: &mut Tx) -> bool {
             .disable_conversation_mode();
     }
 
-    // Dismiss live voice if target session or launcher state changed.
+    // Dismiss live voice (including pending consent) if target session, engine, or launcher state changed.
     let current_scope = Rc::downgrade(&s.input_scope);
+    let current_origin = backend_origin(s);
     let current_session = s
         .composer
         .picker
         .backend()
         .map(|b| (b.workspace.clone(), b.session.clone()));
+    if let Some(pending) = &s.composer.live_voice.pending_consent
+        && (s.screen.is_launcher()
+            || !pending.scope.ptr_eq(&current_scope)
+            || current_origin.as_deref() != Some(pending.origin.as_str())
+            || current_session.as_ref() != Some(&pending.session_key)
+            || (s.composer.live_voice.engine_loaded
+                && LiveVoiceEngine::from_conversation(s.composer.live_voice.engine)
+                    != Some(pending.engine)))
+    {
+        dismiss_inner(s, Some(tx));
+        return true;
+    }
     if let Some(rt) = &s.composer.live_voice.runtime
         && (s.screen.is_launcher()
             || !rt.scope.ptr_eq(&current_scope)
@@ -933,7 +1046,7 @@ pub(crate) fn poll(s: &mut State, _tx: &mut Tx) -> bool {
                 && LiveVoiceEngine::from_conversation(s.composer.live_voice.engine)
                     != Some(rt.engine)))
     {
-        s.composer.live_voice.dismiss();
+        dismiss_inner(s, Some(tx));
         return true;
     }
 
@@ -1166,7 +1279,7 @@ pub(crate) fn footer_button(s: &State) -> El {
     } else {
         "promptInput.conversationMode.enable.title"
     });
-    if let Some((reason_key, _)) = (!active && !s.composer.live_voice.is_open())
+    if let Some((reason_key, opens_settings)) = (!active)
         .then(|| conversation_unavailable_reason(s))
         .flatten()
     {
@@ -1178,6 +1291,15 @@ pub(crate) fn footer_button(s: &State) -> El {
                 ("reason", t(reason_key)),
             ],
         );
+        if opens_settings {
+            return theme_live::conversation_button(
+                label,
+                help,
+                false,
+                false,
+                screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+            );
+        }
         return theme_live::conversation_button(label, help, false, true, |_: &mut State, _| {});
     }
     theme_live::conversation_button(
@@ -1185,60 +1307,29 @@ pub(crate) fn footer_button(s: &State) -> El {
         label.to_owned(),
         active,
         false,
-        screen::action_tx(&s.input_scope, |s, _| toggle_conversation(s)),
+        screen::action_tx(&s.input_scope, toggle_conversation_tx),
     )
 }
 
-pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
-    let locale = crate::strings::locale();
-    let running = is_conversation_running(s);
-    let retained = matches!(s.composer.live_voice.phase, LivePhase::Ended(_, _));
-    let dictation_active = s.composer.voice.is_recording() || s.composer.voice.is_transcribing();
-    let reason = if running || retained || dictation_active {
-        None
-    } else {
-        conversation_unavailable_reason(s)
-    };
-    let label = match reason {
-        Some((reason_key, _)) => catalogue::format(
-            locale,
-            "voice.command.unavailable",
-            &[
-                ("action", t("voice.command.conversation")),
-                ("reason", t(reason_key)),
-            ],
-        ),
-        None => t("voice.command.conversation").to_owned(),
-    };
-    let open_settings = reason.is_some_and(|(_, open)| open);
-    let disabled = dictation_active || reason.is_some_and(|(_, open)| !open);
-    let checkbox = if running {
-        &rune_theme_codenomad::composer::icons::CHECK_SQUARE
-    } else {
-        &rune_theme_codenomad::composer::icons::SQUARE
-    };
-    let mut item = Item::new(
-        "conversation",
-        &label,
-        screen::action_tx(&s.input_scope, move |s, _| {
-            if open_settings {
-                crate::settings::open_preferences(s);
-            } else {
-                toggle_conversation(s);
-            }
-        }),
-    );
-    item.checked = Some(running);
-    item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-    item.disabled = disabled;
-    Rc::new(item)
+pub(crate) fn measure(s: &mut State, bounds: [f32; 4]) -> bool {
+    s.composer.live_voice.floating.set_host_bounds(bounds) && s.composer.live_voice.is_open()
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
-    let compact = s.shell.width() < 560.0;
-    let locale = crate::strings::locale();
+fn drag(s: &mut State, gesture: WindowDrag, tx: &mut Tx) {
+    s.composer.live_voice.floating.drag(gesture, tx);
+}
 
-    // 1. Live Voice Conversation Consent or Dock.
+pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
+    let compact = s.shell.width() < 560.0;
+    let viewport = s.composer.live_voice.floating.viewport();
+    let locale = crate::strings::locale();
+    let drag_scope = s.input_scope.clone();
+    let on_drag = move |s: &mut State, gesture, tx: &mut Tx| {
+        if s.current_scope(&drag_scope) {
+            drag(s, gesture, tx);
+        }
+    };
+
     match s.composer.live_voice.phase {
         LivePhase::Consent(engine) => {
             let provider = t(match engine {
@@ -1272,7 +1363,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 "voice.live.consent.start"
             });
             let is_unavail = unavailable.is_some();
-            return Some(theme_live::consent_dialog(
+            layer.push(theme_live::consent_dialog(
                 ConsentProps {
                     title: &title,
                     target_prefix: t("voice.live.target"),
@@ -1285,16 +1376,19 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     cancel_label: t("alertDialog.actions.cancel"),
                     confirm_label,
                     compact,
+                    viewport,
                 },
-                screen::action_tx(&s.input_scope, |s, _| {
-                    dismiss(s);
+                &s.composer.live_voice.floating,
+                on_drag,
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    dismiss_inner(s, Some(tx));
                 }),
-                screen::action_tx(&s.input_scope, move |s, _| {
+                screen::action_tx(&s.input_scope, move |s, tx| {
                     if is_unavail {
-                        dismiss(s);
-                        crate::settings::open_preferences(s);
+                        dismiss_inner(s, Some(tx));
+                        crate::settings::open_voice(s);
                     } else {
-                        start_live(s, engine, true);
+                        start_live_inner(s, engine, true, Some(tx));
                     }
                 }),
             ));
@@ -1350,7 +1444,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     muted: matches!(row.role, TranscriptRole::Sent | TranscriptRole::Interrupted),
                 })
                 .collect();
-            return Some(theme_live::dock(
+            layer.push(theme_live::dock(
                 DockProps {
                     title: &title,
                     stop_label: t("voice.live.stop"),
@@ -1369,23 +1463,29 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     can_interrupt,
                     activity_level,
                     compact,
+                    viewport,
                     rows: &rows,
                 },
+                &s.composer.live_voice.floating,
+                on_drag,
                 screen::action_tx(&s.input_scope, |s, _| stop_live(s)),
-                screen::action_tx(&s.input_scope, |s, _| {
-                    dismiss(s);
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    dismiss_inner(s, Some(tx));
                 }),
                 screen::action_tx(&s.input_scope, |s, _| toggle_mute(s)),
                 screen::action_tx(&s.input_scope, |s, _| interrupt(s)),
                 screen::action_tx(&s.input_scope, |s, _| {
-                    crate::settings::open_preferences(s);
+                    crate::settings::open_voice(s);
                 }),
             ));
         }
         LivePhase::Closed => {}
     }
+}
 
-    // 2. Classic Conversation Mode compact bar when active.
+pub(crate) fn view(s: &State) -> Option<El> {
+    let compact = s.shell.width() < 560.0;
+    // Classic Conversation Mode compact bar when active.
     if crate::chat::speech::is_conversation_mode(s) {
         let pb = &s.transcript_display.messages.speech;
         let paused = pb.conversation_paused;

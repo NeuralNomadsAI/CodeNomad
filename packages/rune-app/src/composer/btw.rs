@@ -2,7 +2,9 @@
 use crate::{Phase, State, chat::links, platform, screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{El, Key, KeyEvent, Tx, edit::TextEdit};
-use rune_theme_codenomad::{composer::aside as theme_aside, layout, markdown, transcript};
+use rune_theme_codenomad::{
+    composer::aside as theme_aside, floating_window::FloatingWindow, layout, markdown, transcript,
+};
 use std::{
     collections::HashSet,
     rc::{Rc, Weak},
@@ -53,7 +55,7 @@ pub(crate) struct Aside {
     copied: bool,
     copy_failed: bool,
     unwrapped_code: HashSet<usize>,
-    viewport: [f32; 2],
+    floating: FloatingWindow,
     pending: Option<PendingAsk>,
     #[cfg(target_arch = "wasm32")]
     copying: Option<PendingCopy>,
@@ -80,6 +82,7 @@ impl Aside {
         self.copied = false;
         self.copy_failed = false;
         self.unwrapped_code.clear();
+        self.floating.reset();
         #[cfg(target_arch = "wasm32")]
         {
             self.copying = None;
@@ -214,6 +217,7 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     s.composer.aside.open = false;
     s.composer.aside.copied = false;
     s.composer.aside.copy_failed = false;
+    s.composer.aside.floating.reset();
     if restore_composer {
         tx.focus("composer", false);
     }
@@ -242,16 +246,7 @@ pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
 }
 
 pub(crate) fn measure(s: &mut State, bounds: [f32; 4]) -> bool {
-    let next = [bounds[2], bounds[3]];
-    if !next[0].is_finite()
-        || !next[1].is_finite()
-        || (s.composer.aside.viewport[0] - next[0]).abs() <= 0.5
-            && (s.composer.aside.viewport[1] - next[1]).abs() <= 0.5
-    {
-        return false;
-    }
-    s.composer.aside.viewport = next;
-    s.composer.aside.open
+    s.composer.aside.floating.set_host_bounds(bounds) && s.composer.aside.open
 }
 
 fn copy_answer(s: &mut State, tx: &mut Tx) {
@@ -455,8 +450,9 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     let edit_scope = scope.clone();
     let key_scope = scope.clone();
     let escape_scope = scope.clone();
-    let viewport = if s.composer.aside.viewport[0] > 0.0 && s.composer.aside.viewport[1] > 0.0 {
-        s.composer.aside.viewport
+    let measured = s.composer.aside.floating.viewport();
+    let viewport = if measured[0] > 0.0 && measured[1] > 0.0 {
+        measured
     } else {
         let w = s.shell.width();
         let h = s.composer.resize_viewport_height.get();
@@ -473,6 +469,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     });
     let error_text = s.composer.aside.error.as_ref().map(AsideError::text);
     let answer_content = render_answer(s);
+    let drag_scope = scope.clone();
     theme_aside::overlay(
         theme_aside::Props {
             title: t("promptInput.btw.title"),
@@ -498,6 +495,12 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
             viewport,
         },
         answer_content,
+        &s.composer.aside.floating,
+        move |s: &mut State, gesture, tx| {
+            if s.current_scope(&drag_scope) {
+                s.composer.aside.floating.drag(gesture, tx);
+            }
+        },
         move |s: &mut State| {
             if s.current_scope(&edit_scope) {
                 &mut s.composer.aside.question

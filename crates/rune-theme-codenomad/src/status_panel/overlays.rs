@@ -176,7 +176,11 @@ fn hint(
                 &k,
                 k.elevate(content, &k.elevation.floating),
                 key,
-                Placement::Top,
+                if kind == HintKind::Summary {
+                    Placement::BottomStart
+                } else {
+                    Placement::Top
+                },
                 t.popover_gap(),
             )
             .transition(rune::Transition::identity()),

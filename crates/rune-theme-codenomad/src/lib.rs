@@ -16,6 +16,7 @@ pub(crate) mod disclosure;
 pub mod document_reader;
 pub mod empty_state;
 pub mod file_row_actions;
+pub mod floating_window;
 pub mod form_controls;
 mod generated_catalogues;
 mod generated_layout;

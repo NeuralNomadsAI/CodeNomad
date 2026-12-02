@@ -65,15 +65,22 @@ impl Default for DictationState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Off,
+    Dictation,
+    Conversation,
+}
+
 #[derive(Default)]
 pub(crate) struct Voice {
+    pub(crate) mode: Mode,
     backend_key: Option<(String, String)>,
     state: CapState,
     read: Option<PendingCap>,
     dictation: DictationState,
     error_key: Option<&'static str>,
-    #[cfg(test)]
-    footer_active: bool,
 }
 
 impl Voice {
@@ -83,10 +90,6 @@ impl Voice {
         self.state = CapState::Idle;
         self.read = None;
         self.error_key = None;
-        #[cfg(test)]
-        {
-            self.footer_active = false;
-        }
     }
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
@@ -112,6 +115,21 @@ impl Voice {
     }
 
     #[cfg(test)]
+    pub(crate) fn fixture_transcribing(
+        &mut self,
+        scope: Weak<()>,
+        replies: Receiver<Result<String, &'static str>>,
+    ) -> codenomad_client::Receiver<()> {
+        let (cancel, cancelled) = bounded(1);
+        self.dictation = DictationState::Transcribing(PendingTranscription {
+            scope,
+            cancel,
+            replies,
+        });
+        cancelled
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_capabilities(&mut self, caps: SpeechCapabilities) {
         self.read = None;
         self.state = CapState::Loaded(Box::new(caps));
@@ -126,25 +144,6 @@ impl Voice {
         self.backend_key = Some((backend.base.clone(), backend.client_id.clone()));
         self.fixture_capabilities(caps);
     }
-
-    #[cfg(test)]
-    pub(crate) fn fixture_footer_active(&mut self, active: bool) {
-        self.footer_active = active;
-    }
-}
-
-/// Match Legacy `prompt-input.tsx`: keep the composer footer clean at rest (no idle
-/// microphone button); show the footer microphone control only while dictation is
-/// actively recording or transcribing (`!idle`), while starting/setup lives in the `…` menu.
-pub(crate) fn show_footer_button(s: &State) -> bool {
-    if s.composer.voice.is_recording() || s.composer.voice.is_transcribing() {
-        return true;
-    }
-    #[cfg(test)]
-    if s.composer.voice.footer_active {
-        return true;
-    }
-    false
 }
 
 fn backend_identity(s: &State) -> Option<(String, String)> {
@@ -516,7 +515,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut completed_transcription: Option<Result<String, &'static str>> = None;
     let mut transcription_stale = false;
     if let DictationState::Transcribing(pending) = &s.composer.voice.dictation {
-        if !pending.scope.ptr_eq(&current_scope) {
+        if !pending.scope.ptr_eq(&current_scope) || s.composer.voice.mode != Mode::Dictation {
             transcription_stale = true;
         } else if let Ok(result) = pending.replies.try_recv() {
             completed_transcription = Some(result);
@@ -543,6 +542,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+pub(crate) fn dictation_opens_settings(reason_key: &str) -> bool {
+    matches!(
+        reason_key,
+        "voice.command.off" | "voice.command.setupDictation" | "voice.command.capabilitiesError"
+    )
+}
+
 pub(crate) fn button(s: &State) -> El {
     let locale = crate::strings::locale();
     let recording = s.composer.voice.is_recording();
@@ -559,14 +565,13 @@ pub(crate) fn button(s: &State) -> El {
     }
     if transcribing {
         let label = t("promptInput.voiceInput.transcribing.title");
+        let help = format!("{label} — {}", t("alertDialog.actions.cancel"));
         return theme_composer::voice_button(
             label,
-            t("promptInput.voiceInput.cancel").to_owned(),
+            help,
             false,
             true,
-            screen::action_tx(&s.input_scope, |s, _| {
-                s.composer.voice.cancel_dictation();
-            }),
+            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
         );
     }
 
@@ -578,6 +583,15 @@ pub(crate) fn button(s: &State) -> El {
             "voice.command.unavailable",
             &[("action", label), ("reason", reason)],
         );
+        if dictation_opens_settings(reason_key) {
+            return theme_composer::voice_button(
+                label,
+                help,
+                false,
+                false,
+                screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+            );
+        }
         return theme_composer::voice_button(label, help, true, false, |_: &mut State, _| {});
     }
 
@@ -596,99 +610,86 @@ pub(crate) fn button(s: &State) -> El {
     )
 }
 
-pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
-    let locale = crate::strings::locale();
-    let conversation_running = super::live_voice::is_conversation_running(s);
-    let recording = s.composer.voice.is_recording();
-    let transcribing = s.composer.voice.is_transcribing();
-    let active = recording || transcribing;
-    let checkbox = if active {
-        &theme_composer::icons::CHECK_SQUARE
+fn select_mode(s: &mut State, requested: Mode) {
+    let current = s.composer.voice.mode;
+    match current {
+        Mode::Conversation => {
+            s.composer.live_voice.dismiss();
+            if crate::chat::speech::is_conversation_mode(s) {
+                s.transcript_display
+                    .messages
+                    .speech
+                    .disable_conversation_mode();
+            }
+        }
+        Mode::Dictation => {
+            s.composer.voice.cancel_dictation();
+            s.composer.voice.error_key = None;
+        }
+        Mode::Off => {}
+    }
+    s.composer.voice.mode = if current == requested {
+        Mode::Off
     } else {
-        &theme_composer::icons::SQUARE
+        requested
     };
-    if active {
-        let mut item = Item::new(
-            "voice",
-            t("voice.command.dictation"),
-            screen::action_tx(&s.input_scope, move |s, _| {
-                if !transcribing && !super::live_voice::is_conversation_running(s) {
-                    toggle(s);
-                }
-            }),
-        );
-        item.checked = Some(true);
-        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-        // Never discard a pending transcription by unchecking Dictation mode;
-        // cancellation goes through the explicit voice-cancel item.
-        item.disabled = transcribing || conversation_running;
-        return Rc::new(item);
-    }
-
-    if conversation_running {
-        let mut item = Item::new(
-            "voice",
-            t("voice.command.dictation"),
-            screen::action_tx(&s.input_scope, |_, _| {}),
-        );
-        item.checked = Some(false);
-        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-        item.disabled = true;
-        return Rc::new(item);
-    }
-
-    if let Some(reason_key) = unavailable_reason(s) {
-        let label = catalogue::format(
-            locale,
-            "voice.command.unavailable",
-            &[
-                ("action", t("voice.command.dictation")),
-                ("reason", t(reason_key)),
-            ],
-        );
-        let can_open_setup = matches!(
-            reason_key,
-            "voice.command.setupDictation" | "voice.command.off"
-        );
-        let mut item = Item::new(
-            "voice",
-            &label,
-            screen::action_tx(&s.input_scope, move |s, _| {
-                if can_open_setup {
-                    crate::settings::open_preferences(s);
-                }
-            }),
-        );
-        item.checked = Some(false);
-        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-        item.disabled = !can_open_setup;
-        return Rc::new(item);
-    }
-
-    let mut item = Item::new(
-        "voice",
-        t("voice.command.dictation"),
-        screen::action_tx(&s.input_scope, |s, _| toggle(s)),
-    );
-    item.checked = Some(false);
-    item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
-    Rc::new(item)
 }
 
-pub(crate) fn cancel_menu_item(s: &State) -> Option<Rc<Item<State>>> {
-    if !s.composer.voice.is_recording() && !s.composer.voice.is_transcribing() {
-        return None;
+pub(crate) fn mode_items(s: &State) -> Vec<Rc<Item<State>>> {
+    let active_mode = s.composer.voice.mode;
+    let dictation_unavail = (!s.composer.voice.is_recording()
+        && !s.composer.voice.is_transcribing())
+    .then(|| unavailable_reason(s))
+    .flatten();
+    let conversation_unavail = (!super::live_voice::is_conversation_running(s))
+        .then(|| super::live_voice::conversation_unavailable_reason(s))
+        .flatten();
+    let needs_settings = dictation_unavail.is_some_and(dictation_opens_settings)
+        || conversation_unavail.is_some_and(|(_, opens_settings)| opens_settings);
+
+    let mut items = Vec::with_capacity(if needs_settings { 3 } else { 2 });
+    for (mode, id, label, reason_key) in [
+        (
+            Mode::Dictation,
+            "voice",
+            "voice.command.dictation",
+            dictation_unavail,
+        ),
+        (
+            Mode::Conversation,
+            "conversation",
+            "voice.command.conversation",
+            conversation_unavail.map(|(k, _)| k),
+        ),
+    ] {
+        let checked = active_mode == mode;
+        let icon = if checked {
+            &theme_composer::icons::CHECK_SQUARE
+        } else {
+            &theme_composer::icons::SQUARE
+        };
+        let mut item = Item::new(
+            id,
+            t(label),
+            screen::action_tx(&s.input_scope, move |s, _| select_mode(s, mode)),
+        );
+        item.checked = Some(checked);
+        item.muted_label = active_mode != Mode::Off && !checked;
+        item.description = reason_key.map(|key| t(key).to_owned());
+        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(icon)));
+        items.push(Rc::new(item));
     }
-    let mut item = Item::new(
-        "voice-cancel",
-        t("promptInput.voiceInput.cancel"),
-        screen::action_tx(&s.input_scope, |s, _| {
-            s.composer.voice.cancel_dictation();
-        }),
-    );
-    item.icon = Some(Rc::new(|| {
-        workspace_tree::action_glyph(&theme_composer::icons::CLOSE_X)
-    }));
-    item.select_before_close = true;
-    Some(Rc::new(item))
+
+    if needs_settings {
+        let mut settings_item = Item::new(
+            "voice-settings",
+            t("voice.live.settings"),
+            screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+        );
+        settings_item.icon = Some(Rc::new(|| {
+            workspace_tree::action_glyph(&rune_theme_codenomad::live_voice::icons::SETTINGS)
+        }));
+        items.push(Rc::new(settings_item));
+    }
+    items
 }
