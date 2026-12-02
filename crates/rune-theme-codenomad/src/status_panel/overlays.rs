@@ -1,5 +1,5 @@
 use crate::{Space, TextRole, kit, layout, settings::INFO_ICON, tokens};
-use rune::{El, Key, Mods, Span, Tx, col, el, icon, text};
+use rune::{El, Key, Mods, Span, Tx, col, icon, text};
 use rune_kit::{Placement, popover};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -336,7 +336,7 @@ pub fn info_tip<S: 'static>(
     let key = format!("status-hint-{label}");
     let hints = current_hints();
     let open = hints.as_ref().map_or(open, |hints| hints.pinned(&key));
-    let activate = {
+    let activate: crate::primitives::TxAction<S> = {
         let hints = hints.clone();
         let key = key.clone();
         Rc::new(move |s: &mut S, _: &mut Tx| match &hints {
@@ -353,21 +353,15 @@ pub fn info_tip<S: 'static>(
     if !open {
         glyph = glyph.group_opacity(idle_opacity, 1.0);
     }
-    let button = el()
-        .role("button")
-        .label(label)
-        .description(&description)
-        .expanded(open)
-        .focusable(true)
-        .hover_group()
-        .size(20.0, 20.0)
-        .center()
-        .focus_ring(2.0, 1.0, t.color("focus-ring-color"))
-        .child(glyph)
-        .on_press_tx({
-            let action = activate.clone();
-            move |s, tx| action(s, tx)
-        });
+    let button = crate::primitives::info_button_base(
+        label,
+        &description,
+        t.color("focus-ring-color"),
+        glyph,
+        activate.clone(),
+    )
+    .expanded(open)
+    .hover_group();
     let enter = layout::enter_action(activate);
     match hints {
         Some(hints) => {

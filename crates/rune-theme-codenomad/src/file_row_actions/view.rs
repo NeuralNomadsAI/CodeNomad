@@ -1,13 +1,7 @@
 use super::*;
-use crate::{action_menu, kit};
-use rune::{Color, El, Icon};
+use crate::{action_menu, icons::MORE_HORIZONTAL as MORE, kit};
+use rune::{Color, El};
 use rune_kit::{Button, ButtonVariant};
-
-static MORE: Icon = Icon {
-    name: "lucide-more-horizontal",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"#,
-};
 
 fn button<S: 'static>(
     state: &State,

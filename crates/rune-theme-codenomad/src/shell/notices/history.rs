@@ -1,10 +1,11 @@
 //! Notification history popover, filter toolbar, date groups and items aligned with Solid `toast-history-panel.tsx`.
 use crate::{
     Length, Space,
+    icons::TRASH_2,
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{Align, Color, El, Icon, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Align, Color, El, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 const MOBILE_BREAKPOINT: f32 = 720.0;
@@ -15,13 +16,6 @@ const ACTION_ICON_SIZE: f32 = 14.0;
 const ITEM_ACTION_ICON_SIZE: f32 = 12.0;
 const EMPTY_ICON_SIZE: f32 = 24.0;
 const BADGE_HEIGHT: f32 = 16.0;
-
-// Lucide Trash2 matching Solid `toast-history-panel.tsx` Clear all icon button.
-static TRASH_2: Icon = Icon {
-    name: "lucide-trash-2",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></g>"#,
-};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Variant {

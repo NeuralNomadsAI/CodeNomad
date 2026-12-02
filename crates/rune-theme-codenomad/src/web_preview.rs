@@ -2,6 +2,7 @@
 use crate::{
     Space, TextRole, field_kit,
     layout::{self, Layout},
+    primitives::{BorderedIconButtonSpec, bordered_icon_button},
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
@@ -29,62 +30,23 @@ fn toolbar_icon_button_state<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let side = t.space(Space::Lg).px() * 2.0;
-    let outline = t.metric("windowIconFocus", "outlineWidth").px();
-    let active_on = active == Some(true) && !disabled;
-    let (fill, hover) = if active_on {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color("surface-control"), t.color("surface-hover"))
-    };
-    let ink = t.color(if active_on {
-        "text-primary"
-    } else {
-        "icon-button-color"
-    });
-    let mut button = row()
-        .key(key)
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .fill(fill)
-        .border(outline, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            outline,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(
-            icon(glyph, t.space(Space::Lg).px())
-                .color(ink)
-                .a11y_hidden(),
-        );
-    if let Some(checked) = active {
-        button = button.checked(checked);
-    }
-    if disabled {
-        button.opacity(0.55)
-    } else {
-        let press = Rc::new(press);
-        let enter = press.clone();
-        button
-            .hover(hover)
-            .on_key(move |s: &mut S, event, tx| {
-                if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    enter(s, tx);
-                }
-                true
-            })
-            .on_press_tx(move |s, tx| press(s, tx))
-    }
+    let glyph_size = t.space(Space::Lg).px();
+    bordered_icon_button(
+        glyph,
+        label,
+        BorderedIconButtonSpec {
+            dark,
+            side: glyph_size * 2.0,
+            glyph_size,
+            border_width: t.metric("windowIconFocus", "outlineWidth").px(),
+            idle_fill_role: "surface-control",
+            ink_role: None,
+            active,
+            disabled,
+        },
+        press,
+    )
+    .key(key)
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.

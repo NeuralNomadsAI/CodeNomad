@@ -4,26 +4,15 @@ mod reorder_tests;
 pub mod scroll;
 
 use crate::{
-    Length, catalogue, kit,
+    Length, catalogue,
+    icons::{FOLDER_OPEN as FOLDER, PLUS},
+    kit,
     layout::{self, Layout},
     tokens,
 };
 use rune::{Color, El, Icon, Tx};
 use rune_kit::{Button, ButtonVariant};
 use std::{rc::Rc, sync::Arc};
-
-// Lucide Plus, as used by Solid instance-tabs.tsx.
-static PLUS: Icon = Icon {
-    name: "lucide-plus",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g>"#,
-};
-// Lucide FolderOpen, the imported source used by InstanceTab.
-static FOLDER: Icon = Icon {
-    name: "lucide-folder-open",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></g>"#,
-};
 
 const TOUCH_BAR_TARGET: f32 = 44.0;
 const COMPACT_BAR_WIDTH: f32 = 640.0;

@@ -5,7 +5,7 @@ use crate::{
     shell::icons,
     tokens,
 };
-use rune::{Color, Direction, El, Icon, KeyEvent, TextStyle, Tx, col, row, text};
+use rune::{Color, Direction, El, Icon, KeyEvent, TextStyle, Tx, row, text};
 use std::rc::Rc;
 
 pub(crate) const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
@@ -17,12 +17,9 @@ const EXPANDER_SIZE: f32 = 20.0;
 const EXPANDER_GLYPH: f32 = 14.0;
 const TREE_STEP_PX: f32 = 16.0;
 
-pub const RENAME_DIALOG: &str = "session-rename-dialog";
-pub const RENAME_CANCEL: &str = "session-rename-cancel";
-pub const RENAME_CONFIRM: &str = "session-rename-confirm";
-pub const DELETE_DIALOG: &str = "session-delete-dialog";
-pub const DELETE_CANCEL: &str = "session-delete-cancel";
-pub const DELETE_CONFIRM: &str = "session-delete-confirm";
+pub use crate::shell::dialogs::{
+    DELETE_CANCEL, DELETE_CONFIRM, DELETE_DIALOG, RENAME_CANCEL, RENAME_CONFIRM, RENAME_DIALOG,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowActionTone {
@@ -1196,86 +1193,31 @@ pub fn rename_dialog<S: 'static>(
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
+    let t = tokens(layout::dark());
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 420.0);
+    let on_cancel: Rc<dyn Fn(&mut S, &mut Tx)> = Rc::new(on_cancel);
+    let (elevated, width) = crate::shell::dialogs::rename_dialog_card(
+        title,
+        description,
+        field_label,
+        input,
+        close_control,
+        cancel_label,
+        confirm_label,
+        confirm_disabled,
+        submitting,
+        viewport,
+        on_cancel.clone(),
+        on_confirm,
+    );
     let left = ((vw - width) / 2.0).max(inset);
     let top = (vh * 0.16).clamp(inset, 128.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_btn_action = on_cancel.clone();
-    let dismiss_action = on_cancel;
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        )
-        .child(close_control);
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
-        .disabled(confirm_disabled)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(on_confirm))
-        .key(RENAME_CONFIRM);
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| {
-        cancel_btn_action(s, tx)
-    })
-    .key(RENAME_CANCEL);
-    let body = col()
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Sm)
-        .child(
-            text(description)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap(),
-        )
-        .child(
-            text(field_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .child(input)
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
-    let surface = col()
-        .key(RENAME_DIALOG)
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    k.elevate(surface, &k.elevation.overlay)
+    elevated
         .pin(Some(left), Some(top), None, None)
         .on_key(on_key)
-        .modal_tx(true, move |s, tx| dismiss_action(s, tx))
+        .modal_tx(true, move |s, tx| on_cancel(s, tx))
         .raise()
 }
 
@@ -1291,78 +1233,23 @@ pub fn delete_dialog<S: 'static>(
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
+    let t = tokens(layout::dark());
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 440.0);
+    let (elevated, width) = crate::shell::dialogs::delete_dialog_card(
+        title,
+        message,
+        detail,
+        cancel_label,
+        confirm_label,
+        viewport,
+        on_cancel,
+        on_confirm,
+    );
     let left = ((vw - width) / 2.0).max(inset);
     let top = (vh * 0.16).clamp(inset, 128.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
-        .key(DELETE_CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Danger)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
-        .key(DELETE_CONFIRM)
-        .on_key(enter_action(on_confirm));
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        );
-    let mut body = col().full_width().pad(Space::Md).separate(Space::Md).child(
-        text(message)
-            .text_role(TextRole::Small)
-            .color(t.color("text-secondary"))
-            .wrap(),
-    );
-    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        body = body.child(
-            text(detail)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap(),
-        );
-    }
-    let body = body.child(
-        row()
-            .full_width()
-            .justify_end()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(confirm_btn),
-    );
-    // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
-    let surface = col()
-        .key(DELETE_DIALOG)
-        .role("alertdialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    k.elevate(surface, &k.elevation.overlay)
+    elevated
         .pin(Some(left), Some(top), None, None)
         .on_key(on_key)
         .modal_tx(true, |_: &mut S, _: &mut Tx| {})
@@ -1372,6 +1259,7 @@ pub fn delete_dialog<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::col;
     use rune::{Env, Runtime};
 
     #[test]

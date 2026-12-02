@@ -30,40 +30,20 @@ pub static SETTINGS_2: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></g>"#,
 };
 
+pub use crate::icons::{MORE_HORIZONTAL, PAUSE, PLAY, TRASH_2};
+
+pub static PLUS: Icon = crate::icons::lucide_24("lucide-plus-compact", crate::icons::svg::PLUS);
+
+pub static ARROW_UP: Icon =
+    crate::icons::lucide_24("lucide-chevron-up-sm", crate::icons::svg::CHEVRON_UP);
+
+pub static ARROW_DOWN: Icon =
+    crate::icons::lucide_24("lucide-chevron-down-sm", crate::icons::svg::CHEVRON_DOWN);
+
 pub static GRIP_VERTICAL: Icon = Icon {
     name: "lucide-grip-vertical",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></g>"#,
-};
-
-pub static PAUSE: Icon = Icon {
-    name: "lucide-pause",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></g>"#,
-};
-
-pub static PLAY: Icon = Icon {
-    name: "lucide-play",
-    view: 24.0,
-    body: r#"<polygon points="6 3 20 12 6 21 6 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-pub static TRASH_2: Icon = Icon {
-    name: "lucide-trash-2",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></g>"#,
-};
-
-pub static MORE_HORIZONTAL: Icon = Icon {
-    name: "lucide-more-horizontal",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"#,
-};
-
-pub static PLUS: Icon = Icon {
-    name: "lucide-plus-compact",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g>"#,
 };
 
 pub static PLUGIN_BLOCKS: Icon = Icon {
@@ -82,18 +62,6 @@ pub static PLUGIN_APP_WINDOW: Icon = Icon {
     name: "lucide-app-window",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.01M10 6.5h.01"/></g>"#,
-};
-
-pub static ARROW_UP: Icon = Icon {
-    name: "lucide-chevron-up-sm",
-    view: 24.0,
-    body: r#"<path d="m18 15-6-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-pub static ARROW_DOWN: Icon = Icon {
-    name: "lucide-chevron-down-sm",
-    view: 24.0,
-    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 pub static ZAP: Icon = Icon {

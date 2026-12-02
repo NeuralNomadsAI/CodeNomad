@@ -28,7 +28,7 @@ pub(crate) fn centered_modal_backdrop(dialog_key: &str, card: El) -> El {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn rename_dialog<S: 'static>(
+pub(in crate::shell) fn rename_dialog_card<S: 'static>(
     title: &str,
     description: &str,
     field_label: &str,
@@ -39,19 +39,15 @@ pub fn rename_dialog<S: 'static>(
     confirm_disabled: bool,
     submitting: bool,
     viewport: (f32, f32),
-    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
-    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_cancel: Rc<dyn Fn(&mut S, &mut Tx)>,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+) -> (El, f32) {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 420.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_btn_action = on_cancel.clone();
-    let dismiss_action = on_cancel;
     let header = row()
         .full_width()
         .center_y()
@@ -78,10 +74,8 @@ pub fn rename_dialog<S: 'static>(
         .build(&k)
         .on_key(enter_action(on_confirm))
         .key(RENAME_CONFIRM);
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| {
-        cancel_btn_action(s, tx)
-    })
-    .key(RENAME_CANCEL);
+    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| on_cancel(s, tx))
+        .key(RENAME_CANCEL);
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -116,25 +110,57 @@ pub fn rename_dialog<S: 'static>(
         .border_layout()
         .child(header)
         .child(body);
-    let card = k
-        .elevate(surface, &k.elevation.overlay)
+    (k.elevate(surface, &k.elevation.overlay), width)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rename_dialog<S: 'static>(
+    title: &str,
+    description: &str,
+    field_label: &str,
+    input: El,
+    close_control: El,
+    cancel_label: &str,
+    confirm_label: &str,
+    confirm_disabled: bool,
+    submitting: bool,
+    viewport: (f32, f32),
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let on_cancel: Rc<dyn Fn(&mut S, &mut Tx)> = Rc::new(on_cancel);
+    let (elevated, _) = rename_dialog_card(
+        title,
+        description,
+        field_label,
+        input,
+        close_control,
+        cancel_label,
+        confirm_label,
+        confirm_disabled,
+        submitting,
+        viewport,
+        on_cancel.clone(),
+        on_confirm,
+    );
+    let card = elevated
         .on_key(on_key)
-        .modal_tx(true, move |s, tx| dismiss_action(s, tx));
+        .modal_tx(true, move |s, tx| on_cancel(s, tx));
     centered_modal_backdrop(RENAME_DIALOG, card)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn delete_dialog<S: 'static>(
+pub(in crate::shell) fn delete_dialog_card<S: 'static>(
     title: &str,
     message: &str,
     detail: Option<&str>,
     cancel_label: &str,
     confirm_label: &str,
     viewport: (f32, f32),
-    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+) -> (El, f32) {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
@@ -203,8 +229,32 @@ pub fn delete_dialog<S: 'static>(
         .border_layout()
         .child(header)
         .child(body);
-    let card = k
-        .elevate(surface, &k.elevation.overlay)
+    (k.elevate(surface, &k.elevation.overlay), width)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn delete_dialog<S: 'static>(
+    title: &str,
+    message: &str,
+    detail: Option<&str>,
+    cancel_label: &str,
+    confirm_label: &str,
+    viewport: (f32, f32),
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let (elevated, _) = delete_dialog_card(
+        title,
+        message,
+        detail,
+        cancel_label,
+        confirm_label,
+        viewport,
+        on_cancel,
+        on_confirm,
+    );
+    let card = elevated
         .on_key(on_key)
         .modal_tx(true, |_: &mut S, _: &mut Tx| {});
     centered_modal_backdrop(DELETE_DIALOG, card)

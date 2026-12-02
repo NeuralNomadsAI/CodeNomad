@@ -1,13 +1,7 @@
 //! Offscreen fixture frame; the popup remains the public shared component.
-use crate::{kit, layout, tokens};
-use rune::{El, Icon};
+use crate::{icons::MORE_HORIZONTAL as MORE, kit, layout, tokens};
+use rune::El;
 use rune_kit::{Button, ButtonVariant};
-
-static MORE: Icon = Icon {
-    name: "lucide-ellipsis",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"#,
-};
 pub fn trigger(highlighted: bool) -> El {
     let t = tokens(layout::dark());
     Button::new("")
