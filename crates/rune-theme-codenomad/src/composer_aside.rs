@@ -280,7 +280,12 @@ pub fn overlay<S: 'static>(
     let width = max_width.min((viewport_w - 2.0 * margin).max(0.0));
     let default_top = (viewport_h * 0.15).round().max(margin);
     let default_left = (viewport_w - width - margin).max(margin);
-    let [left, top] = floating.pin_in([default_left, default_top], [viewport_w, viewport_h], width, margin);
+    let [left, top] = floating.pin_in(
+        [default_left, default_top],
+        [viewport_w, viewport_h],
+        width,
+        margin,
+    );
     let max_height = (viewport_h * 0.75)
         .round()
         .min((viewport_h - 2.0 * margin).max(0.0));
@@ -290,26 +295,27 @@ pub fn overlay<S: 'static>(
     } else {
         props.description.to_owned()
     };
-    let mut panel = floating.track_frame::<S>(
-        col()
-            .key("composer-btw-window")
-            .role("dialog")
-            .label(props.title)
-            .description(dialog_description)
-            .w(width)
-            .max_w(width)
-            .max_h(max_height)
-            .min_w(0.0)
-            .min_h(0.0)
-            .shrink()
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
-            .on_press(|_: &mut S| {})
-            .on_key_preview(on_escape),
-    )
-    .child(header)
-    .child(divider())
-    .child(body);
+    let mut panel = floating
+        .track_frame::<S>(
+            col()
+                .key("composer-btw-window")
+                .role("dialog")
+                .label(props.title)
+                .description(dialog_description)
+                .w(width)
+                .max_w(width)
+                .max_h(max_height)
+                .min_w(0.0)
+                .min_h(0.0)
+                .shrink()
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .on_press(|_: &mut S| {})
+                .on_key_preview(on_escape),
+        )
+        .child(header)
+        .child(divider())
+        .child(body);
 
     if props.has_answer {
         let mut footer = row()

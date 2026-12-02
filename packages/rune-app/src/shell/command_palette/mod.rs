@@ -11,10 +11,7 @@ mod view;
 
 use crate::{State, components::window_close_button::WindowCloseState, settings};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{
-    floating_window::FloatingWindow,
-    shell::command_palette as theme,
-};
+use rune_theme_codenomad::{floating_window::FloatingWindow, shell::command_palette as theme};
 
 pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};

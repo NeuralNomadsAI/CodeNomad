@@ -76,8 +76,7 @@ fn user_message_jump_and_clear_input_work_from_transcript_focus_and_respect_guar
     assert!(!crate::chat::reading::can_jump_user(&rt.state, false));
 
     // Default Alt+ArrowUp (Cmd+Option+ArrowUp on macOS) jumps from transcript focus and scrolls.
-    let (_, initial_offset, max_scroll) =
-        rt.state.transcript_display.reading().scroll_snapshot();
+    let (_, initial_offset, max_scroll) = rt.state.transcript_display.reading().scroll_snapshot();
     assert!(
         max_scroll > 50.0,
         "transcript should overflow to verify real scroll landing, max_scroll={max_scroll}"
@@ -197,10 +196,7 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
     }));
     files.document.poll(&mut files.reader);
     s.files = Some(files);
-    s.messages = vec![
-        user_message("u1", "first"),
-        user_message("u2", "second"),
-    ];
+    s.messages = vec![user_message("u1", "first"), user_message("u2", "second")];
     s.draft.replace_text("keep me while editing file");
     s.phase = Phase::Ready;
     s.revision += 1;

@@ -316,8 +316,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let conversation_open =
         in_chat && (s.workspace.is_none() || workspace::active_session(s).is_some());
     let cold_switching = crate::launcher::pending_selection(s).is_some();
-    let composer_visible =
-        !launcher_replaces_project(s) && s.composer_active() && !cold_switching;
+    let composer_visible = !launcher_replaces_project(s) && s.composer_active() && !cold_switching;
     let session_busy = conversation_open && is_session_busy(s);
     let composer_focused = composer_visible && s.draft.focused;
     let opencode_admin = s

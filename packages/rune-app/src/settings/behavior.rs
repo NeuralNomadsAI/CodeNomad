@@ -43,10 +43,7 @@ impl General {
                 .unwrap_or_else(|| toggle.default_value());
             let pending = prefs.general_toggle_pending(toggle);
             let info = toggle.help().map(|(info_key, page)| {
-                let url = format!(
-                    "https://codenomad.neuralnomadsai.org/{}/{page}",
-                    locale()
-                );
+                let url = format!("https://codenomad.neuralnomadsai.org/{}/{page}", locale());
                 chrome::info_link(t(info_key), move |s: &mut S, tx| {
                     access(s)
                         .help_open

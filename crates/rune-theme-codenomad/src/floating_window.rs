@@ -204,10 +204,7 @@ mod tests {
         let inset = 12.0;
         let [left, top] = s.floating.pin_in([20.0, 20.0], [vw, vh], 200.0, inset);
         let handle = drag_surface(
-            row()
-                .key("drag-handle")
-                .w(200.0)
-                .h(24.0),
+            row().key("drag-handle").w(200.0).h(24.0),
             |s: &mut TestState, gesture, tx| s.floating.drag(gesture, tx),
         );
         let btn = el()
@@ -259,7 +256,10 @@ mod tests {
             .find(|n| n.key.as_deref() == Some("floating-panel"))
             .unwrap()
             .visible;
-        assert!((before[1] - 288.0).abs() <= 1.0, "expected y=288, got {before:?}");
+        assert!(
+            (before[1] - 288.0).abs() <= 1.0,
+            "expected y=288, got {before:?}"
+        );
 
         // Grow panel from 100 -> 280 px without dragging.
         rt.update(|s, _| s.panel_h = 280.0);
@@ -278,7 +278,8 @@ mod tests {
     }
 
     #[test]
-    fn dragging_inside_inset_overlay_parent_does_not_double_count_origin_and_keeps_buttons_clickable() {
+    fn dragging_inside_inset_overlay_parent_does_not_double_count_origin_and_keeps_buttons_clickable()
+     {
         let s = TestState {
             floating: FloatingWindow::default(),
             panel_h: 100.0,
@@ -318,7 +319,10 @@ mod tests {
         rt.pointer_down(bx, by);
         rt.pointer_up(bx, by);
         rt.frame(0.016);
-        assert_eq!(rt.state.clicks, 1, "button inside moved window must remain clickable");
+        assert_eq!(
+            rt.state.clicks, 1,
+            "button inside moved window must remain clickable"
+        );
     }
 
     #[test]

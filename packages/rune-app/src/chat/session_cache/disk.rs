@@ -33,7 +33,11 @@ pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     let rows: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
-            if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+            if entry
+                .fence
+                .as_ref()
+                .is_some_and(|fence| !fence.is_current())
+            {
                 return None;
             }
             let disk = entry.disk.as_ref()?;

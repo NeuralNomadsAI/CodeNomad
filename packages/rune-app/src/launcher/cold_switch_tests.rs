@@ -218,7 +218,16 @@ async fn fixture(
                     trace.record("panel-scripts");
                     json!([])
                 } else if path.ends_with("/instance/api/session") {
-                    let rows = ["ses-a", "ses-b", "ses-empty", "ses-rich", "ses-slow", "ses-next", "ses-live"].map(session);
+                    let rows = [
+                        "ses-a",
+                        "ses-b",
+                        "ses-empty",
+                        "ses-rich",
+                        "ses-slow",
+                        "ses-next",
+                        "ses-live",
+                    ]
+                    .map(session);
                     json!({"data":rows,"cursor":{}})
                 } else if path.ends_with("/api/mcp") {
                     json!({"location":{"directory":"/private"},"data":(0..48)
@@ -496,13 +505,21 @@ fn fixture_state(backend: &Backend, observe: bool) -> (State, Backend) {
     let launcher = state.screen.launcher_mut().unwrap();
     launcher.connection = Some(backend.clone());
     launcher.project = Some(project.clone());
-    launcher.sessions = ["ses-a", "ses-b", "ses-empty", "ses-rich", "ses-slow", "ses-next", "ses-live"]
-        .into_iter()
-        .map(|id| Session {
-            id: id.into(),
-            title: id.into(),
-        })
-        .collect();
+    launcher.sessions = [
+        "ses-a",
+        "ses-b",
+        "ses-empty",
+        "ses-rich",
+        "ses-slow",
+        "ses-next",
+        "ses-live",
+    ]
+    .into_iter()
+    .map(|id| Session {
+        id: id.into(),
+        title: id.into(),
+    })
+    .collect();
     if observe {
         super::connection::watch_catalogue(launcher);
     }
@@ -903,17 +920,28 @@ fn cached_empty_preview_clears_and_surfaces_error_when_live_read_fails() {
                 assert!(reader.provisional());
                 assert!(reader.blocks_send());
             }
-            assert!(Instant::now() < deadline, "ses-empty failed read never surfaced");
+            assert!(
+                Instant::now() < deadline,
+                "ses-empty failed read never surfaced"
+            );
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        assert!(saw_cached_empty, "cached empty preview should paint before live read fails");
+        assert!(
+            saw_cached_empty,
+            "cached empty preview should paint before live read fails"
+        );
         assert!(
             !rt.state
                 .reader
                 .as_ref()
                 .is_some_and(crate::chat::reader::Reader::has_empty_preview)
         );
-        assert!(rt.state.reader.as_ref().is_some_and(crate::chat::reader::Reader::can_retry));
+        assert!(
+            rt.state
+                .reader
+                .as_ref()
+                .is_some_and(crate::chat::reader::Reader::can_retry)
+        );
     });
 }
 

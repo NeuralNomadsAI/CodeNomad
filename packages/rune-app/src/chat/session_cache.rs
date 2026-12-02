@@ -202,7 +202,11 @@ impl Cache {
             scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
         })?;
         let entry = self.entries.remove(index)?;
-        if entry.fence.as_ref().is_some_and(|fence| !fence.is_current()) {
+        if entry
+            .fence
+            .as_ref()
+            .is_some_and(|fence| !fence.is_current())
+        {
             #[cfg(not(target_arch = "wasm32"))]
             self.disk.invalidated();
             return None;

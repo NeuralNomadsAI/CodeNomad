@@ -1,8 +1,7 @@
 //! Live Voice Conversation floating dock, consent dialog, and Classic Conversation Mode bar,
 //! matching `live-voice-conversation-window.tsx` and `styles/components/live-voice-conversation.css`.
 use crate::{
-    Space,
-    composer as theme_composer,
+    Space, composer as theme_composer,
     floating_window::{self, FloatingWindow, WindowDrag},
     layout::{self, Layout},
     tokens, window_control,

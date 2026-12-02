@@ -973,8 +973,7 @@ fn command_palette_and_btw_floating_windows_are_draggable_within_window() {
     );
     let moved = rect(&rt, "command-palette");
     assert!(
-        (moved[0] - (before[0] + 140.0)).abs() < 4.0
-            && (moved[1] - (before[1] + 90.0)).abs() < 4.0,
+        (moved[0] - (before[0] + 140.0)).abs() < 4.0 && (moved[1] - (before[1] + 90.0)).abs() < 4.0,
         "command palette must follow drag: before={before:?}, moved={moved:?}"
     );
     click(&mut rt, "command-palette-close");

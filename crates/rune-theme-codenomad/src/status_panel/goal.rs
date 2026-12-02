@@ -148,7 +148,11 @@ mod tests {
                             disabled: false,
                             busy: false,
                         },
-                        Some((&super::super::PAUSE, "Pause", |_: &mut String, _: &mut Tx| {})),
+                        Some((
+                            &super::super::PAUSE,
+                            "Pause",
+                            |_: &mut String, _: &mut Tx| {},
+                        )),
                         "Clear",
                         |_: &mut String, _: &mut Tx| {},
                     ))

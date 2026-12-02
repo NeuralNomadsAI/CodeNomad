@@ -767,7 +767,10 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     rt.pointer_down(vx, vy);
     rt.pointer_up(vx, vy);
     rt.frame(0.02);
-    assert!(cancelled.is_closed(), "clicking transcribing button must cancel transcription");
+    assert!(
+        cancelled.is_closed(),
+        "clicking transcribing button must cancel transcription"
+    );
     assert_eq!(rt.state.composer.voice.mode, speech::Mode::Dictation);
     let _ = tx_reply.try_send(Ok("must not appear".into()));
     rt.frame(0.02);
@@ -819,7 +822,13 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
         );
     });
     rt.frame(0.02);
-    assert!(rt.state.transcript_display.messages.speech.has_active_or_queued());
+    assert!(
+        rt.state
+            .transcript_display
+            .messages
+            .speech
+            .has_active_or_queued()
+    );
     let (mx, my) = rt.find("composer-more:trigger").expect("more trigger");
     rt.pointer_down(mx, my);
     rt.pointer_up(mx, my);
@@ -830,7 +839,11 @@ fn mode_switches_dismiss_consent_stop_classic_playback_and_ignore_late_transcrip
     rt.frame(0.02);
     assert!(!crate::chat::speech::is_conversation_mode(&rt.state));
     assert!(
-        !rt.state.transcript_display.messages.speech.has_active_or_queued(),
+        !rt.state
+            .transcript_display
+            .messages
+            .speech
+            .has_active_or_queued(),
         "switching away from Conversation must stop Classic audio playback"
     );
 }
