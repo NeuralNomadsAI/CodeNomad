@@ -2,36 +2,53 @@
 
 ## Overview
 
-CodeNomad is a SolidJS UI and Fastify server hosted by Electron or Tauri. The official `@opencode/client` dependency pins live in the [server](../packages/server/package.json) and [UI](../packages/ui/package.json) manifests; the runtime CLI is independently managed.
+CodeNomad consists of the native Rune client (`packages/rune-app` → desktop `codenomad-rune`, WebAssembly browser bundle, and Android APK) and the Rust backend server (`packages/server-rs` → `codenomad-rs`), backed by shared Rust workspace crates under `crates/`. Clients talk to `codenomad-rs`, which connects to one externally owned OpenCode V2 background service.
 
 ```text
-Desktop host -> CodeNomad server -> one shared OpenCode service
-                    ^    |
-                    |    +-> CodeNomad /api/* and /api/events
-                    +------ UI clients through /workspaces/:id/instance/api/*
+Desktop / WebAssembly / Android client (codenomad-rune)
+    |
+    +--> codenomad-rs (/api/*, /api/events, /workspaces/:id/instance/api/*)
+            |
+            +--> one shared OpenCode V2 service
 ```
 
-CodeNomad's bundled native plugins (automation, see [BROWSER_AUTOMATION.md](BROWSER_AUTOMATION.md); session pruning; Missions) load through native V2 discovery.
+| Crate / Package | Role |
+| --- | --- |
+| `packages/rune-app` (`codenomad-rune-app`) | Native desktop (`codenomad-rune`), `wasm32-unknown-unknown` web, and Android (`--example android --features android`) client |
+| `packages/server-rs` (`codenomad-rs`) | Axum/Tokio/rustls backend server: workspaces, allowlisted OpenCode proxy and installer, Git/worktrees, files, history search, Missions, auth/TLS, OpenTunnel Remote Control, speech, previews, SideCars |
+| `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket client for native and WebAssembly targets |
+| `crates/rune-theme-codenomad` | Generated design tokens, palettes, shared UI controls, Markdown/code/diff/Mermaid renderers, ten-locale catalogues |
+| `crates/codenomad-desktop-webview` | Native embedded child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView); `crates/codenomad-windows-webview` re-exports the Windows integration |
+| `crates/codenomad-panel-script` | Sandboxed Luau right-panel extension runtime (`rune-luau`, native builds) |
+| `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + `latest-rune.json.sig`, minisign Ed25519 + SHA-256) |
+| `crates/codenomad-host-process` | Confined child-process supervision, Windows Job Objects, wake locks, second-launch coordination, `codenomad-fixture-job` |
+| `crates/codenomad-windows-notifications` & `crates/codenomad-windows-install` | Profile-scoped Windows WinRT notifications and per-user install/uninstall registration |
+| `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
+| `crates/rune-style-policy` | AST style-policy checker rejecting style literals outside `crates/rune-theme-codenomad` |
+| `packages/ui` & `packages/server` | Source CSS tokens (`packages/ui/src/styles/tokens.css`), ten-locale message catalogues, bundled OpenCode plugin sources, and shared client/server contract references |
+
+CodeNomad's bundled native OpenCode plugins (`session-pruning`, see [SESSION_PRUNING_RPC.md](SESSION_PRUNING_RPC.md); `missions`, see [MISSIONS.md](MISSIONS.md); `memory`, see [AGENT_MEMORY.md](AGENT_MEMORY.md); and `automation`, see [BROWSER_AUTOMATION.md](BROWSER_AUTOMATION.md)) are provisioned by `codenomad-rs` on daemon connection (`packages/server-rs/src/extensions/provision.rs`, with `automation` selected by default only when running under a desktop native parent via `CODENOMAD_NATIVE_PARENT=1`) and load through native V2 discovery.
 
 ## Shared Service And Locations
 
-`packages/server/src/workspaces/opencode-service.ts` runs the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle, validates the authenticated loopback endpoint, and pins that identity while active. It connects to one externally owned global daemon and never stops it on backend shutdown. An acquisition more than 30 seconds after the last check repeats discovery: a different discovered daemon (URL, PID, version or credentials) replaces the connection, while a discovery that fails or finds no service keeps it until the next interval. Failed location validation, proxy transport or authentication failures and upstream event-stream EOF/errors retire the connection.
+`packages/server-rs/src/opencode/` (`mod.rs`, `daemon.rs`, `admission.rs`, `launch.rs`, `update.rs`, `install/`, `proxy/`, `allowlist.txt`) runs the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle, validates the authenticated loopback endpoint (`MINIMUM_VERSION = "2.4.2"`, `RECOMMENDED_VERSION = "2.4.3"`, with `/openapi.json` contract inspection for other versions), and pins that identity while active. It connects to one externally owned global daemon and leaves it running on backend shutdown. An acquisition more than 30 seconds after the last check repeats discovery: a different discovered daemon (URL, PID, version, or credentials) replaces the connection, while a discovery that fails or finds no service keeps it until the next interval. Failed location validation, proxy transport or authentication failures, and upstream event-stream EOF/errors retire the connection. `packages/server-rs/src/opencode/install/` installs and updates OpenCode directly without Node.js or npm.
 
-OpenCode owns the daemon's standard state and database. Configured allowed environment variables and `NODE_EXTRA_CA_CERTS` apply only if CodeNomad starts a missing daemon; a running daemon keeps its environment. `OPENCODE_DB` and `XDG_STATE_HOME` never reach the daemon or session environments (`workspaces/host-opencode-service.ts`, `workspaces/session-environment.ts`). WSL support requires Windows localhost forwarding and executes the Linux CLI lifecycle inside the selected distribution without cross-namespace PID operations.
+OpenCode owns the daemon's standard state and database. When `codenomad-rs` starts a missing daemon (`packages/server-rs/src/opencode/launch.rs`), it merges allowed `server.environmentVariables` from `config.yaml` and preserves backend `NODE_EXTRA_CA_CERTS`; a running daemon keeps its startup environment. On conversation prompt, command, and shell sends (`packages/server-rs/src/opencode/session_environment.rs`), `codenomad-rs` applies allowed variables from the YAML `server.environmentVariables` map. `OPENCODE_DB` and `XDG_STATE_HOME` never reach the daemon or session environments. WSL support requires Windows localhost forwarding and executes the Linux CLI lifecycle inside the selected distribution without cross-namespace PID operations.
 
-`packages/server/src/workspaces/manager.ts` treats selected folders as native OpenCode locations:
+`packages/server-rs/src/workspaces.rs` treats selected folders as native OpenCode locations:
 
-1. Validate the directory with `client.location.get`.
+1. Validate the directory with OpenCode's location API.
 2. Store the returned `LocationRef` and publish the logical workspace.
 3. Reuse the shared service for every additional directory.
 4. Closing a project tab deletes that occurrence's logical workspace record (`DELETE /api/workspaces/:id`; see [PROJECTS.md](PROJECTS.md)).
 
 ## Native Profiles, Windows, And Client State
 
-Electron POSIX startup discovers the shell environment in an isolated process group,
-bounded to three seconds and 1 MiB. The framed emitter keeps a referenced three-second
-exit timer so its leader stays signalable until group cleanup and expires if the
-discovery parent disappears. Cleanup rejects signal errors other than `ESRCH`.
+On desktop, `codenomad-rune` resolves its active data profile through `packages/rune-app/src/platform/data_profiles/selection.rs` (`choices.json`, [DESKTOP_DATA_PROFILES.md](DESKTOP_DATA_PROFILES.md)) and coordinates second launches through `packages/rune-app/src/platform/launch.rs` and `codenomad-host-process::LaunchCoordinator`. Each profile runs one managed `codenomad-rs` backend and tracks window IDs, the active window ID, and restore metadata in profile-scoped `windows-v1.json` (`platform/storage/native/windows.rs`), while workspace snapshots and window frame/zoom live in separate per-window state (`platform/window_restore.rs`). A second launch opens another window by default (and `--new-window` always opens one); `focusExistingWindowOnSecondLaunch` in Advanced settings focuses the existing window instead. On first desktop launch with startup restoration enabled, `codenomad-rune` imports existing Tauri window state for the same profile and configuration (`workspace/persistence.rs`); clearing startup state blocks future imports.
+
+Embedded session web previews and SideCars run in native child webviews via `crates/codenomad-desktop-webview` (`packages/rune-app/src/preview/` — WebView2 on Windows, WKWebView on macOS, WebKitGTK 4.1 on Linux, WebView on Android) and sandboxed iframes in the WebAssembly browser client. In native desktop and Android builds, right-panel extensions run as sandboxed Luau scripts via `crates/codenomad-panel-script` (`packages/rune-app/src/panel_scripts.rs`). Desktop and Android updates verify signed `latest-rune.json` / `latest-rune.json.sig` manifests via `crates/codenomad-desktop-updater` ([TAURI_UPDATER.md](TAURI_UPDATER.md#rune)).
+
+For desktop hosts that also run the Solid/Electron/Tauri shell layers in this repository, POSIX shell-environment discovery in Electron runs in an isolated process group bounded to three seconds and 1 MiB, keeping a referenced three-second exit timer so its leader stays signalable until cleanup and rejecting signal errors other than `ESRCH`.
 
 Electron and Tauri run one native singleton process and one CodeNomad backend per data profile/config pair ([DESKTOP_DATA_PROFILES.md](DESKTOP_DATA_PROFILES.md)), isolating singleton identity, backend/browser storage and client state. A second launch opens another UUID-backed window by default; Advanced settings can restore most-recent-window focus, while `--new-window` always creates another window.
 
@@ -149,9 +166,9 @@ The UI boundary registry below classifies relay construction and URL resolution 
 
 A complete claim survives a crash or failed YAML write and supplies the same UUID on retry. An incomplete or invalid claim remains untouched and requires explicit operator repair: stop all servers using this config and restore the known UUID, or explicitly remove an incomplete claim only after confirming that no stable identity was advertised. Identity initialization preserves other owners and server settings. Unreadable, read-only or malformed config, invalid stored UUIDs/claims, conflicts and persistence errors log a warning; startup continues with `serverId` omitted from metadata and remote registry admission refused. An existing valid YAML identity is authoritative and supports read-only startup without a write.
 
-`packages/server/src/meta-contract.ts` defines the CodeNomad contract, initially **1**. Increment it whenever an existing UI-consumed CodeNomad wire contract breaks; additive optional fields and capabilities preserve the integer. Review the server and UI consumers together. OpenCode compatibility follows the consumed native API/capability contracts described in `OPENCODE_COMPATIBILITY.md`.
+`packages/server-rs/src/meta.rs` (matching `packages/server/src/meta-contract.ts`) defines the CodeNomad contract, currently **1**. Increment it whenever an existing client-consumed CodeNomad wire contract breaks; additive optional fields and capabilities preserve the integer. Review server and client consumers together. OpenCode compatibility follows the consumed native API/capability contracts described in [OPENCODE_COMPATIBILITY.md](OPENCODE_COMPATIBILITY.md).
 
-`capabilities` names the CodeNomad route families a server serves; `CODENOMAD_CAPABILITIES` lists them all and the TypeScript server declares every one. Each route retains its own authorization, ownership and runtime availability checks. The UI ignores unknown names and hides, without any request or error notice, the features of a family its backend leaves undeclared:
+`capabilities` names the CodeNomad route families a server serves (`packages/server-rs/src/meta.rs` and `CODENOMAD_CAPABILITIES`). Each route retains its own authorization, ownership and runtime availability checks. Clients ignore unknown names and hide, without any request or error notice, the features of a family their backend leaves undeclared:
 
 | Family | Routes | Hidden when undeclared |
 |---|---|---|
@@ -162,11 +179,12 @@ A complete claim survives a crash or failed YAML write and supplies the same UUI
 | `conversation-permissions`, `session-goals`, `background-shells`, `provider-usage` | session `permission-mode`, session `goal`, `background-shells`, `/api/usage/*` | their Status sections, permission mode reads and goal line |
 | `plugin-controls`, `integrations` | `plugin-controls`, `plugin-sources`; `integrations*`, `provider-accounts` | Status Plugins section; automatic account selection |
 | `websearch-settings`, `image-settings` | the matching workspace settings routes | Providers Web search and Images groups |
-| `history-search` | `session-history/query`, `ranked` | session search button, menu item and hotkey |
+| `history-search`, `history-prefetch` | `session-history/query`, `ranked`; stamped parallel placement/window prefetch | session search button, menu item and hotkey; parallel cold-session history prefetch |
 | `service-usage` | `service-usage*` | Settings Stats |
+| `saved-profile-open`, `settings-atomic-patches` | saved-server Open handoff; atomic server-side preference/secret merge patches | Preferences Servers Open handoff; atomic merge-patch mode (falls back to client-materialized patch) |
 | `speech`, `previews`, `sidecars`, `remote-control`, `opencode-admin`, `config-files` | `/api/speech/*`; `/api/previews`; `/api/sidecars`; Remote Control status/start/stop/previews; `/api/opencode/*` and binary validation; `/api/config-files` | voice controls and Speech; web preview; SideCars; Remote Access section and title-bar action; OpenCode section, home shortcut, update checks, setup dialog, logs command and hotkey, launch-error Advanced action; Config Files |
 
-Metadata without a `capabilities` array predates the contract and serves every family. `lib/backend-capabilities.ts` reads the host's families from its metadata (`hostSupports`), `server-meta.ts` `hostDeclares` awaits that metadata before a startup read, and `stores/workspace-capabilities.ts` resolves a project's backend: the host for local projects, otherwise the families the registry recorded at that backend's latest admission. The local inventory read waits for the host metadata, so local projects never show a panel that then disappears. Project-scoped Settings sections (Missions, Stats, Providers groups) follow the backend of the project they edit; the others follow the host.
+When metadata omits `capabilities`, `codenomad-client` (used by `codenomad-rune`) treats the list as empty and requires each capability to be declared (`crates/codenomad-client/src/catalog.rs`, `http.rs`), while the Solid UI (`packages/ui/src/lib/backend-capabilities.ts`) treats every family as available. `lib/backend-capabilities.ts` reads the host's families from its metadata (`hostSupports`), `server-meta.ts` `hostDeclares` awaits that metadata before a startup read, and `stores/workspace-capabilities.ts` resolves a project's backend: the host for local projects, otherwise the families the registry recorded at that backend's latest admission. The local inventory read waits for the host metadata, so local projects never show a panel that then disappears. Project-scoped Settings sections (Missions, Stats, Providers groups) follow the backend of the project they edit; the others follow the host.
 
 `BackendClient.meta.getServerMeta()` retains these fields in its existing per-client snapshot and signal-owned project cache. The wire fields are optional for older servers and an unavailable stable identity. The pure `backendCompatibility()` policy returns `compatible` for exact equality with the local CodeNomad contract and a nonblank `serverId`, and `refused` otherwise. Registry admission reads fresh metadata directly. Refused profiles remain saved for an explicit retry after updating the server. Never open a webview or separate window for a refused backend.
 
@@ -461,7 +479,7 @@ Run `node --import tsx packages/ui/tests/contracts/backend-async-inventory.ts > 
 
 Project consumers resolve `backendOf(instanceId)` from the global instance key and fail closed if it has no owner. The owning SDK cache serves root and attached OpenCode clients; HTTP boundaries unwrap raw workspace IDs and keep physical directory paths. Instance teardown clears the owning SDK cache; an absent owner still permits local view cleanup. The registry starts with the local backend and admits saved profiles through the host's `multiBackend` flag.
 
-Feature contracts: [Files and Git](FILES_PANEL.md#backend-boundaries), [Missions](MISSIONS.md#backend-routing), [Plugins](PLUGIN_CONTROLS.md), [Integrations](OPENCODE_INTEGRATIONS.md), [Panel Extensions](PANEL_EXTENSIONS.md), [Provider Accounts](PROVIDER_ACCOUNTS.md), [Settings](SETTINGS.md), [Previews](BROWSER_AUTOMATION.md#agent-conventions) and [Transcript](TRANSCRIPT.md).
+Feature contracts: [Files and Git](FILES_PANEL.md#backend-boundaries), [Missions](MISSIONS.md), [Plugins](PLUGIN_CONTROLS.md), [Integrations](OPENCODE_INTEGRATIONS.md), [Panel Extensions](PANEL_EXTENSIONS.md), [Provider Accounts](PROVIDER_ACCOUNTS.md), [Settings](SETTINGS.md), [Previews](BROWSER_AUTOMATION.md#agent-conventions) and [Transcript](TRANSCRIPT.md).
 
 Native folder selection and folder drop open local projects. Device attachments transfer bytes. Keep remote project paths out of local filesystem, editor and workspace-target actions. Settings → Info, releases, desktop updates, host version, SideCars and notification routing keep their host owner.
 

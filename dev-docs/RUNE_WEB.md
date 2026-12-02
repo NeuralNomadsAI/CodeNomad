@@ -1,48 +1,50 @@
-# Rune dans le navigateur
+# Rune in the Browser and on Mobile
 
-## Contrat partagé
+## Shared contract
 
-Le client, l'état et les écrans de `packages/rune-app` ciblent le bureau et `wasm32-unknown-unknown`. Les requêtes et l'attente des événements sont asynchrones. Le navigateur utilise son origine et son magasin de cookies pour retrouver le serveur ; l'accès distant conserve les contrats HTTPS et d'appairage CodeNomad.
+The client, state, and screens in `packages/rune-app` target desktop, `wasm32-unknown-unknown`, and Android (`aarch64-linux-android`). Requests and event streams are asynchronous (`crates/codenomad-client`). The browser client uses its origin and cookie store to reach the server; remote access preserves the CodeNomad HTTPS and pairing contracts.
 
-`codenomad-rs serve --ui-dir <bundle>` publie le bundle Rune sur son listener HTTPS direct et sur le transport OpenTunnel implémenté nativement dans `packages/server-rs/src/remote_control/` (`mod.rs`, `tunnel.rs`, `ingress.rs`, `lease.rs`). Le transport OpenTunnel réutilise le profil `default` partagé (`$XDG_DATA_HOME/opentunnel` ou `~/.local/share/opentunnel`) et achemine le trafic vers l'ingress loopback HTTP local sans protocole PROXY. Un appareil appairé charge la page, le WASM, les scripts et les polices sur la même origine que les API. L'entrée `/` guide les appareils sans cookie vers l'appairage. Sur le listener direct, l'origine doit être admissible et le certificat vérifié par le téléphone.
+`codenomad-rs serve --ui-dir <bundle>` (or `public/` beside the binary, `Contents/Resources/public` inside macOS `.app` bundles) serves the Rune WebAssembly bundle on its direct HTTPS listener and over the native OpenTunnel transport in `packages/server-rs/src/remote_control/` (`mod.rs`, `tunnel.rs`, `ingress.rs`, `lease.rs`). The OpenTunnel transport reuses the shared `default` profile (`$XDG_DATA_HOME/opentunnel` or `~/.local/share/opentunnel`) and forwards traffic to the local loopback HTTP ingress without the PROXY protocol. A paired device loads the HTML shell, WASM module, scripts, and fonts from the same origin as the API. The `/` entry guides devices without a session cookie through pairing. On the direct listener, the origin must be admissible and the certificate verified by the device.
 
-Les capacités du bureau sont isolées par la plateforme. La sélection d'un dossier serveur conserve un chemin explicite sur le web. Le lancement d'un processus local appartient à l'hôte bureau. Les fonctions de fenêtres multiples, de fichiers, de notifications et de presse-papiers publient leurs capacités disponibles avant d'être proposées.
+Desktop capabilities stay isolated behind platform adapters (`packages/rune-app/src/platform/`). Selecting a server folder retains an explicit path on the web. Local process launch belongs to the desktop host. Multi-window, file, notification, and clipboard features report their available capabilities before presenting controls.
 
-La page d'appairage embarque le thème et les dix catalogues ; le code à usage unique disparaît du fragment avant l'échange HTTPS. En cas de rupture du flux, le client sonde le statut d'authentification. Une réponse `pairingRequired` présente les étapes d'appairage sans remplacer le document ni le brouillon. Le bouton de vérification ou le retour au premier plan relit le statut ; la confirmation HTTP réutilise `retry_connection` pour relire l'historique sur la même conversation.
+The pairing page embeds the generated theme and all ten message catalogues; the one-time pairing code is stripped from the URL fragment before the HTTPS exchange. When the event stream drops, the client probes authentication status. A `pairingRequired` response displays the pairing steps without discarding the open document or composer draft. Clicking verify or returning to the foreground rechecks status; HTTP confirmation reuses `retry_connection` to reload history for the same conversation.
 
-La liste de sessions publie la première page du dossier puis enrichit automatiquement la liste en suivant les curseurs des worktrees déclarés. La collecte et ses résultats appartiennent à l'onglet ; « Actualiser » reprend un curseur interrompu sans retirer les pages acquises. La recherche interroge les mêmes dossiers indépendamment des pages affichées ; changer de projet ou de requête annule la recherche précédente.
+The session list publishes the first page for the opened directory and continues loading through declared worktree cursors. Collection and results belong to the project tab; **Refresh** resumes an interrupted cursor without dropping acquired pages. Search queries the same folders independently of displayed pages; switching projects or changing the query cancels the active search.
 
-Après une rupture SSE et un historique indisponible, l'inventaire authentifié confirme l'absence de l'occurrence. Le navigateur revalide l'identité du serveur, ouvre le même dossier dans une nouvelle occurrence et relie la session native exacte. Il garde le document et le brouillon et relit l'historique sans réémettre d'action. Le catalogue ordinaire est rechargé même lorsque la recherche reste ouverte.
+After an SSE drop with unavailable history, the authenticated workspace inventory confirms whether the occurrence is absent. The browser revalidates server identity, opens the same folder in a new occurrence, and rebinds the exact native session while preserving the open document and composer draft and reloading history without replaying any action. The ordinary session catalogue reloads even while search remains open.
 
-**Réglages → Général** écrit le contraste dans les préférences du serveur connecté ; **Auto** suit `prefers-contrast: more`. **Fournisseurs** ouvre le catalogue en lecture seule du projet courant, même sans conversation. La coupure du flux retire les données et annule la lecture ; la reconnexion rafraîchit le même projet. `packages/rune-app/fixtures/providers-web-fixture.mjs` exerce ces comportements dans Chromium sur un bundle WASM.
+**Preferences → General** writes contrast to the connected server's preferences; **Auto** follows `prefers-contrast: more`. **Providers** reads the active project's catalogue even without an open conversation; stream loss clears data and cancels in-flight reads, and reconnection refreshes the same project. `packages/rune-app/fixtures/providers-web-fixture.mjs` exercises these flows in Chromium against a built WASM bundle.
 
-**Statistiques** lit le cache et l’agrégat du service OpenCode par le backend du projet, dans le fuseau du navigateur. Masquer le document annule la lecture et la demande en attente ; le retour au premier plan revalide. Les nombres d’activité restent lisibles dans le miroir accessible. Le banc `packages/rune-app/fixtures/providers-web-fixture.mjs <bundle> --stats` exerce le panneau sur un bundle WASM.
+**Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `packages/rune-app/fixtures/providers-web-fixture.mjs <bundle> --stats` exercises Stats on a WASM bundle.
 
-## Risques à qualifier
+## Qualification risks
 
-La révision Rune est celle épinglée dans le manifeste de l'application. Les références suivantes décrivent les mécanismes présents dans ses sources. La qualification utilisateur exige les essais indiqués dans la dernière colonne.
+The pinned Rune revision is declared in the root [`Cargo.toml`](../Cargo.toml). The table below maps inspected Rune web mechanisms to the device/browser qualification required.
 
-| Risque | Mécanisme Rune inspecté | Qualification nécessaire |
-|---|---|---|
-| Clavier mobile et IME | `crates/rune/src/platform/web/bridge.js` crée un `textarea` DOM, écoute `input` et les événements de composition | Téléphones Android et iOS : focus, ouverture/fermeture du clavier, composition, correction, dictée, maintien du brouillon et sélection |
-| Accessibilité | Le même adaptateur construit un miroir DOM avec boutons et événements d'activation dans `syncA11y` | Parcours lecteur d'écran, ordre de lecture, focus, rôles, états, annonces du streaming et demandes de permission |
-| Surface utile du téléphone | `platform/web/platform.js` observe `visualViewport` et les zones sûres ; `platform/web.rs` expose les caractéristiques du pointeur | Portrait et paysage, clavier ouvert, barre du navigateur, encoche, zoom et changement de taille |
-| Défilement tactile | Adaptateurs de pointeur et conteneurs de défilement DOM | Lecture pendant le streaming, inertie, sélection, retour au bas, pagination avec ancre conservée sur un historique long |
-| Chargement et poids | Cible Rune WebAssembly et initialisation graphique asynchrone | Taille brute et compressée de chaque ressource, réseau à débit limité, démarrage à froid et à chaud, premier contenu utile |
-| Performances et consommation | Boucle web monothread avec rendu piloté par la demande | Téléphone physique : temps de trame, réactivité pendant le streaming, mémoire, chauffe et consommation sur une durée représentative |
-| Fonctions d'hôte | Adaptateur web Rune et frontière de plateforme CodeNomad | État des capacités, navigation et erreurs actionnables pour les fonctions indisponibles |
+| Risk | Inspected Rune mechanism | Required qualification |
+| --- | --- | --- |
+| Mobile keyboard and IME | `crates/rune/src/platform/web/bridge.js` mounts a DOM `textarea` and listens to `input` and composition events | Android and iOS phones: focus, keyboard open/close, IME composition, autocorrect, dictation, draft and selection preservation |
+| Accessibility | The same adapter constructs a DOM mirror with buttons and activation handlers in `syncA11y` | Screen-reader traversal, reading order, focus, roles, states, streaming announcements, and permission requests |
+| Phone usable viewport | `platform/web/platform.js` observes `visualViewport` and safe areas; `platform/web.rs` exposes pointer traits | Portrait and landscape, open keyboard, browser bar, notch/cutout, zoom, and resize |
+| Touch scrolling | Pointer adapters and DOM scroll containers | Reading during streaming, inertia, selection, jump-to-bottom, and anchor-preserving pagination on long histories |
+| Load time and transfer size | WebAssembly target and asynchronous graphics initialization | Raw and compressed byte sizes per asset, throttled network, cold/warm start, first useful paint |
+| Performance and power | Single-threaded web loop with demand-driven rendering | Physical phone: frame times, streaming responsiveness, memory, thermals, and battery drain over a representative session |
+| Host capabilities | Rune web adapter and CodeNomad platform boundary | Capability flags, navigation, and actionable errors for unavailable desktop actions |
 
-Chaque défaut reçoit une reproduction minimale et une attribution : adaptation CodeNomad lorsqu'elle possède le contrat concerné, issue Rune lorsque le défaut se reproduit dans une scène Rune isolée. Les mesures de navigateur avec émulation et celles sur appareil physique sont conservées séparément dans les preuves.
+Each defect receives a minimal reproduction and attribution: CodeNomad fix when the contract belongs here, upstream Rune issue when reproducible in an isolated Rune scene. Emulated browser runs and physical-device measurements stay separate in qualification evidence.
 
-Les onglets CodeNomad assemblent un bouton de sélection et un bouton de fermeture frères : leurs rôles et états restent présents dans le miroir web. Le regroupement `tablist` nécessite une évolution Rune, suivie dans [l'issue 1344](https://github.com/anomalyco/rune/issues/1344), avec reproduction autonome des onglets fermables et du conteneur. Le parcours lecteur d'écran complet conserve sa qualification propre.
+CodeNomad project tabs assemble sibling select and close buttons whose roles and states appear in the web mirror. `tablist` grouping is tracked in [Rune issue 1344](https://github.com/anomalyco/rune/issues/1344) with a standalone reproduction. Full screen-reader traversal retains its own qualification.
 
-Le miroir web omet aussi le conteneur `menu`, les entrées désactivées du Menu kit et l'état désactivé des boutons. L'arbre accessible natif porte ces rôles et états. Le contrat du miroir est suivi dans [l'issue 118](https://github.com/anomalyco/rune/issues/118#issuecomment-7076114863), avec une reproduction publique Rune/rune-kit et observation du DOM WebAssembly. Les interactions au clavier passent par le canvas et son descendant actif ; les boutons du miroir servent aux actions assistives.
+In the web mirror, upstream Rune Kit `Menu` widgets omit the `menu` container, disabled entries, and disabled states on plain buttons; the native accessibility tree carries those roles and states, and CodeNomad's own shared action menus explicitly emit `role("menu")` (`crates/rune-theme-codenomad/src/action_menu.rs`). Upstream mirror parity is tracked in [Rune issue 118](https://github.com/anomalyco/rune/issues/118#issuecomment-7076114863). Keyboard interaction routes through the canvas and its active descendant while mirror buttons serve assistive activation.
 
-## Vérifications reproductibles
+## Reproducible verification
 
-Le bundle produit est qualifié avec le vrai serveur Rust et OpenCode simulé : connexion avec cookies, deux pages de sessions, historique exact, session vide puis retour, et refus 401 sans cookie. La barre réserve des commandes tactiles d'au moins 44 px ; seule la liste d'onglets défile horizontalement. Le smoke mobile vérifie leurs rectangles distincts à 320, 390 et 430 px, le toucher au centre, l'IME, le redimensionnement, un message visible uniquement via SSE, la récupération d'un message absent pendant la coupure et la conservation du brouillon après révocation et réappairage. La matrice `--web-keyboard-viewport` exerce 320, 360 et 390 CSS px (petit côté) en portrait et en paysage (contextes émulateurs tactiles pilotés à la souris et à la molette) avec une permission et une question actives, en vérifiant le retour en haut de pile, le passage intermédiaire ancré au bord haut interne de la région de conversation (`<= 2 px`) après rétrécissement puis retour, la conservation continue du focus et du brouillon du composeur (ainsi que sa visibilité sans intervention manuelle une fois la mise en page stabilisée), les saisies partielles d'interruption, le bornage et le rendu canvas non rogné (contraste de texte et bords internes `surface-control`) des boutons d'interruption et d'envoi dans leurs conteneurs, ainsi que l'activation réelle par pointeur dans la scène (bascule du sélecteur de modèle avant et après fermeture du dock, focus composeur, refus de permission `POST 200` et annulation de question `DELETE 200` sur l'unique espace admis jusqu'à la disparition des boutons et du texte de la demande). Sur l'émulateur Android, `interactive-widget=resizes-content` fait redimensionner le viewport de mise en page à l'ouverture de Gboard. Les commandes et limites du banc sont dans [Coquille web Rune](../scripts/rune/web-README.md).
+The packaged WebAssembly bundle is qualified against `codenomad-rs` and simulated OpenCode: cookie sign-in, two session pages, exact history, empty session and return, and `401` refusal without cookies. The bar reserves touch targets of at least `44 px` and scrolls only the tab strip horizontally. Mobile smoke verifies distinct hit rectangles at `320`, `390`, and `430 px`, center taps, IME input, resize, SSE-only messages, disconnect recovery, and draft preservation across revocation and re-pairing.
 
-Depuis le worktree isolé, avec le `CARGO_TARGET_DIR` existant :
+The `--web-keyboard-viewport` matrix exercises `320`, `360`, and `390` CSS px (short edge) in portrait and landscape touch-emulated contexts with active permission and question requests—verifying top-of-stack return, inner top-edge conversation anchoring (`<= 2 px`) across shrink/restore, continuous composer focus and draft retention, partial interruption inputs, unclipped canvas rendering of interruption and send buttons, and real pointer activation (model picker toggle, composer focus, permission deny `POST 200`, and question cancel `DELETE 200`). On the Android emulator, `interactive-widget=resizes-content` resizes the layout viewport when Gboard opens. Detailed harness commands and limits live in [`scripts/rune/web-README.md`](../scripts/rune/web-README.md).
+
+Build and check for `wasm32-unknown-unknown` with an absolute `CARGO_TARGET_DIR`:
 
 ```powershell
 rustup target add --toolchain 1.99.1 wasm32-unknown-unknown
@@ -50,6 +52,12 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client
 cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
 ```
 
-La compilation des cibles précède la qualification de la coquille servie par le serveur. Celle-ci couvre connexion, liste des sessions et lecture avec le même code d'état et de vues. Le parcours complet sur téléphone ajoute écriture, permissions, questions et arrêt via l'accès distant, puis les notifications push.
+Production WebAssembly bundle (install locked Node.js dependencies first because `bundle-web.mjs` imports `sharp`; matches `.github/workflows/reusable-rune-release.yml`):
 
-`node scripts/rune/web-loopback-links.mjs <bundle>` vérifie les liens sous Chromium mobile avec la scène `transcript-loopback` d'un bundle WASM construit et empaqueté avec `test-support`. Le banc intercepte l'origine distante et les destinations dans le navigateur.
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
+node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web
+```
+
+`node scripts/rune/web-loopback-links.mjs <bundle>` verifies loopback conversation link behavior in mobile Chromium using the `transcript-loopback` scene from a bundle built and packaged with `test-support`.
