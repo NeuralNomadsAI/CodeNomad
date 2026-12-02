@@ -10,9 +10,9 @@ pub(super) fn handle_sync(
     stale_activity: bool,
     clock: Option<f64>,
 ) -> Step {
-    let (page, reader_version) = match event {
-        Event::Sync(page) => (page, None),
-        Event::ReaderSync { page, version } => (page, Some(version)),
+    let (page, reader_version, admitted_fence) = match event {
+        Event::Sync(page) => (page, None, None),
+        Event::ReaderSync { page, version } => (page, Some(version), None),
         Event::GuardedReaderSync {
             page,
             version,
@@ -20,6 +20,7 @@ pub(super) fn handle_sync(
         } => {
             if !fence.is_current() {
                 let installed = visible
+                    && !page.rows.is_empty()
                     && install_initial_preview(
                         s,
                         page.rows,
@@ -43,7 +44,7 @@ pub(super) fn handle_sync(
                     agent.observe_running(page.running);
                 }
             }
-            (page, Some(version))
+            (page, Some(version), Some(fence.boundary()))
         }
         _ => return Step::Skip,
     };
@@ -195,14 +196,14 @@ pub(super) fn handle_sync(
     s.loading_from_connected_workspace = false;
     s.stream_offline = false;
     if visible {
-        if let Some((_, old)) = s
-            .reader
-            .as_mut()
-            .and_then(|reader| reader.snapshot_scope.as_deref_mut())
+        if let Some(admitted) = admitted_fence
+            && let Some((_, old)) = s
+                .reader
+                .as_mut()
+                .and_then(|reader| reader.snapshot_scope.as_deref_mut())
             && old.placement_current()
-            && let Some(backend) = s.transcript_display.messages.backend()
         {
-            *old = backend.history_fence();
+            *old = admitted;
         }
         chat::session_cache::remember(s);
     }

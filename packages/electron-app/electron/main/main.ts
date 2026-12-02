@@ -277,10 +277,10 @@ function runPrimary(firstIntent: LaunchIntent, nativeIdentity: string, artifact:
   const loadLoading = async (record: LocalWindowRecord, force = false) => {
     if (record.window.isDestroyed() || (record.loading && !force)) return
     record.loading = true
-    const target = loadingTarget()
+    const url = getLoadingUrl()
     await record.navigation.navigate(async (window, generation) => {
       if (!record.navigation.isCurrent(generation)) return
-      await (target.url ? window.loadURL(target.url) : window.loadFile(target.file!))
+      await window.loadURL(url)
       if (!record.navigation.isCurrent(generation)) return
       record.backendUrl = null
       remoteOrigins.delete(record.window.id)
@@ -483,6 +483,7 @@ function runPrimary(firstIntent: LaunchIntent, nativeIdentity: string, artifact:
   })
   setupCliIPC(cli, {
     resolveLocal: (sender) => registry.resolve(sender), resolvePreferences: (sender) => preferencesWindows.resolve(sender), getAllowedOrigins,
+    getLoadingUrl,
     resolveRemote: (sender) => remoteWindows.resolve(sender), resolveDictation: remoteDictation.requireDialog,
     openRemoteWindow, newWindow: () => intentQueue.enqueue({ newWindow: true, folders: [] }),
     // Only the unavailable-server document the host loaded may ask for these: the server's own pages never can.
@@ -633,7 +634,9 @@ function runPrimary(firstIntent: LaunchIntent, nativeIdentity: string, artifact:
     }
     intentQueue.start()
     await firstLaunch.catch(() => {})
-    void cli.start({ dev: !app.isPackaged }).catch((error) => registry.fanout("cli:error", { message: error instanceof Error ? error.message : String(error) }))
+    void cli.start({ dev: !app.isPackaged }).catch((error) => {
+      if (cli.getStatus().state !== "error") registry.fanout("cli:error", { message: error instanceof Error ? error.message : String(error) })
+    })
     app.on("activate", () => { if (registry.all().length === 0) void intentQueue.enqueue({ newWindow: false, folders: [] }).catch(() => {}) })
   })
 
@@ -799,10 +802,10 @@ function runPrimary(firstIntent: LaunchIntent, nativeIdentity: string, artifact:
     const navigation = preferencesNavigation
     if (!navigation || preferencesWindows.current() !== window) return
     preferencesWindows.suspendGuard(window)
-    const target = loadingTarget()
+    const url = getLoadingUrl()
     await navigation.navigate(async (current, generation) => {
       if (!navigation.isCurrent(generation)) return
-      await (target.url ? current.loadURL(target.url) : current.loadFile(target.file!))
+      await current.loadURL(url)
       if (navigation.isCurrent(generation)) remoteOrigins.delete(current.id)
     }).catch((error) => {
       preferencesWindows.cancelNavigation(window)

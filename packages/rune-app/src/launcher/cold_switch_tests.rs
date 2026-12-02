@@ -1079,3 +1079,81 @@ fn warm_restore_rejects_stale_entry_after_background_prune() {
         release.close();
     });
 }
+
+#[test]
+fn revoked_window_watch_from_step_started_rejects_stale_empty_prefetch() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        // Settle ses-a so the shared SSE hub is open and observing live events.
+        rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-a")
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-a");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let target = Backend {
+            workspace: "owned".into(),
+            session: "ses-empty".into(),
+            ..backend.clone()
+        };
+        let window_fence = target.history_fence().prefetched_window_fence();
+        assert!(window_fence.preview_current());
+        let _ = frames
+            .send(json!({
+                "type": "instance.event",
+                "instanceId": "owned",
+                "event": {
+                    "type": "session.step.started",
+                    "data": { "sessionID": "ses-empty" }
+                }
+            }))
+            .await;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while window_fence.preview_current() {
+            pump(&mut rt);
+            assert!(
+                Instant::now() < deadline,
+                "session.step.started must revoke WindowFence::preview_current"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        // History revision itself stayed unchanged, proving preview_current catches live-watch revocations.
+        assert!(window_fence.boundary().is_current());
+
+        // Selecting the session afterwards settles on an authoritative window, not the revoked preview.
+        rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-empty")
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+        {
+            pump(&mut rt);
+            assert!(
+                Instant::now() < deadline,
+                "ses-empty must settle on its authoritative window after the revoked prefetch"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    });
+}

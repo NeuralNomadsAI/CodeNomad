@@ -29,7 +29,39 @@ impl Disk {
     }
 }
 
-pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
+pub(super) struct DiskPayload {
+    scope: Scope,
+    fence: Option<codenomad_client::backend::HistoryFence>,
+    disk: super::Snapshot,
+}
+
+impl DiskPayload {
+    pub(super) fn from_entries(entries: &std::collections::VecDeque<Entry>) -> Vec<Self> {
+        entries
+            .iter()
+            .filter_map(|entry| {
+                if entry
+                    .fence
+                    .as_ref()
+                    .is_some_and(|fence| !fence.is_current())
+                {
+                    return None;
+                }
+                let disk = entry.disk.as_ref()?;
+                if disk.messages.is_empty() {
+                    return None;
+                }
+                Some(Self {
+                    scope: entry.scope.clone(),
+                    fence: entry.fence.clone(),
+                    disk: disk.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+pub(super) fn encode(entries: Vec<DiskPayload>) -> Vec<u8> {
     let rows: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
@@ -40,12 +72,12 @@ pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
             {
                 return None;
             }
-            let disk = entry.disk.as_ref()?;
-            if disk.messages.is_empty() {
+            if entry.disk.messages.is_empty() {
                 return None;
             }
             let scope = &entry.scope;
-            let messages: Vec<_> = disk
+            let messages: Vec<_> = entry
+                .disk
                 .messages
                 .iter()
                 .map(|row| json!([row.id, row.role, row.body]))
@@ -55,9 +87,9 @@ pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
                 scope.root,
                 scope.session,
                 scope.placement,
-                disk.can_older,
+                entry.disk.can_older,
                 messages,
-                disk.avail_tokens
+                entry.disk.avail_tokens
             ]))
         })
         .collect();
@@ -200,8 +232,8 @@ pub(crate) fn poll(s: &mut State) {
         cache.disk.saving = None;
     }
     if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
-        let entries = cache.entries.clone();
-        let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(entries));
+        let payloads = DiskPayload::from_entries(&cache.entries);
+        let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));
         let (out, incoming) = bounded(1);
         cache.disk.saving = Some(incoming);
         let wake = s.wake.clone();
@@ -238,7 +270,7 @@ fn disk_keeps_only_bounded_scoped_prose() {
     }
     .into();
     cache.save(scope.clone(), "owned", None, &[row], false, None);
-    let bytes = encode(cache.entries.clone());
+    let bytes = encode(DiskPayload::from_entries(&cache.entries));
     assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
     let mut restored = Cache::default();
     restored.insert(decode(&bytes).pop().unwrap());

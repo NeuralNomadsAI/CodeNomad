@@ -51,7 +51,7 @@ impl Reader {
             self.prefetched = None;
         }
         let pending = self.prefetched.as_ref()?;
-        if !pending.fence.boundary().is_current() {
+        if !pending.fence.preview_current() {
             self.prefetched = None;
             return None;
         }
@@ -63,6 +63,7 @@ impl Reader {
                         || (page.older.is_none() && page.newer.is_none())) =>
             {
                 self.provisional = Some(pending.fence.boundary());
+                self.provisional_window = Some(Box::new(pending.fence.clone()));
                 self.cached_preview = false;
                 self.provisional_empty = page.rows.is_empty();
                 Some(page)
@@ -98,6 +99,9 @@ impl Reader {
         }
         self.pending_placement = false;
         self.provisional = Some(fence);
+        // A live preview supersedes any prefetched or cached one: its watch must not expire it.
+        self.provisional_window = None;
+        self.cached_preview = false;
         self.provisional_empty = page.rows.is_empty();
         self.pending_scroll = !self.provisional_empty;
         true
@@ -121,6 +125,8 @@ impl Reader {
             self.tail_fallback = Some(previous);
         }
         self.provisional = Some(fence);
+        self.provisional_window = None;
+        self.cached_preview = false;
         self.provisional_empty = false;
         self.pending_scroll = true;
         true
@@ -130,10 +136,15 @@ impl Reader {
         self.provisional
             .as_ref()
             .is_some_and(|fence| !fence.is_current())
+            || self
+                .provisional_window
+                .as_ref()
+                .is_some_and(|fence| !fence.preview_current())
     }
 
     pub(in crate::chat) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
         self.cached_context_avail = None;
@@ -197,6 +208,10 @@ impl Reader {
         self.prefetched = None;
         self.provisional_empty = false;
         self.provisional = Some(boundary);
+        // This preview supersedes any earlier one: the replaced watch must not expire it.
+        // `mark_cached_preview` sets `cached_preview` again for a cached snapshot.
+        self.provisional_window = None;
+        self.cached_preview = false;
         true
     }
 }

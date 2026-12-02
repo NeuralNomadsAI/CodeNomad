@@ -567,10 +567,8 @@ async fn pty_and_shell_locationless_events_deliver_to_owning_workspace_and_resyn
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         delivered.extend(drain_hub(&app, &sub));
-        let count = delivered
-            .iter()
-            .filter(|f| f["type"] == "instance.event" && f["instanceId"] == ws.id.to_string())
-            .count();
+        let count =
+            delivered.iter().filter(|f| f["type"] == "instance.event" && f["instanceId"] == ws.id.to_string()).count();
         if count >= 6 || Instant::now() >= deadline {
             break;
         }

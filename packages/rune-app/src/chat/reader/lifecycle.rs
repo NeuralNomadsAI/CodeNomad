@@ -123,6 +123,7 @@ impl Reader {
         self.cached_context_avail = None;
         self.prefetched = None;
         self.provisional = None;
+        self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
         self.tail_fallback = None;

@@ -4,11 +4,13 @@ import { writeFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { setupCliIPC } from "./ipc"
 import { RemoteRecoveryPages, showRemoteUnavailable } from "./remote-recovery"
 import { RemoteWindowRegistry } from "./remote-window-registry"
 
 const [scratch, resultPath, preloadPath] = process.argv.slice(-3)
+const loadingFile = join(scratch, "loading.html")
 app.setPath("userData", join(scratch, "user-data"))
 
 const remoteWindows = new RemoteWindowRegistry(() => {})
@@ -18,6 +20,7 @@ setupCliIPC({} as never, {
   resolveLocal: () => undefined,
   resolveRemote: (sender) => remoteWindows.resolve(sender),
   getAllowedOrigins: () => [],
+  getLoadingUrl: () => pathToFileURL(loadingFile).href,
   openRemoteWindow: async () => {}, newWindow: async () => {},
   // The same expression as main.ts.
   resolveRemoteRecovery: (event, token) => remoteWindows.resolve(event.sender) ? recovery.authorize(event, token) : undefined,
@@ -52,7 +55,6 @@ const timer = setTimeout(() => { writeFileSync(resultPath, JSON.stringify({ erro
 app.whenReady().then(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const remoteUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-  const loadingFile = join(scratch, "loading.html")
   writeFileSync(loadingFile, "<!doctype html><title>Loading</title><body>Unavailable</body>")
   const window = new BrowserWindow({
     show: false,
