@@ -3530,13 +3530,43 @@ jobs:
             exit 1
           fi
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
-            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
-            if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
-              echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before signing" >&2
-              exit 1
-            fi
-            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+            CANONICAL_PUBKEY=$(python3 - <<'PY'
+          import base64, hashlib, os, sys
+
+          RUST_WHITESPACE = (
+              "\u0009\u000a\u000b\u000c\u000d\u0020"
+              "\u0085\u00a0\u1680"
+              "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+              "\u2028\u2029\u202f\u205f\u3000"
+          )
+
+          trimmed = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(RUST_WHITESPACE)
+          expected = os.environ.get("EXPECTED_UPDATER_PUBKEY_SHA256", "")
+          if not trimmed or any(ch.isspace() or ch in RUST_WHITESPACE for ch in trimmed):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n")
+              sys.exit(1)
+          actual = hashlib.sha256(trimmed.encode("ascii")).hexdigest()
+          if actual != expected:
+              sys.stderr.write(f"TAURI_UPDATER_PUBKEY fingerprint mismatch before signing (got {actual}, expected {expected})\n")
+              sys.exit(1)
+          raw_text = base64.b64decode(trimmed.encode("ascii"), validate=True)
+          if base64.b64encode(raw_text).decode("ascii") != trimmed:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY outer Base64 is not canonical padded STANDARD Base64\n")
+              sys.exit(1)
+          text = raw_text.decode("utf-8")
+          lines = [line[:-1] if line.endswith("\r") else line for line in text.rstrip("\r\n").split("\n")]
+          if len(lines) != 2 or not lines[0].startswith("untrusted comment:"):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must decode to a 2-line minisign public key\n")
+              sys.exit(1)
+          inner = lines[1].strip(RUST_WHITESPACE)
+          packet = base64.b64decode(inner.encode("ascii"), validate=True)
+          if base64.b64encode(packet).decode("ascii") != inner or len(packet) != 42 or packet[:2] != b"Ed":
+              sys.stderr.write("TAURI_UPDATER_PUBKEY inner key packet is invalid\n")
+              sys.exit(1)
+          sys.stdout.write(base64.b64encode(f"{lines[0]}\n{inner}\n".encode("utf-8")).decode("ascii"))
+          PY
+          )
+            export TAURI_UPDATER_PUBKEY="$CANONICAL_PUBKEY"
           fi
 
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
@@ -3600,13 +3630,43 @@ jobs:
             exit 1
           fi
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
-            ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
-            if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
-              echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before manifest verification" >&2
-              exit 1
-            fi
-            export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
+            CANONICAL_PUBKEY=$(python3 - <<'PY'
+          import base64, hashlib, os, sys
+
+          RUST_WHITESPACE = (
+              "\u0009\u000a\u000b\u000c\u000d\u0020"
+              "\u0085\u00a0\u1680"
+              "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+              "\u2028\u2029\u202f\u205f\u3000"
+          )
+
+          trimmed = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(RUST_WHITESPACE)
+          expected = os.environ.get("EXPECTED_UPDATER_PUBKEY_SHA256", "")
+          if not trimmed or any(ch.isspace() or ch in RUST_WHITESPACE for ch in trimmed):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n")
+              sys.exit(1)
+          actual = hashlib.sha256(trimmed.encode("ascii")).hexdigest()
+          if actual != expected:
+              sys.stderr.write(f"TAURI_UPDATER_PUBKEY fingerprint mismatch before manifest verification (got {actual}, expected {expected})\n")
+              sys.exit(1)
+          raw_text = base64.b64decode(trimmed.encode("ascii"), validate=True)
+          if base64.b64encode(raw_text).decode("ascii") != trimmed:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY outer Base64 is not canonical padded STANDARD Base64\n")
+              sys.exit(1)
+          text = raw_text.decode("utf-8")
+          lines = [line[:-1] if line.endswith("\r") else line for line in text.rstrip("\r\n").split("\n")]
+          if len(lines) != 2 or not lines[0].startswith("untrusted comment:"):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must decode to a 2-line minisign public key\n")
+              sys.exit(1)
+          inner = lines[1].strip(RUST_WHITESPACE)
+          packet = base64.b64decode(inner.encode("ascii"), validate=True)
+          if base64.b64encode(packet).decode("ascii") != inner or len(packet) != 42 or packet[:2] != b"Ed":
+              sys.stderr.write("TAURI_UPDATER_PUBKEY inner key packet is invalid\n")
+              sys.exit(1)
+          sys.stdout.write(base64.b64encode(f"{lines[0]}\n{inner}\n".encode("utf-8")).decode("ascii"))
+          PY
+          )
+            export TAURI_UPDATER_PUBKEY="$CANONICAL_PUBKEY"
           fi
           MANIFEST_PATH="${RUNNER_TEMP}/latest-rune.json"
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
