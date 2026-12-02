@@ -1437,6 +1437,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if !s.composer.picker.open()
+        && !s.shell.header_menu_open
         && !super::menu::more_open(s)
         && !crate::settings::transcript_filters::is_open(s)
         && Action::Clear.matches(s, event, tx)

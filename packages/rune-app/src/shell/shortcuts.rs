@@ -135,7 +135,8 @@ fn focused_non_composer_text_field(s: &State, tx: &Tx) -> bool {
 }
 
 fn composer_popup_open(s: &State) -> bool {
-    crate::composer::menu::more_open(s)
+    s.shell.header_menu_open
+        || crate::composer::menu::more_open(s)
         || crate::settings::transcript_filters::is_open(s)
         || super::session_actions::sort_open(s)
         || super::session_actions::worktree_filter_open(s)
@@ -158,10 +159,14 @@ fn user_message_jump_allowed(s: &State, tx: &Tx) -> bool {
     };
     !matches!(
         focused,
-        "composer-more" | "composer-more:trigger" | "worktree-selector"
+        "composer-more"
+            | "composer-more:trigger"
+            | "worktree-selector"
+            | crate::shell::HEADER_MENU_TRIGGER
     ) && !focused.ends_with("-selector")
         && !focused.ends_with("-filter")
         && !focused.ends_with("-trigger")
+        && !focused.ends_with(":trigger")
         && !focused.starts_with("mission-picker")
         && !focused.starts_with("mission-one-time-agent-")
         && !focused.starts_with("mission-one-time-model-")
@@ -400,7 +405,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if composer_focused && !session_busy && matches("prompt-blur") {
             return Some(Action::PromptBlur);
         }
-        if conversation_open && user_message_jump_allowed(s, tx) {
+        if conversation_open && !cold_switching && user_message_jump_allowed(s, tx) {
             if matches("user-message-prev") && crate::chat::reading::can_jump_user(s, true) {
                 return Some(Action::PreviousUserMessage);
             }
