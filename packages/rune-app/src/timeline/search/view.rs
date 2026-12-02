@@ -565,7 +565,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                 move |s: &mut State, event, tx| {
                     if !s.current_scope(&scope)
                         || super::state(s).query.is_composing()
-                        || (event.key == rune::Key::Enter && !tx.focus_within(super::FIELD))
+                        || !tx.focus_within(super::FIELD)
                     {
                         return false;
                     }

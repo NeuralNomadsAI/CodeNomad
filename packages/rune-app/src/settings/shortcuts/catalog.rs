@@ -140,6 +140,24 @@ fn is_valid_rule(rule: &Value) -> bool {
         .all(|name| obj.get(*name).is_none_or(Value::is_boolean))
 }
 
+fn is_web_text_input_unroutable(rule: &Value, scope: &str, web: bool) -> bool {
+    if !web || !matches!(scope, "composer" | "search") {
+        return false;
+    }
+    let has_primary = rule.get("mod").and_then(Value::as_bool).unwrap_or(false)
+        || rule.get("ctrl").and_then(Value::as_bool).unwrap_or(false)
+        || rule.get("meta").and_then(Value::as_bool).unwrap_or(false);
+    if has_primary {
+        return false;
+    }
+    let Some(key) = rule.get("key").and_then(Value::as_str) else {
+        return false;
+    };
+    let mut chars = key.chars();
+    let printable_single = chars.next().is_some_and(|c| !c.is_control()) && chars.next().is_none();
+    printable_single || key.starts_with("Digit") || key.starts_with("Key")
+}
+
 fn resolve_def(
     overrides: Option<&[Value]>,
     def: &Value,
@@ -163,8 +181,10 @@ fn resolve_def(
         Some(rules) => rules,
         None => def["defaults"][index].as_array().map_or(&[], Vec::as_slice),
     };
+    let scope = def["scope"].as_str().unwrap_or("");
     for chord in iter
         .iter()
+        .filter(|rule| !is_web_text_input_unroutable(rule, scope, cfg!(target_arch = "wasm32")))
         .filter_map(decode)
         .filter(|chord| !is_region_cycle(chord, platform))
     {
@@ -378,4 +398,35 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
     assert!(resolve(&invalid, "instance-next").is_empty());
     assert!(resolve(&invalid, "session-prev").is_empty());
     assert!(resolve(&invalid, "new-instance").is_empty());
+
+    assert!(is_web_text_input_unroutable(
+        &serde_json::json!({"key": "x"}),
+        "search",
+        true
+    ));
+    assert!(is_web_text_input_unroutable(
+        &serde_json::json!({"key": "Digit7", "alt": true}),
+        "composer",
+        true
+    ));
+    assert!(!is_web_text_input_unroutable(
+        &serde_json::json!({"key": "Enter"}),
+        "search",
+        true
+    ));
+    assert!(!is_web_text_input_unroutable(
+        &serde_json::json!({"key": "x", "mod": true}),
+        "search",
+        true
+    ));
+    assert!(!is_web_text_input_unroutable(
+        &serde_json::json!({"key": "x"}),
+        "search",
+        false
+    ));
+    assert!(!is_web_text_input_unroutable(
+        &serde_json::json!({"key": "x"}),
+        "global",
+        true
+    ));
 }

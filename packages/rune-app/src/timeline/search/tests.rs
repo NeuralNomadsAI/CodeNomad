@@ -970,6 +970,50 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
         "next button must not advertise chord shadowed by prev, got {next_help:?}"
     );
 
+    // Remapping search-next-result to ArrowDown must not steal Down from the scope combobox.
+    rt.update(|s, _| {
+        crate::settings::fixture_shortcuts(
+            s,
+            serde_json::json!({
+                "search-next-result": [{"key": "ArrowDown"}],
+                "search-prev-result": [{"key": "ArrowUp"}]
+            }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let [sx, sy, sw, sh] = rt
+        .presented("history-search-scope-trigger")
+        .expect("scope trigger presented")
+        .0;
+    rt.pointer_down(sx + sw / 2.0, sy + sh / 2.0);
+    rt.pointer_up(sx + sw / 2.0, sy + sh / 2.0);
+    rt.frame(0.016);
+    assert!(state(&mut rt.state).scope_open);
+    let selected_before = state(&mut rt.state).selected;
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        state(&mut rt.state).selected,
+        selected_before,
+        "Down in the scope combobox must not trigger search-next-result"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(!state(&mut rt.state).scope_open);
+    // Re-focus query input before the disable check.
+    rt.update(|_, tx| tx.focus_when_shown(FOCUS, true));
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+
     // Explicit disable ([]) disables search navigation keys and removes chords from both tooltips.
     rt.update(|s, _| {
         crate::settings::fixture_shortcuts(
@@ -993,13 +1037,15 @@ fn search_next_and_prev_result_honor_defaults_overrides_disable_and_tooltips() {
         .into_iter()
         .find(|el| el.key.as_deref() == Some("history-search-next"))
         .and_then(|el| el.help);
-    assert!(
-        prev_help.as_deref().is_none_or(|h| !h.contains('(')),
-        "disabled prev tooltip must drop shortcut chord, got {prev_help:?}"
+    assert_eq!(
+        prev_help.as_deref(),
+        Some(crate::strings::t("messageSection.search.previousAriaLabel")),
+        "disabled prev tooltip must keep plain label without chord"
     );
-    assert!(
-        next_help.as_deref().is_none_or(|h| !h.contains('(')),
-        "disabled next tooltip must drop shortcut chord, got {next_help:?}"
+    assert_eq!(
+        next_help.as_deref(),
+        Some(crate::strings::t("messageSection.search.nextAriaLabel")),
+        "disabled next tooltip must keep plain label without chord"
     );
     rt.key(KeyEvent {
         key: Key::Enter,

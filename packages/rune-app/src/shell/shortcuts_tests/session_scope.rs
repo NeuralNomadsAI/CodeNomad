@@ -224,7 +224,8 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
     send_key(&mut rt, Key::Command('k'), primary_mods(false));
     assert_eq!(rt.state.draft.text, "keep me while editing file");
 
-    // In a no-session project draft (Screen::Launcher with no active session), Mod+K clears the draft.
+    // In a no-session project draft (Screen::Launcher with no active session), Mod+K clears the
+    // draft even when the composer is not focused, and moves focus to the composer.
     let mut no_session = workspace_state(1);
     no_session.show_launcher();
     no_session.commands = None;
@@ -234,14 +235,19 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
     let mut no_session_rt = project_runtime(no_session);
     no_session_rt.update(|s, tx| {
         s.draft.focused = false;
-        tx.focus("composer", false);
+        rune_theme_codenomad::layout::clear_focus(tx);
     });
     settle(&mut no_session_rt);
+    assert!(!no_session_rt.state.draft.focused);
     send_key(&mut no_session_rt, Key::Command('k'), primary_mods(false));
     assert!(no_session_rt.state.draft.text.is_empty());
+    assert!(
+        no_session_rt.state.draft.focused,
+        "shell clear-input on no-session draft must focus the composer"
+    );
 
-    // Directly launched conversations (Screen::Chat { launcher: None }) retain Alt+Up, Mod+K,
-    // and model selector shortcuts even without project launcher state.
+    // Directly launched conversations (Screen::Chat { launcher: None }) retain Alt+Up/Down,
+    // Mod+K, and Agent/Model/Thinking selector shortcuts even without project launcher state.
     let mut direct = crate::init();
     direct.screen = crate::screen::Screen::Chat { launcher: None };
     let (handle, _stop_rx) = crate::agent::Handle::test_with_stop();
@@ -250,9 +256,11 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
     agent.online = true;
     direct.agent = Some(agent);
     direct.phase = Phase::Ready;
+    let filler = "long transcript paragraph ".repeat(120);
     direct.messages = vec![
-        user_message("d1", "direct one"),
-        user_message("d2", "direct two"),
+        user_message("d1", &format!("direct one {filler}")),
+        user_message("d2", &format!("direct two {filler}")),
+        user_message("d3", &format!("direct three {filler}")),
     ];
     direct.draft.replace_text("direct launch draft");
     direct.revision += 1;
@@ -262,10 +270,23 @@ fn clear_input_respects_file_editor_no_session_draft_and_direct_launch_chat() {
         tx.focus("history", true);
     });
     settle(&mut direct_rt);
+    let (_, direct_bottom, direct_max) = direct_rt.state.transcript_display.reading().scroll_snapshot();
+    assert!(
+        direct_max > 50.0,
+        "direct-launch transcript should overflow to verify real scroll landing, max_scroll={direct_max}"
+    );
     send_key(&mut direct_rt, Key::Up, jump_mods());
-    assert_eq!(
-        direct_rt.state.transcript_display.reading().jump_target(),
-        Some("d2")
+    send_key(&mut direct_rt, Key::Up, jump_mods());
+    let (_, direct_up, _) = direct_rt.state.transcript_display.reading().scroll_snapshot();
+    assert!(
+        direct_up < direct_bottom,
+        "Alt+Up must scroll up in direct-launch chat: bottom={direct_bottom}, up={direct_up}"
+    );
+    send_key(&mut direct_rt, Key::Down, jump_mods());
+    let (_, direct_down, _) = direct_rt.state.transcript_display.reading().scroll_snapshot();
+    assert!(
+        direct_down > direct_up,
+        "Alt+Down must scroll down in direct-launch chat: up={direct_up}, down={direct_down}"
     );
     send_key(&mut direct_rt, Key::Command('k'), primary_mods(false));
     assert!(direct_rt.state.draft.text.is_empty());
