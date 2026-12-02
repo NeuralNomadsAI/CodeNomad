@@ -20975,7 +20975,7 @@
     "packages/ui/src/components/settings/image-settings-card.tsx": "61603df8dc74c238e9335a089199423c9fbbd6d4260a8ec9d5bc8b46a998f742",
     "packages/ui/src/components/settings/info-settings-diagnostics.test.ts": "d6e4f58b765922fa3ae555c737ec89bea2bf6fe736d101df2379f3369e5bdf41",
     "packages/ui/src/components/settings/info-settings-diagnostics.ts": "a8167c00e844d61bafec5afcda32d28612be323f5d2218e2af6d464c82658b21",
-    "packages/ui/src/components/settings/info-settings-section.tsx": "424112a53998e4abfec72418dd57e4255a61f2b111fbe50d74347d48c30c6afd",
+    "packages/ui/src/components/settings/info-settings-section.tsx": "c8c619dec0dac2eef072f290df8c7ec3df6a03e030d2e9e100d311b1b6df0aeb",
     "packages/ui/src/components/settings/missions-settings-section.tsx": "032f0b9e0a08b967cab0197c960ee6cc186b952813e026fce5376e63bbf86500",
     "packages/ui/src/components/settings/notification-routing-table.tsx": "0a429fed783638328502cdf8637ae0870a6a9e1ab7fa5c29bce5ac6e79097d8a",
     "packages/ui/src/components/settings/notifications-settings-section.tsx": "8d394a73357aff0f1451dcee876d66e799e624bd2d334b5db428065cfcf191e0",
@@ -21094,7 +21094,7 @@
     "packages/ui/src/components/usage-metric-chips.tsx": "cf1e75e2cc1e54b944a8bcb6cbd1869eac32b642e06ce3e972786b5c16fc683d",
     "packages/ui/src/components/user-message-navigation.test.ts": "ec6d43b69158a0a4cb8bf3c4f3ae1d0064f47956bb90cc1e9af8d22b94ef685f",
     "packages/ui/src/components/user-message-navigation.ts": "321bfb704ebd02eb98920613fa6d3c99b0dc318b145dbfec534c17f8867105d9",
-    "packages/ui/src/components/version-pill.tsx": "2d0433a2184ddc8ef31de61b703c3a903a176ef708d465b90897cdafefceef42",
+    "packages/ui/src/components/version-pill.tsx": "4c01e45b0cde2ce984e9abb2c2a1945962401df7f19e2938463157615dc1620d",
     "packages/ui/src/components/virtual-follow-behavior.test.ts": "a05a79bba70a0248e875b86d47897c8950e37a796700b0e98f17527a5d16ee67",
     "packages/ui/src/components/virtual-follow-behavior.ts": "7cdbf4e45f8c25153f97107175d3efb4a51eb9b527feaff071609d8d0c898d19",
     "packages/ui/src/components/virtual-follow-list.tsx": "b171fc0a7e7c2cf9316a5f8e957590c63f17d349b6451e780715a4588dac0878",
@@ -22024,7 +22024,7 @@
     "packages/ui/src/stores/prompt-transcripts.ts": "b8e3f70dfc6d454e2024b5bdaacfb2d90d6252eba7abafaed0fa234cda2f244f",
     "packages/ui/src/stores/recent-projects.test.ts": "4a26fc0528dd74ddc642fa6b0ec0613d4d6771663ee3bde4f939624212356bd9",
     "packages/ui/src/stores/recent-projects.ts": "83987633f0c058e09ad45e14dfea394957e8f3c254e3c611bc2cf37b26fcf9b8",
-    "packages/ui/src/stores/releases.ts": "ee0061a17fc009877565c53157f619b21b3b15bc75c2cf22484a75204de61bb5",
+    "packages/ui/src/stores/releases.ts": "d202499665b3936626dbeaaf31b4591a8b2ff2c6c47f415a0a7019e16982f096",
     "packages/ui/src/stores/remote-backends.ts": "d41353b1a6c1c61dad1ee16939505f8ba8728d3ae5a303626cc9237704dd8a77",
     "packages/ui/src/stores/remote-project-open.ts": "8351232c2e4323ff50a7a280f94cf9c43f76c8e6e01e841131a0e26825d0c1cd",
     "packages/ui/src/stores/remote-restore-tabs.ts": "1d507c8473e9b4ddf0fb61beb15e0cf2e51c7194eb43ba5e5e7f15dbb3f407a0",
@@ -25345,7 +25345,7 @@
     {
       "source": "packages/ui/src/components/settings/info-settings-section.tsx",
       "sheet": "target/rune-inventory/components__settings__info-settings-section.json",
-      "sheetSha256": "588871052d461c2f3710c42bf2421c80be928c3896e60d126a01be4d6b402c93",
+      "sheetSha256": "95e76d5383a868bedeb36c407b9056e9c005a41b7e7adef8e0f2d0c3210a41e0",
       "components": [
         {
           "id": "packages/ui/src/components/settings/info-settings-section.tsx#InfoSettingsSection",
@@ -26133,7 +26133,7 @@
     {
       "source": "packages/ui/src/components/version-pill.tsx",
       "sheet": "target/rune-inventory/components__version-pill.json",
-      "sheetSha256": "ea1f75829df2826321dfb8ddd782b202022b81367b25eb88f9d7f4e03c0c9e9a",
+      "sheetSha256": "d66d4db57aa7f7afb154c65d63265869cdef8f199a15e4becb408f45842654d5",
       "components": [
         {
           "id": "packages/ui/src/components/version-pill.tsx#VersionPill",
