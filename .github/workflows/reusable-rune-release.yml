@@ -234,9 +234,7 @@ jobs:
             fi
 
             if [[ -n "$TAURI_UPDATER_PUBKEY" ]]; then
-              TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-              TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-              UPDATER_PUBKEY_SHA256=$(TRIMMED_PUBKEY="$TRIMMED_PUBKEY" python3 - <<'PY'
+              UPDATER_PUBKEY_SHA256=$(python3 - <<'PY'
           import base64, hashlib, os, sys
 
           # Exact Unicode White_Space code points matched by Rust char::is_whitespace / str::trim.
@@ -247,7 +245,7 @@ jobs:
               "\u2028\u2029\u202f\u205f\u3000"
           )
 
-          trimmed = os.environ.get("TRIMMED_PUBKEY", "")
+          trimmed = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(RUST_WHITESPACE)
           if not trimmed or any(ch.isspace() or ch in RUST_WHITESPACE for ch in trimmed):
               sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n")
               sys.exit(1)
@@ -1427,12 +1425,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
               ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
@@ -1620,12 +1613,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
               ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
@@ -2156,12 +2144,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
               ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
@@ -2346,12 +2329,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             if command -v sha256sum >/dev/null 2>&1; then
               ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
@@ -2512,12 +2490,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
             ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
           else
@@ -3158,12 +3131,7 @@ jobs:
           IS_DRAFT=$(jq -r '.draft' <<< "$RELEASE")
           if [[ "$IS_DRAFT" == true ]]; then
             if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-              TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-              TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-              if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-                echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-                exit 1
-              fi
+              TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
               export TAURI_UPDATER_PUBKEY="$TRIMMED_PUBKEY"
               ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             else
@@ -3562,12 +3530,7 @@ jobs:
             exit 1
           fi
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
               echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before signing" >&2
@@ -3637,12 +3600,7 @@ jobs:
             exit 1
           fi
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
-            TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
-            TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
-              exit 1
-            fi
+            TRIMMED_PUBKEY=$(python3 -c 'import os, re, sys; ws = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"; t = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip(ws); (sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n"), sys.exit(1)) if (not t or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t)) else sys.stdout.write(t)')
             ACTUAL_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
             if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
               echo "TAURI_UPDATER_PUBKEY fingerprint mismatch before manifest verification" >&2
