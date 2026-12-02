@@ -561,6 +561,10 @@ impl Children {
         lease
     }
 
+    pub(crate) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
     pub(super) fn has_visible_card(&self, parent: Option<&str>, id: &str, card: &str) -> bool {
         self.entries
             .get(&child_key(parent, id))

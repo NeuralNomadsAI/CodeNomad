@@ -33,10 +33,15 @@ pub(super) fn last_text(row: &Message) -> Option<usize> {
         .flatten()
 }
 
-fn response_total(s: &State, index: usize, final_text: usize) -> Option<Usage> {
-    let row = s.messages.get(index)?;
+fn response_total_in(
+    s: &State,
+    rows: &[crate::history::Row],
+    index: usize,
+    final_text: usize,
+) -> Option<Usage> {
+    let row = rows.get(index)?;
     let mut usage = row.usage?;
-    for (i, row) in s.messages[..=index].iter().enumerate().rev() {
+    for (i, row) in rows[..=index].iter().enumerate().rev() {
         if row.role == "user" {
             break;
         }
@@ -84,13 +89,18 @@ fn response_total(s: &State, index: usize, final_text: usize) -> Option<Usage> {
     Some(usage)
 }
 
-pub(super) fn message(s: &State, index: usize, final_text: usize) -> Option<El> {
+pub(super) fn message_in(
+    s: &State,
+    rows: &[crate::history::Row],
+    index: usize,
+    final_text: usize,
+) -> Option<El> {
     let visibility = crate::settings::message_usage_visibility(s);
     if visibility == "hidden" {
         return None;
     }
-    let usage = response_total(s, index, final_text)?;
-    let key = format!("message-usage-{}", s.messages[index].id);
+    let usage = response_total_in(s, rows, index, final_text)?;
+    let key = format!("message-usage-{}", rows.get(index)?.id);
     Some(disclosure(
         s,
         key,
@@ -99,6 +109,16 @@ pub(super) fn message(s: &State, index: usize, final_text: usize) -> Option<El> 
         visibility == "expanded",
         false,
     ))
+}
+
+#[cfg(test)]
+fn response_total(s: &State, index: usize, final_text: usize) -> Option<Usage> {
+    response_total_in(s, &s.messages, index, final_text)
+}
+
+#[cfg(test)]
+fn message(s: &State, index: usize, final_text: usize) -> Option<El> {
+    message_in(s, &s.messages, index, final_text)
 }
 
 fn session_usage(s: &State) -> Option<(Usage, bool)> {

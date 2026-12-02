@@ -19,8 +19,8 @@ pub use messages::{
     message_header_with_status, queued_badge, scroll_button, scroll_controls, system_card,
 };
 pub use rows::{
-    RowEstimateMetrics, inline_actions_fit, message_rows, quantize_row_estimate,
-    queued_inline_actions_fit, row_estimate_metrics,
+    RowEstimateMetrics, inline_actions_fit, message_rows, message_rows_with_mode,
+    quantize_row_estimate, queued_inline_actions_fit, row_estimate_metrics,
 };
 pub use sections::{
     code_block_frame, diff_frame, group_header, group_header_with_actions, io_section_header,

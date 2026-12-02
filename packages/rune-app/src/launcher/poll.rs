@@ -320,6 +320,12 @@ pub(super) fn apply_connected(
     let has_project = l.project.is_some();
     let job_pending = l.pending;
     l.openings.retry_cleanup(l.connection.as_ref());
+    if connection_changed || reauthenticated {
+        if let Some(selection) = l.cold_selection.as_mut() {
+            selection.clear_warm();
+        }
+        s.session_snapshots.clear();
+    }
     meta::sync(s);
     if connection_changed {
         menus::dismiss_recent_menu(s, tx);

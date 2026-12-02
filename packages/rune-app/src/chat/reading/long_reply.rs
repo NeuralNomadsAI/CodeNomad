@@ -52,7 +52,7 @@ pub(in crate::chat) fn observe(
 ) -> El {
     let key = format!("reply-segment-{segment}");
     let card = card.key(key.clone());
-    if !streaming {
+    if !streaming || crate::launcher::pending_selection(s).is_some() {
         return card;
     }
     let message = message.to_owned();

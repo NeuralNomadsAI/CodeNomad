@@ -371,6 +371,90 @@ pub fn empty_conversation(title: &str) -> El {
     col().w_full().h_full().center().child(text(title))
 }
 
+/// Non-black progressive loading placeholder inside the conversation reading area:
+/// uses `--surface-canvas` with understated square-cornered `--surface-inset` skeleton rows
+/// and a screen-reader-accessible `role="status"` loading indicator.
+pub fn loading_conversation(loading_label: &'static str) -> El {
+    let t = tokens(layout::dark());
+    let pad = t.space(Space::Lg).px();
+    let gap = t.space(Space::Md).px();
+    let card_pad = t.space(Space::Md).px();
+    let bar_gap = t.space(Space::Sm).px();
+    let border = t.color("border-base");
+    let card_bg = t.color("surface-inset");
+    let muted = t.color("text-muted");
+    let skeleton_bar = |width_frac: f32, height: f32| {
+        el().w_frac(width_frac)
+            .h(height)
+            .fill(border)
+            .opacity(0.32)
+            .a11y_hidden()
+    };
+    let skeleton_card = |lines: &[(f32, f32)]| {
+        let mut card = col()
+            .w_full()
+            .padding(card_pad)
+            .gap(bar_gap)
+            .fill(card_bg)
+            .border(1.0, border)
+            .a11y_hidden();
+        for &(w, h) in lines {
+            card = card.child(skeleton_bar(w, h));
+        }
+        card
+    };
+    col()
+        .key("history-loading-skeleton")
+        .w_full()
+        .h_full()
+        .reading_surface()
+        .padding(pad)
+        .gap(gap)
+        .justify_end()
+        .child(skeleton_card(&[(0.22, 12.0), (0.86, 14.0), (0.64, 14.0)]))
+        .child(skeleton_card(&[
+            (0.18, 12.0),
+            (0.92, 14.0),
+            (0.78, 14.0),
+            (0.45, 14.0),
+        ]))
+        .child(
+            row()
+                .w_full()
+                .justify_center()
+                .pt(t.space(Space::Xs).px())
+                .child(
+                    text(loading_label)
+                        .font(t.text(TextRole::Small))
+                        .color(muted)
+                        .role("status")
+                        .label_static(loading_label),
+                ),
+        )
+}
+
+/// Non-interactive composer chrome shown during pending session selection so the
+/// bottom input frame never vanishes into a black void while placement confirms.
+pub fn pending_composer_shell(layout: crate::interruption::SessionLayout) -> El {
+    let t = tokens(layout::dark());
+    let pad = t.space(Space::Md).px();
+    let border = t.color("border-base");
+    let min_h = layout.composer_min.max(44.0);
+    col()
+        .key("pending-composer-shell")
+        .w_full()
+        .padding(pad)
+        .border_sides([1.0, 0.0, 0.0, 0.0], border)
+        .inert()
+        .a11y_hidden()
+        .child(
+            el().w_full()
+                .h(min_h)
+                .fill(t.color("surface-field"))
+                .border(1.0, border),
+        )
+}
+
 pub fn panel(width: f32, floating: bool) -> El {
     let base = col()
         .h_full()

@@ -236,6 +236,50 @@ pub(crate) fn decode_target(v: Value, target: &Value) -> Result<Page> {
     })
 }
 
+/// Decodes a descending native `GET /api/session/:id/message?limit=N&order=desc` tail response
+/// into chronological ascending rows plus whether older history exists behind the tail.
+pub(crate) fn decode_tail_messages(mut v: Value, limit: usize) -> Result<(Vec<Row>, bool)> {
+    let native = v["data"]
+        .as_array_mut()
+        .filter(|rows| rows.len() <= limit)
+        .ok_or("invalid message tail")?;
+    let mut window_bytes = 0usize;
+    let mut seen_ids = HashSet::with_capacity(native.len());
+    for row in native.iter_mut() {
+        let bytes = stored_size(row)?;
+        window_bytes += bytes;
+        if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES {
+            return Err("native message tail exceeds its bound".into());
+        }
+        let id = row["id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or("invalid message id")?;
+        if !seen_ids.insert(id.to_owned()) {
+            return Err("duplicate native row".into());
+        }
+    }
+    let mut rows: Vec<Row> = native
+        .iter()
+        .rev()
+        .map(|value| decode_window_message(value).map(Arc::new))
+        .collect::<Result<Vec<_>>>()?;
+    let mut has_older = v["cursor"]["next"]
+        .as_str()
+        .is_some_and(|cursor| !cursor.is_empty());
+    if !rows.is_empty() {
+        let (start, end) = trim_window(&rows, rows.len() - 1, true, &serde_json::json!("latest"));
+        if start > 0 {
+            has_older = true;
+        }
+        rows.truncate(end);
+        rows.drain(..start);
+        bound_window_rows(&mut rows);
+    }
+    check(&rows)?;
+    Ok((rows, has_older))
+}
+
 fn trim_window(rows: &[Row], anchor: usize, bias_older: bool, kind: &Value) -> (usize, usize) {
     let (mut start, mut end) = (anchor, anchor + 1);
     // A continuation retains its overlap anchor and makes progress.

@@ -335,8 +335,21 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             || s.reader
                 .as_ref()
                 .is_some_and(|reader| reader.awaiting_first_draw().is_some()));
+    let loading_or_provisional = s.phase == Phase::Loading
+        || s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::provisional);
     let chat = !timeline::input_precedes_admission(s, tx)
         && chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock());
+    if chat
+        && (loading_or_provisional
+            || s.phase == Phase::Loading
+            || s.reader
+                .as_ref()
+                .is_some_and(chat::reader::Reader::provisional))
+    {
+        tx.instant();
+    }
     if std::mem::take(&mut s.composer.announce_unconfirmed) {
         rune_theme_codenomad::layout::announce_alert(
             tx,

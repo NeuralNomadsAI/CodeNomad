@@ -529,6 +529,45 @@ impl Backend {
         .filter(|_| fence.placement.is_current())
     }
 
+    /// Stage-1 fast tail preview via native `GET /api/session/:id/message?limit=N&order=desc`.
+    /// Bypasses the session-pruning plugin readiness wait so cold switches paint the visible
+    /// bottom viewport immediately while Stage-2 (`prefetch_window_for`) backfills the full
+    /// authoritative window in parallel. Never claims emptiness; returns `None` when empty or
+    /// invalidated.
+    pub async fn prefetch_fast_tail(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        if !fence.placement.is_current() || fence.was_observed() && !fence.is_current() {
+            return None;
+        }
+        let read = async {
+            let response = self
+                .client
+                .get(format!(
+                    "{}workspaces/{}/instance/api/session/{}/message",
+                    self.base, self.workspace, self.session
+                ))
+                .query(&[
+                    ("limit", FAST_TAIL_LIMIT.to_string()),
+                    ("order", "desc".into()),
+                ])
+                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            let value = read_json_limited(response, history::WINDOW_BYTES)
+                .await
+                .ok()?;
+            PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
+        };
+        futures_lite::future::race(read, async {
+            fence.changed().await;
+            None
+        })
+        .await
+        .filter(|_| fence.placement.is_current())
+    }
+
     pub async fn page(&self, target: Value) -> Result<Page> {
         let (page, errors) = self.read_window(target).await?;
         errors.publish(self);
@@ -1030,6 +1069,46 @@ pub struct HistoryFence {
     revoked: Arc<AtomicBool>,
 }
 
+pub const FAST_TAIL_LIMIT: usize = 12;
+
+pub struct PrefetchedTailPage {
+    pub rows: Vec<history::Row>,
+    pub has_older: bool,
+    metadata: WindowMetadata,
+}
+
+impl PrefetchedTailPage {
+    pub(crate) fn from_native_value(value: Value, limit: usize) -> Option<Self> {
+        let metadata = window_metadata_from_rows(&value["data"], false);
+        let (rows, has_older) = history::decode_tail_messages(value, limit).ok()?;
+        (!rows.is_empty()).then_some(Self {
+            rows,
+            has_older,
+            metadata,
+        })
+    }
+
+    /// Filters out any rows hidden behind a staged undo boundary (`revert.messageID`) and
+    /// publishes timestamps/agent metadata for the surviving rows onto `backend`.
+    pub fn apply_revert_and_publish(
+        mut self,
+        backend: &Backend,
+        revert_boundary: Option<&str>,
+    ) -> Option<(Vec<history::Row>, bool)> {
+        if let Some(boundary) = revert_boundary {
+            self.rows.retain(|row| row.id.as_str() < boundary);
+            self.metadata
+                .messages
+                .retain(|entry| entry.id.as_str() < boundary);
+        }
+        if self.rows.is_empty() {
+            return None;
+        }
+        self.metadata.publish(backend);
+        Some((self.rows, self.has_older))
+    }
+}
+
 pub struct PrefetchedWindowPage {
     pub stamp: String,
     pub page: Page,
@@ -1091,7 +1170,11 @@ impl WindowMetadata {
 }
 
 fn window_metadata(value: &Value) -> WindowMetadata {
-    let messages = value["messages"]
+    window_metadata_from_rows(&value["messages"], value["latest"].as_bool() == Some(true))
+}
+
+fn window_metadata_from_rows(rows: &Value, latest: bool) -> WindowMetadata {
+    let messages = rows
         .as_array()
         .into_iter()
         .flatten()
@@ -1113,10 +1196,7 @@ fn window_metadata(value: &Value) -> WindowMetadata {
             })
         })
         .collect();
-    WindowMetadata {
-        latest: value["latest"].as_bool() == Some(true),
-        messages,
-    }
+    WindowMetadata { latest, messages }
 }
 
 #[derive(Clone, Debug)]
@@ -1203,6 +1283,12 @@ impl HistoryFence {
 
     pub fn is_current(&self) -> bool {
         self.placement_current() && self.history_current()
+    }
+
+    pub fn matches_backend_connection(&self, candidate: &Backend) -> bool {
+        self.backend.base == candidate.base
+            && self.backend.workspace == candidate.workspace
+            && self.backend.client.same_connection(&candidate.client)
     }
 
     pub fn history_current(&self) -> bool {

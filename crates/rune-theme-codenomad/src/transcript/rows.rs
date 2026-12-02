@@ -71,14 +71,24 @@ pub fn message_rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
+    message_rows_with_mode(count, estimated_row_height, false, key, build)
+}
+
+pub fn message_rows_with_mode<S: 'static>(
+    count: usize,
+    estimated_row_height: Option<f32>,
+    instant: bool,
+    key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
     let appearance = dark();
     let fallback_height = tokens(appearance).length(Length::TouchTarget).px();
     let Some(estimate) = estimated_row_height.filter(|h| h.is_finite() && *h > fallback_height)
     else {
-        return layout::transcript_rows(count, key, build);
+        return layout::transcript_rows_with_mode(count, instant, key, build);
     };
     let palette = crate::palettes::current();
-    col()
+    let rows = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(count, estimate, key, move |state, index| {
@@ -89,5 +99,10 @@ pub fn message_rows<S: 'static>(
         .virtual_overscan(
             TRANSCRIPT_OVERSCAN_VIEWPORTS,
             TRANSCRIPT_OVERSCAN_EDGE_VIEWPORTS,
-        )
+        );
+    if instant {
+        rows.instant_changes()
+    } else {
+        rows
+    }
 }

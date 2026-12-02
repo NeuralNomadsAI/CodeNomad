@@ -327,6 +327,7 @@ pub(crate) fn measure(s: &State) -> PoolUsage {
         Pool::WindowCaches,
         s.saved_outlines.retained_bytes(&mut seen_outlines),
     );
+    usage.add(Pool::WindowCaches, s.session_snapshots.retained_bytes());
     usage.add(Pool::ProtectedDrafts, s.documents.retained_bytes());
     usage
 }
@@ -395,6 +396,14 @@ pub(crate) fn enforce_with_recall(
             active_project_root.as_deref(),
         );
         remaining = sync_and_total(s, measure(s));
+    }
+    if remaining > limits.global_bytes {
+        let freed = s
+            .session_snapshots
+            .evict_warm_under_pressure(remaining.saturating_sub(limits.global_bytes));
+        if freed > 0 {
+            remaining = sync_and_total(s, measure(s));
+        }
     }
 
     // Tier 1: inactive tabs' reloadable secondary caches (files, git diffs/history, missions,

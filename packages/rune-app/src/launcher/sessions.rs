@@ -14,18 +14,28 @@ struct WindowPrefetch {
     fence: codenomad_client::backend::WindowFence,
 }
 
+struct FastTailPrefetch {
+    response: codenomad_client::Receiver<codenomad_client::backend::PrefetchedTailPage>,
+    fence: codenomad_client::backend::WindowFence,
+}
+
 pub(super) struct ColdSelection {
     id: String,
     title: String,
-    stamp: codenomad_client::Receiver<String>,
+    stamp: codenomad_client::Receiver<(String, Option<String>)>,
     window: Option<WindowPrefetch>,
+    fast_tail: Option<FastTailPrefetch>,
+    warm: Option<crate::chat::session_cache::Snapshot>,
+    candidate: Backend,
     fence: codenomad_client::backend::HistoryFence,
     retried: bool,
 }
 
 pub(super) struct ColdHistory {
     stamp: Option<String>,
+    revert_boundary: Option<String>,
     window: Option<WindowPrefetch>,
+    fast_tail: Option<FastTailPrefetch>,
     fence: codenomad_client::backend::HistoryFence,
     selection: bool,
 }
@@ -48,7 +58,9 @@ fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
     let (fence, stamp) = proof?;
     fence.is_current().then_some(ColdHistory {
         stamp: Some(stamp),
+        revert_boundary: None,
         window: None,
+        fast_tail: None,
         fence,
         selection: false,
     })
@@ -61,6 +73,10 @@ pub(super) struct MissionNavigation {
 }
 
 impl ColdSelection {
+    pub(super) fn clear_warm(&mut self) {
+        self.warm = None;
+    }
+
     pub(super) fn placement_current(&self) -> bool {
         self.fence.placement_current()
     }
@@ -70,9 +86,16 @@ impl ColdSelection {
             return None;
         }
         let reusable = self.fence.history_current();
+        let (stamp, revert_boundary) = match self.stamp.try_recv().ok() {
+            Some((stamp, revert)) if reusable => (Some(stamp), revert),
+            Some((_, revert)) => (None, revert),
+            None => (None, None),
+        };
         Some(ColdHistory {
-            stamp: self.stamp.try_recv().ok().filter(|_| reusable),
+            stamp,
+            revert_boundary,
             window: self.window.filter(|_| reusable),
+            fast_tail: self.fast_tail.filter(|_| reusable),
             fence: self.fence,
             selection: true,
         })
@@ -107,7 +130,10 @@ pub(super) fn retry_cold_selection(
         title: pending.title,
         stamp,
         window: None,
+        fast_tail: None,
+        warm: None,
         fence: candidate.history_fence(),
+        candidate,
         retried: true,
     });
     l.selection_ticket = ticket;
@@ -131,6 +157,40 @@ pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
         && l.pending_connection_generation == l.connection_generation
         && !l.authentication_required)
         .then_some((&selection.id, &selection.title))
+}
+
+pub(crate) fn pending_warm_preview(
+    s: &State,
+) -> Option<(&crate::chat::session_cache::Snapshot, &Backend)> {
+    if !s
+        .workspace
+        .as_ref()
+        .is_none_or(|ui| ui.transcript_cache_readable())
+    {
+        return None;
+    }
+    let l = s.screen.launcher()?;
+    let selection = l.cold_selection.as_ref()?;
+    (l.selection_ticket == Some(s.notifications.navigation_ticket())
+        && l.pending_connection_generation == l.connection_generation
+        && !l.authentication_required
+        && selection.fence.is_current())
+    .then(|| {
+        selection
+            .warm
+            .as_ref()
+            .map(|snap| (snap, &selection.candidate))
+    })
+    .flatten()
+}
+
+pub(crate) fn clear_pending_warm_preview(s: &mut State, session_id: Option<&str>) {
+    if let Some(l) = s.screen.launcher_mut()
+        && let Some(selection) = l.cold_selection.as_mut()
+        && session_id.is_none_or(|id| selection.id == id)
+    {
+        selection.clear_warm();
+    }
 }
 
 fn cursor_hash(cursor: &str) -> u64 {
@@ -639,6 +699,14 @@ pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
     }
 }
 
+fn finish_session_switch(s: &State, tx: &mut Tx) {
+    tx.instant();
+    if let Some((warm, _)) = pending_warm_preview(s) {
+        let bookmark = warm.bookmark.clone();
+        crate::chat::reading::Reading::restore(&bookmark, tx);
+    }
+}
+
 pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
     if !s.screen.is_launcher()
         && crate::workspace::active_session(s) == Some(id.as_str())
@@ -656,6 +724,7 @@ pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>
             false,
             None,
         );
+        finish_session_switch(s, tx);
     }
 }
 
@@ -689,6 +758,7 @@ pub(crate) fn choose_mission_conversation(
                 question,
             }),
         );
+        finish_session_switch(s, tx);
     }
 }
 
@@ -736,6 +806,7 @@ pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>,
         }
     } else {
         choose_from(s, vec![(id, None)], s.shell.floating_sessions(), ticket);
+        finish_session_switch(s, tx);
     }
 }
 fn choose_from(
@@ -816,11 +887,24 @@ fn choose_from_inner(
         .first()
         .is_some_and(|(id, _)| crate::workspace::active_session(s) != Some(id.as_str()))
     {
+        crate::chat::session_cache::remember(s);
         if let Some(reader) = &mut s.reader {
             reader.suspend_initial_for_selection();
         }
         crate::timeline::suspend_for_selection(s);
     }
+    let may_restore_warm = s
+        .workspace
+        .as_ref()
+        .is_none_or(|ui| ui.transcript_cache_readable());
+    let warm_preview = known
+        .as_ref()
+        .filter(|_| may_restore_warm)
+        .and_then(|(candidate, row)| {
+            let server = b.client.server_identity()?;
+            s.session_snapshots
+                .peek_warm_session(candidate, server, &p.path, &row.id)
+        });
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -845,19 +929,22 @@ fn choose_from_inner(
         let fence = candidate.history_fence();
         let (stamp_out, stamp) = bounded(1);
         let wake = l.wake.clone();
-        let window = candidate.client.supports("history-prefetch").then(|| {
-            let fence = fence.prefetched_window_fence();
+        let is_warm = warm_preview.is_some();
+        let (window, fast_tail) = if candidate.client.supports("history-prefetch") {
+            let window_fence = fence.prefetched_window_fence();
             let (window_out, reader) = bounded(1);
             let (display_out, display) = bounded(1);
-            let current = fence.clone();
-            let goal_drain = goal_drain.clone();
+            let current = window_fence.clone();
+            let goal_drain_window = goal_drain.clone();
+            let window_candidate = candidate.clone();
+            let window_wake = wake.clone();
             crate::platform::spawn(async move {
-                if let Some(drain) = goal_drain {
+                if let Some(drain) = goal_drain_window {
                     drain.wait().await;
                 }
                 if let Some(Some(outcome)) = codenomad_client::runtime::until_closed(
                     &window_out,
-                    candidate.prefetch_window_for(&current),
+                    window_candidate.prefetch_window_for(&current),
                 )
                 .await
                 {
@@ -868,19 +955,52 @@ fn choose_from_inner(
                     let _ = window_out.try_send(outcome);
                 }
                 drop(prefetch_done);
-                wake();
+                window_wake();
             });
-            WindowPrefetch {
-                display,
-                reader,
-                fence,
-            }
-        });
+            let fast_tail = (!is_warm).then(|| {
+                let (tail_out, tail_in) = bounded(1);
+                let tail_fence = window_fence.clone();
+                let tail_candidate = candidate.clone();
+                let tail_goal_drain = goal_drain.clone();
+                let tail_wake = wake.clone();
+                crate::platform::spawn(async move {
+                    if let Some(drain) = tail_goal_drain {
+                        drain.wait().await;
+                    }
+                    if let Some(Some(tail)) = codenomad_client::runtime::until_closed(
+                        &tail_out,
+                        tail_candidate.prefetch_fast_tail(&tail_fence),
+                    )
+                    .await
+                    {
+                        let _ = tail_out.try_send(tail);
+                    }
+                    tail_wake();
+                });
+                FastTailPrefetch {
+                    response: tail_in,
+                    fence: window_fence.clone(),
+                }
+            });
+            (
+                Some(WindowPrefetch {
+                    display,
+                    reader,
+                    fence: window_fence,
+                }),
+                fast_tail,
+            )
+        } else {
+            (None, None)
+        };
         l.cold_selection = Some(ColdSelection {
             id: row.id,
             title: row.title,
             stamp,
             window,
+            fast_tail,
+            warm: warm_preview,
+            candidate,
             fence,
             retried: false,
         });
@@ -894,10 +1014,10 @@ fn choose_from_inner(
         let mut missing = Vec::new();
         for (id, step) in candidates {
             let started = Instant::now();
-            match b.bind_history_selection(&p, &id, false).await {
-                Ok((bound, session, slug, proof)) => {
+            match b.bind_history_selection_with_revert(&p, &id, false).await {
+                Ok((bound, session, slug, proof, revert_boundary)) => {
                     if let Some(stamp) = &stamp {
-                        let _ = stamp.try_send(proof);
+                        let _ = stamp.try_send((proof, revert_boundary));
                     }
                     return Ok(Reply::Selected(
                         missing,
@@ -1080,6 +1200,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
         s.session_snapshots.remove_session(&project_id, id);
         s.saved_form_drafts.remove_session(&project_id, id);
     }
+    clear_pending_warm_preview(s, Some(id));
     clear_conversation_only(s);
     s.files = None;
     s.show_launcher();
@@ -1243,6 +1364,7 @@ fn bind_at(
     }
     let timeline_rebind = crate::timeline::rebind_state(s);
     s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    s.transcript_display.messages.seed_backend(b.clone());
     crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
     // Seed the new reader's reading position only within the same conversation occurrence.
@@ -1322,11 +1444,13 @@ fn bind_at(
         let project = s.screen.launcher()?.project.as_ref()?;
         crate::chat::session_cache::Scope::new(&b, &project.path, cold.stamp.as_deref()?)
     });
+    let bound_for_tail = b.clone();
     crate::transport::start_bound_at(s, b, anchor, same_checkout, fence, initial_window);
     let may_restore = s
         .workspace
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
+    let mut restored_bookmark: Option<crate::chat::reading::Bookmark> = None;
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
     {
@@ -1346,7 +1470,9 @@ fn bind_at(
             } else if !snapshot.messages.is_empty()
                 && reader.mark_cached_preview(cold.fence.clone())
             {
-                let skip = if snapshot.hydrated {
+                let hydrated = snapshot.hydrated;
+                let bookmark = snapshot.bookmark;
+                let skip = if hydrated {
                     0
                 } else {
                     snapshot
@@ -1357,23 +1483,53 @@ fn bind_at(
                 s.messages = snapshot.messages.into_iter().skip(skip).collect();
                 s.can_older = snapshot.can_older || skip > 0;
                 reader.cached_context_avail = snapshot.avail_tokens;
+                if hydrated
+                    && let crate::chat::reading::Bookmark::Message { ref id, .. } = bookmark
+                    && s.messages.iter().any(|row| row.id == *id)
+                {
+                    restored_bookmark = Some(bookmark);
+                }
             }
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
     }
-    if let Some(ColdHistory {
-        stamp: Some(stamp),
-        window: Some(window),
-        ..
-    }) = cold
+    if let Some(cold) = cold
         && let Some(reader) = &mut s.reader
     {
-        reader.prefetch(stamp, window.display, window.fence);
+        if let (Some(stamp), Some(window)) = (cold.stamp, cold.window) {
+            reader.prefetch(stamp, window.display, window.fence);
+        }
+        if s.messages.is_empty()
+            && !reader.has_empty_preview()
+            && let Some(fast_tail) = cold.fast_tail
+        {
+            reader.prefetch_fast_tail(fast_tail.response, fast_tail.fence, cold.revert_boundary);
+            if let Some((rows, has_older)) = reader.take_fast_tail(&bound_for_tail) {
+                s.messages = rows;
+                s.can_older = has_older;
+                s.transcript_display
+                    .reading_mut()
+                    .note_content_layout_change();
+            }
+        }
+    }
+    if let Some(bookmark) = &restored_bookmark {
+        if let Some(reader) = &mut s.reader {
+            reader.anchor_in_place(bookmark.clone());
+        }
+        s.transcript_display
+            .reading_mut()
+            .apply_restored(bookmark, s.revision, false);
     }
     s.show_chat();
     crate::workspace::capture(s);
     if !same_session {
-        tx.scroll_to_bottom_instant("history");
+        tx.instant();
+        if let Some(bookmark) = &restored_bookmark {
+            crate::chat::reading::Reading::restore(bookmark, tx);
+        } else {
+            tx.scroll_to_bottom_instant("history");
+        }
     }
 }
 

@@ -61,9 +61,12 @@ pub(in crate::chat) fn passage(
     mode: Option<crate::settings::TranscriptRow>,
     marker: Option<codenomad_client::timeline::Marker<'_>>,
 ) -> El {
+    let body = body.key(key.clone());
+    if crate::launcher::pending_selection(s).is_some() {
+        return body;
+    }
     let scope = s.input_scope.clone();
     let message = message.to_owned();
-    let body = body.key(key.clone());
     let observe = move |s: &mut State, [_, y, _, height]: [f32; 4], tx: &mut Tx| {
         if s.current_scope(&scope) {
             let [_, top, _, viewport] = s.tool_diff_preferences.history_bounds.get();

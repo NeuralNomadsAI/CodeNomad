@@ -142,13 +142,15 @@ pub(super) fn handle_sync(
         }
         a.refresh(false);
     }
+    let mut page = page;
     s.composer.clear_optimistic(None);
     let previous_rows = if !had_sync_undo {
         std::mem::take(&mut s.messages)
     } else {
         Vec::new()
     };
-    if !previous_rows.is_empty() {
+    let unchanged = reuse_unchanged_rows(&previous_rows, &mut page.rows);
+    if !previous_rows.is_empty() && !unchanged {
         chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
     }
     s.messages = page.rows;
@@ -256,6 +258,33 @@ pub(super) fn install_initial_preview(
     crate::timeline::first_window_visible(s);
     s.revision += 1;
     true
+}
+
+pub(super) fn reuse_unchanged_rows(
+    previous: &[crate::history::Row],
+    next: &mut [crate::history::Row],
+) -> bool {
+    if previous.is_empty() {
+        return next.is_empty();
+    }
+    let mut by_id = std::collections::HashMap::with_capacity(previous.len());
+    for (index, row) in previous.iter().enumerate() {
+        by_id.insert(row.id.as_str(), (index, row));
+    }
+    let mut exact = previous.len() == next.len();
+    for (next_index, row) in next.iter_mut().enumerate() {
+        if let Some(&(prev_index, prev)) = by_id.get(row.id.as_str())
+            && (std::sync::Arc::ptr_eq(prev, row) || **prev == **row)
+        {
+            *row = prev.clone();
+            if prev_index != next_index {
+                exact = false;
+            }
+        } else {
+            exact = false;
+        }
+    }
+    exact
 }
 
 pub(super) fn initial_viewport(

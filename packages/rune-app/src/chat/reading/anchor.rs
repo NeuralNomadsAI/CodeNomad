@@ -7,12 +7,7 @@ use rune::{El, Tx};
 use std::rc::Rc;
 
 impl Reading {
-    pub(in crate::chat) fn apply_restored(
-        &mut self,
-        bookmark: &Bookmark,
-        revision: u64,
-        width_grew: bool,
-    ) {
+    pub(crate) fn apply_restored(&mut self, bookmark: &Bookmark, revision: u64, width_grew: bool) {
         match bookmark {
             Bookmark::Latest => self.reset_to_latest(revision),
             Bookmark::Message { id, offset } => {

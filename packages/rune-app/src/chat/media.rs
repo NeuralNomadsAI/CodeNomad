@@ -277,6 +277,11 @@ impl Pictures {
     }
 
     #[cfg(test)]
+    pub(crate) fn image_count(&self) -> usize {
+        self.images.len()
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_preview(&mut self, open: bool) {
         self.preview = open.then(|| {
             let image = self
@@ -912,12 +917,16 @@ pub fn attachment_chip(
     download_button: Option<El>,
 ) -> El {
     let key = source_key(&key, source, mime);
-    let entry = s
-        .transcript_display
-        .pictures
-        .images
-        .get(&key)
-        .filter(|entry| entry.media == *source);
+    let preview = crate::launcher::pending_selection(s).is_some();
+    let entry = (!preview)
+        .then(|| {
+            s.transcript_display
+                .pictures
+                .images
+                .get(&key)
+                .filter(|entry| entry.media == *source)
+        })
+        .flatten();
     let lease = entry
         .and_then(|entry| entry.lease.upgrade())
         .unwrap_or_default();
@@ -959,10 +968,10 @@ pub fn attachment_chip(
         Some(&rune_theme_codenomad::workspace_tree::icons::IMAGE),
         download_button,
     );
-    if ready.is_some() {
+    if ready.is_some() && !preview {
         let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
         chip = chip.on_hover_change(move |s: &mut State, inside, _| {
-            if !s.current_scope(&scope) {
+            if !s.current_scope(&scope) || crate::launcher::pending_selection(s).is_some() {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
@@ -977,6 +986,9 @@ pub fn attachment_chip(
             }
         });
     }
+    if preview {
+        return chip.key(key);
+    }
     let (request, mime, scope, target) = (
         source.clone(),
         mime.to_owned(),
@@ -985,6 +997,7 @@ pub fn attachment_chip(
     );
     chip.key(key).on_visible(move |s: &mut State, visible, tx| {
         if s.current_scope(&scope)
+            && crate::launcher::pending_selection(s).is_none()
             && s.transcript_display
                 .pictures
                 .visibility(&target, &request, &mime, &lease, visible)
@@ -1005,12 +1018,16 @@ fn view_on_platform(
     web: bool,
 ) -> El {
     let key = source_key(&key, source, mime);
-    let entry = s
-        .transcript_display
-        .pictures
-        .images
-        .get(&key)
-        .filter(|entry| entry.media == *source);
+    let preview = crate::launcher::pending_selection(s).is_some();
+    let entry = (!preview)
+        .then(|| {
+            s.transcript_display
+                .pictures
+                .images
+                .get(&key)
+                .filter(|entry| entry.media == *source)
+        })
+        .flatten();
     let lease = entry
         .and_then(|entry| entry.lease.upgrade())
         .unwrap_or_default();
@@ -1054,7 +1071,10 @@ fn view_on_platform(
             .role("link"),
         );
     }
-    if attachment && image.is_some_and(|image| image.is_ready() && image.error().is_none()) {
+    if attachment
+        && !preview
+        && image.is_some_and(|image| image.is_ready() && image.error().is_none())
+    {
         let (preview_name, anchor, lookup) =
             (name.to_owned(), format!("{key}-enlarge"), key.clone());
         content = content.child(
@@ -1080,7 +1100,7 @@ fn view_on_platform(
         );
         let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
         content = content.on_hover_change(move |s: &mut State, inside, _| {
-            if !s.current_scope(&scope) {
+            if !s.current_scope(&scope) || crate::launcher::pending_selection(s).is_some() {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
@@ -1095,6 +1115,9 @@ fn view_on_platform(
             }
         });
     }
+    if preview {
+        return content.key(key);
+    }
     let (request, mime, scope, target) = (
         source.clone(),
         mime.to_owned(),
@@ -1105,6 +1128,7 @@ fn view_on_platform(
         .key(key)
         .on_visible(move |s: &mut State, visible, tx| {
             if s.current_scope(&scope)
+                && crate::launcher::pending_selection(s).is_none()
                 && s.transcript_display
                     .pictures
                     .visibility(&target, &request, &mime, &lease, visible)

@@ -125,6 +125,57 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
     layout::with_overlays(body, overlays)
 }
 
+/// Renders Frame 0 immediately on session click while server placement confirms:
+/// - Warm sessions render their hydrated viewport rows (or empty state) synchronously inside
+///   the real reading surface with zero black flash and zero streaming reflow.
+/// - Cold sessions render a non-black progressive loading skeleton inside the reading surface
+///   plus the inert composer frame at the bottom.
+pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
+    let visible_viewport = cx
+        .layout_size("session-shell")
+        .or_else(|| cx.layout_size("session-stack"))
+        .map(|size| size[1]);
+    let reference_height =
+        crate::platform::reference_viewport_height(visible_viewport, s.draft.focused);
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
+    let layout = interruption::session_layout_with_height(
+        cx,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        None,
+        reference_height,
+        s.composer.height_ratio,
+        None,
+    );
+    let touch = cx.touch_controls();
+    let history = interruption::history(layout)
+        .role("region")
+        .label(t("settings.voice.conversation.title"));
+    let history = if let Some((warm, candidate)) = crate::launcher::pending_warm_preview(s) {
+        let history = history.inert();
+        if warm.messages.is_empty() && !warm.can_older {
+            history.child(branded_empty_state(s, cx, false, "history"))
+        } else {
+            history.child(transcript::rows_for_preview(
+                s,
+                &warm.messages,
+                candidate,
+                touch,
+            ))
+        }
+    } else {
+        history.child(shell::history_loading())
+    };
+    interruption::session_surface(layout)
+        .child(layout::thin_scroll_bar(history))
+        .child(rune_theme_codenomad::shell::pending_composer_shell(layout))
+}
+
 pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let showing_web = crate::preview::is_showing_for_active_session(s);
     let preview_width = cx

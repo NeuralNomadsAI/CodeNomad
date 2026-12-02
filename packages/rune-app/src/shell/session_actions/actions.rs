@@ -473,6 +473,7 @@ pub(super) fn apply_deleted_session(
             .remove_session_archived_flag(&project.id, session_id);
         backend.client.remove_session_node(&project.id, session_id);
     }
+    crate::launcher::clear_pending_warm_preview(s, Some(session_id));
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {

@@ -97,7 +97,7 @@ impl Backend {
         expected: Option<&str>,
         fresh: bool,
     ) -> Result<(Self, Session)> {
-        let (backend, session, _, _) = self
+        let (backend, session, _, _, _) = self
             .bind_at_placed(project, id, expected, fresh, true, false, false)
             .await?;
         Ok((backend, session))
@@ -109,7 +109,7 @@ impl Backend {
         id: &str,
         fresh: bool,
     ) -> Result<(Self, Session, String)> {
-        let (backend, session, slug, _) = self
+        let (backend, session, slug, _, _) = self
             .bind_at_placed(project, id, None, fresh, false, false, false)
             .await?;
         Ok((backend, session, slug))
@@ -121,6 +121,18 @@ impl Backend {
         id: &str,
         fresh: bool,
     ) -> Result<(Self, Session, String, String)> {
+        let (backend, session, slug, stamp, _) = self
+            .bind_at_placed(project, id, None, fresh, false, false, false)
+            .await?;
+        Ok((backend, session, slug, stamp))
+    }
+
+    pub async fn bind_history_selection_with_revert(
+        &self,
+        project: &Project,
+        id: &str,
+        fresh: bool,
+    ) -> Result<(Self, Session, String, String, Option<String>)> {
         self.bind_at_placed(project, id, None, fresh, false, false, false)
             .await
     }
@@ -143,16 +155,18 @@ impl Backend {
         id: &str,
         expected_directory: &str,
     ) -> Result<(Self, Session, String, String)> {
-        self.bind_at_placed(
-            project,
-            id,
-            Some(expected_directory),
-            true,
-            true,
-            false,
-            true,
-        )
-        .await
+        let (backend, session, slug, stamp, _) = self
+            .bind_at_placed(
+                project,
+                id,
+                Some(expected_directory),
+                true,
+                true,
+                false,
+                true,
+            )
+            .await?;
+        Ok((backend, session, slug, stamp))
     }
 
     pub async fn session_directory(&self, project: &Project, id: &str) -> Result<String> {
@@ -191,7 +205,7 @@ impl Backend {
     }
 
     pub(crate) async fn bind_root_session(&self, project: &Project, id: &str) -> Result<Session> {
-        let (_, session, _, _) = self
+        let (_, session, _, _, _) = self
             .bind_at_placed(project, id, None, false, false, true, false)
             .await?;
         Ok(session)
@@ -207,7 +221,7 @@ impl Backend {
         verify_directory: bool,
         require_root: bool,
         allow_linked_fresh: bool,
-    ) -> Result<(Self, Session, String, String)> {
+    ) -> Result<(Self, Session, String, String, Option<String>)> {
         if !valid_id(id) || id.starts_with("ses_cn_schedule_") {
             return Err("invalid session".into());
         }
@@ -291,6 +305,16 @@ impl Backend {
         backend.fresh_mode = fresh;
         backend.client_id = crate::http::client_id()?;
         let stamp = crate::backend::history_stamp(row);
-        Ok((backend, info, placement.unwrap_or("root").into(), stamp))
+        let revert_boundary = row["revert"]["messageID"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .map(str::to_owned);
+        Ok((
+            backend,
+            info,
+            placement.unwrap_or("root").into(),
+            stamp,
+            revert_boundary,
+        ))
     }
 }

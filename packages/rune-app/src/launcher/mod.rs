@@ -6,6 +6,8 @@ mod connection;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod desktop_updates;
 pub(crate) mod meta;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod session_switch_ux_tests;
 #[cfg(all(test, target_os = "windows"))]
 pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,7 +39,7 @@ mod sessions;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
-pub(crate) use sessions::pending_selection;
+pub(crate) use sessions::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
 
 pub(crate) fn selection_pending(s: &State) -> bool {
     s.screen.launcher().is_some_and(|launcher| launcher.pending)

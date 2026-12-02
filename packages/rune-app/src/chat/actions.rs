@@ -267,6 +267,21 @@ impl Display {
     pub(crate) fn reading(&self) -> &super::reading::Reading {
         &self.active.reading
     }
+    #[cfg(test)]
+    pub(crate) fn clear_passive_observers(&mut self) {
+        self.children.clear();
+        self.pictures.clear();
+        self.tool_clock.reset();
+    }
+    #[cfg(test)]
+    pub(crate) fn passive_observer_counts(&self) -> (usize, usize, usize, usize) {
+        (
+            self.children.entry_count(),
+            self.pictures.image_count(),
+            self.tool_clock.visible_count(),
+            self.tool_clock.shown_count(),
+        )
+    }
     #[cfg(not(test))]
     pub(super) fn reading(&self) -> &super::reading::Reading {
         &self.active.reading
@@ -341,7 +356,7 @@ impl Display {
         self.active.toggled.contains(key)
     }
 
-    pub(super) fn expanded(&self, key: &str, default: bool) -> bool {
+    pub(crate) fn expanded(&self, key: &str, default: bool) -> bool {
         self.active
             .expansion
             .get(key)

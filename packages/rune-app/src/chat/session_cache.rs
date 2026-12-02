@@ -10,9 +10,15 @@ pub(crate) use disk::{FILE, poll};
 const MAX_SESSIONS: usize = 12;
 const MAX_ROWS: usize = 32;
 const MAX_BYTES_PER_SESSION: usize = 48 * 1024;
-const MAX_WARM_ROWS: usize = 80;
-const MAX_WARM_BYTES_PER_SESSION: usize = 512 * 1024;
-const MAX_WARM_BYTES: usize = 4 * 1024 * 1024;
+const MAX_WARM_ROWS: usize = 120;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_WARM_BYTES_PER_SESSION: usize = 4 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_WARM_BYTES: usize = 24 * 1024 * 1024;
+#[cfg(target_arch = "wasm32")]
+const MAX_WARM_BYTES_PER_SESSION: usize = 2 * 1024 * 1024;
+#[cfg(target_arch = "wasm32")]
+const MAX_WARM_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Scope {
@@ -64,6 +70,7 @@ pub(crate) struct Snapshot {
     pub(crate) can_older: bool,
     pub(crate) avail_tokens: Option<u64>,
     pub(crate) hydrated: bool,
+    pub(crate) bookmark: crate::chat::reading::Bookmark,
 }
 
 #[derive(Clone)]
@@ -73,6 +80,7 @@ struct Entry {
     fence: Option<codenomad_client::backend::HistoryFence>,
     warm: Option<Snapshot>,
     disk: Option<Snapshot>,
+    warm_bytes: usize,
     bytes: usize,
 }
 
@@ -111,12 +119,16 @@ impl Cache {
         rows: &[Row],
         can_older: bool,
         avail_tokens: Option<u64>,
+        bookmark: crate::chat::reading::Bookmark,
     ) {
         let mut warm_messages = Vec::new();
         let mut warm_bytes = 0;
         for row in rows.iter().rev() {
             if !valid_row_id(&row.id)
-                || !matches!(row.role.as_str(), "user" | "assistant")
+                || !matches!(
+                    row.role.as_str(),
+                    "user" | "assistant" | "shell" | "compaction" | "system"
+                )
                 || !row.completed
                 || (row.body.is_empty() && row.parts.is_empty())
             {
@@ -134,11 +146,20 @@ impl Cache {
         warm_messages.reverse();
         let warm = (!warm_messages.is_empty() || (rows.is_empty() && !can_older)).then(|| {
             let can_older = can_older || warm_messages.len() < rows.len();
+            let bookmark = match bookmark {
+                crate::chat::reading::Bookmark::Message { id, offset }
+                    if warm_messages.iter().any(|row| row.id == id) =>
+                {
+                    crate::chat::reading::Bookmark::Message { id, offset }
+                }
+                _ => crate::chat::reading::Bookmark::Latest,
+            };
             Snapshot {
                 can_older,
                 messages: warm_messages,
                 avail_tokens,
                 hydrated: true,
+                bookmark,
             }
         });
 
@@ -177,6 +198,7 @@ impl Cache {
                 messages: disk_messages,
                 avail_tokens,
                 hydrated: false,
+                bookmark: crate::chat::reading::Bookmark::Latest,
             }
         });
 
@@ -190,11 +212,74 @@ impl Cache {
                 fence,
                 warm,
                 disk,
+                warm_bytes,
                 bytes,
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.disk.changed();
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .fold(0usize, |total, entry| total.saturating_add(entry.bytes))
+    }
+
+    /// Evicts oldest in-memory warm snapshots until at least `target_free` bytes are reclaimed
+    /// (retaining any compact prose-only disk stub if present, or removing the entry otherwise).
+    pub(crate) fn evict_warm_under_pressure(&mut self, target_free: usize) -> usize {
+        if target_free == 0 {
+            return 0;
+        }
+        let mut freed = 0usize;
+        let mut index = 0usize;
+        while index < self.entries.len() && freed < target_free {
+            if self.entries[index].warm.is_some() {
+                if self.entries[index].disk.is_none() {
+                    if let Some(removed) = self.entries.remove(index) {
+                        freed = freed.saturating_add(removed.bytes);
+                    }
+                    continue;
+                }
+                let entry = &mut self.entries[index];
+                entry.warm = None;
+                let prev = entry.bytes;
+                let disk_only = prev
+                    .saturating_sub(entry.warm_bytes)
+                    .max(size_of::<Entry>());
+                entry.warm_bytes = 0;
+                entry.bytes = disk_only;
+                freed = freed.saturating_add(prev.saturating_sub(disk_only));
+            }
+            index += 1;
+        }
+        freed
+    }
+
+    /// Returns a live, connection- and fence-current hydrated warm snapshot for `(candidate, server, root, session)`
+    /// without waiting for an HTTP placement roundtrip, for synchronous Frame-0 paint on session click.
+    pub(crate) fn peek_warm_session(
+        &self,
+        candidate: &Backend,
+        server: &str,
+        root: &str,
+        session: &str,
+    ) -> Option<Snapshot> {
+        let entry = self.entries.iter().rev().find(|entry| {
+            entry.scope.server == server
+                && entry.scope.session == session
+                && codenomad_client::same_server_path(&entry.scope.root, root)
+                && entry.workspace.as_deref() == Some(candidate.workspace.as_str())
+        })?;
+        if !entry
+            .fence
+            .as_ref()
+            .is_some_and(|fence| fence.matches_backend_connection(candidate) && fence.is_current())
+        {
+            return None;
+        }
+        entry.warm.clone().filter(|snap| snap.hydrated)
     }
 
     pub(crate) fn get(&mut self, scope: &Scope) -> Option<Snapshot> {
@@ -271,10 +356,26 @@ pub(crate) fn remember(s: &mut State) {
             .cloned()
             .collect();
         let avail = crate::shell::context_avail_tokens(s);
+        let history_bounds = s.tool_diff_preferences.history_bounds.get();
+        let bookmark = s.reader.as_ref().map_or_else(
+            || {
+                s.transcript_display
+                    .reading()
+                    .live_bookmark(history_bounds, false)
+            },
+            |reader| reader.bookmark_at(s.transcript_display.reading(), history_bounds),
+        );
         let fence = fence.clone();
         let scope = scope.clone();
-        s.session_snapshots
-            .save(scope, workspace, Some(fence), &rows, s.can_older, avail);
+        s.session_snapshots.save(
+            scope,
+            workspace,
+            Some(fence),
+            &rows,
+            s.can_older,
+            avail,
+            bookmark,
+        );
     }
 }
 
@@ -294,6 +395,7 @@ pub(crate) fn forget_saved(s: &mut State, erased: bool) {
     } else {
         s.session_snapshots.clear();
     }
+    crate::launcher::clear_pending_warm_preview(s, None);
     if s.reader
         .as_mut()
         .is_some_and(super::reader::Reader::forget_cached_preview)
@@ -347,6 +449,7 @@ mod tests {
             &[row("message", "current".into())],
             false,
             None,
+            crate::chat::reading::Bookmark::Latest,
         );
         assert!(cache.get(&scope("/other", "ses-0")).is_none());
         assert!(cache.get(&scope("/repo", "ses-1")).is_none());
@@ -375,15 +478,25 @@ mod tests {
                 &[row("m", "ok".into())],
                 false,
                 None,
+                crate::chat::reading::Bookmark::Latest,
             );
         }
         assert!(cache.get(&target).is_none());
         cache.remove_session("owned", "ses-1");
         assert!(cache.get(&scope("/repo", "ses-1")).is_none());
-        let large: Vec<_> = (0..100)
+        let large: Vec<_> = (0..(MAX_WARM_ROWS + 20))
             .map(|id| row(&format!("row-{id}"), "x".repeat(4096)))
             .collect();
-        cache.save(target.clone(), "owned", None, &large, false, None);
+        let last_id = format!("row-{}", MAX_WARM_ROWS + 19);
+        cache.save(
+            target.clone(),
+            "owned",
+            None,
+            &large,
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+        );
         let preview = cache.get(&target).unwrap();
         assert!(preview.hydrated);
         assert!(preview.can_older);
@@ -391,7 +504,7 @@ mod tests {
         assert!(
             preview.messages.iter().map(warm_weight).sum::<usize>() <= MAX_WARM_BYTES_PER_SESSION
         );
-        assert_eq!(preview.messages.last().unwrap().id, "row-99");
+        assert_eq!(preview.messages.last().unwrap().id, last_id);
         cache.remove_workspace("owned");
         assert!(cache.entries.is_empty());
     }
@@ -426,6 +539,10 @@ mod tests {
             &[tool_only.clone(), with_prose.clone()],
             false,
             Some(1200),
+            crate::chat::reading::Bookmark::Message {
+                id: "a1".into(),
+                offset: -12.0,
+            },
         );
         let snap = cache.get(&hydrated_scope).unwrap();
         assert!(snap.hydrated);
@@ -434,9 +551,24 @@ mod tests {
         assert!(snap.messages[0].body.is_empty());
         assert_eq!(snap.messages[0].parts.len(), 1);
         assert!(!snap.messages[1].parts.is_empty());
+        assert_eq!(
+            snap.bookmark,
+            crate::chat::reading::Bookmark::Message {
+                id: "a1".into(),
+                offset: -12.0,
+            }
+        );
 
         let empty_scope = scope("/repo", "ses-empty");
-        cache.save(empty_scope.clone(), "owned", None, &[], false, None);
+        cache.save(
+            empty_scope.clone(),
+            "owned",
+            None,
+            &[],
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+        );
         let empty = cache.get(&empty_scope).unwrap();
         assert!(empty.hydrated);
         assert!(empty.messages.is_empty());
@@ -481,6 +613,7 @@ mod tests {
             &[huge_tool_with_short_prose],
             false,
             Some(900),
+            crate::chat::reading::Bookmark::Latest,
         );
         let fallback = cache.get(&target).expect("prose fits disk budget");
         assert!(!fallback.hydrated);
@@ -497,5 +630,124 @@ mod tests {
             assert_eq!(disk_snap.messages.len(), 1);
             assert_eq!(disk_snap.messages[0].body, "Compact final answer.");
         }
+    }
+
+    #[test]
+    fn peek_warm_session_fences_workspace_base_and_connection() {
+        let mut cache = Cache::default();
+        let b1 = Backend {
+            workspace: "ws-1".into(),
+            session: "ses-1".into(),
+            ..Backend::unauthenticated("http://127.0.0.1:4101").unwrap()
+        };
+        let b1_same = Backend {
+            session: "ses-1".into(),
+            ..b1.clone()
+        };
+        let b1_other_ws = Backend {
+            workspace: "ws-2".into(),
+            ..b1.clone()
+        };
+        let b1_reauthed = Backend {
+            workspace: "ws-1".into(),
+            session: "ses-1".into(),
+            ..Backend::unauthenticated("http://127.0.0.1:4101").unwrap()
+        };
+        let b1_other_base = Backend {
+            base: "http://127.0.0.1:4102/".into(),
+            ..b1.clone()
+        };
+        cache.save(
+            scope("/repo", "ses-1"),
+            "ws-1",
+            Some(b1.history_fence()),
+            &[row("m1", "warm body".into())],
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+        );
+        assert!(
+            cache
+                .peek_warm_session(&b1_same, "server", "/repo", "ses-1")
+                .is_some(),
+            "matching workspace, base, and connection must hit warm peek"
+        );
+        assert!(
+            cache
+                .peek_warm_session(&b1_other_ws, "server", "/repo", "ses-1")
+                .is_none(),
+            "different workspace ID for same (server, root, session) must not hit warm peek"
+        );
+        assert!(
+            cache
+                .peek_warm_session(&b1_reauthed, "server", "/repo", "ses-1")
+                .is_none(),
+            "distinct Client connection after re-auth must not hit warm peek"
+        );
+        assert!(
+            cache
+                .peek_warm_session(&b1_other_base, "server", "/repo", "ses-1")
+                .is_none(),
+            "different base URL must not hit warm peek"
+        );
+    }
+
+    #[test]
+    fn retained_bytes_and_pressure_eviction_drop_oldest_warm_snapshots() {
+        let mut cache = Cache::default();
+        let tool_row = |id: &str| -> Row {
+            crate::history::decode_message(&serde_json::json!({
+                "id": id,
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [
+                    { "type": "reasoning", "text": "r".repeat(64 * 1024) },
+                    { "type": "text", "text": format!("prose-{id}") }
+                ]
+            }))
+            .unwrap()
+            .into()
+        };
+        for idx in 1..=3 {
+            cache.save(
+                scope("/repo", &format!("ses-{idx}")),
+                "owned",
+                None,
+                &[tool_row(&format!("m-{idx}"))],
+                false,
+                None,
+                crate::chat::reading::Bookmark::Latest,
+            );
+        }
+        let before = cache.retained_bytes();
+        assert!(before > 3 * 64 * 1024);
+        let freed = cache.evict_warm_under_pressure(80 * 1024);
+        assert!(freed >= 80 * 1024);
+        assert_eq!(cache.retained_bytes(), before - freed);
+        // Oldest two warm snapshots shed their hydrated warm payloads, newest stays hydrated.
+        let s1 = cache.get(&scope("/repo", "ses-1")).unwrap();
+        assert!(!s1.hydrated, "oldest warm snapshot should be evicted first");
+        let s3 = cache.get(&scope("/repo", "ses-3")).unwrap();
+        assert!(s3.hydrated, "newest warm snapshot should remain hydrated");
+    }
+}
+
+#[cfg(test)]
+impl Cache {
+    pub(crate) fn fixture_save_warm(&mut self, workspace: &str, session: &str, rows: &[Row]) {
+        self.save(
+            Scope {
+                server: "fixture-server".into(),
+                root: "/repo".into(),
+                session: session.into(),
+                placement: "a".repeat(64),
+            },
+            workspace,
+            None,
+            rows,
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+        );
     }
 }

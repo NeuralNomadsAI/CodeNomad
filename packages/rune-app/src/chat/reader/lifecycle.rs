@@ -122,6 +122,8 @@ impl Reader {
     pub(crate) fn install(&mut self, gap: bool) {
         self.cached_context_avail = None;
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.provisional = None;
         self.provisional_window = None;
         self.provisional_empty = false;

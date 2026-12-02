@@ -378,6 +378,7 @@ pub(super) fn session_list_items(
                         return;
                     }
                     launcher::choose(s, id.clone(), tx);
+                    tx.instant();
                     if !s.screen.is_launcher()
                         && workspace::active_session(s) == Some(id.as_str())
                         && let Some(a) = s.agent.as_mut()

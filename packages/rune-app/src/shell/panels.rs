@@ -567,7 +567,9 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             ))
         }
     };
-    let session = crate::workspace::active_session(s);
+    let session = crate::launcher::pending_selection(s)
+        .map(|(id, _)| id)
+        .or_else(|| crate::workspace::active_session(s));
     let center_key = match session {
         Some(id) => format!("conversation-session-{id}"),
         None => "conversation-draft".into(),

@@ -1,6 +1,6 @@
 //! Prefetched windows, provisional previews and first-draw placement.
 
-use super::{PrefetchedWindow, Reader};
+use super::{FastTailWindow, PrefetchedWindow, Reader};
 use crate::{State, chat::reading::Reading};
 use codenomad_client::Receiver;
 use std::sync::atomic::Ordering::SeqCst;
@@ -17,6 +17,55 @@ impl Reader {
             response: window,
             fence,
         }));
+    }
+
+    pub(crate) fn prefetch_fast_tail(
+        &mut self,
+        response: Receiver<codenomad_client::backend::PrefetchedTailPage>,
+        fence: codenomad_client::backend::WindowFence,
+        revert_boundary: Option<String>,
+    ) {
+        self.fast_tail = Some(Box::new(FastTailWindow {
+            response,
+            fence,
+            revert_boundary,
+        }));
+    }
+
+    pub(in crate::chat) fn has_fast_tail_preview(&self) -> bool {
+        self.fast_tail_preview
+    }
+
+    pub(crate) fn take_fast_tail(
+        &mut self,
+        backend: &crate::backend::Backend,
+    ) -> Option<(Vec<crate::history::Row>, bool)> {
+        if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
+            self.fast_tail = None;
+            return None;
+        }
+        let pending = self.fast_tail.as_ref()?;
+        if !pending.fence.preview_current() {
+            self.fast_tail = None;
+            return None;
+        }
+        let tail = match pending.response.try_recv() {
+            Err(codenomad_client::TryRecvError::Empty) => return None,
+            Ok(tail) => tail,
+            Err(codenomad_client::TryRecvError::Closed) => {
+                self.fast_tail = None;
+                return None;
+            }
+        };
+        let pending = self.fast_tail.take()?;
+        let (rows, has_older) =
+            tail.apply_revert_and_publish(backend, pending.revert_boundary.as_deref())?;
+        self.provisional = Some(pending.fence.boundary());
+        self.provisional_window = Some(Box::new(pending.fence));
+        self.cached_preview = false;
+        self.provisional_empty = false;
+        self.fast_tail_preview = true;
+        Some((rows, has_older))
     }
 
     pub(in crate::chat) fn cold_start(&mut self) {
@@ -62,6 +111,8 @@ impl Reader {
                     && (!page.rows.is_empty()
                         || (page.older.is_none() && page.newer.is_none())) =>
             {
+                self.fast_tail = None;
+                self.fast_tail_preview = false;
                 self.provisional = Some(pending.fence.boundary());
                 self.provisional_window = Some(Box::new(pending.fence.clone()));
                 self.cached_preview = false;
@@ -98,6 +149,8 @@ impl Reader {
             return false;
         }
         self.pending_placement = false;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.provisional = Some(fence);
         // A live preview supersedes any prefetched or cached one: its watch must not expire it.
         self.provisional_window = None;
@@ -124,6 +177,8 @@ impl Reader {
         if self.installed && self.provisional.is_none() {
             self.tail_fallback = Some(previous);
         }
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.provisional = Some(fence);
         self.provisional_window = None;
         self.cached_preview = false;
@@ -144,6 +199,8 @@ impl Reader {
 
     pub(in crate::chat) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
@@ -164,6 +221,8 @@ impl Reader {
 
     pub(in crate::chat) fn refresh_stale_initial_window(&mut self) {
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         if !self.hidden && !self.installed {
             self.resume(self.bookmark.clone());
         }
@@ -206,6 +265,8 @@ impl Reader {
             return false;
         }
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.provisional_empty = false;
         self.provisional = Some(boundary);
         // This preview supersedes any earlier one: the replaced watch must not expire it.

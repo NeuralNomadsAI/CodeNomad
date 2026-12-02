@@ -1167,7 +1167,10 @@ pub(super) fn prepare(
     conversation: Conversation<'_>,
 ) -> Plan {
     let clip = s.transcript_display.tool_clock.current_clip();
-    if matches!(conversation, Conversation::None) || !shown.contains("![") {
+    if matches!(conversation, Conversation::None)
+        || !shown.contains("![")
+        || crate::launcher::pending_selection(s).is_some()
+    {
         return Plan::empty(clip);
     }
     let local_occurrences = s

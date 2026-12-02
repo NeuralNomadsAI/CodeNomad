@@ -291,6 +291,7 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     if matches!(&event, Event::AuthenticationRequired(..)) {
         s.conversation_stream_connected = false;
         s.session_snapshots.clear();
+        crate::launcher::clear_pending_warm_preview(s, None);
         s.saved_form_drafts.clear();
     }
     s.transcript_display.receipts.clear();

@@ -104,6 +104,8 @@ impl Reader {
         self.request.publish(None);
         self.sync_undo = None;
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
     }
 
     pub(crate) fn take_departed_prompt_evidence(&mut self, id: &str, role: &str) -> bool {
@@ -127,6 +129,8 @@ impl Reader {
 
     pub(crate) fn stop_content(&mut self) {
         self.prefetched = None;
+        self.fast_tail = None;
+        self.fast_tail_preview = false;
         self.hidden = true;
         self.settling = false;
         self.pending_scroll = false;
