@@ -6,7 +6,7 @@ use crate::{
     layout::{self, Layout},
     tokens, window_control,
 };
-use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -547,8 +547,41 @@ pub fn consent_dialog<S: 'static>(
     let t = tokens(dark);
     let k = crate::kit(dark);
     let cancel_rc: Action<S> = Rc::new(on_cancel);
+    let body_cancel = cancel_rc.clone();
     let mut body = col()
         .key("live-voice-consent-body")
+        .role("region")
+        .label(props.title)
+        .focusable(true)
+        .focus_ring(1.0, -1.0, k.c.border_focus)
+        .on_key(move |s: &mut S, event, tx| {
+            if event.mods != Mods::default() {
+                return false;
+            }
+            match event.key {
+                Key::Up | Key::PageUp => {
+                    tx.scroll_page("live-voice-consent-body", -1);
+                    true
+                }
+                Key::Down | Key::PageDown => {
+                    tx.scroll_page("live-voice-consent-body", 1);
+                    true
+                }
+                Key::Home => {
+                    tx.scroll_to_y("live-voice-consent-body", 0.0);
+                    true
+                }
+                Key::End => {
+                    tx.scroll_to_bottom_instant("live-voice-consent-body");
+                    true
+                }
+                Key::Escape => {
+                    body_cancel(s, tx);
+                    true
+                }
+                _ => false,
+            }
+        })
         .w_full()
         .min_w(0.0)
         .min_h(0.0)

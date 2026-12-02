@@ -82,6 +82,7 @@ impl Default for Mode {
 pub(crate) struct Voice {
     pub(crate) mode: Mode,
     backend_key: Option<(String, String)>,
+    capabilities_epoch: u64,
     state: CapState,
     read: Option<PendingCap>,
     dictation: DictationState,
@@ -92,6 +93,7 @@ impl Voice {
     pub(crate) fn reset(&mut self) {
         self.cancel_dictation();
         self.backend_key = None;
+        self.capabilities_epoch = 0;
         self.state = CapState::Idle;
         self.read = None;
         self.error_key = None;
@@ -147,6 +149,7 @@ impl Voice {
         caps: SpeechCapabilities,
     ) {
         self.backend_key = Some((backend.base.clone(), backend.client_id.clone()));
+        self.capabilities_epoch = crate::settings::voice_capabilities_change_epoch();
         self.fixture_capabilities(caps);
     }
 }
@@ -403,9 +406,13 @@ pub(crate) fn toggle(s: &mut State) {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = backend_identity(s);
-    if s.composer.voice.backend_key != current {
-        let _ = s.composer.voice.cancel_dictation();
+    let epoch = crate::settings::voice_capabilities_change_epoch();
+    if s.composer.voice.backend_key != current || s.composer.voice.capabilities_epoch != epoch {
+        if s.composer.voice.backend_key != current {
+            let _ = s.composer.voice.cancel_dictation();
+        }
         s.composer.voice.backend_key = current.clone();
+        s.composer.voice.capabilities_epoch = epoch;
         s.composer.voice.read = None;
         s.composer.voice.state = CapState::Idle;
         s.composer.voice.error_key = None;

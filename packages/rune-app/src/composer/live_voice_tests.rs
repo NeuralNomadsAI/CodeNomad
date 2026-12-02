@@ -630,11 +630,28 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
     s.composer
         .live_voice
         .fixture_engine_for_backend(&backend, VoiceConversationEngine::OpenAiRealtime);
+    let filler = "long background transcript message ".repeat(30);
+    for i in 0..4 {
+        s.messages.push(
+            Message {
+                id: format!("bg_{i}"),
+                role: "assistant".into(),
+                completed: true,
+                body: format!("Background {i}: {filler}"),
+                usage: None,
+                parts: Vec::new(),
+            }
+            .into(),
+        );
+    }
+    s.revision += 1;
 
     let mut rt = Runtime::new(s, crate::view, (480.0, 260.0), Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
-    rt.frame(0.02);
-    rt.frame(0.02);
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    let chat_row_y_before = rt.presented("bg_3").map(|p| p.0[1]);
 
     // Activate Conversation footer button via keyboard to open consent dialog.
     rt.update(|_, tx| tx.focus("composer-conversation", true));
@@ -670,18 +687,58 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
         .into_iter()
         .find(|el| el.key.as_deref() == Some("live-voice-consent-confirm"))
         .expect("confirm button");
+    let body = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("live-voice-consent-body"))
+        .expect("consent disclosure scroll region");
     assert!(
-        cancel.visible[1] >= 0.0 && cancel.visible[1] + cancel.visible[3] <= 260.5,
-        "cancel button must remain visible on short viewport: {:?}",
+        cancel.visible[2] > 0.0
+            && cancel.visible[3] > 0.0
+            && cancel.visible[1] >= 0.0
+            && cancel.visible[1] + cancel.visible[3] <= 260.5,
+        "cancel button must remain visible with non-zero bounds on short viewport: {:?}",
         cancel.visible
     );
     assert!(
-        confirm.visible[1] >= 0.0 && confirm.visible[1] + confirm.visible[3] <= 260.5,
-        "confirm button must remain visible on short viewport: {:?}",
+        confirm.visible[2] > 0.0
+            && confirm.visible[3] > 0.0
+            && confirm.visible[1] >= 0.0
+            && confirm.visible[1] + confirm.visible[3] <= 260.5,
+        "confirm button must remain visible with non-zero bounds on short viewport: {:?}",
         confirm.visible
     );
+    assert!(
+        body.visible[2] > 0.0 && body.visible[3] > 0.0,
+        "consent disclosure scroll region must have non-zero visible bounds: {:?}",
+        body.visible
+    );
 
-    // Escape dismisses consent and restores focus to composer conversation trigger.
+    // Disclosure body is keyboard-focusable and consumes PageDown/Down without scrolling chat behind.
+    rt.update(|_, tx| tx.focus("live-voice-consent-body", true));
+    rt.frame(0.02);
+    assert_eq!(
+        rt.elements()
+            .into_iter()
+            .find(|el| el.focused)
+            .and_then(|el| el.key)
+            .as_deref(),
+        Some("live-voice-consent-body"),
+        "consent disclosure region must accept keyboard focus"
+    );
+    let page_down: rune::KeyEvent = rune::Key::PageDown.into();
+    rt.key(page_down.clone());
+    rt.key_up(page_down);
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    let chat_row_y_after = rt.presented("bg_3").map(|p| p.0[1]);
+    assert_eq!(
+        chat_row_y_after, chat_row_y_before,
+        "scrolling consent disclosure must not scroll background chat"
+    );
+
+    // Escape from the focused disclosure body dismisses consent and restores focus to trigger.
     let esc: rune::KeyEvent = rune::Key::Escape.into();
     rt.key(esc.clone());
     rt.key_up(esc);
@@ -697,6 +754,102 @@ fn consent_dialog_stays_scrollable_with_visible_actions_on_short_viewport_and_re
         restored.as_deref(),
         Some("composer-conversation"),
         "dismissing consent must restore focus to conversation trigger"
+    );
+}
+
+#[test]
+fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_inert() {
+    // 1. Missing hardware keeps the footer conversation button disabled, non-focusable, and inert.
+    let (mut s, _rx) = ready_state();
+    let _mic = mock_capture(false, None);
+    let _pb = mock_playback(false);
+    let (_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
+    let backend = s.composer.picker.backend().unwrap().clone();
+    s.composer.voice.mode = speech::Mode::Conversation;
+    s.composer
+        .live_voice
+        .fixture_engine_for_backend(&backend, VoiceConversationEngine::OpenAiRealtime);
+    let mut rt = Runtime::new(s, crate::view, (1100.0, 760.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.02);
+    let btn = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-conversation"))
+        .expect("conversation footer button");
+    assert!(
+        !btn.focusable,
+        "missing hardware must keep conversation footer button non-focusable"
+    );
+    let a11y = rt.accessibility_json();
+    fn find_node<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+        if node.get("key").and_then(Value::as_str) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| children.iter().find_map(|c| find_node(c, key)))
+    }
+    let btn_a11y = find_node(&a11y, "composer-conversation")
+        .expect("conversation footer button should appear in accessibility tree");
+    assert!(
+        btn_a11y
+            .get("states")
+            .and_then(Value::as_array)
+            .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
+        "missing hardware must mark conversation footer button aria-disabled: {btn_a11y}"
+    );
+    let (bx, by) = rt.find("composer-conversation").expect("button center");
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.composer.live_voice.phase(),
+        LivePhase::Closed,
+        "clicking disabled missing-hardware conversation button must stay inert"
+    );
+
+    // 2. Bumping voice capabilities change epoch (as Settings → Voice does on save/retry)
+    // invalidates the composer's cached capabilities in the same session so it reloads from backend.
+    // The mock guards hold a serialising lock: release the missing-hardware ones first.
+    drop(_mic);
+    drop(_pb);
+    let _mic_ok = mock_capture(true, None);
+    let _pb_ok = mock_playback(true);
+    let unconfigured = parse_speech_capabilities(&json!({
+        "available": false,
+        "configured": false,
+        "provider": "openai",
+        "supportsStt": false,
+        "supportsTts": false,
+        "sttConfigured": false,
+        "ttsConfigured": false,
+        "supportsStreamingTts": false,
+        "ttsFormats": [],
+        "streamingTtsFormats": [],
+        "voiceConversation": {
+            "geminiLive": { "configured": false },
+            "openaiRealtime": { "configured": false }
+        },
+        "desktopVoiceConversationEngine": true
+    }))
+    .expect("parsed speech capabilities");
+    rt.update(|s, _| {
+        let backend = s.composer.picker.backend().unwrap().clone();
+        s.composer
+            .voice
+            .fixture_capabilities_for_backend(&backend, unconfigured);
+    });
+    rt.frame(0.02);
+    assert!(
+        speech::loaded_capabilities(&rt.state).is_some_and(|c| !c.available),
+        "initial session capabilities should reflect unconfigured provider"
+    );
+    crate::settings::bump_voice_capabilities_change_epoch();
+    rt.frame(0.02);
+    assert!(
+        speech::loaded_capabilities(&rt.state).is_none(),
+        "bumping voice capabilities epoch must invalidate stale composer capabilities in the same session"
     );
 }
 
