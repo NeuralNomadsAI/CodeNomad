@@ -539,6 +539,29 @@ test("a queued follow-up loses its badge when delivered after a history rewrite,
   })
 })
 
+test("a send CodeNomad still holds can be copied, queued and removed from its row", async () => {
+  await open("session", async page => {
+    await page.evaluate(() => { (window as any).fixture.delayPrompt(); (window as any).fixture.holdModelSwitch() })
+    const prompt = page.locator("textarea:visible").first()
+    await prompt.fill("held prompt")
+    await prompt.press("Enter")
+    const row = page.locator(".message-stream-block").filter({ hasText: "held prompt" })
+    await row.locator(".message-queued-badge").waitFor()
+    await row.hover()
+    await row.getByRole("button", { name: "Copy" }).waitFor()
+    await row.getByRole("button", { name: "Move to queue" }).click()
+    await row.getByRole("button", { name: "Steer now" }).waitFor()
+    if (process.env.CODENOMAD_HELD_SEND_SCREENSHOT) await page.screenshot({ path: process.env.CODENOMAD_HELD_SEND_SCREENSHOT })
+    await row.getByRole("button", { name: "Remove queued prompt" }).click()
+    await row.waitFor({ state: "detached" })
+    assert.equal(await page.getByRole("alertdialog").count(), 0, "a removed send is not a failure")
+    assert.equal(await prompt.inputValue(), "", "a removed send does not return to the composer")
+    await page.evaluate(() => (window as any).fixture.releaseModelSwitch())
+    await page.waitForTimeout(200)
+    assert.equal(await page.evaluate(() => (window as any).fixture.admitted()), undefined, "the removed send never reaches OpenCode")
+  })
+})
+
 test("SessionView retains an escaped position inside a long assistant reply on return", async () => {
   await open("session", async page => {
     const prompt = page.locator("textarea:visible").first()
