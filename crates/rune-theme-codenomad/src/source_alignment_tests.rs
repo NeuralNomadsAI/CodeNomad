@@ -1337,7 +1337,7 @@ fn anchored_popover_gaps_match_solid() {
     for dark in [false, true] {
         let mut rt = Runtime::new(
             layout::DrawnRect::new([0.0; 4]),
-            |viewport_rect, cx| {
+            |_viewport_rect, cx| {
                 layout::render(cx, |_| {
                     let mut overlays = Vec::new();
                     composer::model_picker::thinking_picker_popover::<layout::DrawnRect>(

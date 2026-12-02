@@ -422,6 +422,11 @@ pub fn viewport_picker<S: 'static>(
             .on_choose(choose)
             .build(&kit, overlays);
     }
+    let selected_option = labels
+        .iter()
+        .position(|&option| option == selected)
+        .unwrap_or(0);
+    let selected_key = format!("option{selected_option}");
     let side = t.space(Space::Lg).px();
     let chevron_size = t.space(Space::Md).px();
     let gap = t.space(Space::Xs).px();
@@ -435,7 +440,12 @@ pub fn viewport_picker<S: 'static>(
                 .child(icon(device.glyph(), side).color(ink))
                 .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
         })
-        .on_press_tx(toggle)
+        .on_press_tx(move |s, tx| {
+            toggle(s, tx);
+            if !open {
+                tx.focus_when_shown(selected_key.clone(), tx.focus_visible());
+            }
+        })
         .build(&kit)
         .key(VIEWPORT_TRIGGER)
         .role("combobox")
@@ -755,9 +765,19 @@ mod tests {
             rt.frame(0.01);
         };
         key(&mut rt, Key::End);
-        assert!(rt.elements().iter().any(|el| {
-            el.focused && el.role == "option" && el.label.as_deref() == Some(OPTIONS[1])
-        }));
+        let focused: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|el| el.focused)
+            .map(|el| (el.role, el.label, el.key))
+            .collect();
+        assert!(
+            rt.elements().iter().any(|el| {
+                el.focused && el.role == "option" && el.label.as_deref() == Some(OPTIONS[1])
+            }),
+            "focused={focused:?} presented_focus={:?}",
+            rt.presented_focus_key()
+        );
         key(&mut rt, Key::Enter);
         assert_eq!(rt.state, (false, OPTIONS[1]));
         assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));

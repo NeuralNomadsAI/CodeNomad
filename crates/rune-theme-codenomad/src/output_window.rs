@@ -197,6 +197,8 @@ pub fn view<S: 'static>(
         .on_layout_tx(move |_: &mut S, [_, _, w, h], tx| {
             if geometry.viewport.replace([w, h]) == [w, h] {
                 tx.live_only();
+            } else {
+                tx.instant();
             }
         })
         .child(kit.elevate(window, &kit.elevation.overlay))
@@ -248,7 +250,11 @@ fn diagnostic_window_moves_and_leaves_the_background_interactive() {
     rt.pointer_up(x + 40.0, y + 40.0);
     rt.frame(0.02);
     let (moved_x, moved_y) = rt.find("diagnostics-drag").unwrap();
-    assert!((moved_x - x - 40.0).abs() < 1.0 && (moved_y - y - 40.0).abs() < 1.0);
+    assert!(
+        (moved_x - x - 40.0).abs() < 1.0 && (moved_y - y - 40.0).abs() < 1.0,
+        "x={x} y={y} moved_x={moved_x} moved_y={moved_y} pos={:?}",
+        rt.state.position.0.position.get()
+    );
 
     let (x, y) = rt.find("background").unwrap();
     rt.pointer_down(x, y);
