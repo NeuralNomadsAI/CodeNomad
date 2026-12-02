@@ -10,7 +10,7 @@ pub(super) fn poll_cached(
         .entries
         .iter()
         .any(|entry| entry.cache.is_some())
-        .then(|| Cache::take(s));
+        .then(|| Cache::park(s));
     let active_has_healthy_stream = active
         .as_ref()
         .is_some_and(Cache::has_healthy_conversation_stream);
@@ -122,7 +122,7 @@ pub(super) fn poll_cached(
             if now.is_none() {
                 changed |= crate::git::poll_notices(s, tx);
             }
-            item.cache = Some(Cache::take(s));
+            item.cache = Some(Cache::park(s));
         }
     }
     if let Some(active) = active {
@@ -156,11 +156,11 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
     let Some(mut ui) = s.workspace.take() else {
         return false;
     };
-    if index == ui.active || index >= ui.entries.len() {
+    if index == ui.active || index >= ui.entries.len() || ui.entries[index].cache.is_none() {
         s.workspace = Some(ui);
         return false;
     }
-    let active = Cache::take(s);
+    let active = Cache::park(s);
     let other_healthy_stream = active.has_healthy_conversation_stream()
         || ui.entries.iter().enumerate().any(|(other_index, other)| {
             other_index != index
@@ -216,7 +216,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                     projection_sync.push((scope, id));
                 }
             }
-            item.cache = Some(Cache::take(s));
+            item.cache = Some(Cache::park(s));
         }
     }
     active.apply(s);
@@ -250,4 +250,209 @@ pub(crate) fn poll_cached_notifications(s: &mut State, tx: &mut Tx) -> bool {
         changed |= drafts::recover_missing_session_draft_in(s, Some(index), &id);
     }
     changed
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::{
+        files::test_http::{Http, wait},
+        panel_scripts,
+        workspace::state::entry,
+    };
+    use codenomad_client::{
+        bounded,
+        panel_scripts::Package,
+        transport::{Event, WorkspaceEvent},
+    };
+
+    fn fixture_package() -> Package {
+        Package {
+            id: "test.design".into(),
+            name: "Design".into(),
+            version: "1.0.0".into(),
+            digest: "reviewed".into(),
+            ..Package::default()
+        }
+    }
+
+    async fn settle_initial_listing(s: &mut State, http: &Http) {
+        let mut tx = Tx::default();
+        panel_scripts::poll(s, 1.0, &mut tx);
+        let initial = http.accept().await;
+        assert!(initial.header.starts_with("GET /api/panel-scripts "));
+        initial.reply(200, serde_json::json!([])).await;
+        wait(async {
+            while s.panel_scripts.busy() {
+                panel_scripts::poll(s, 1.0, &mut Tx::default());
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+    }
+
+    #[test]
+    fn poll_cached_and_drain_inactive_preserve_active_panel_scripts_without_extra_listing() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.screen = crate::Screen::Chat {
+                launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
+            };
+            s.conversation_stream_connected = true;
+            s.panel_scripts.attach(Some(&http.backend));
+            let (active_events, active_incoming) = bounded(4);
+            s.incoming = Some(active_incoming);
+            if !s.shell.visible(1) {
+                crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
+            }
+
+            // Prepare an inactive tab whose panel_scripts catalogue is already listed before it is
+            // cached so we can observe real per-tab invalidation without touching the active tab.
+            let mut inactive = crate::init();
+            inactive.screen = crate::Screen::Chat {
+                launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
+            };
+            inactive.conversation_stream_connected = true;
+            inactive.panel_scripts.attach(Some(&http.backend));
+            if !inactive.shell.visible(1) {
+                crate::shell::toggle_panel(&mut inactive, 1, &mut Tx::default());
+            }
+            settle_initial_listing(&mut inactive, &http).await;
+            assert!(inactive.panel_scripts.is_listed());
+            let (inactive_events, inactive_incoming) = bounded(4);
+            inactive.incoming = Some(inactive_incoming);
+
+            let mut ui = Ui::new();
+            ui.ready = true;
+            let mut second = entry("tab-1".into(), Tab::Blank);
+            second.cache = Some(Cache::take(&mut inactive));
+            ui.entries.push(second);
+            s.workspace = Some(ui);
+
+            // Initial visible demand on the active tab settles exactly one GET /api/panel-scripts.
+            let mut tx = Tx::default();
+            settle_initial_listing(&mut s, &http).await;
+            assert!(s.panel_scripts.is_listed());
+            assert!(s.panel_scripts.can_review());
+
+            // Open the Extensions section and settle its initial Solid inventory read once.
+            s.status_services.customize.popover_open = true;
+            s.panel_scripts.section_open = true;
+            panel_scripts::poll(&mut s, 1.0, &mut tx);
+            let solid = http.accept().await;
+            assert!(solid.header.starts_with("GET /api/panel-scripts/solid "));
+            solid.reply(200, serde_json::json!([])).await;
+            wait(async {
+                while s.panel_scripts.reading() {
+                    panel_scripts::poll(&mut s, 1.0, &mut Tx::default());
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            })
+            .await;
+
+            // Open review on the active tab and poll repeatedly with a cached inactive tab present.
+            let pkg = fixture_package();
+            s.panel_scripts.review(pkg.clone());
+            assert_eq!(
+                s.panel_scripts.reviewed.as_ref().map(|p| p.id.as_str()),
+                Some("test.design")
+            );
+            for _ in 0..8 {
+                let mut ui = s.workspace.take().unwrap();
+                let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+                s.workspace = Some(ui);
+                panel_scripts::poll(&mut s, 1.0, &mut tx);
+            }
+            assert!(s.panel_scripts.is_listed());
+            assert_eq!(
+                s.panel_scripts.reviewed.as_ref().map(|p| p.id.as_str()),
+                Some("test.design")
+            );
+            http.quiet().await;
+
+            // Removal confirmation and ZIP picker also survive temporary observation parks.
+            s.panel_scripts.ask_removal(&pkg);
+            assert_eq!(
+                s.panel_scripts.removal.as_ref().map(|(id, _)| id.as_str()),
+                Some("test.design")
+            );
+            {
+                let mut ui = s.workspace.take().unwrap();
+                let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+                s.workspace = Some(ui);
+            }
+            assert_eq!(
+                s.panel_scripts.removal.as_ref().map(|(id, _)| id.as_str()),
+                Some("test.design")
+            );
+            panel_scripts::choose_zip(&mut s, &mut tx);
+            assert!(s.panel_scripts.busy());
+            {
+                let mut ui = s.workspace.take().unwrap();
+                let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+                s.workspace = Some(ui);
+            }
+            assert!(s.panel_scripts.busy());
+
+            // An invalidation on the inactive tab marks only the inactive tab stale during
+            // `poll_cached`, leaving the active tab listed and quiet.
+            inactive_events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            {
+                let mut ui = s.workspace.take().unwrap();
+                let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+                s.workspace = Some(ui);
+            }
+            assert!(s.panel_scripts.busy());
+            assert!(s.panel_scripts.is_listed());
+            panel_scripts::poll(&mut s, 1.0, &mut tx);
+            http.quiet().await;
+
+            // A hidden tab disconnect during an active same-project conversation handoff must not
+            // clear the active tab's `loading_from_connected_workspace` flag in either `poll_cached`
+            // or `drain_inactive_for_close`, so the active stream's first `AgentHint(true)` does
+            // not treat the handoff as a reconnect and refetch `/api/panel-scripts`.
+            s.loading_from_connected_workspace = true;
+            s.conversation_stream_connected = false;
+            inactive_events.try_send(Event::ConnectionLost).unwrap();
+            {
+                let mut ui = s.workspace.take().unwrap();
+                let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+                s.workspace = Some(ui);
+            }
+            assert!(s.loading_from_connected_workspace);
+            inactive_events.try_send(Event::ConnectionLost).unwrap();
+            let _ = drain_inactive_for_close(&mut s, 1);
+            assert!(s.loading_from_connected_workspace);
+            assert!(s.panel_scripts.busy());
+            active_events.try_send(Event::AgentHint(true)).unwrap();
+            crate::chat::events::poll_chat(&mut s, 64);
+            assert!(s.conversation_stream_connected);
+            assert!(s.panel_scripts.is_listed());
+            panel_scripts::poll(&mut s, 1.0, &mut tx);
+            http.quiet().await;
+
+            // Confirm the inactive tab's cached `panel_scripts` actually absorbed its invalidation.
+            let inactive_cache = s.workspace.as_mut().unwrap().entries[1]
+                .cache
+                .take()
+                .unwrap();
+            let mut restored_inactive = crate::init();
+            inactive_cache.apply(&mut restored_inactive);
+            assert!(!restored_inactive.panel_scripts.is_listed());
+
+            // Real tab stashing (`Cache::take`) still forgets pending review, removal and import.
+            let stashed = Cache::take(&mut s);
+            stashed.apply(&mut s);
+            assert!(!s.panel_scripts.busy());
+            s.panel_scripts.review(pkg.clone());
+            s.panel_scripts.ask_removal(&pkg);
+            let stashed = Cache::take(&mut s);
+            stashed.apply(&mut s);
+            assert!(s.panel_scripts.reviewed.is_none());
+            assert!(s.panel_scripts.removal.is_none());
+        });
+    }
 }

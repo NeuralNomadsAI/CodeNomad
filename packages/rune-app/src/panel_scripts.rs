@@ -413,6 +413,11 @@ impl Host {
         self.backend.is_some() && self.listed && !self.list_failed && !self.busy()
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn is_listed(&self) -> bool {
+        self.listed
+    }
+
     /// Updates the backend handle without starting network reads yet.
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         let backend = backend.filter(|backend| !backend.workspace.is_empty());
@@ -749,6 +754,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let ready_to_list = s.shell.visible(1)
         && !crate::shell::launcher_replaces_project(s)
         && (s.conversation_stream_connected
+            || (s.loading_from_connected_workspace && !s.stream_offline)
             || s.screen
                 .launcher()
                 .is_some_and(|launcher| !launcher.authentication_required));
@@ -1365,6 +1371,168 @@ mod tests {
                     .header
                     .starts_with("GET /api/panel-scripts/test.retry/sources?")
             );
+        });
+    }
+
+    #[test]
+    fn same_project_conversation_switch_reuses_listing_while_project_change_and_refresh_revalidate()
+    {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = ready(&http);
+            let (events, incoming) = bounded(4);
+            s.incoming = Some(incoming);
+            frame(&mut s);
+            let installed = json!([package_row()]);
+            reply_to_listing(&mut s, http.accept().await, 200, installed.clone()).await;
+            assert_eq!(s.panel_scripts.installed().len(), 1);
+            assert_eq!(s.panel_scripts.installed()[0].id, "test.design");
+            http.quiet().await;
+
+            // Switching conversations in the same project (with launcher) through the real
+            // `Event::AgentHint(true)` stream-connect path keeps the already-listed catalogue.
+            let mut next_session = http.backend.clone();
+            next_session.session = "session-2".into();
+            s.loading_from_connected_workspace = true;
+            s.conversation_stream_connected = false;
+            s.panel_scripts.attach(Some(&next_session));
+            frame(&mut s);
+            s.panel_scripts.bind(Some(&next_session));
+            events.try_send(Event::AgentHint(true)).unwrap();
+            for _ in 0..4 {
+                frame(&mut s);
+            }
+            assert!(s.conversation_stream_connected);
+            assert_eq!(s.panel_scripts.installed().len(), 1);
+            http.quiet().await;
+
+            // Switching conversations in the same connected workspace without a launcher also keeps
+            // demand steady across the transient stream handoff and real `AgentHint(true)`.
+            s.screen = crate::Screen::Chat { launcher: None };
+            let mut third_session = http.backend.clone();
+            third_session.session = "session-3".into();
+            s.loading_from_connected_workspace = true;
+            s.conversation_stream_connected = false;
+            s.panel_scripts.attach(Some(&third_session));
+            frame(&mut s);
+            s.panel_scripts.bind(Some(&third_session));
+            events.try_send(Event::AgentHint(true)).unwrap();
+            for _ in 0..4 {
+                frame(&mut s);
+            }
+            assert!(s.conversation_stream_connected);
+            assert_eq!(s.panel_scripts.installed().len(), 1);
+            http.quiet().await;
+
+            // A real disconnect while a listing is in flight must fence the pre-disconnect reply
+            // even if `Event::Preferences` sets `conversation_stream_connected` before
+            // `Event::AgentHint(true)` arrives.
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            let pre_disconnect = http.accept().await;
+            events.try_send(Event::ConnectionLost).unwrap();
+            frame(&mut s);
+            events
+                .try_send(Event::Preferences(
+                    codenomad_client::settings::Owner::Config,
+                ))
+                .unwrap();
+            events.try_send(Event::AgentHint(true)).unwrap();
+            frame(&mut s);
+            let mut post_reconnect_row = package_row();
+            post_reconnect_row["digest"] = json!("after-reconnect");
+            reply_to_listing(&mut s, pre_disconnect, 200, json!([])).await;
+            assert_eq!(s.panel_scripts.installed().len(), 1);
+            reply_to_listing(
+                &mut s,
+                http.accept().await,
+                200,
+                json!([post_reconnect_row]),
+            )
+            .await;
+            assert_eq!(s.panel_scripts.installed()[0].digest, "after-reconnect");
+            http.quiet().await;
+
+            // Even with an authenticated launcher where `ConnectionLost` + `Preferences` +
+            // `AgentHint(true)` drain in one frame while the panel is hidden, reopening the panel
+            // fences the pre-disconnect in-flight reply and fetches fresh inventory.
+            s.screen = crate::Screen::Chat {
+                launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
+            };
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            let hidden_pre_disconnect = http.accept().await;
+            crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
+            frame(&mut s);
+            events.try_send(Event::ConnectionLost).unwrap();
+            events
+                .try_send(Event::Preferences(
+                    codenomad_client::settings::Owner::Config,
+                ))
+                .unwrap();
+            events.try_send(Event::AgentHint(true)).unwrap();
+            frame(&mut s);
+            crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
+            frame(&mut s);
+            reply_to_listing(&mut s, hidden_pre_disconnect, 200, json!([])).await;
+            assert_eq!(s.panel_scripts.installed()[0].digest, "after-reconnect");
+            reply_to_listing(&mut s, http.accept().await, 200, installed.clone()).await;
+            assert_eq!(s.panel_scripts.installed()[0].digest, "reviewed");
+            http.quiet().await;
+
+            // Explicit refresh revalidates both the installed inventory and the online catalogue.
+            s.panel_scripts.refresh(&s.wake);
+            let mut seen_list = false;
+            let mut seen_catalog = false;
+            for _ in 0..2 {
+                let request = http.accept().await;
+                if request.header.starts_with("GET /api/panel-scripts ") {
+                    seen_list = true;
+                    reply_to_listing(&mut s, request, 200, installed.clone()).await;
+                } else {
+                    assert!(
+                        request
+                            .header
+                            .starts_with("GET /api/panel-scripts/catalog ")
+                    );
+                    seen_catalog = true;
+                    request.reply(200, json!([])).await;
+                }
+            }
+            assert!(seen_list && seen_catalog);
+            until(&mut s, |host| !host.reading()).await;
+            http.quiet().await;
+
+            // A mutation revalidates immediately after settling.
+            let target = s.panel_scripts.installed()[0].clone();
+            s.panel_scripts.set_enabled(&target, true, &s.wake);
+            let mutate = http.accept().await;
+            assert!(
+                mutate
+                    .header
+                    .starts_with("PATCH /api/panel-scripts/test.design ")
+            );
+            mutate.reply(200, json!({"ok": true})).await;
+            until(&mut s, |host| host.changing.is_none()).await;
+            reply_to_listing(&mut s, http.accept().await, 200, installed).await;
+            http.quiet().await;
+
+            // Changing project/workspace clears the prior listing and fetches once for the new one.
+            let mut other_project = http.backend.clone();
+            other_project.workspace = "workspace-other".into();
+            other_project.session = "session-other".into();
+            s.panel_scripts.attach(Some(&other_project));
+            assert!(s.panel_scripts.installed().is_empty());
+            frame(&mut s);
+            settle_listing(&mut s, &http).await;
+            for _ in 0..4 {
+                frame(&mut s);
+            }
+            http.quiet().await;
         });
     }
 }
