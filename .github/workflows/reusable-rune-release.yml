@@ -148,6 +148,21 @@ jobs:
                 fi
               fi
             fi
+
+            for server_file in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+              rc=0
+              SERVER_SRC=$(fetch_repo_file "$server_file" "$sha") || rc=$?
+              if (( rc == 1 )); then
+                echo "Refusing release commit ${sha}: ${server_file} is missing" >&2
+                exit 1
+              elif (( rc != 0 )); then
+                exit 1
+              fi
+              if ! grep -Fq 'macos_bundle_resources_dir' <<< "$SERVER_SRC"; then
+                echo "Refusing release commit ${sha}: ${server_file} predates macOS Contents/Resources bundle resource resolution" >&2
+                exit 1
+              fi
+            done
           }
 
           fetch_package_version() {
@@ -227,16 +242,14 @@ jobs:
               PLAN_ZIP=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-release-plan-XXXXXX")
               trap 'rm -f "$PLAN_ZIP"' EXIT
               gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$PLAN_ZIP"
-              if [[ -n "$ARTIFACT_DIGEST" ]]; then
-                if ! [[ "$ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                  echo "Unexpected digest format for rune-release-plan artifact ${ARTIFACT_ID}" >&2
-                  exit 1
-                fi
-                read -r ZIP_SHA256 _ < <(sha256sum "$PLAN_ZIP")
-                if [[ "sha256:${ZIP_SHA256}" != "$ARTIFACT_DIGEST" ]]; then
-                  echo "Digest mismatch for rune-release-plan artifact ${ARTIFACT_ID}" >&2
-                  exit 1
-                fi
+              if ! [[ "$ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "Missing or invalid digest for rune-release-plan artifact ${ARTIFACT_ID}" >&2
+                exit 1
+              fi
+              read -r ZIP_SHA256 _ < <(sha256sum "$PLAN_ZIP")
+              if [[ "sha256:${ZIP_SHA256}" != "$ARTIFACT_DIGEST" ]]; then
+                echo "Digest mismatch for rune-release-plan artifact ${ARTIFACT_ID}" >&2
+                exit 1
               fi
               if [[ "$(unzip -Z1 "$PLAN_ZIP")" != "rune-release-plan.txt" ]]; then
                 echo "Unexpected archive entries in rune-release-plan artifact ${ARTIFACT_ID}" >&2
@@ -983,28 +996,22 @@ jobs:
           "sha256=$sha256" >> $env:GITHUB_OUTPUT
           "release_signed=$releaseSigned" >> $env:GITHUB_OUTPUT
 
-  build-rune-macos:
-    name: build-rune-macos-${{ matrix.arch_label }}
+  build-rune-macos-arm64:
     needs: [gate, prepare-release, build-rune-web]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            arch_label: arm64
-          - runner: macos-15-intel
-            arch_label: x64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     timeout-minutes: 120
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.bundle.outputs.sha256 }}
     env:
       BASE_VERSION: ${{ needs.gate.outputs.base_version }}
       VERSION: ${{ needs.gate.outputs.version }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-      ARCH_LABEL: ${{ matrix.arch_label }}
+      ARCH_LABEL: arm64
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
@@ -1012,6 +1019,17 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+
+      - name: Verify server supports macOS Contents/Resources layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+            if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
+              echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
+              exit 1
+            fi
+          done
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
@@ -1022,14 +1040,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
-
-      - name: Ensure NASM on Intel macOS
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null 2>&1; then
-            brew install nasm
-          fi
 
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
@@ -1052,7 +1062,7 @@ jobs:
             '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-web-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
             <<< "$META" >/dev/null
           EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
-          ZIP_PATH=$(mktemp "${RUNNER_TEMP}/rune-web-XXXXXX.zip")
+          ZIP_PATH=$(mktemp "${RUNNER_TEMP}/rune-web-zip-XXXXXX")
           trap 'rm -f "$ZIP_PATH"' EXIT
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
           read -r ZIP_SHA256 _ < <(shasum -a 256 "$ZIP_PATH")
@@ -1092,7 +1102,8 @@ jobs:
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
-      - name: Assemble unsigned macOS .app bundle
+      - name: Assemble unsigned macOS arm64 .app bundle
+        id: bundle
         shell: bash
         run: |
           set -euo pipefail
@@ -1136,18 +1147,193 @@ jobs:
           fi
           ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+          read -r ARCHIVE_SHA256 _ < <(shasum -a 256 "$ARCHIVE")
+          echo "sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload unsigned macOS bundle artifact
+      - name: Upload unsigned macOS arm64 bundle artifact
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-macos-unsigned-${{ matrix.arch_label }}-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-macos-${{ matrix.arch_label }}-${{ env.VERSION }}-unsigned.app.tar.gz
+          name: rune-macos-unsigned-arm64-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-macos-arm64-${{ env.VERSION }}-unsigned.app.tar.gz
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 7
+
+  build-rune-macos-x64:
+    needs: [gate, prepare-release, build-rune-web]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.bundle.outputs.sha256 }}
+    env:
+      BASE_VERSION: ${{ needs.gate.outputs.base_version }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+      ARCH_LABEL: x64
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Verify server supports macOS Contents/Resources layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+            if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
+              echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
+              exit 1
+            fi
+          done
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Ensure NASM on Intel macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v nasm >/dev/null 2>&1; then
+            brew install nasm
+          fi
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Download and verify shared desktop resources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+          jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+            '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-web-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+            <<< "$META" >/dev/null
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp "${RUNNER_TEMP}/rune-web-zip-XXXXXX")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(shasum -a 256 "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "rune-web artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          python3 - "$ZIP_PATH" "rune-web.tar" "${RUNNER_TEMP}/rune-web.tar" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          read -r ACTUAL_SHA256 _ < <(shasum -a 256 "${RUNNER_TEMP}/rune-web.tar")
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "rune-web.tar SHA-256 mismatch (got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256})" >&2
+            exit 1
+          fi
+
+      - name: Extract shared desktop resources
+        shell: bash
+        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+
+      - name: Build codenomad-rs and codenomad-rune (public key only)
+        shell: bash
+        env:
+          CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist -p codenomad-rune-app
+
+      - name: Assemble unsigned macOS x64 .app bundle
+        id: bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="target/rune-macos-stage"
+          APP="${STAGE}/CodeNomad Rune.app"
+          rm -rf "$STAGE" "target/rune-release"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "target/rune-release"
+          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
+          cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
+          chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
+          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          cp -R target/rune-web "${APP}/Contents/Resources/public"
+          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cat > "${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>CodeNomad Rune</string>
+            <key>CFBundleExecutable</key><string>codenomad-rune</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundleIdentifier</key><string>ai.neuralnomads.codenomad.rune</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>CodeNomad Rune</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${BASE_VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
+          xattr -cr "$APP"
+          MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+          if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
+            echo "Unexpected entries in Contents/MacOS (only Mach-O binaries are permitted):" >&2
+            printf '%s\n' "$MACOS_ENTRIES" >&2
+            exit 1
+          fi
+          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+          read -r ARCHIVE_SHA256 _ < <(shasum -a 256 "$ARCHIVE")
+          echo "sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned macOS x64 bundle artifact
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-macos-unsigned-x64-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-macos-x64-${{ env.VERSION }}-unsigned.app.tar.gz
           overwrite: false
           if-no-files-found: error
           retention-days: 7
 
   sign-rune-macos:
-    needs: [gate, prepare-release, build-rune-macos]
+    needs: [gate, prepare-release, build-rune-macos-arm64, build-rune-macos-x64]
     if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
@@ -1161,46 +1347,42 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
-      - name: Download and verify unsigned macOS bundles
+      - name: Download, extract, and verify unsigned macOS bundles
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARM64_ARTIFACT_ID: ${{ needs.build-rune-macos-arm64.outputs.artifact_id }}
+          ARM64_SHA256: ${{ needs.build-rune-macos-arm64.outputs.sha256 }}
+          X64_ARTIFACT_ID: ${{ needs.build-rune-macos-x64.outputs.artifact_id }}
+          X64_SHA256: ${{ needs.build-rune-macos-x64.outputs.sha256 }}
         run: |
           set -euo pipefail
-          JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100")
-          ARTIFACTS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")
           UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
           rm -rf "$UNSIGNED_DIR"
           mkdir -p "$UNSIGNED_DIR"
 
-          for ARCH_LABEL in arm64 x64; do
-            JOB_NAME="build-rune-macos-${ARCH_LABEL}"
-            ATTEMPT=$(jq -r --arg job "$JOB_NAME" '
-              [.[].jobs[] | select((.name == $job or (.name | endswith(" / " + $job))) and .conclusion == "success") | .run_attempt]
-              | if length == 1 then .[0] else error("Expected exactly one succeeded job for " + $job) end
-            ' <<< "$JOBS")
-            [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          download_and_extract_bundle() {
+            local arch_label="$1" expected_macho_arch="$2" artifact_id="$3" expected_sha256="$4"
+            [[ "$artifact_id" =~ ^[0-9]+$ ]]
+            [[ "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]
+            local meta expected_digest zip_path zip_sha256 expected_tar unsigned_tar actual_sha256 stage app
+            meta=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}")
+            jq -e --argjson id "$artifact_id" --argjson run_id "$GITHUB_RUN_ID" --arg rx "^rune-macos-unsigned-${arch_label}-a[1-9][0-9]*$" \
+              '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test($rx)) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+              <<< "$meta" >/dev/null
+            expected_digest=$(jq -r '.digest' <<< "$meta")
 
-            ART_NAME="rune-macos-unsigned-${ARCH_LABEL}-a${ATTEMPT}"
-            META=$(jq -c --arg name "$ART_NAME" --argjson run_id "$GITHUB_RUN_ID" '
-              [.[].artifacts[] | select(.name == $name and .expired == false and .workflow_run.id == $run_id)]
-              | if length == 1 then .[0] else error("Expected exactly one non-expired artifact for " + $name) end
-            ' <<< "$ARTIFACTS")
-            ARTIFACT_ID=$(jq -r '.id' <<< "$META")
-            EXPECTED_DIGEST=$(jq -r '.digest // empty' <<< "$META")
-            [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-            [[ "$EXPECTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-
-            ZIP_PATH=$(mktemp "${RUNNER_TEMP}/macos-unsigned-${ARCH_LABEL}-XXXXXX.zip")
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
-            read -r ZIP_SHA256 _ < <(shasum -a 256 "$ZIP_PATH")
-            if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
-              rm -f "$ZIP_PATH"
-              echo "Digest mismatch for ${ART_NAME} (${ARTIFACT_ID}): got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST}" >&2
+            zip_path=$(mktemp "${RUNNER_TEMP}/macos-unsigned-${arch_label}-zip-XXXXXX")
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            read -r zip_sha256 _ < <(shasum -a 256 "$zip_path")
+            if [[ "sha256:${zip_sha256}" != "$expected_digest" ]]; then
+              rm -f "$zip_path"
+              echo "Digest mismatch for unsigned macOS ${arch_label} artifact (${artifact_id}): got sha256:${zip_sha256}, expected ${expected_digest}" >&2
               exit 1
             fi
-            EXPECTED_TAR="CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
-            python3 - "$ZIP_PATH" "$EXPECTED_TAR" "${UNSIGNED_DIR}/${EXPECTED_TAR}" <<'PY'
+            expected_tar="CodeNomad-Rune-macos-${arch_label}-${VERSION}-unsigned.app.tar.gz"
+            unsigned_tar="${UNSIGNED_DIR}/${expected_tar}"
+            python3 - "$zip_path" "$expected_tar" "$unsigned_tar" <<'PY'
           import shutil, stat, sys, zipfile
           zip_path, expected, out_file = sys.argv[1:4]
           with zipfile.ZipFile(zip_path) as zf:
@@ -1212,8 +1394,79 @@ jobs:
               with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
                   shutil.copyfileobj(src, dst)
           PY
-            rm -f "$ZIP_PATH"
-          done
+            rm -f "$zip_path"
+            read -r actual_sha256 _ < <(shasum -a 256 "$unsigned_tar")
+            if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+              echo "Unsigned macOS ${arch_label} tarball SHA-256 mismatch: got ${actual_sha256}, expected ${expected_sha256}" >&2
+              exit 1
+            fi
+
+            stage="${RUNNER_TEMP}/rune-macos-stage-${arch_label}"
+            app="${stage}/CodeNomad Rune.app"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            python3 - "$unsigned_tar" "$stage" <<'PY'
+          import os, posixpath, shutil, sys, tarfile
+          tar_path, stage_dir = sys.argv[1:3]
+          stage_real = os.path.realpath(stage_dir)
+          with tarfile.open(tar_path, "r:gz") as tf:
+              for m in tf.getmembers():
+                  if not (m.isreg() or m.isdir()):
+                      raise SystemExit(f"Refusing non-regular/non-directory entry in macOS tarball: {m.name} (type={m.type!r})")
+                  if posixpath.isabs(m.name):
+                      raise SystemExit(f"Refusing absolute path in macOS tarball: {m.name}")
+                  parts = [p for p in m.name.split("/") if p not in ("", ".")]
+                  if not parts or any(p == ".." for p in parts) or parts[0] != "CodeNomad Rune.app":
+                      raise SystemExit(f"Refusing out-of-bundle path in macOS tarball: {m.name}")
+                  dest = os.path.join(stage_real, *parts)
+                  if os.path.commonpath([stage_real, dest]) != stage_real:
+                      raise SystemExit(f"Refusing escaped path in macOS tarball: {m.name}")
+                  if m.isdir():
+                      os.makedirs(dest, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(dest), exist_ok=True)
+                      src = tf.extractfile(m)
+                      if src is None:
+                          raise SystemExit(f"Could not read regular file entry: {m.name}")
+                      with src, open(dest, "wb") as dst:
+                          shutil.copyfileobj(src, dst)
+                      os.chmod(dest, m.mode & 0o777)
+          PY
+            rm -f "$unsigned_tar"
+
+            if [[ ! -d "$app" || -L "$app" || ! -d "${app}/Contents/MacOS" || -L "${app}/Contents/MacOS" ]]; then
+              echo "Invalid macOS .app bundle structure for ${arch_label}" >&2
+              exit 1
+            fi
+            xattr -cr "$app"
+            local macos_entries expected_entries bin actual_arch
+            macos_entries="$(find "${app}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+            expected_entries="$(printf 'codenomad-rs\ncodenomad-rune')"
+            if [[ "$macos_entries" != "$expected_entries" ]]; then
+              echo "Unexpected entries in Contents/MacOS for ${arch_label} (only Mach-O binaries are permitted):" >&2
+              printf '%s\n' "$macos_entries" >&2
+              exit 1
+            fi
+            for bin in codenomad-rs codenomad-rune; do
+              if [[ ! -f "${app}/Contents/MacOS/${bin}" || -L "${app}/Contents/MacOS/${bin}" ]]; then
+                echo "Expected regular executable at Contents/MacOS/${bin} for ${arch_label}" >&2
+                exit 1
+              fi
+              chmod 755 "${app}/Contents/MacOS/${bin}"
+              actual_arch="$(lipo -archs "${app}/Contents/MacOS/${bin}")"
+              if [[ "$actual_arch" != "$expected_macho_arch" ]]; then
+                echo "Unexpected Mach-O arch for ${arch_label} ${bin}: got '${actual_arch}', expected '${expected_macho_arch}'" >&2
+                exit 1
+              fi
+            done
+            if [[ ! -d "${app}/Contents/Resources/plugins" || ! -d "${app}/Contents/Resources/public" ]]; then
+              echo "Missing Contents/Resources/{plugins,public} in ${arch_label} bundle" >&2
+              exit 1
+            fi
+          }
+
+          download_and_extract_bundle "arm64" "arm64" "$ARM64_ARTIFACT_ID" "$ARM64_SHA256"
+          download_and_extract_bundle "x64" "x86_64" "$X64_ARTIFACT_ID" "$X64_SHA256"
 
       - name: Sign, optionally notarize, package, and verify macOS .app bundles
         id: sign-macos
@@ -1227,7 +1480,6 @@ jobs:
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           set -euo pipefail
-          UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
           RELEASE_DIR="${RUNNER_TEMP}/rune-macos-release"
           KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
           CERT_PATH="${RUNNER_TEMP}/codenomad-rune-signing.p12"
@@ -1307,54 +1559,8 @@ jobs:
           fi
 
           for ARCH_LABEL in arm64 x64; do
-            UNSIGNED_TAR="${UNSIGNED_DIR}/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
             STAGE="${RUNNER_TEMP}/rune-macos-stage-${ARCH_LABEL}"
             APP="${STAGE}/CodeNomad Rune.app"
-            rm -rf "$STAGE"
-            mkdir -p "$STAGE"
-
-            python3 - "$UNSIGNED_TAR" <<'PY'
-          import os, posixpath, sys, tarfile
-          with tarfile.open(sys.argv[1], "r:gz") as tf:
-              for m in tf.getmembers():
-                  if m.isdev():
-                      raise SystemExit(f"Refusing device entry in macOS tarball: {m.name}")
-                  norm = posixpath.normpath(m.name)
-                  if posixpath.isabs(m.name) or norm == ".." or norm.startswith("../"):
-                      raise SystemExit(f"Refusing unsafe path in macOS tarball: {m.name}")
-                  if norm != "CodeNomad Rune.app" and not norm.startswith("CodeNomad Rune.app/"):
-                      raise SystemExit(f"Refusing out-of-bundle entry in macOS tarball: {m.name}")
-                  if m.issym() or m.islnk():
-                      base = posixpath.dirname(norm) if m.issym() else ""
-                      target = posixpath.normpath(posixpath.join(base, m.linkname))
-                      if posixpath.isabs(m.linkname) or (target != "CodeNomad Rune.app" and not target.startswith("CodeNomad Rune.app/")):
-                          raise SystemExit(f"Refusing out-of-bundle link in macOS tarball: {m.name} -> {m.linkname}")
-          PY
-
-            tar -xzf "$UNSIGNED_TAR" -C "$STAGE"
-            if [[ ! -d "$APP" || -L "$APP" || ! -d "${APP}/Contents/MacOS" || -L "${APP}/Contents/MacOS" ]]; then
-              echo "Invalid macOS .app bundle structure for ${ARCH_LABEL}" >&2
-              exit 1
-            fi
-            xattr -cr "$APP"
-            MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
-            EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
-            if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
-              echo "Unexpected entries in Contents/MacOS for ${ARCH_LABEL} (only Mach-O binaries are permitted):" >&2
-              printf '%s\n' "$MACOS_ENTRIES" >&2
-              exit 1
-            fi
-            for bin in codenomad-rs codenomad-rune; do
-              if [[ ! -f "${APP}/Contents/MacOS/${bin}" || -L "${APP}/Contents/MacOS/${bin}" ]]; then
-                echo "Expected regular executable at Contents/MacOS/${bin} for ${ARCH_LABEL}" >&2
-                exit 1
-              fi
-              chmod 755 "${APP}/Contents/MacOS/${bin}"
-            done
-            if [[ ! -d "${APP}/Contents/Resources/plugins" || ! -d "${APP}/Contents/Resources/public" ]]; then
-              echo "Missing Contents/Resources/{plugins,public} in ${ARCH_LABEL} bundle" >&2
-              exit 1
-            fi
 
             NOTARIZED=false
             if [[ "$SIGN_SECRETS" -eq 3 ]]; then
@@ -1469,33 +1675,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-rune-linux:
-    name: build-rune-linux-${{ matrix.arch_label }}
+  build-rune-linux-x64:
     needs: [gate, prepare-release, build-rune-web]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            arch_label: x64
-            appimage_arch: x86_64
-            glibc_max: "2.35"
-          - runner: ubuntu-24.04-arm
-            arch_label: arm64
-            appimage_arch: aarch64
-            glibc_max: "2.39"
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-      ARCH_LABEL: ${{ matrix.arch_label }}
-      APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
-      GLIBC_MAX: ${{ matrix.glibc_max }}
+      ARCH_LABEL: x64
+      APPIMAGE_ARCH: x86_64
+      GLIBC_MAX: "2.35"
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
@@ -1598,7 +1794,8 @@ jobs:
         run: |
           bash scripts/rune/check-glibc.sh "$GLIBC_MAX" target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 
-      - name: Assemble AppDir and build Linux AppImage
+      - name: Assemble AppDir and build Linux x64 AppImage
+        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -1634,12 +1831,184 @@ jobs:
           OUT="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
           APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUT"
           chmod 755 "$OUT"
+          read -r OUT_SHA256 _ < <(sha256sum "$OUT")
+          echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Linux release artifact
+      - name: Upload Linux x64 release artifact
+        id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rune-release-linux-${{ matrix.arch_label }}-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-linux-${{ matrix.arch_label }}-${{ env.VERSION }}.AppImage
+          name: rune-release-linux-x64-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-linux-x64-${{ env.VERSION }}.AppImage
+          overwrite: false
+          if-no-files-found: error
+          retention-days: 7
+
+  build-rune-linux-arm64:
+    needs: [gate, prepare-release, build-rune-web]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+      ARCH_LABEL: arm64
+      APPIMAGE_ARCH: aarch64
+      GLIBC_MAX: "2.39"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            mesa-vulkan-drivers \
+            libvulkan1 \
+            nasm
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Download and verify shared desktop resources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build-rune-web.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build-rune-web.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}")
+          jq -e --argjson id "$ARTIFACT_ID" --argjson run_id "$GITHUB_RUN_ID" \
+            '.id == $id and .workflow_run.id == $run_id and .expired == false and (.name | test("^rune-web-a[1-9][0-9]*$")) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))' \
+            <<< "$META" >/dev/null
+          EXPECTED_DIGEST=$(jq -r '.digest' <<< "$META")
+          ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/rune-web-XXXXXX")
+          trap 'rm -f "$ZIP_PATH"' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
+          read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
+          if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
+            echo "rune-web artifact zip digest mismatch (got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST})" >&2
+            exit 1
+          fi
+          python3 - "$ZIP_PATH" "rune-web.tar" "${RUNNER_TEMP}/rune-web.tar" <<'PY'
+          import shutil, stat, sys, zipfile
+          zip_path, expected, out_file = sys.argv[1:4]
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) != 1 or infos[0].filename != expected:
+                  raise SystemExit(f"Unexpected zip entries: {[i.filename for i in infos]}")
+              if stat.S_ISLNK(infos[0].external_attr >> 16):
+                  raise SystemExit(f"Refusing symlink entry: {expected}")
+              with zf.open(infos[0], "r") as src, open(out_file, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          PY
+          read -r ACTUAL_SHA256 _ < <(sha256sum "${RUNNER_TEMP}/rune-web.tar")
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "rune-web.tar SHA-256 mismatch (got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256})" >&2
+            exit 1
+          fi
+
+      - name: Extract shared desktop resources
+        shell: bash
+        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+
+      - name: Build codenomad-rs and codenomad-rune (public key only)
+        shell: bash
+        env:
+          CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist -p codenomad-rune-app
+
+      - name: Check Linux glibc compatibility
+        shell: bash
+        run: |
+          bash scripts/rune/check-glibc.sh "$GLIBC_MAX" target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
+
+      - name: Assemble AppDir and build Linux arm64 AppImage
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPDIR="target/rune-appdir"
+          rm -rf "$APPDIR" "target/rune-release"
+          mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
+          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
+          cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
+          chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
+          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          cp -R target/rune-web "${APPDIR}/usr/bin/public"
+          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
+          cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=CodeNomad Rune
+          Exec=codenomad-rune
+          Icon=codenomad-rune
+          StartupWMClass=codenomad-rune
+          Type=Application
+          Categories=Development;
+          StartupNotify=true
+          EOF
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/codenomad-rune" "$@"
+          EOF
+          chmod 755 "${APPDIR}/AppRun"
+
+          APPIMAGETOOL="${RUNNER_TEMP}/appimagetool-${APPIMAGE_ARCH}.AppImage"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGETOOL"
+          chmod 755 "$APPIMAGETOOL"
+          OUT="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUT"
+          chmod 755 "$OUT"
+          read -r OUT_SHA256 _ < <(sha256sum "$OUT")
+          echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux arm64 release artifact
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-release-linux-arm64-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-linux-arm64-${{ env.VERSION }}.AppImage
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -1846,6 +2215,117 @@ jobs:
           "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
           echo "ANDROID_BUILD_TOOLS=${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_ENV"
 
+      - name: Verify unsigned Android APK manifest before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          if [[ "$CHANNEL" == stable && "$ANDROID_RELEASE" != true ]]; then
+            echo "Stable Rune releases with Android enabled require a release APK" >&2
+            exit 1
+          fi
+          XMLTREE=$("${ANDROID_BUILD_TOOLS}/aapt2" dump xmltree "$APK" --file AndroidManifest.xml)
+          BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK")
+          python3 - "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_RELEASE" "$XMLTREE" "$BADGING" <<'PY'
+          import re, sys
+
+          exp_pkg, exp_code_str, exp_ver, req_release_str, xmltree, badging = sys.argv[1:7]
+          exp_code = int(exp_code_str)
+          req_release = (req_release_str == "true")
+
+          def parse_int_attr(raw):
+              m = re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?(0x[0-9a-fA-F]+|-?\d+)", raw.strip())
+              if not m:
+                  raise SystemExit(f"Non-numeric Android manifest integer attribute: {raw!r}")
+              return int(m.group(1), 0)
+
+          def parse_str_attr(raw):
+              m = re.match(r'^"((?:[^"\\]|\\.)*)"', raw.strip())
+              if not m:
+                  raise SystemExit(f"Malformed Android manifest string attribute: {raw!r}")
+              return m.group(1).replace(r'\"', '"').replace(r'\\', '\\')
+
+          stack = []
+          manifest_attrs = {}
+          app_attrs = {}
+          manifest_seen = 0
+          app_seen = 0
+          for line in xmltree.splitlines():
+              stripped = line.lstrip(" ")
+              indent = len(line) - len(stripped)
+              if stripped.startswith("E: "):
+                  elem = stripped[3:].split()[0]
+                  while stack and stack[-1][0] >= indent:
+                      stack.pop()
+                  stack.append((indent, elem))
+                  if len(stack) == 1 and elem == "manifest":
+                      manifest_seen += 1
+                  elif len(stack) == 2 and stack[0][1] == "manifest" and elem == "application":
+                      app_seen += 1
+              elif stripped.startswith("A: ") and stack:
+                  body = stripped[3:]
+                  if "=" not in body:
+                      continue
+                  k, v = body.split("=", 1)
+                  k = k.strip()
+                  v = v.strip()
+                  if len(stack) == 1 and stack[0][1] == "manifest":
+                      if k in manifest_attrs:
+                          raise SystemExit(f"Duplicate manifest attribute: {k}")
+                      manifest_attrs[k] = v
+                  elif len(stack) == 2 and stack[0][1] == "manifest" and stack[1][1] == "application":
+                      if k in app_attrs:
+                          raise SystemExit(f"Duplicate application attribute: {k}")
+                      app_attrs[k] = v
+
+          if manifest_seen != 1 or app_seen != 1:
+              raise SystemExit(f"Unexpected AndroidManifest.xml structure (manifest={manifest_seen}, application={app_seen})")
+
+          def find_attr(attrs, res_id=None, exact=None):
+              hits = []
+              for k, v in attrs.items():
+                  if exact is not None and k == exact:
+                      hits.append(v)
+                  elif res_id is not None and f"({res_id})" in k:
+                      hits.append(v)
+              if len(hits) > 1:
+                  raise SystemExit(f"Ambiguous Android manifest attribute ({exact or res_id})")
+              return hits[0] if hits else None
+
+          pkg_raw = find_attr(manifest_attrs, exact="package")
+          if pkg_raw is None or parse_str_attr(pkg_raw) != exp_pkg:
+              raise SystemExit(f"APK manifest package mismatch: got {pkg_raw!r}, expected {exp_pkg!r}")
+
+          ver_code_raw = find_attr(manifest_attrs, res_id="0x0101021b")
+          if ver_code_raw is None or parse_int_attr(ver_code_raw) != exp_code:
+              raise SystemExit(f"APK manifest versionCode mismatch: got {ver_code_raw!r}, expected {exp_code}")
+
+          ver_code_major_raw = find_attr(manifest_attrs, res_id="0x01010576")
+          if ver_code_major_raw is not None and parse_int_attr(ver_code_major_raw) != 0:
+              raise SystemExit(f"APK manifest versionCodeMajor must be absent or 0: got {ver_code_major_raw!r}")
+
+          ver_name_raw = find_attr(manifest_attrs, res_id="0x0101021c")
+          if ver_name_raw is None or parse_str_attr(ver_name_raw) != exp_ver:
+              raise SystemExit(f"APK manifest versionName mismatch: got {ver_name_raw!r}, expected {exp_ver!r}")
+
+          debug_raw = find_attr(app_attrs, res_id="0x0101000f")
+          if req_release and debug_raw is not None:
+              m_bool = re.fullmatch(r"(?:\(type 0x12\))?(0x[0-9a-fA-F]+|true|false)", debug_raw.strip(), re.I)
+              if not m_bool or m_bool.group(1).lower() not in ("0x0", "0x00000000", "false"):
+                  raise SystemExit(f"Refusing debuggable release APK (android:debuggable={debug_raw!r})")
+
+          pkg_lines = [l for l in badging.splitlines() if l.startswith("package: ")]
+          if len(pkg_lines) != 1:
+              raise SystemExit(f"Expected exactly one package: line in aapt2 badging, found {len(pkg_lines)}")
+          fields = dict(re.findall(r"([A-Za-z0-9_]+)='([^']*)'", pkg_lines[0]))
+          if fields.get("name") != exp_pkg or fields.get("versionCode") != exp_code_str or fields.get("versionName") != exp_ver:
+              raise SystemExit(f"APK badging package header mismatch: {pkg_lines[0]}")
+          if fields.get("versionCodeMajor", "0") != "0":
+              raise SystemExit(f"APK badging versionCodeMajor must be absent or 0: {pkg_lines[0]}")
+          if req_release and any(l.strip() == "application-debuggable" for l in badging.splitlines()):
+              raise SystemExit("Refusing debuggable release APK (aapt2 badging)")
+          PY
+
       - name: Sign Android APK with stable keystore when configured
         id: android-signing
         shell: bash
@@ -1936,16 +2416,108 @@ jobs:
             echo "Stable Rune releases with Android enabled require a signed release APK" >&2
             exit 1
           fi
+          XMLTREE=$("${ANDROID_BUILD_TOOLS}/aapt2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK_PATH")
-          if ! grep -Fq "package: name='ai.neuralnomads.codenomad.rune' versionCode='${ANDROID_VERSION_CODE}' versionName='${VERSION}'" <<< "$BADGING"; then
-            echo "APK badging does not match expected package ai.neuralnomads.codenomad.rune, versionCode=${ANDROID_VERSION_CODE}, versionName=${VERSION}" >&2
-            exit 1
-          fi
+          python3 - "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_SIGNED" "$XMLTREE" "$BADGING" <<'PY'
+          import re, sys
+
+          exp_pkg, exp_code_str, exp_ver, req_release_str, xmltree, badging = sys.argv[1:7]
+          exp_code = int(exp_code_str)
+          req_release = (req_release_str == "true")
+
+          def parse_int_attr(raw):
+              m = re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?(0x[0-9a-fA-F]+|-?\d+)", raw.strip())
+              if not m:
+                  raise SystemExit(f"Non-numeric Android manifest integer attribute: {raw!r}")
+              return int(m.group(1), 0)
+
+          def parse_str_attr(raw):
+              m = re.match(r'^"((?:[^"\\]|\\.)*)"', raw.strip())
+              if not m:
+                  raise SystemExit(f"Malformed Android manifest string attribute: {raw!r}")
+              return m.group(1).replace(r'\"', '"').replace(r'\\', '\\')
+
+          stack = []
+          manifest_attrs = {}
+          app_attrs = {}
+          manifest_seen = 0
+          app_seen = 0
+          for line in xmltree.splitlines():
+              stripped = line.lstrip(" ")
+              indent = len(line) - len(stripped)
+              if stripped.startswith("E: "):
+                  elem = stripped[3:].split()[0]
+                  while stack and stack[-1][0] >= indent:
+                      stack.pop()
+                  stack.append((indent, elem))
+                  if len(stack) == 1 and elem == "manifest":
+                      manifest_seen += 1
+                  elif len(stack) == 2 and stack[0][1] == "manifest" and elem == "application":
+                      app_seen += 1
+              elif stripped.startswith("A: ") and stack:
+                  body = stripped[3:]
+                  if "=" not in body:
+                      continue
+                  k, v = body.split("=", 1)
+                  k = k.strip()
+                  v = v.strip()
+                  if len(stack) == 1 and stack[0][1] == "manifest":
+                      if k in manifest_attrs:
+                          raise SystemExit(f"Duplicate manifest attribute: {k}")
+                      manifest_attrs[k] = v
+                  elif len(stack) == 2 and stack[0][1] == "manifest" and stack[1][1] == "application":
+                      if k in app_attrs:
+                          raise SystemExit(f"Duplicate application attribute: {k}")
+                      app_attrs[k] = v
+
+          if manifest_seen != 1 or app_seen != 1:
+              raise SystemExit(f"Unexpected AndroidManifest.xml structure (manifest={manifest_seen}, application={app_seen})")
+
+          def find_attr(attrs, res_id=None, exact=None):
+              hits = []
+              for k, v in attrs.items():
+                  if exact is not None and k == exact:
+                      hits.append(v)
+                  elif res_id is not None and f"({res_id})" in k:
+                      hits.append(v)
+              if len(hits) > 1:
+                  raise SystemExit(f"Ambiguous Android manifest attribute ({exact or res_id})")
+              return hits[0] if hits else None
+
+          pkg_raw = find_attr(manifest_attrs, exact="package")
+          if pkg_raw is None or parse_str_attr(pkg_raw) != exp_pkg:
+              raise SystemExit(f"APK manifest package mismatch: got {pkg_raw!r}, expected {exp_pkg!r}")
+
+          ver_code_raw = find_attr(manifest_attrs, res_id="0x0101021b")
+          if ver_code_raw is None or parse_int_attr(ver_code_raw) != exp_code:
+              raise SystemExit(f"APK manifest versionCode mismatch: got {ver_code_raw!r}, expected {exp_code}")
+
+          ver_code_major_raw = find_attr(manifest_attrs, res_id="0x01010576")
+          if ver_code_major_raw is not None and parse_int_attr(ver_code_major_raw) != 0:
+              raise SystemExit(f"APK manifest versionCodeMajor must be absent or 0: got {ver_code_major_raw!r}")
+
+          ver_name_raw = find_attr(manifest_attrs, res_id="0x0101021c")
+          if ver_name_raw is None or parse_str_attr(ver_name_raw) != exp_ver:
+              raise SystemExit(f"APK manifest versionName mismatch: got {ver_name_raw!r}, expected {exp_ver!r}")
+
+          debug_raw = find_attr(app_attrs, res_id="0x0101000f")
+          if req_release and debug_raw is not None:
+              m_bool = re.fullmatch(r"(?:\(type 0x12\))?(0x[0-9a-fA-F]+|true|false)", debug_raw.strip(), re.I)
+              if not m_bool or m_bool.group(1).lower() not in ("0x0", "0x00000000", "false"):
+                  raise SystemExit(f"Refusing debuggable signed APK (android:debuggable={debug_raw!r})")
+
+          pkg_lines = [l for l in badging.splitlines() if l.startswith("package: ")]
+          if len(pkg_lines) != 1:
+              raise SystemExit(f"Expected exactly one package: line in aapt2 badging, found {len(pkg_lines)}")
+          fields = dict(re.findall(r"([A-Za-z0-9_]+)='([^']*)'", pkg_lines[0]))
+          if fields.get("name") != exp_pkg or fields.get("versionCode") != exp_code_str or fields.get("versionName") != exp_ver:
+              raise SystemExit(f"APK badging package header mismatch: {pkg_lines[0]}")
+          if fields.get("versionCodeMajor", "0") != "0":
+              raise SystemExit(f"APK badging versionCodeMajor must be absent or 0: {pkg_lines[0]}")
+          if req_release and any(l.strip() == "application-debuggable" for l in badging.splitlines()):
+              raise SystemExit("Refusing debuggable signed APK (aapt2 badging)")
+          PY
           if [[ "$ANDROID_SIGNED" == true ]]; then
-            if grep -Fq "application-debuggable" <<< "$BADGING"; then
-              echo "Refusing to publish a debuggable signed Android APK" >&2
-              exit 1
-            fi
             if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Missing expected Android signing certificate SHA-256 digest" >&2
               exit 1
@@ -1973,14 +2545,15 @@ jobs:
           retention-days: 7
 
   publish-rune-updater:
-    needs: [gate, prepare-release, sign-rune-windows, sign-rune-macos, build-rune-linux, sign-rune-android]
+    needs: [gate, prepare-release, sign-rune-windows, sign-rune-macos, build-rune-linux-x64, build-rune-linux-arm64, sign-rune-android]
     if: >-
       !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
       && needs.sign-rune-windows.result == 'success'
       && needs.sign-rune-macos.result == 'success'
-      && needs.build-rune-linux.result == 'success'
+      && needs.build-rune-linux-x64.result == 'success'
+      && needs.build-rune-linux-arm64.result == 'success'
       && (needs.sign-rune-android.result == 'success'
           || (inputs.include_android == false && needs.sign-rune-android.result == 'skipped'))
     runs-on: ubuntu-latest
@@ -2002,6 +2575,10 @@ jobs:
       MACOS_ARM64_SHA256: ${{ needs.sign-rune-macos.outputs.arm64_sha256 }}
       MACOS_X64_ARTIFACT_ID: ${{ needs.sign-rune-macos.outputs.x64_artifact_id }}
       MACOS_X64_SHA256: ${{ needs.sign-rune-macos.outputs.x64_sha256 }}
+      LINUX_X64_ARTIFACT_ID: ${{ needs.build-rune-linux-x64.outputs.artifact_id }}
+      LINUX_X64_SHA256: ${{ needs.build-rune-linux-x64.outputs.sha256 }}
+      LINUX_ARM64_ARTIFACT_ID: ${{ needs.build-rune-linux-arm64.outputs.artifact_id }}
+      LINUX_ARM64_SHA256: ${{ needs.build-rune-linux-arm64.outputs.sha256 }}
       ANDROID_ENABLED: ${{ needs.sign-rune-android.result == 'success' }}
       ANDROID_SIGNED: ${{ needs.sign-rune-android.outputs.signed }}
       ANDROID_ARTIFACT_ID: ${{ needs.sign-rune-android.outputs.artifact_id }}
@@ -2184,6 +2761,10 @@ jobs:
             "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz" "$MACOS_ARM64_SHA256"
           download_by_id "macos-x64" "$MACOS_X64_ARTIFACT_ID" '^rune-release-macos-x64-a[1-9][0-9]*$' \
             "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz" "$MACOS_X64_SHA256"
+          download_by_id "linux-x64" "$LINUX_X64_ARTIFACT_ID" '^rune-release-linux-x64-a[1-9][0-9]*$' \
+            "CodeNomad-Rune-linux-x64-${VERSION}.AppImage" "$LINUX_X64_SHA256"
+          download_by_id "linux-arm64" "$LINUX_ARM64_ARTIFACT_ID" '^rune-release-linux-arm64-a[1-9][0-9]*$' \
+            "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage" "$LINUX_ARM64_SHA256"
 
           if [[ "$ANDROID_ENABLED" == true ]]; then
             EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
@@ -2193,41 +2774,6 @@ jobs:
             download_by_id "android-arm64" "$ANDROID_ARTIFACT_ID" '^rune-release-android-arm64-a[1-9][0-9]*$' \
               "$EXPECTED_APK" "$ANDROID_SHA256"
           fi
-
-          JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100")
-          ARTIFACTS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")
-          for ARCH_LABEL in x64 arm64; do
-            JOB_NAME="build-rune-linux-${ARCH_LABEL}"
-            ATTEMPT=$(jq -r --arg job "$JOB_NAME" '
-              [.[].jobs[] | select((.name == $job or (.name | endswith(" / " + $job))) and .conclusion == "success") | .run_attempt]
-              | if length == 1 then .[0] else error("Expected exactly one succeeded job for " + $job) end
-            ' <<< "$JOBS")
-            [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
-
-            ART_NAME="rune-release-linux-${ARCH_LABEL}-a${ATTEMPT}"
-            META=$(jq -c --arg name "$ART_NAME" --argjson run_id "$GITHUB_RUN_ID" '
-              [.[].artifacts[] | select(.name == $name and .expired == false and .workflow_run.id == $run_id)]
-              | if length == 1 then .[0] else error("Expected exactly one non-expired artifact for " + $name) end
-            ' <<< "$ARTIFACTS")
-            ARTIFACT_ID=$(jq -r '.id' <<< "$META")
-            EXPECTED_DIGEST=$(jq -r '.digest // empty' <<< "$META")
-            [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-            [[ "$EXPECTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-
-            ZIP_PATH=$(mktemp --suffix=.zip "${RUNNER_TEMP}/artifact-linux-${ARCH_LABEL}-XXXXXX")
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$ZIP_PATH"
-            read -r ZIP_SHA256 _ < <(sha256sum "$ZIP_PATH")
-            if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
-              rm -f "$ZIP_PATH"
-              echo "Artifact zip digest mismatch for ${ART_NAME} (${ARTIFACT_ID}): got sha256:${ZIP_SHA256}, expected ${EXPECTED_DIGEST}" >&2
-              exit 1
-            fi
-            EXPECTED_FILE="CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
-            DEST_DIR="${ART_ROOT}/linux-${ARCH_LABEL}"
-            mkdir -p "$DEST_DIR"
-            extract_verified_zip "$ZIP_PATH" "$EXPECTED_FILE" "${DEST_DIR}/${EXPECTED_FILE}"
-            rm -f "$ZIP_PATH"
-          done
 
       - name: Upload desktop and Android release assets to draft
         shell: bash
