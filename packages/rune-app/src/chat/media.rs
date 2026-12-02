@@ -842,12 +842,17 @@ pub(super) fn tool<'a>(
     key: &'a str,
     pictures: &'a [crate::content::Picture],
 ) -> impl Iterator<Item = El> + 'a {
+    let mut image_number = 0usize;
     pictures.iter().enumerate().map(move |(i, picture)| {
+        if !picture.is_image() {
+            return super::attachments::tool_file(s, key, i, picture);
+        }
+        image_number += 1;
         let name = picture.name.clone().unwrap_or_else(|| {
             catalogue::format(
                 locale(),
                 "toolCall.image.label",
-                &[("number", &(i + 1).to_string())],
+                &[("number", &image_number.to_string())],
             )
         });
         view(

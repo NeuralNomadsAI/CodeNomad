@@ -31,6 +31,12 @@ enum DownloadSource {
         source: PictureSource,
         mime: String,
     },
+    ToolFile {
+        tool_key: String,
+        index: usize,
+        mime: String,
+        source: PictureSource,
+    },
 }
 
 impl DownloadSource {
@@ -43,6 +49,7 @@ impl DownloadSource {
                     PictureSource::Attachment(_) | PictureSource::Deferred(_)
                 )
             }
+            Self::ToolFile { .. } => false,
         }
     }
 }
@@ -170,6 +177,9 @@ impl Reader {
                     platform::reads::cancellable(&cancelled, source.bytes(backend.as_ref(), mime))
                         .await
                 }
+                DownloadSource::ToolFile { source, .. } => {
+                    platform::reads::cancellable(&cancelled, source.download()).await
+                }
             }) else {
                 return;
             };
@@ -215,6 +225,24 @@ fn contains(s: &State, target: &DownloadSource) -> bool {
                     if file.id == *file_id
                         && file.mime == *mime
                         && file.picture.as_ref() == Some(source))
+            })
+        }),
+        DownloadSource::ToolFile {
+            tool_key,
+            index,
+            mime,
+            source,
+        } => rows.iter().any(|row| {
+            row.parts.iter().any(|part| {
+                let crate::content::Part::Tool(tool) = part else {
+                    return false;
+                };
+                tool.status == "completed"
+                    && super::tools::tool_key(&row.id, &tool.id) == *tool_key
+                    && tool
+                        .pictures
+                        .get(*index)
+                        .is_some_and(|file| file.mime == *mime && file.source == *source)
             })
         }),
     }
@@ -291,6 +319,43 @@ pub fn file_chip(s: &State, file: &crate::content::File) -> rune::El {
 
 pub fn file_chip_static(s: &State, file: &crate::content::File) -> rune::El {
     file_chip_inner(s, file, false)
+}
+
+pub(super) fn tool_file(
+    s: &State,
+    tool_key: &str,
+    index: usize,
+    file: &crate::content::Picture,
+) -> rune::El {
+    let name = file
+        .name
+        .as_deref()
+        .unwrap_or_else(|| t("messageItem.attachment.defaultName"));
+    let button = (platform::attachment_export_available()
+        && matches!(
+            file.source,
+            PictureSource::Inline(_) | PictureSource::Http(_)
+        ))
+    .then(|| {
+        let source = DownloadSource::ToolFile {
+            tool_key: tool_key.to_owned(),
+            index,
+            mime: file.mime.clone(),
+            source: file.source.clone(),
+        };
+        let label = download_label(name);
+        let name = name.to_owned();
+        rune_theme_codenomad::attachment::download_icon_button(
+            format!("download-{tool_key}-file-{index}"),
+            &label,
+            !s.attachments.available_for(&source),
+            crate::screen::action(&s.input_scope, move |s| {
+                Reader::request_source(s, source.clone(), &name)
+            }),
+        )
+    });
+    rune_theme_codenomad::attachment::tool_file(name, &file.mime, button)
+        .key(format!("{tool_key}-file-{index}"))
 }
 
 fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -> rune::El {

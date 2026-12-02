@@ -23,7 +23,6 @@ use std::rc::Rc;
 pub(super) struct PruneConfirm {
     pub scope: Rc<()>,
     backend: Backend,
-    session_id: String,
     candidates: Vec<SessionPruneCandidate>,
     pub tool_count: usize,
     pub reasoning_count: usize,
@@ -67,14 +66,12 @@ enum Flight {
     PruneScan {
         scope: Rc<()>,
         backend: Backend,
-        session_id: String,
         return_focus: Option<String>,
         rx: Receiver<Result<SessionPrunePlan, PruneScanError>>,
     },
     PruneApply {
         scope: Rc<()>,
         backend: Backend,
-        session_id: String,
         return_focus: Option<String>,
         rx: Receiver<PruneApplyResult>,
     },
@@ -141,6 +138,13 @@ pub(super) fn can_prune(s: &State) -> bool {
         && s.command_palette.actions.prune_confirm.is_none()
 }
 
+pub(super) fn prune_scanning(s: &State) -> bool {
+    matches!(
+        &s.command_palette.actions.flight,
+        Some(Flight::PruneScan { scope, .. }) if s.current_scope(scope)
+    )
+}
+
 fn handle_unauthorized(s: &mut State, backend: &Backend) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -158,6 +162,12 @@ fn reload_active(s: &mut State, session_id: &str, tx: &mut Tx) {
     if s.screen.launcher().is_some() && workspace::active_session(s) == Some(session_id) {
         launcher::reload_session(s, session_id.to_owned(), tx);
     }
+}
+
+fn prune_failure(s: &mut State, scope: &Rc<()>, body: String, return_focus: Option<String>) {
+    s.transcript_display
+        .messages
+        .report_session_prune_error(scope, body, return_focus);
 }
 
 pub(crate) fn run_compact(s: &mut State, tx: &mut Tx) {
@@ -303,7 +313,6 @@ pub(crate) fn run_remove_technical_parts(s: &mut State, return_focus: Option<Str
         return;
     };
     let scope = s.input_scope.clone();
-    let session_id = backend.session.clone();
     let req_backend = backend.clone();
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
@@ -328,7 +337,6 @@ pub(crate) fn run_remove_technical_parts(s: &mut State, return_focus: Option<Str
     s.command_palette.actions.flight = Some(Flight::PruneScan {
         scope,
         backend,
-        session_id,
         return_focus,
         rx: done_rx,
     });
@@ -372,7 +380,6 @@ pub(super) fn confirm_prune(s: &mut State, tx: &mut Tx) {
     confirm.submitting = true;
     let scope = confirm.scope.clone();
     let backend = confirm.backend.clone();
-    let session_id = confirm.session_id.clone();
     let return_focus = confirm.return_focus.clone();
     let skipped = confirm.skipped;
     let candidates = std::mem::take(&mut confirm.candidates);
@@ -404,7 +411,6 @@ pub(super) fn confirm_prune(s: &mut State, tx: &mut Tx) {
     s.command_palette.actions.flight = Some(Flight::PruneApply {
         scope,
         backend,
-        session_id,
         return_focus,
         rx: done_rx,
     });
@@ -575,7 +581,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Flight::PruneScan {
             scope,
             backend,
-            session_id,
             return_focus,
             rx,
         } => match rx.try_recv() {
@@ -584,25 +589,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if s.current_scope(&scope) {
                     if plan.candidates.is_empty() {
                         let loc = crate::settings::app_locale(s);
-                        with_locale(loc, || {
-                            if plan.skipped > 0 {
-                                let skipped = plan.skipped.to_string();
-                                let body = catalogue::format(
-                                    loc,
-                                    "history.skipped",
-                                    &[("count", &skipped)],
-                                );
-                                notifications::emit_outcome(
-                                    s,
-                                    Category::Settings,
-                                    Some(
-                                        t("commands.removeSessionTechnicalParts.failed.title")
-                                            .to_owned(),
-                                    ),
-                                    body,
-                                    true,
-                                );
-                            } else {
+                        if plan.skipped > 0 {
+                            let skipped = plan.skipped.to_string();
+                            let body =
+                                catalogue::format(loc, "history.skipped", &[("count", &skipped)]);
+                            prune_failure(s, &scope, body, return_focus);
+                        } else {
+                            with_locale(loc, || {
                                 notifications::emit(
                                     s,
                                     Category::Settings,
@@ -612,16 +605,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                                     ),
                                     t("commands.removeSessionTechnicalParts.empty.message"),
                                 );
+                            });
+                            if let Some(target) = return_focus {
+                                tx.return_focus(target, tx.focus_visible());
                             }
-                        });
-                        if let Some(target) = return_focus {
-                            tx.return_focus(target, tx.focus_visible());
                         }
                     } else if !shortcuts::modal_open(s) {
                         s.command_palette.actions.prune_confirm = Some(Box::new(PruneConfirm {
                             scope,
                             backend,
-                            session_id,
                             candidates: plan.candidates,
                             tool_count: plan.tool_count,
                             reasoning_count: plan.reasoning_count,
@@ -638,89 +630,29 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Ok(Err(err)) => {
                 changed = true;
-                match err {
-                    PruneScanError::Unauthorized => {
-                        handle_unauthorized(s, &backend);
-                    }
-                    PruneScanError::Unavailable => {
-                        if s.current_scope(&scope) {
-                            let loc = crate::settings::app_locale(s);
-                            with_locale(loc, || {
-                                notifications::emit_outcome(
-                                    s,
-                                    Category::Settings,
-                                    Some(
-                                        t("commands.removeSessionTechnicalParts.failed.title")
-                                            .to_owned(),
-                                    ),
-                                    t("session.pruning.unavailable"),
-                                    true,
-                                );
-                            });
-                            if let Some(target) = return_focus {
-                                tx.return_focus(target, tx.focus_visible());
-                            }
-                        }
-                    }
-                    PruneScanError::Blocked(reason) => {
-                        if s.current_scope(&scope) {
-                            let loc = crate::settings::app_locale(s);
-                            let reason_key = match reason.as_str() {
-                                "maintenance_required" => "session.pruning.maintenance_required",
-                                "conflict" => "session.pruning.conflict",
-                                "not_deletable" => "session.pruning.not_deletable",
-                                "unsupported_storage" => "session.pruning.unsupported_storage",
-                                _ => "session.pruning.unavailable",
-                            };
-                            with_locale(loc, || {
-                                notifications::emit_outcome(
-                                    s,
-                                    Category::Settings,
-                                    Some(
-                                        t("commands.removeSessionTechnicalParts.failed.title")
-                                            .to_owned(),
-                                    ),
-                                    t(reason_key),
-                                    true,
-                                );
-                            });
-                            if let Some(target) = return_focus {
-                                tx.return_focus(target, tx.focus_visible());
-                            }
-                        }
-                    }
-                    PruneScanError::Failed(detail) => {
-                        if s.current_scope(&scope) {
-                            let loc = crate::settings::app_locale(s);
-                            with_locale(loc, || {
-                                let body = if detail.trim().is_empty() {
-                                    t("session.pruning.unavailable").to_owned()
-                                } else {
-                                    detail
-                                };
-                                notifications::emit_outcome(
-                                    s,
-                                    Category::Settings,
-                                    Some(
-                                        t("commands.removeSessionTechnicalParts.failed.title")
-                                            .to_owned(),
-                                    ),
-                                    body,
-                                    true,
-                                );
-                            });
-                            if let Some(target) = return_focus {
-                                tx.return_focus(target, tx.focus_visible());
-                            }
-                        }
-                    }
+                if matches!(err, PruneScanError::Unauthorized) {
+                    handle_unauthorized(s, &backend);
+                } else if s.current_scope(&scope) {
+                    let loc = crate::settings::app_locale(s);
+                    let body = with_locale(loc, || match err {
+                        PruneScanError::Blocked(reason) => t(match reason.as_str() {
+                            "maintenance_required" => "session.pruning.maintenance_required",
+                            "conflict" => "session.pruning.conflict",
+                            "not_deletable" => "session.pruning.not_deletable",
+                            "unsupported_storage" => "session.pruning.unsupported_storage",
+                            _ => "session.pruning.unavailable",
+                        })
+                        .to_owned(),
+                        PruneScanError::Failed(detail) if !detail.trim().is_empty() => detail,
+                        _ => t("session.pruning.unavailable").to_owned(),
+                    });
+                    prune_failure(s, &scope, body, return_focus);
                 }
             }
             Err(TryRecvError::Empty) => {
                 s.command_palette.actions.flight = Some(Flight::PruneScan {
                     scope,
                     backend,
-                    session_id,
                     return_focus,
                     rx,
                 });
@@ -737,7 +669,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Flight::PruneApply {
             scope,
             backend,
-            session_id,
             return_focus,
             rx,
         } => match rx.try_recv() {
@@ -751,59 +682,33 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     PruneApplyResult::Done { succeeded, failed } => {
                         if s.current_scope(&scope) {
                             if succeeded > 0 {
-                                reload_active(s, &session_id, tx);
+                                crate::chat::message_actions::refresh_after_session_prune(s);
                             }
                             if failed > 0 {
                                 let loc = crate::settings::app_locale(s);
-                                with_locale(loc, || {
-                                    let key = if failed == 1 {
-                                        "commands.removeSessionTechnicalParts.failed.message.one"
-                                    } else {
-                                        "commands.removeSessionTechnicalParts.failed.message.other"
-                                    };
-                                    let count = failed.to_string();
-                                    let body = catalogue::format(loc, key, &[("count", &count)]);
-                                    notifications::emit_outcome(
-                                        s,
-                                        Category::Settings,
-                                        Some(
-                                            t("commands.removeSessionTechnicalParts.failed.title")
-                                                .to_owned(),
-                                        ),
-                                        body,
-                                        true,
-                                    );
-                                });
-                            }
-                            if let Some(target) = return_focus {
+                                let key = if failed == 1 {
+                                    "commands.removeSessionTechnicalParts.failed.message.one"
+                                } else {
+                                    "commands.removeSessionTechnicalParts.failed.message.other"
+                                };
+                                let count = failed.to_string();
+                                let body = catalogue::format(loc, key, &[("count", &count)]);
+                                prune_failure(s, &scope, body, return_focus);
+                            } else if let Some(target) = return_focus {
                                 tx.return_focus(target, tx.focus_visible());
                             }
                         }
                     }
                     PruneApplyResult::Failed(detail) => {
                         if s.current_scope(&scope) {
-                            reload_active(s, &session_id, tx);
+                            crate::chat::message_actions::refresh_after_session_prune(s);
                             let loc = crate::settings::app_locale(s);
-                            with_locale(loc, || {
-                                let body = if detail.trim().is_empty() {
-                                    t("session.pruning.unavailable").to_owned()
-                                } else {
-                                    detail
-                                };
-                                notifications::emit_outcome(
-                                    s,
-                                    Category::Settings,
-                                    Some(
-                                        t("commands.removeSessionTechnicalParts.failed.title")
-                                            .to_owned(),
-                                    ),
-                                    body,
-                                    true,
-                                );
-                            });
-                            if let Some(target) = return_focus {
-                                tx.return_focus(target, tx.focus_visible());
-                            }
+                            let body = if detail.trim().is_empty() {
+                                with_locale(loc, || t("session.pruning.unavailable").to_owned())
+                            } else {
+                                detail
+                            };
+                            prune_failure(s, &scope, body, return_focus);
                         }
                     }
                 }
@@ -812,7 +717,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.command_palette.actions.flight = Some(Flight::PruneApply {
                     scope,
                     backend,
-                    session_id,
                     return_focus,
                     rx,
                 });

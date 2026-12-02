@@ -212,5 +212,7 @@ pub fn playbook_chip<S: 'static>(
 
 /// Multi-line text area with placeholder hint for Mission editor fields.
 pub fn hinted_textarea(edit: &rune::edit::TextEdit, hint: &str) -> rune_kit::TextArea {
-    crate::layout::textarea(edit).placeholder(hint)
+    crate::layout::textarea(edit)
+        .placeholder(hint)
+        .auto_grow(1, 6)
 }

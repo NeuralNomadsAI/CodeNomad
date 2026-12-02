@@ -11,6 +11,7 @@ use codenomad_client::{
     speech::{SpeechApiError, SynthesizeSpeechRequest, SynthesizedAudio, synthesize_speech},
 };
 
+use super::message_actions::ReturnFocus;
 use crate::{
     State,
     platform::{
@@ -28,6 +29,7 @@ pub(crate) enum MessagePlaybackState {
 
 struct PendingSynthesis {
     message_id: String,
+    return_focus: Option<ReturnFocus>,
     scope: Weak<()>,
     cancel: Sender<()>,
     replies: Receiver<Result<SynthesizedAudio, SpeechApiError>>,
@@ -35,6 +37,7 @@ struct PendingSynthesis {
 
 struct ActivePlayback {
     message_id: String,
+    return_focus: Option<ReturnFocus>,
     scope: Weak<()>,
     handle: PlaybackHandle,
 }
@@ -278,7 +281,12 @@ fn row_speak_text(row: &crate::history::Row) -> String {
     }
 }
 
-fn start_synthesis(s: &mut State, message_id: String, text: String) -> bool {
+fn start_synthesis(
+    s: &mut State,
+    message_id: String,
+    text: String,
+    return_focus: Option<ReturnFocus>,
+) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty()
         || s.composer.voice.is_recording()
@@ -310,6 +318,7 @@ fn start_synthesis(s: &mut State, message_id: String, text: String) -> bool {
     let scope = Rc::downgrade(&s.input_scope);
     s.transcript_display.messages.speech.synthesizing = Some(PendingSynthesis {
         message_id,
+        return_focus,
         scope,
         cancel,
         replies,
@@ -333,14 +342,13 @@ fn start_synthesis(s: &mut State, message_id: String, text: String) -> bool {
     true
 }
 
-pub(crate) fn toggle(s: &mut State, message_id: String, text: String) {
+pub(super) fn toggle(s: &mut State, message_id: String, text: String, return_focus: ReturnFocus) {
     let current = s.transcript_display.messages.speech.state_for(&message_id);
-    s.transcript_display.messages.error = None;
     if current != MessagePlaybackState::Idle {
         s.transcript_display.messages.speech.stop();
         return;
     }
-    let _ = start_synthesis(s, message_id, text);
+    let _ = start_synthesis(s, message_id, text, Some(return_focus));
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
@@ -361,6 +369,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 .synthesizing
                 .take()
                 .unwrap();
+            let scope = s.input_scope.clone();
+            let return_focus = pending.return_focus;
             match result {
                 Ok(audio) => {
                     match platform::speech::play_audio(audio.bytes, audio.mime_type, s.wake.clone())
@@ -368,23 +378,36 @@ pub(crate) fn poll(s: &mut State) -> bool {
                         Ok(handle) => {
                             s.transcript_display.messages.speech.playing = Some(ActivePlayback {
                                 message_id: pending.message_id,
+                                return_focus,
                                 scope: pending.scope,
                                 handle,
                             });
                         }
                         Err(()) => {
-                            s.transcript_display.messages.error =
-                                Some("messageItem.actions.speak.error.generate");
+                            s.transcript_display.messages.set_error(
+                                &scope,
+                                "messageItem.actions.speak.error.title",
+                                "messageItem.actions.speak.error.generate",
+                                return_focus,
+                            );
                         }
                     }
                 }
                 Err(SpeechApiError::NotConfigured | SpeechApiError::Unsupported) => {
-                    s.transcript_display.messages.error =
-                        Some("messageItem.actions.speak.error.unavailable");
+                    s.transcript_display.messages.set_error(
+                        &scope,
+                        "messageItem.actions.speak.error.title",
+                        "messageItem.actions.speak.error.unavailable",
+                        return_focus,
+                    );
                 }
                 Err(_) => {
-                    s.transcript_display.messages.error =
-                        Some("messageItem.actions.speak.error.generate");
+                    s.transcript_display.messages.set_error(
+                        &scope,
+                        "messageItem.actions.speak.error.title",
+                        "messageItem.actions.speak.error.generate",
+                        return_focus,
+                    );
                 }
             }
             changed = true;
@@ -400,10 +423,16 @@ pub(crate) fn poll(s: &mut State) -> bool {
             return true;
         }
         if let Ok(outcome) = active.handle.done.try_recv() {
+            let return_focus = active.return_focus.clone();
             s.transcript_display.messages.speech.playing = None;
             if outcome == PlaybackOutcome::Failed {
-                s.transcript_display.messages.error =
-                    Some("messageItem.actions.speak.error.generate");
+                let scope = s.input_scope.clone();
+                s.transcript_display.messages.set_error(
+                    &scope,
+                    "messageItem.actions.speak.error.title",
+                    "messageItem.actions.speak.error.generate",
+                    return_focus,
+                );
             }
             changed = true;
         } else if active.handle.done.is_closed() {
@@ -481,9 +510,13 @@ pub(crate) fn poll(s: &mut State) -> bool {
 
             if !s.transcript_display.messages.speech.conversation_paused
                 && !s.transcript_display.messages.speech.is_active()
+                && !s
+                    .transcript_display
+                    .messages
+                    .error_dialog_open(&s.input_scope)
                 && let Some((id, text)) = s.transcript_display.messages.speech.queue.pop_front()
             {
-                let _ = start_synthesis(s, id, text);
+                let _ = start_synthesis(s, id, text, None);
                 changed = true;
             }
         }

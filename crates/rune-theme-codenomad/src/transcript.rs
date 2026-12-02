@@ -204,6 +204,22 @@ pub fn reasoning_text(el: El) -> El {
         .color(t.color("text-primary"))
 }
 
+/// System message body typography matching Solid `system-message.tsx` `<pre>` (`font-mono text-xs`).
+pub fn system_text_style() -> TextStyle {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    let weight = t.number("font-weight-regular").px();
+    let lh = (size * t.number("line-height-normal").px()).ceil();
+    TextStyle::new(size, weight).lh(lh).mono()
+}
+
+/// Applies Solid `system-message.tsx` `<pre>` typography and secondary text color to a system body element.
+pub fn system_text(el: El) -> El {
+    let t = tokens(dark());
+    el.font(system_text_style())
+        .color(t.color("text-secondary"))
+}
+
 fn hover_actions(actions: Vec<El>, reveal: bool) -> El {
     row()
         .items_center()
@@ -378,10 +394,83 @@ pub fn revert_action<S: 'static>(
 pub fn prune_action<S: 'static>(
     label: &str,
     description: Option<&str>,
+    loading: bool,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    bare_action(&ERASER, label, description, disabled, press)
+    let glyph = if loading { &LOADER } else { &ERASER };
+    bare_action(glyph, label, description, disabled || loading, press)
+}
+
+pub fn pruning_menu_trigger(label: &str, description: &str) -> El {
+    IconButton::new(&LOADER)
+        .label(label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .build(&kit(dark()))
+        .description(description)
+}
+
+/// Modal error alert dialog for failed message actions with accessible `alertdialog` role,
+/// `alert` message text, and Escape/Enter/OK dismissal.
+pub fn error_dialog<S: 'static>(
+    title: &str,
+    message: &str,
+    ok_label: &str,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = dark();
+    let t = tokens(dark);
+    let dismiss = Rc::new(dismiss);
+    let ok = rune_kit::Button::new(ok_label)
+        .variant(rune_kit::ButtonVariant::Submit)
+        .on_press_tx({
+            let dismiss = dismiss.clone();
+            move |s, tx| dismiss(s, tx)
+        })
+        .build(&kit(dark))
+        .key("message-action-error-ok")
+        .autofocus();
+    let enter = dismiss.clone();
+    let card = col()
+        .w_full()
+        .max_w(t.length(Length::TouchTarget).px() * 10.0)
+        .pad(Space::Lg)
+        .separate(Space::Md)
+        .role("alertdialog")
+        .label(title)
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(
+            text(title)
+                .text_role(TextRole::Title)
+                .color(t.color("status-error"))
+                .role("heading")
+                .wrap(),
+        )
+        .child(
+            text(message)
+                .key("message-action-error")
+                .role("alert")
+                .wrap(),
+        )
+        .child(row().w_full().justify_end().child(ok))
+        .on_key(move |s: &mut S, key, tx| {
+            if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                enter(s, tx);
+            }
+            true
+        })
+        .modal_tx(true, move |s, tx| dismiss(s, tx));
+    col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(t.color("overlay-scrim"))
+        .child(card)
 }
 
 /// Borderless message header TTS read-aloud toggle matching Solid `SpeechActionButton`.
@@ -517,11 +606,15 @@ pub fn background_button<S: 'static>(label: &str, press: impl Fn(&mut S) + 'stat
 pub fn delete_button<S: 'static>(
     label: &str,
     disabled: bool,
+    loading: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    icon_action(&crate::launcher::TRASH, label, disabled, move |s, _| {
-        press(s)
-    })
+    let glyph = if loading {
+        &LOADER
+    } else {
+        &crate::launcher::TRASH
+    };
+    icon_action(glyph, label, disabled || loading, move |s, _| press(s))
 }
 
 pub fn tool_status(status: ToolStatus, label: &str) -> El {
@@ -716,7 +809,7 @@ pub fn reasoning_header<S: 'static>(
 }
 
 /// Borderless reasoning card matching Solid `.message-reasoning-card` with `.message-reasoning-body`
-/// + `.message-reasoning-output` (dark `--surface-code` fill, bordered frame, wider 12 px inner padding).
+/// + `.message-reasoning-output` (`--surface-code` fill, `--border-strong` frame, 12 px padding).
 pub fn reasoning_card(header: El, body: Option<El>) -> El {
     let t = tokens(dark());
     let card = col()
@@ -740,6 +833,18 @@ pub fn reasoning_card(header: El, body: Option<El>) -> El {
     } else {
         card
     }
+}
+
+/// Group container matching Solid `.message-technical-group` (`background-color: var(--message-assistant-bg)`),
+/// keeping the indented reasoning/tool rail flush against the assistant surface with no dark canvas gutter.
+pub fn technical_group(header: Option<El>, parts: Option<El>) -> El {
+    let t = tokens(dark());
+    col()
+        .w_full()
+        .min_w(0.0)
+        .fill(t.color("message-assistant-bg"))
+        .children(header)
+        .children(parts)
 }
 
 /// Indented children container for an expanded reasoning group matching Solid
@@ -1751,7 +1856,8 @@ mod tests {
                         Some("Build • Fable 5.2 • high"),
                         vec![
                             copy_action("Copy", |_: &mut bool, _| {}).key("copy-r1"),
-                            delete_button("Delete", false, |_: &mut bool| {}).key("delete-r1"),
+                            delete_button("Delete", false, false, |_: &mut bool| {})
+                                .key("delete-r1"),
                         ],
                         *reveal,
                         false,
@@ -1883,6 +1989,131 @@ mod tests {
                 rt.instances.iter().any(|inst| inst.params[1] == 3.0),
                 "BA58: user message card must emit inset bottom separator hairline shadow (dark={dark})"
             );
+        }
+    }
+
+    #[test]
+    fn reasoning_group_fills_assistant_surface_and_system_text_uses_secondary_mono() {
+        for dark in [false, true] {
+            let mut rt = Runtime::new(
+                (),
+                |_, cx| {
+                    layout::render(cx, |_| {
+                        technical_group(
+                            Some(reasoning_header(
+                                "toggle-r-group".into(),
+                                "Thinking",
+                                part_header_title(text("Thoughts")),
+                                None,
+                                Vec::new(),
+                                false,
+                                true,
+                                false,
+                                |_: &mut ()| {},
+                            )),
+                            Some(reasoning_group_parts(false).child(reasoning_card(
+                                reasoning_header(
+                                    "toggle-r-border".into(),
+                                    "Thinking",
+                                    part_header_title(text("Step 1")),
+                                    None,
+                                    Vec::new(),
+                                    false,
+                                    true,
+                                    false,
+                                    |_: &mut ()| {},
+                                ),
+                                Some(reasoning_text(text("Body 1"))),
+                            ))),
+                        )
+                        .key("tech-group")
+                    })
+                },
+                (640.0, 240.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            let t = tokens(dark);
+            let elements = rt.elements();
+            let group = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("tech-group"))
+                .expect("technical group container");
+            assert_eq!(
+                group.fill,
+                t.color("message-assistant-bg"),
+                "technical group must fill assistant surface to avoid dark canvas gutters (dark={dark})"
+            );
+            let body_box = elements
+                .iter()
+                .find(|el| el.fill == t.color("surface-code"))
+                .expect("expanded reasoning body box");
+            assert_eq!(
+                body_box.border_color,
+                Some(t.color("border-strong")),
+                "expanded reasoning body must match Solid border-strong (dark={dark})"
+            );
+            let mut sys_rt = Runtime::new(
+                (),
+                |_, cx| layout::render(cx, |_| system_text(text("Policy line"))),
+                (400.0, 100.0),
+                Env::new(dark, 1.0),
+            );
+            sys_rt.frame(0.0);
+            let sys_node = sys_rt
+                .elements()
+                .into_iter()
+                .find(|el| el.text.as_deref() == Some("Policy line"))
+                .expect("system text element");
+            assert_eq!(sys_node.text_color, Some(t.color("text-secondary")));
+        }
+    }
+
+    #[test]
+    fn error_dialog_renders_alertdialog_and_dismisses_on_ok_enter_and_escape() {
+        for mode in ["click", "enter", "escape"] {
+            let mut rt = Runtime::new(
+                true,
+                |open, cx| {
+                    layout::render(cx, |_| {
+                        if *open {
+                            error_dialog(
+                                "Removal failed",
+                                "Failed to remove tools and reasoning",
+                                "OK",
+                                |open: &mut bool, _| *open = false,
+                            )
+                        } else {
+                            col()
+                        }
+                    })
+                },
+                (640.0, 480.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let elements = rt.elements();
+            assert!(elements.iter().any(|el| el.role == "alertdialog"));
+            assert!(elements.iter().any(|el| {
+                el.role == "alert"
+                    && el.text.as_deref() == Some("Failed to remove tools and reasoning")
+            }));
+            match mode {
+                "click" => {
+                    let (x, y) = rt.find("message-action-error-ok").expect("OK button");
+                    rt.pointer_down(x, y);
+                    rt.pointer_up(x, y);
+                }
+                "enter" => {
+                    rt.key(rune::Key::Enter.into());
+                }
+                "escape" => {
+                    rt.key(rune::Key::Escape.into());
+                }
+                _ => unreachable!(),
+            }
+            rt.frame(0.016);
+            assert!(!rt.state, "error_dialog must dismiss on {mode}");
         }
     }
 }

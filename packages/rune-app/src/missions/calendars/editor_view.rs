@@ -24,7 +24,9 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     let dark = layout::dark();
     let title_owner = owner.clone();
     let objective_owner = owner.clone();
+    let objective_submit = owner.clone();
     let notes_owner = owner.clone();
+    let notes_submit = owner.clone();
     let goal_owner = owner.clone();
     let brief_target = BriefEditor::Calendar(editor.calendar_id.clone());
 
@@ -40,29 +42,47 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
         .build(&field_kit(dark))
         .key("mission-calendar-edit-title");
 
-    let objective_field = layout::textarea(&editor.objective)
-        .label(t("missions.create.objective"))
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = objective_owner.get(state);
-            panel
-                .and_then(|panel| panel.calendars.editor.as_mut())
-                .map_or(fallback, |ed| &mut ed.objective)
-        })
-        .build(&field_kit(dark))
-        .key("mission-calendar-edit-objective");
+    let objective_field = rune_theme_codenomad::missions::hinted_textarea(
+        &editor.objective,
+        t("missions.create.objectivePlaceholder"),
+    )
+    .label(t("missions.create.objective"))
+    .disabled(busy)
+    .on_edit(move |state: &mut S| {
+        let (panel, fallback) = objective_owner.get(state);
+        panel
+            .and_then(|panel| panel.calendars.editor.as_mut())
+            .map_or(fallback, |ed| &mut ed.objective)
+    })
+    .on_submit(move |state: &mut S, _| {
+        if let Some(panel) = objective_submit.get(state).0
+            && let Some(ed) = panel.calendars.editor.as_mut()
+        {
+            ed.objective.insert("\n");
+        }
+    })
+    .build(&field_kit(dark))
+    .key("mission-calendar-edit-objective");
 
-    let notes_field = layout::hinted_field(&editor.notes, t("missions.control.notes"))
-        .label(t("missions.control.notes"))
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = notes_owner.get(state);
-            panel
-                .and_then(|panel| panel.calendars.editor.as_mut())
-                .map_or(fallback, |ed| &mut ed.notes)
-        })
-        .build(&field_kit(dark))
-        .key("mission-calendar-edit-notes");
+    let notes_field =
+        rune_theme_codenomad::missions::hinted_textarea(&editor.notes, t("missions.control.notes"))
+            .label(t("missions.control.notes"))
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = notes_owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendars.editor.as_mut())
+                    .map_or(fallback, |ed| &mut ed.notes)
+            })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = notes_submit.get(state).0
+                    && let Some(ed) = panel.calendars.editor.as_mut()
+                {
+                    ed.notes.insert("\n");
+                }
+            })
+            .build(&field_kit(dark))
+            .key("mission-calendar-edit-notes");
 
     let goal_label = t("missions.scheduling.coordinatorGoal");
     let goal_checkbox = chrome::checkbox_cell(

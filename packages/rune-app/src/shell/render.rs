@@ -26,6 +26,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
         layer.extend(shell::command_palette::overlay(s));
+        layer.extend(chat::message_actions::error_overlay(s));
         #[cfg(any(
             target_arch = "wasm32",
             target_os = "windows",

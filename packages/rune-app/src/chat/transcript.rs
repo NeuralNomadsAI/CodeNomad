@@ -367,6 +367,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
         };
         let reveal_message_actions = touch
             || s.transcript_display.messages.has_open_menu(scope_id)
+            || s.transcript_display.messages.pruning(&m.id)
             || message_header_focused(s, scope_id);
         transcript::message_header(
             is_user,

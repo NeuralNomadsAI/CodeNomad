@@ -184,7 +184,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         )
     };
     let queue_error = super::queue::error(s);
-    let has_restore_error = s.transcript_display.messages.has_error() || queue_error.is_some();
+    let has_restore_error = queue_error.is_some();
     let restore: Vec<El> = super::message_actions::restore(s)
         .chain(super::queue::recovery(s))
         .chain(queue_error)

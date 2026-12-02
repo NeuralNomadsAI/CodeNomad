@@ -46,12 +46,18 @@ pub(super) fn view(s: &State, message: &Message) -> Option<El> {
                 |shown, _| {
                     crate::chat::reading::inner_scroller(
                         rune_theme_codenomad::markdown::tool_pane(
-                            rune_theme_codenomad::timeline::search::ink(
-                                rune_theme_codenomad::markdown::code(shown, "text", false, true),
-                                shown,
-                                search.map(|hit| {
-                                    hit.query(Some((codenomad_client::search::Kind::Text, 0)))
-                                }),
+                            rune_theme_codenomad::transcript::system_text(
+                                rune_theme_codenomad::timeline::search::ink(
+                                    text(shown),
+                                    shown,
+                                    search.map(|hit| {
+                                        hit.query(Some((codenomad_client::search::Kind::Text, 0)))
+                                    }),
+                                )
+                                .full_width()
+                                .wrap_anywhere()
+                                .content_direction()
+                                .selectable(true),
                             ),
                             true,
                         ),
@@ -98,6 +104,6 @@ pub(super) fn view(s: &State, message: &Message) -> Option<El> {
         system.then_some(TranscriptRow::System),
         marker,
     );
-    row = row.pad(Space::Lg).child(card);
+    row = row.child(card);
     Some(row)
 }

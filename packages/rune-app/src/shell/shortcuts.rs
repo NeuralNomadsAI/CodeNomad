@@ -52,6 +52,9 @@ fn other_modal_open(s: &State) -> bool {
         || crate::files::modal_open(s)
         || workspace::mission_confirmation(s).is_some()
         || s.status_services.confirm_open()
+        || s.transcript_display
+            .messages
+            .error_dialog_open(&s.input_scope)
         || (!s.screen.is_launcher()
             && (s
                 .transcript_display

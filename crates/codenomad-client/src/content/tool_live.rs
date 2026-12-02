@@ -235,13 +235,30 @@ pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u
                         tool.part_index.unwrap_or(0),
                         &mut media_budget,
                     );
-                    if !live_pictures.is_empty()
-                        && live_pictures
-                            .iter()
+                    let mut images = live_pictures
+                        .iter()
+                        .filter(|picture| picture.is_image())
+                        .peekable();
+                    let replaces_images = images.peek().is_some()
+                        && (images
                             .all(|picture| picture.source != super::PictureSource::Unavailable)
-                    {
-                        tool.pictures = live_pictures;
-                    }
+                            || !tool.pictures.iter().any(|picture| {
+                                picture.is_image()
+                                    && picture.source != super::PictureSource::Unavailable
+                            }));
+                    let replaces_files = live_pictures.iter().any(|picture| !picture.is_image());
+                    tool.pictures.retain(|picture| {
+                        if picture.is_image() {
+                            !replaces_images
+                        } else {
+                            !replaces_files
+                        }
+                    });
+                    tool.pictures.extend(
+                        live_pictures
+                            .into_iter()
+                            .filter(|picture| !picture.is_image() || replaces_images),
+                    );
                 }
             } else {
                 tool.status = "error".into();
@@ -569,7 +586,12 @@ mod tests {
         let Fit::Settled(done) = apply_at(
             &mut live,
             "session.tool.success",
-            &json!({"id":"a","content":[{"type":"text","text":"hi"}]}),
+            &json!({"id":"a","content":[
+                {"type":"text","text":"hi"},
+                {"type":"file","name":"report.pdf","mime":"application/pdf","uri":"file:///report.pdf"},
+                {"type":"file","name":"ready.png","mime":"image/png","uri":"https://example.test/ready.png"},
+                {"type":"file","name":"absent.png","mime":"image/png","uri":"file:///absent.png"}
+            ]}),
             Some(5_000),
         ) else {
             panic!("expected Settled")
@@ -579,6 +601,12 @@ mod tests {
         assert_eq!(done.ended, Some(5_000));
         assert_eq!(done.output, "hi");
         assert_eq!(done.metadata["output"], "hi");
+        assert_eq!(done.pictures.len(), 3);
+        assert!(!done.pictures[0].is_image());
+        assert!(matches!(
+            done.pictures[1].source,
+            super::super::PictureSource::Http(_)
+        ));
 
         // A stale running HTTP page must not revert a settled SSE tool or restart its timer.
         let mut stale = [Arc::new(

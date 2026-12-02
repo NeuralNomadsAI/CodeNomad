@@ -271,6 +271,31 @@ pub fn file_chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -
     file_chip_with_leading(name, None, glyph, action)
 }
 
+/// Non-image tool file output row displaying file icon, filename and MIME caption.
+pub fn tool_file(name: &str, mime: &str, action: Option<El>) -> El {
+    let t = tokens(layout::dark());
+    let size = t.number("font-size-xs").px();
+    row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .child(
+            icon(&crate::workspace_tree::icons::FILE, size)
+                .color(t.color("text-secondary"))
+                .a11y_hidden(),
+        )
+        .child(
+            text(format!("{name} · {mime}"))
+                .text_role(crate::TextRole::Label)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .wrap_anywhere(),
+        )
+        .children(action)
+}
+
 /// General attachment / skill / composer chip keeping full wrapped text (no 180 px truncation).
 pub fn chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -> El {
     let t = tokens(layout::dark());

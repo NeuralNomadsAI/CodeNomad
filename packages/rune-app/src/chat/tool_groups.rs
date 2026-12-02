@@ -12,8 +12,8 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::search::Kind as SearchKind;
-use rune::{El, col};
-use rune_theme_codenomad::{catalogue, layout::Layout, transcript};
+use rune::El;
+use rune_theme_codenomad::{catalogue, transcript};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -515,6 +515,7 @@ impl Chunk {
                     .key(format!("background-{key}")),
                 );
             }
+            let mut group_deleting = false;
             if summary.count > 1
                 && summary.completed
                 && summary.all_completed
@@ -522,15 +523,27 @@ impl Chunk {
                 && message_actions::has_backend(s)
             {
                 let members = summary.members.clone();
+                let delete_key = format!("delete-{key}");
+                let focus_key = delete_key.clone();
+                group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
                 header_actions.push(
                     transcript::delete_button(
-                        t("messagePart.actions.delete"),
+                        t(if group_deleting {
+                            "messagePart.actions.deleting"
+                        } else {
+                            "messagePart.actions.delete"
+                        }),
                         !message_actions::can_delete_parts(s),
+                        group_deleting,
                         screen::action(&s.input_scope, move |s| {
-                            message_actions::delete_parts(s, members.clone());
+                            message_actions::delete_parts_with_focus(
+                                s,
+                                Some(focus_key.clone()),
+                                members.clone(),
+                            );
                         }),
                     )
-                    .key(format!("delete-{key}")),
+                    .key(delete_key),
                 );
             }
             let focused_header = s.transcript_display.focused_key().is_some_and(|focused| {
@@ -547,7 +560,7 @@ impl Chunk {
                 None,
                 Vec::new(),
                 header_actions,
-                touch || focused_header,
+                touch || focused_header || group_deleting,
                 summary.running_tools,
                 expanded,
                 false,
@@ -560,29 +573,32 @@ impl Chunk {
                 }),
             )
         });
-        let mut body = col().full_width().children(header);
-        if expanded {
+        let expanded_children = if expanded {
             let rtl = catalogue::direction(locale()) == "rtl";
-            let children = transcript::technical_group_parts(rtl).children(
-                parts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(offset, part)| match part {
-                        Part::Tool(tool) if tools::visible(s, message, tool) => {
-                            Some(super::reading::passage(
-                                s,
-                                tools::view(s, message, tool, touch),
-                                message,
-                                tools::tool_key(message, &tool.id),
-                                Some(TranscriptRow::tool(&tool.name)),
-                                marker(Some(start + offset)),
-                            ))
-                        }
-                        _ => None,
-                    }),
-            );
-            body = body.child(children);
-        }
+            Some(
+                transcript::technical_group_parts(rtl).children(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(offset, part)| match part {
+                            Part::Tool(tool) if tools::visible(s, message, tool) => {
+                                Some(super::reading::passage(
+                                    s,
+                                    tools::view(s, message, tool, touch),
+                                    message,
+                                    tools::tool_key(message, &tool.id),
+                                    Some(TranscriptRow::tool(&tool.name)),
+                                    marker(Some(start + offset)),
+                                ))
+                            }
+                            _ => None,
+                        }),
+                ),
+            )
+        } else {
+            None
+        };
+        let mut body = transcript::technical_group(header, expanded_children);
         if self.first {
             body = super::reading::passage(
                 s,

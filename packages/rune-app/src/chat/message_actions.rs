@@ -4,7 +4,10 @@ use codenomad_client::{
     message_actions::{PrunePartTarget, PrunePreview, PruneUnavailable},
 };
 use rune::Tx;
-use std::rc::{Rc, Weak};
+use std::{
+    collections::VecDeque,
+    rc::{Rc, Weak},
+};
 
 mod menu;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -12,6 +15,7 @@ mod tests;
 pub(in crate::chat) use codenomad_client::message_actions::{
     PrunePartIdentity as PartIdentity, PrunePartTarget as PartTarget,
 };
+pub(crate) use menu::error_overlay;
 pub(super) use menu::{
     actions, actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus,
     restore,
@@ -20,10 +24,32 @@ pub(super) use menu::{
 pub(super) enum PruneConfirmation {
     Single(PrunePreview),
     Turn {
+        anchor: String,
         tools: usize,
         reasoning: usize,
         targets: Vec<PrunePartTarget>,
     },
+}
+
+#[derive(Clone)]
+pub(super) enum ReturnFocus {
+    Control(String),
+    Message {
+        action: &'static str,
+        segment: String,
+    },
+}
+
+enum ErrorMessage {
+    Key(&'static str),
+    Text(String),
+}
+
+struct ActionError {
+    scope: Weak<()>,
+    title: &'static str,
+    message: ErrorMessage,
+    return_focus: Option<ReturnFocus>,
 }
 
 #[derive(Default)]
@@ -38,8 +64,8 @@ pub(crate) struct Actions {
         Receiver<codenomad_client::history::Result<Option<String>>>,
     )>,
     job: Option<Job>,
-    confirmation: Option<(Weak<()>, PruneConfirmation)>,
-    pub(super) error: Option<&'static str>,
+    confirmation: Option<(Weak<()>, PruneConfirmation, Option<ReturnFocus>)>,
+    errors: VecDeque<ActionError>,
     menu: rune_theme_codenomad::action_menu::State<State>,
     open_menu: Option<menu::Target>,
     pub(crate) speech: super::speech::Playback,
@@ -49,17 +75,27 @@ struct Job {
     scope: Weak<()>,
     cancel: Sender<()>,
     returned: Receiver<codenomad_client::history::Result<Outcome>>,
+    error_title: &'static str,
     error: &'static str,
     reread: bool,
+    pruning_turns: Vec<String>,
+    pruning_parts: Vec<PrunePartTarget>,
+    return_focus: Option<ReturnFocus>,
 }
 
 enum Intent {
-    Edit { id: String, text: String },
+    Edit {
+        id: String,
+        text: String,
+    },
     Restore,
     Fork(String),
     PreviewPrune(String),
     Prune(PrunePreview),
-    PruneParts(Vec<PrunePartTarget>),
+    PruneParts {
+        anchor: Option<String>,
+        targets: Vec<PrunePartTarget>,
+    },
 }
 
 enum Outcome {
@@ -141,8 +177,58 @@ impl Actions {
         matches!(&self.open_menu, Some(menu::Target::Message(open)) if open == id)
     }
 
-    pub(super) fn has_error(&self) -> bool {
-        self.error.is_some()
+    pub(super) fn set_error(
+        &mut self,
+        scope: &Rc<()>,
+        title: &'static str,
+        message: &'static str,
+        return_focus: Option<ReturnFocus>,
+    ) {
+        self.push_error(ActionError {
+            scope: Rc::downgrade(scope),
+            title,
+            message: ErrorMessage::Key(message),
+            return_focus,
+        });
+    }
+
+    pub(crate) fn report_session_prune_error(
+        &mut self,
+        scope: &Rc<()>,
+        message: String,
+        return_focus: Option<String>,
+    ) {
+        self.push_error(ActionError {
+            scope: Rc::downgrade(scope),
+            title: "commands.removeSessionTechnicalParts.failed.title",
+            message: ErrorMessage::Text(message),
+            return_focus: return_focus.map(ReturnFocus::Control),
+        });
+    }
+
+    fn push_error(&mut self, error: ActionError) {
+        self.errors
+            .retain(|pending| pending.scope.ptr_eq(&error.scope));
+        self.errors.push_back(error);
+    }
+
+    pub(in crate::chat) fn pruning(&self, id: &str) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.pruning_turns.iter().any(|target| target == id))
+    }
+
+    pub(in crate::chat) fn pruning_target(&self, target: &PartTarget) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.pruning_parts.iter().any(|item| item == target))
+    }
+
+    pub(in crate::chat) fn pruning_group(&self, key: &str) -> bool {
+        self.job.as_ref().is_some_and(|job| {
+            !job.pruning_parts.is_empty()
+                && matches!(&job.return_focus, Some(ReturnFocus::Control(control)) if control == key)
+        })
     }
 
     pub(super) fn visible<'a>(&self, rows: &'a [crate::history::Row]) -> &'a [crate::history::Row] {
@@ -167,15 +253,30 @@ impl Actions {
             scope: Weak::new(),
             cancel,
             returned,
+            error_title: "alertDialog.fallbackTitle.error",
             error: "rune.message_action_error",
             reread: false,
+            pruning_turns: Vec::new(),
+            pruning_parts: Vec::new(),
+            return_focus: None,
         });
     }
 
     pub(crate) fn confirmation_open(&self, scope: &Rc<()>) -> bool {
         self.confirmation
             .as_ref()
-            .is_some_and(|(owner, _)| owner.ptr_eq(&Rc::downgrade(scope)))
+            .is_some_and(|(owner, ..)| owner.ptr_eq(&Rc::downgrade(scope)))
+    }
+
+    pub(crate) fn error_dialog_open(&self, scope: &Rc<()>) -> bool {
+        self.errors
+            .front()
+            .is_some_and(|error| error.scope.ptr_eq(&Rc::downgrade(scope)))
+    }
+
+    #[cfg(test)]
+    fn modal_open(&self, scope: &Rc<()>) -> bool {
+        self.confirmation_open(scope) || self.error_dialog_open(scope)
     }
 
     pub(crate) fn menu_open(&self) -> bool {
@@ -189,8 +290,13 @@ impl Actions {
 
     #[cfg(test)]
     pub(crate) fn fixture_confirmation(&mut self, scope: &Rc<()>, preview: Option<PrunePreview>) {
-        self.confirmation =
-            preview.map(|preview| (Rc::downgrade(scope), PruneConfirmation::Single(preview)));
+        self.confirmation = preview.map(|preview| {
+            (
+                Rc::downgrade(scope),
+                PruneConfirmation::Single(preview),
+                None,
+            )
+        });
     }
 
     #[cfg(test)]
@@ -201,8 +307,12 @@ impl Actions {
             scope: Weak::new(),
             cancel,
             returned,
+            error_title: "",
             error: "",
             reread: false,
+            pruning_turns: Vec::new(),
+            pruning_parts: Vec::new(),
+            return_focus: None,
         });
     }
 
@@ -278,7 +388,25 @@ fn local_identity_unique(s: &State, target: &PartTarget) -> bool {
     matches == 1
 }
 
+#[cfg(test)]
 pub(in crate::chat) fn delete_parts(s: &mut State, targets: Vec<PrunePartTarget>) {
+    delete_parts_with_focus(s, None, targets);
+}
+
+pub(in crate::chat) fn delete_parts_with_focus(
+    s: &mut State,
+    return_focus: Option<String>,
+    targets: Vec<PrunePartTarget>,
+) {
+    delete_parts_with_anchor(s, None, return_focus.map(ReturnFocus::Control), targets);
+}
+
+fn delete_parts_with_anchor(
+    s: &mut State,
+    anchor: Option<String>,
+    return_focus: Option<ReturnFocus>,
+    targets: Vec<PrunePartTarget>,
+) {
     if targets.is_empty() {
         return;
     }
@@ -286,10 +414,24 @@ pub(in crate::chat) fn delete_parts(s: &mut State, targets: Vec<PrunePartTarget>
         .iter()
         .any(|target| !local_identity_unique(s, target))
     {
-        s.transcript_display.messages.error = Some("messagePart.actions.deleteFailedMessage");
+        let scope = s.input_scope.clone();
+        let (title, message) = if anchor.is_some() {
+            (
+                "messageItem.actions.deleteTechnicalParts.failedTitle",
+                "messageItem.actions.deleteTechnicalParts.failedMessage",
+            )
+        } else {
+            (
+                "messagePart.actions.deleteFailedTitle",
+                "messagePart.actions.deleteFailedMessage",
+            )
+        };
+        s.transcript_display
+            .messages
+            .set_error(&scope, title, message, return_focus);
         return;
     }
-    start(s, Intent::PruneParts(targets));
+    start(s, Intent::PruneParts { anchor, targets }, return_focus);
 }
 
 fn available(s: &State) -> bool {
@@ -312,6 +454,12 @@ pub(crate) fn has_authoritative_history(s: &State) -> bool {
             .is_some_and(crate::chat::reader::Reader::provisional)
 }
 
+pub(crate) fn refresh_after_session_prune(s: &mut State) {
+    s.transcript_display.messages.invalidate_boundary();
+    super::reader::refresh_after_message_action(s);
+    s.revision += 1;
+}
+
 fn empty_draft(s: &State) -> bool {
     s.draft.text.is_empty()
         && s.composer.draft.active_count(&s.draft) == 0
@@ -319,7 +467,7 @@ fn empty_draft(s: &State) -> bool {
         && !s.composer.device.busy()
 }
 
-fn start(s: &mut State, intent: Intent) {
+fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     if !available(s)
         || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s)
         || matches!(&intent, Intent::Fork(_)) && !crate::launcher::can_change_session(s)
@@ -330,30 +478,75 @@ fn start(s: &mut State, intent: Intent) {
     let Some(backend) = owner.backend.clone() else {
         return;
     };
-    let (error, reread) = match &intent {
-        Intent::Edit { .. } => ("sessionView.alerts.revertFailed.message", true),
-        Intent::Restore if owner.can_restore() => ("commands.redoLastMessage.failed.message", true),
-        Intent::Fork(_) => ("sessionView.alerts.forkFailed.message", false),
-        Intent::PreviewPrune(_) => (
+    let (error_title, error, reread, pruning_turns, pruning_parts) = match &intent {
+        Intent::Edit { .. } => (
+            "sessionView.alerts.revertFailed.title",
+            "sessionView.alerts.revertFailed.message",
+            true,
+            Vec::new(),
+            Vec::new(),
+        ),
+        Intent::Restore if owner.can_restore() => (
+            "commands.redoLastMessage.failed.title",
+            "commands.redoLastMessage.failed.message",
+            true,
+            Vec::new(),
+            Vec::new(),
+        ),
+        Intent::Fork(_) => (
+            "sessionView.alerts.forkFailed.title",
+            "sessionView.alerts.forkFailed.message",
+            false,
+            Vec::new(),
+            Vec::new(),
+        ),
+        Intent::PreviewPrune(id) => (
+            "messageItem.actions.deleteTechnicalParts.failedTitle",
             "messageItem.actions.deleteTechnicalParts.failedMessage",
             false,
+            vec![id.clone()],
+            Vec::new(),
         ),
-        Intent::Prune(_) => (
+        Intent::Prune(preview) => (
+            "messageItem.actions.deleteTechnicalParts.failedTitle",
             "messageItem.actions.deleteTechnicalParts.failedMessage",
             true,
+            vec![preview.message_id().to_owned()],
+            Vec::new(),
         ),
-        Intent::PruneParts(_) => ("messagePart.actions.deleteFailedMessage", true),
+        Intent::PruneParts { anchor, targets } => {
+            if let Some(anchor_id) = anchor {
+                (
+                    "messageItem.actions.deleteTechnicalParts.failedTitle",
+                    "messageItem.actions.deleteTechnicalParts.failedMessage",
+                    true,
+                    vec![anchor_id.clone()],
+                    Vec::new(),
+                )
+            } else {
+                (
+                    "messagePart.actions.deleteFailedTitle",
+                    "messagePart.actions.deleteFailedMessage",
+                    true,
+                    Vec::new(),
+                    targets.clone(),
+                )
+            }
+        }
         _ => return,
     };
     let (cancel, cancelled) = bounded(1);
     let (done, returned) = bounded(1);
-    owner.error = None;
     owner.job = Some(Job {
         scope: Rc::downgrade(&s.input_scope),
         cancel,
         returned,
+        error_title,
         error,
         reread,
+        pruning_turns,
+        pruning_parts,
+        return_focus,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -380,7 +573,7 @@ fn start(s: &mut State, intent: Intent) {
                     backend.prune_message(preview).await?;
                     Outcome::Pruned
                 }
-                Intent::PruneParts(targets) => {
+                Intent::PruneParts { targets, .. } => {
                     backend.prune_selected_parts(&targets, &cancelled).await?;
                     Outcome::Pruned
                 }
@@ -399,8 +592,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if let Ok(result) = job.returned.try_recv() {
             let current =
                 job.scope.ptr_eq(&Rc::downgrade(&s.input_scope)) && !s.screen.is_launcher();
+            let error_title = job.error_title;
             let error = job.error;
             let reread = job.reread;
+            let return_focus = job.return_focus.clone();
             owner.job = None;
             if reread {
                 owner.invalidate_boundary();
@@ -431,15 +626,22 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),
                             PruneConfirmation::Single(preview),
+                            return_focus,
                         ));
                     }
                     Err(err) => {
-                        s.transcript_display.messages.error =
-                            Some(if err.is::<PruneUnavailable>() {
-                                "session.messageActions.serverUnavailable"
-                            } else {
-                                error
-                            });
+                        let scope = s.input_scope.clone();
+                        let message = if err.is::<PruneUnavailable>() {
+                            "session.messageActions.serverUnavailable"
+                        } else {
+                            error
+                        };
+                        s.transcript_display.messages.set_error(
+                            &scope,
+                            error_title,
+                            message,
+                            return_focus,
+                        );
                     }
                     _ => (),
                 }

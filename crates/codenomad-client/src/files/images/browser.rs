@@ -24,7 +24,7 @@ fn browser_error(_: JsValue) -> Box<dyn std::error::Error + Send + Sync> {
     "unavailable Markdown image".into()
 }
 
-pub(super) async fn read(url: Url, maximum: usize) -> Result<Vec<u8>> {
+pub(super) async fn read(url: Url, maximum: usize, image: bool) -> Result<Vec<u8>> {
     // Reqwest's browser builder does not expose a per-request ReferrerPolicy.
     let window = web_sys::window().ok_or("missing browser window")?;
     let controller = AbortController::new().map_err(browser_error)?;
@@ -84,6 +84,8 @@ pub(super) async fn read(url: Url, maximum: usize) -> Result<Vec<u8>> {
             return Err("oversized Markdown image".into());
         }
         bytes.extend_from_slice(&chunk.to_vec());
-        reject_svgz(&bytes)?;
+        if image {
+            reject_svgz(&bytes)?;
+        }
     }
 }

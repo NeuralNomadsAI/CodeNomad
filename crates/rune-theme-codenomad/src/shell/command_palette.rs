@@ -245,6 +245,25 @@ pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";
 pub const PRUNE_CANCEL: &str = "command-palette-prune-cancel";
 pub const PRUNE_CONFIRM: &str = "command-palette-prune-confirm";
 
+pub fn prune_scan_status(label: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .justify_center()
+        .pad(Space::Md)
+        .child(
+            row()
+                .pad(Space::Sm)
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .border_layout()
+                .child(
+                    crate::transcript::tool_status(crate::transcript::ToolStatus::Running, label)
+                        .label(label),
+                ),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn prune_confirm_dialog<S: 'static>(
     title: &str,

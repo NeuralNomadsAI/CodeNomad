@@ -841,6 +841,43 @@ fn tr25_system_and_synthetic_messages_respect_visibility_and_never_render_empty_
         expanded_tree.contains("Follow the updated instructions."),
         "expanding system card must reveal its text body: {expanded_tree}"
     );
+    let expanded_els = rt.elements();
+    let sys_row = expanded_els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("m-sys"))
+        .expect("system row");
+    let sys_card = expanded_els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-m-sys"))
+        .expect("system card");
+    assert!(
+        (sys_card.rect[0] - sys_row.rect[0]).abs() <= 1.0
+            && (sys_card.rect[2] - sys_row.rect[2]).abs() <= 1.0,
+        "system card must sit flush inside its row without outer margin: row={:?} card={:?}",
+        sys_row.rect,
+        sys_card.rect
+    );
+    let text_el = expanded_els
+        .iter()
+        .find(|el| {
+            el.text
+                .as_deref()
+                .is_some_and(|txt| txt.contains("Follow the updated instructions."))
+        })
+        .expect("expanded system text element");
+    let filled_body_wrappers = expanded_els
+        .iter()
+        .filter(|el| {
+            el.path.starts_with(&sys_card.path)
+                && el.path != sys_card.path
+                && text_el.path.starts_with(&el.path)
+                && el.fill.a > 0.0
+        })
+        .count();
+    assert_eq!(
+        filled_body_wrappers, 1,
+        "expanded system card must have a single filled body without nested code framing"
+    );
     assert!(
         !expanded_tree.contains("Assistant"),
         "synthetic/idle rows must remain hidden with no Assistant header"

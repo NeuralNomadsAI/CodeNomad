@@ -804,9 +804,17 @@ pub(in crate::chat) fn tool_image_paths(tool: &Tool) -> ToolImageShadows {
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty());
     let input_known = input_raw.and_then(KnownPath::new);
-    let single = tool.pictures.len() == 1;
-    let mut out = Vec::with_capacity(tool.pictures.len());
-    for picture in &tool.pictures {
+    let image_count = tool
+        .pictures
+        .iter()
+        .filter(|picture| picture.is_image())
+        .count();
+    if image_count == 0 {
+        return Box::default();
+    }
+    let single = image_count == 1;
+    let mut out = Vec::with_capacity(image_count);
+    for picture in tool.pictures.iter().filter(|picture| picture.is_image()) {
         let mut paths: Vec<Box<str>> = Vec::with_capacity(if single { 2 } else { 1 });
         let picture_raw = picture.name.as_deref().filter(|value| !value.is_empty());
         let picture_known = picture_raw.and_then(KnownPath::new);
@@ -854,8 +862,19 @@ fn collect_tool_candidates(row_id: &str, tool: &Tool, call: u64, out: &mut Vec<C
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
         .and_then(KnownPath::new);
-    let single = tool.pictures.len() == 1;
+    let image_count = tool
+        .pictures
+        .iter()
+        .filter(|picture| picture.is_image())
+        .count();
+    if image_count == 0 {
+        return;
+    }
+    let single = image_count == 1;
     for (picture_index, picture) in tool.pictures.iter().enumerate() {
+        if !picture.is_image() {
+            continue;
+        }
         let mut paths = Vec::new();
         let picture_raw = picture.name.as_deref().filter(|value| !value.is_empty());
         let picture_known = picture_raw.and_then(KnownPath::new);

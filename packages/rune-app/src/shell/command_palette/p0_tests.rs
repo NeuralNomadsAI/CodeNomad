@@ -447,14 +447,6 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
         8,
     );
     let mut s = active_session_state(&base);
-    let notif_backend = s.screen.launcher().unwrap().connection.clone().unwrap();
-    crate::settings::notification_fixture_for(
-        &s,
-        notif_backend,
-        serde_json::json!({"settings": {
-            "notificationRouting": {"settings": {"screen": true, "history": true, "system": false}}
-        }}),
-    );
     crate::settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
     s.workspace = None;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
@@ -496,10 +488,19 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
         .collect();
     assert!(
         texts.contains(&failed_title.as_str()),
-        "expected failure toast title {failed_title:?} in rendered elements"
+        "expected failure dialog title {failed_title:?} in rendered elements"
     );
     assert!(
         !texts.contains(&empty_title.as_str()),
-        "must not emit empty toast on 500 error"
+        "must not report an empty session on 500 error"
+    );
+    assert!(elements.iter().any(|el| el.role == "alertdialog"));
+    rt.key(rune::Key::Escape.into());
+    settle(&mut rt);
+    assert!(
+        !rt.state
+            .transcript_display
+            .messages
+            .error_dialog_open(&rt.state.input_scope)
     );
 }
