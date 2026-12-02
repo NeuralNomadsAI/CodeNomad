@@ -90,6 +90,12 @@ impl Default for Mode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VoiceHold {
+    Pointer,
+    Key(theme_composer::VoiceHoldKey),
+}
+
 #[derive(Default)]
 pub(crate) struct Voice {
     pub(crate) mode: Mode,
@@ -100,6 +106,7 @@ pub(crate) struct Voice {
     /// Settings changed the capabilities: re-read them while the current ones stay usable.
     refresh: bool,
     dictation: DictationState,
+    hold: Option<VoiceHold>,
     recovered: Option<RecoveredTranscript>,
     error_key: Option<&'static str>,
 }
@@ -122,6 +129,7 @@ impl Voice {
     }
 
     pub(crate) fn cancel_dictation(&mut self) -> bool {
+        self.hold = None;
         match std::mem::replace(&mut self.dictation, DictationState::Idle) {
             DictationState::Idle => false,
             DictationState::Recording { mut handle, .. } => {
@@ -469,23 +477,18 @@ fn begin_transcription(
     });
 }
 
-pub(crate) fn toggle(s: &mut State) {
-    if s.composer.voice.is_transcribing() {
-        s.composer.voice.cancel_dictation();
-        return;
-    }
-    if let DictationState::Recording { handle, .. } = &mut s.composer.voice.dictation {
-        handle.finish();
-        return;
-    }
-    if unavailable_reason(s).is_some() {
-        return;
+fn start_recording(s: &mut State) -> bool {
+    if s.composer.voice.is_recording()
+        || s.composer.voice.is_transcribing()
+        || unavailable_reason(s).is_some()
+    {
+        return false;
     }
     let use_hex = match platform::speech::dictation_route() {
         platform::speech::DictationRoute::HexReady => true,
         platform::speech::DictationRoute::Api => false,
         platform::speech::DictationRoute::HexNotReady
-        | platform::speech::DictationRoute::PreferenceUnavailable => return,
+        | platform::speech::DictationRoute::PreferenceUnavailable => return false,
     };
     s.composer.voice.error_key = None;
     // Mirror Legacy `microphoneBlocksPlayback`: stop any active TTS before claiming the mic.
@@ -513,12 +516,169 @@ pub(crate) fn toggle(s: &mut State) {
                 use_hex,
                 handle,
             };
+            true
         }
         Err(CaptureError::PermissionDenied) => {
             s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
+            false
         }
         Err(_) => {
             s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+            false
+        }
+    }
+}
+
+fn drain_capture_events(s: &mut State, current_scope: &Weak<()>) -> bool {
+    let mut changed = false;
+    let mut finished_capture: Option<(
+        Weak<()>,
+        DraftSnapshot,
+        bool,
+        Result<RecordedAudio, CaptureError>,
+    )> = None;
+    let mut recording_closed = false;
+    if let DictationState::Recording {
+        scope,
+        draft_snapshot,
+        started,
+        use_hex,
+        handle,
+    } = &mut s.composer.voice.dictation
+    {
+        if !scope.ptr_eq(current_scope) {
+            recording_closed = true;
+        } else {
+            while let Ok(ev) = handle.events.try_recv() {
+                match ev {
+                    CaptureEvent::Started => {
+                        *started = true;
+                        changed = true;
+                    }
+                    CaptureEvent::Finished(res) => {
+                        finished_capture = Some((
+                            scope.clone(),
+                            DraftSnapshot {
+                                text: draft_snapshot.text.clone(),
+                                range: draft_snapshot.range,
+                            },
+                            *use_hex,
+                            res,
+                        ));
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if finished_capture.is_none() && handle.events.is_closed() {
+                recording_closed = true;
+            }
+        }
+    }
+    if recording_closed {
+        changed |= s.composer.voice.cancel_dictation();
+    } else if let Some((scope, draft_snapshot, use_hex, result)) = finished_capture {
+        s.composer.voice.hold = None;
+        s.composer.voice.dictation = DictationState::Idle;
+        match result {
+            Ok(audio) => begin_transcription(s, scope, Some(draft_snapshot), audio, use_hex),
+            Err(CaptureError::PermissionDenied) => {
+                s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
+            }
+            Err(CaptureError::Empty) => {}
+            Err(_) => {
+                s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
+fn finish_recording(s: &mut State) {
+    let current_scope = Rc::downgrade(&s.input_scope);
+    drain_capture_events(s, &current_scope);
+    let cancel_before_start = match &mut s.composer.voice.dictation {
+        DictationState::Recording {
+            started: true,
+            handle,
+            ..
+        } => {
+            handle.finish();
+            false
+        }
+        DictationState::Recording { started: false, .. } => true,
+        DictationState::Idle | DictationState::Transcribing(_) => false,
+    };
+    if cancel_before_start {
+        s.composer.voice.cancel_dictation();
+    }
+}
+
+fn handle_hold(s: &mut State, event: theme_composer::VoiceHoldEvent) -> bool {
+    match event {
+        theme_composer::VoiceHoldEvent::PointerDown => {
+            if s.composer.voice.hold.is_some() {
+                return false;
+            }
+            if s.composer.voice.is_recording() || start_recording(s) {
+                s.composer.voice.hold = Some(VoiceHold::Pointer);
+                return true;
+            }
+            false
+        }
+        theme_composer::VoiceHoldEvent::PointerUp { cancelled } => {
+            if s.composer.voice.hold != Some(VoiceHold::Pointer) {
+                return false;
+            }
+            s.composer.voice.hold = None;
+            if !s.composer.voice.is_recording() {
+                return false;
+            }
+            if cancelled {
+                s.composer.voice.cancel_dictation();
+            } else {
+                finish_recording(s);
+            }
+            true
+        }
+        theme_composer::VoiceHoldEvent::KeyDown(key) => {
+            if s.composer.voice.hold.is_some() {
+                return false;
+            }
+            if s.composer.voice.is_recording() || start_recording(s) {
+                s.composer.voice.hold = Some(VoiceHold::Key(key));
+                return true;
+            }
+            false
+        }
+        theme_composer::VoiceHoldEvent::KeyUp(key) => {
+            if s.composer.voice.hold != Some(VoiceHold::Key(key)) {
+                return false;
+            }
+            s.composer.voice.hold = None;
+            if !s.composer.voice.is_recording() {
+                return false;
+            }
+            finish_recording(s);
+            true
+        }
+        theme_composer::VoiceHoldEvent::Blur => {
+            if matches!(s.composer.voice.hold, Some(VoiceHold::Key(_))) {
+                s.composer.voice.hold = None;
+                if s.composer.voice.is_recording() {
+                    s.composer.voice.cancel_dictation();
+                }
+                return true;
+            }
+            false
+        }
+        theme_composer::VoiceHoldEvent::Escape => {
+            if s.composer.voice.is_recording() {
+                s.composer.voice.cancel_dictation();
+                return true;
+            }
+            false
         }
     }
 }
@@ -627,66 +787,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= s.composer.voice.cancel_dictation();
     }
 
-    let mut finished_capture: Option<(
-        Weak<()>,
-        DraftSnapshot,
-        bool,
-        Result<RecordedAudio, CaptureError>,
-    )> = None;
-    let mut recording_closed = false;
-    if let DictationState::Recording {
-        scope,
-        draft_snapshot,
-        started,
-        use_hex,
-        handle,
-    } = &mut s.composer.voice.dictation
-    {
-        if !scope.ptr_eq(&current_scope) {
-            recording_closed = true;
-        } else {
-            while let Ok(ev) = handle.events.try_recv() {
-                match ev {
-                    CaptureEvent::Started => {
-                        *started = true;
-                        changed = true;
-                    }
-                    CaptureEvent::Finished(res) => {
-                        finished_capture = Some((
-                            scope.clone(),
-                            DraftSnapshot {
-                                text: draft_snapshot.text.clone(),
-                                range: draft_snapshot.range,
-                            },
-                            *use_hex,
-                            res,
-                        ));
-                        changed = true;
-                        break;
-                    }
-                }
-            }
-            if finished_capture.is_none() && handle.events.is_closed() {
-                recording_closed = true;
-            }
-        }
-    }
-    if recording_closed {
-        changed |= s.composer.voice.cancel_dictation();
-    } else if let Some((scope, draft_snapshot, use_hex, result)) = finished_capture {
-        s.composer.voice.dictation = DictationState::Idle;
-        match result {
-            Ok(audio) => begin_transcription(s, scope, Some(draft_snapshot), audio, use_hex),
-            Err(CaptureError::PermissionDenied) => {
-                s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
-            }
-            Err(CaptureError::Empty) => {}
-            Err(_) => {
-                s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
-            }
-        }
-        changed = true;
-    }
+    changed |= drain_capture_events(s, &current_scope);
 
     let mut completed_transcription: Option<Result<String, &'static str>> = None;
     let mut transcription_stale = false;
@@ -740,29 +841,41 @@ pub(crate) fn dictation_opens_settings(reason_key: &str) -> bool {
     )
 }
 
+fn hold_action(scope: &Rc<()>) -> theme_composer::VoiceButtonAction<State> {
+    let scope = scope.clone();
+    theme_composer::VoiceButtonAction::Hold(Rc::new(move |s, event, _| {
+        if s.current_scope(&scope) {
+            crate::strings::with_locale(crate::settings::app_locale(s), || handle_hold(s, event))
+        } else {
+            false
+        }
+    }))
+}
+
 pub(crate) fn button(s: &State) -> El {
     let locale = crate::strings::locale();
-    let recording = s.composer.voice.is_recording();
-    let transcribing = s.composer.voice.is_transcribing();
-    if recording {
+    if s.composer.voice.is_recording() {
         let label = t("promptInput.voiceInput.stop.title");
         return theme_composer::voice_button(
             label,
             label.to_owned(),
-            false,
-            true,
-            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+            theme_composer::VoiceButtonState::Recording,
+            hold_action(&s.input_scope),
         );
     }
-    if transcribing {
+    if s.composer.voice.is_transcribing() {
         let label = t("promptInput.voiceInput.transcribing.title");
         let help = format!("{label} — {}", t("alertDialog.actions.cancel"));
         return theme_composer::voice_button(
             label,
             help,
-            false,
-            true,
-            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+            theme_composer::VoiceButtonState::Transcribing,
+            theme_composer::VoiceButtonAction::Press(Rc::new(screen::action_tx(
+                &s.input_scope,
+                |s, _| {
+                    s.composer.voice.cancel_dictation();
+                },
+            ))),
         );
     }
 
@@ -778,12 +891,19 @@ pub(crate) fn button(s: &State) -> El {
             return theme_composer::voice_button(
                 label,
                 help,
-                false,
-                false,
-                screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
+                theme_composer::VoiceButtonState::Idle,
+                theme_composer::VoiceButtonAction::Press(Rc::new(screen::action_tx(
+                    &s.input_scope,
+                    |s, _| crate::settings::open_voice(s),
+                ))),
             );
         }
-        return theme_composer::voice_button(label, help, true, false, |_: &mut State, _| {});
+        return theme_composer::voice_button(
+            label,
+            help,
+            theme_composer::VoiceButtonState::Idle,
+            theme_composer::VoiceButtonAction::<State>::Disabled,
+        );
     }
 
     let help = s
@@ -795,9 +915,8 @@ pub(crate) fn button(s: &State) -> El {
     theme_composer::voice_button(
         label,
         help,
-        false,
-        false,
-        screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+        theme_composer::VoiceButtonState::Idle,
+        hold_action(&s.input_scope),
     )
 }
 

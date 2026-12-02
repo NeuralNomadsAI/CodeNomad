@@ -762,7 +762,9 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     ));
     assert!(node(&menu, "composer-more:item:voice-cancel").is_none());
     press_key(&mut rt, Key::Escape);
-    click(&mut rt, "composer-voice");
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
     assert!(rt.state.composer.voice.is_recording());
     // While recording (`!idle`), the Stop mic control remains mounted even if showPromptVoiceInput turns off.
     rt.update(|s, _| {
@@ -773,7 +775,8 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
         rt.find("composer-voice").is_some(),
         "voice button must remain mounted while recording even when showPromptVoiceInput is false"
     );
-    click(&mut rt, "composer-voice");
+    rt.pointer_up(vx, vy);
+    rt.frame(0.02);
     wait_until(&mut rt, |s| s.draft.text == "Existing hello from voice");
     assert!(!rt.state.composer.voice.is_recording());
     assert!(!rt.state.composer.voice.is_transcribing());
@@ -875,7 +878,9 @@ fn voice_modes_are_mutually_exclusive_and_control_footer_button_visibility() {
 
     // In Dictation mode (even while recording), Conversation stays clickable and toggles directly to Conversation,
     // stopping dictation cleanly; unchecking Conversation returns to Off.
-    click(&mut rt, "composer-voice");
+    let (vx, vy) = rt.find("composer-voice").expect("voice button");
+    rt.pointer_down(vx, vy);
+    rt.frame(0.02);
     assert!(rt.state.composer.voice.is_recording());
     click(&mut rt, "composer-more:trigger");
     let menu = rt.accessibility_json();

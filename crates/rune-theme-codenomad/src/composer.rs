@@ -41,6 +41,9 @@ pub mod icons {
 
     pub const MIC: Icon = crate::icons::lucide_24("composer-mic", crate::icons::svg::MIC);
 
+    pub const LOADER: Icon =
+        crate::icons::lucide_24("composer-loader", crate::icons::svg::LOADER_CIRCLE);
+
     pub const COPY: Icon = crate::icons::lucide_24("composer-copy", crate::icons::svg::COPY);
 
     pub const PAPERCLIP: Icon =
@@ -612,30 +615,78 @@ pub fn more_trigger(label: &str) -> El {
         )
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoiceButtonState {
+    #[default]
+    Idle,
+    Recording,
+    Transcribing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceHoldKey {
+    Space,
+    Enter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceHoldEvent {
+    PointerDown,
+    PointerUp { cancelled: bool },
+    KeyDown(VoiceHoldKey),
+    KeyUp(VoiceHoldKey),
+    Blur,
+    Escape,
+}
+
+pub enum VoiceButtonAction<S> {
+    Disabled,
+    Press(Action<S>),
+    Hold(Rc<dyn Fn(&mut S, VoiceHoldEvent, &mut Tx) -> bool>),
+}
+
+fn voice_hold_key(key: &rune::Key) -> Option<VoiceHoldKey> {
+    match key {
+        rune::Key::Enter => Some(VoiceHoldKey::Enter),
+        rune::Key::Text(ch) if ch == " " => Some(VoiceHoldKey::Space),
+        _ => None,
+    }
+}
+
 /// Square microphone button matching Solid `.prompt-input-footer .voice-button` (28×28, flush).
 pub fn voice_button<S: 'static>(
     label: &str,
     help: String,
-    disabled: bool,
-    active: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
+    state: VoiceButtonState,
+    action: VoiceButtonAction<S>,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let h = bar_height();
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let (fill, ink) = if active {
+    let disabled = matches!(action, VoiceButtonAction::Disabled);
+    let recording = state == VoiceButtonState::Recording;
+    let transcribing = state == VoiceButtonState::Transcribing;
+    let (fill, ink) = if recording {
         (t.color("status-error-bg"), t.color("status-error-fg"))
     } else {
         (rune::Color::TRANSPARENT, t.color("text-secondary"))
+    };
+    let glyph = if transcribing {
+        rune::icon(&icons::LOADER, 15.0)
+            .key("composer-voice-spinner")
+            .color(ink)
+            .a11y_hidden()
+            .looping(rune::LoopSpec::rotation(1.0))
+    } else {
+        rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden()
     };
     let mut button = el()
         .key("composer-voice")
         .role("button")
         .label(label)
         .help(help)
+        .checked(recording)
         .disabled(disabled)
         .aria_disabled(disabled)
         .focusable(!disabled)
@@ -644,17 +695,90 @@ pub fn voice_button<S: 'static>(
         .center()
         .fill(fill)
         .motion(rune::Spring::NONE)
-        .child(rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden());
-    if active {
-        button = button.checked(true);
-    }
-    if disabled {
-        button = button.opacity(disabled_opacity());
-    } else {
-        button = button
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(icon_action_key(action));
+        .child(glyph);
+    match action {
+        VoiceButtonAction::Disabled => {
+            button = button.opacity(disabled_opacity());
+        }
+        VoiceButtonAction::Press(press) => {
+            let click = press.clone();
+            let key = press;
+            if !recording {
+                button = button.hover(t.color("surface-hover-overlay"));
+            }
+            button = button
+                .on_press_tx(move |s, tx| click(s, tx))
+                .on_key(move |s, event, tx| {
+                    if event.mods != rune::Mods::default() {
+                        return false;
+                    }
+                    let activate = voice_hold_key(&event.key).is_some()
+                        || (transcribing && event.key == rune::Key::Escape);
+                    if activate {
+                        if !tx.key_repeat() {
+                            key(s, tx);
+                        }
+                        return true;
+                    }
+                    false
+                });
+        }
+        VoiceButtonAction::Hold(on_event) => {
+            if !recording {
+                button = button.hover(t.color("surface-hover-overlay"));
+            }
+            let on_drag = on_event.clone();
+            let on_key = on_event.clone();
+            let on_key_up = on_event.clone();
+            let on_blur = on_event;
+            button = button
+                .preserve_focus_on_press(true)
+                .touch_drags_at_once()
+                .on_drag(move |s, drag, tx| match drag.phase {
+                    rune::Phase::Down => {
+                        on_drag(s, VoiceHoldEvent::PointerDown, tx);
+                    }
+                    rune::Phase::Move => {}
+                    rune::Phase::Up => {
+                        on_drag(
+                            s,
+                            VoiceHoldEvent::PointerUp {
+                                cancelled: drag.cancelled(),
+                            },
+                            tx,
+                        );
+                    }
+                })
+                .on_key(move |s, event, tx| {
+                    if event.mods != rune::Mods::default() {
+                        return false;
+                    }
+                    if let Some(key) = voice_hold_key(&event.key) {
+                        if !tx.key_repeat() {
+                            on_key(s, VoiceHoldEvent::KeyDown(key), tx);
+                        }
+                        return true;
+                    }
+                    if event.key == rune::Key::Escape {
+                        if tx.key_repeat() {
+                            return false;
+                        }
+                        return on_key(s, VoiceHoldEvent::Escape, tx);
+                    }
+                    false
+                })
+                .on_key_up(move |s, event, tx| {
+                    let Some(key) = voice_hold_key(&event.key) else {
+                        return false;
+                    };
+                    on_key_up(s, VoiceHoldEvent::KeyUp(key), tx)
+                })
+                .on_focus_change(move |s, focused, tx| {
+                    if !focused {
+                        on_blur(s, VoiceHoldEvent::Blur, tx);
+                    }
+                });
+        }
     }
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
@@ -1006,9 +1130,12 @@ mod tests {
             Some(voice_button(
                 "Dictate",
                 "Dictate".into(),
-                s.disabled,
-                false,
-                |_: &mut Demo, _| {},
+                VoiceButtonState::Idle,
+                if s.disabled {
+                    VoiceButtonAction::Disabled
+                } else {
+                    VoiceButtonAction::Press(Rc::new(|_: &mut Demo, _| {}))
+                },
             )),
             more_trigger("More"),
             stop_button(
@@ -1088,5 +1215,97 @@ mod tests {
             (rt.state.sends, rt.state.stops, rt.state.toggles),
             (3, 2, 2)
         );
+    }
+
+    #[test]
+    fn voice_button_renders_spinner_when_transcribing_and_emits_hold_events() {
+        #[derive(Default)]
+        struct VoiceDemo {
+            state: VoiceButtonState,
+            events: Vec<VoiceHoldEvent>,
+        }
+        fn voice_view(s: &VoiceDemo, _: &mut Cx<VoiceDemo>) -> El {
+            let state = s.state;
+            container("Prompt").child(footer_bar(
+                context_row(),
+                trailing_actions(
+                    None,
+                    Some(voice_button(
+                        "Dictate",
+                        "Hold to dictate".into(),
+                        state,
+                        VoiceButtonAction::Hold(Rc::new(|s: &mut VoiceDemo, ev, _| {
+                            s.events.push(ev);
+                            true
+                        })),
+                    )),
+                    more_trigger("More"),
+                    stop_button("Stop", "Stop", "Stop", true, |_: &mut VoiceDemo, _| {}),
+                    send_button(
+                        "Send",
+                        None,
+                        "Send".into(),
+                        false,
+                        true,
+                        |_: &mut VoiceDemo, _| {},
+                    ),
+                    None,
+                ),
+            ))
+        }
+
+        let mut rt = Runtime::new(
+            VoiceDemo::default(),
+            voice_view,
+            (600.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("composer-voice").is_some());
+        assert!(rt.find("composer-voice-spinner").is_none());
+
+        // Pointer down -> cancel -> PointerUp { cancelled: true }
+        let (x, y) = rt.find("composer-voice").expect("voice button");
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.cancel_pointer();
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.events,
+            vec![
+                VoiceHoldEvent::PointerDown,
+                VoiceHoldEvent::PointerUp { cancelled: true },
+            ]
+        );
+
+        // Keyboard Space down -> repeat ignored -> key_up -> blur
+        rt.state.events.clear();
+        rt.update(|_, tx| tx.focus("composer-voice", true));
+        rt.frame(0.0);
+        let space = KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        };
+        rt.key(space.clone());
+        rt.frame(0.02);
+        rt.repeat_key(space.clone());
+        rt.frame(0.02);
+        rt.key_up(space);
+        rt.frame(0.02);
+        rt.update(|_, tx| tx.blur());
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.events,
+            vec![
+                VoiceHoldEvent::KeyDown(VoiceHoldKey::Space),
+                VoiceHoldEvent::KeyUp(VoiceHoldKey::Space),
+                VoiceHoldEvent::Blur,
+            ]
+        );
+
+        // Transcribing state renders animated spinner glyph instead of mic icon.
+        rt.update(|s, _| s.state = VoiceButtonState::Transcribing);
+        rt.frame(0.02);
+        assert!(rt.find("composer-voice-spinner").is_some());
     }
 }
