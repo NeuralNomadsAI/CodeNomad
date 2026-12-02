@@ -2,7 +2,9 @@ use crate::{kit, layout::dark};
 pub use rune::image::{Image, ImageCache};
 use rune::{El, Tx, Waker};
 pub use rune_kit::diff::LineRef;
-pub use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineKind, LineRange, Side, parse};
+pub use rune_kit::diff::{
+    DiffMode, DiffOptions, DiffState, FileDiff, LineKind, LineRange, Side, parse,
+};
 pub use rune_kit::syntax::highlight;
 use std::ops::Range;
 use std::rc::Rc;
@@ -125,6 +127,10 @@ fn word_diff_ranges_bounded(
 /// views. Pairs that exceed the line or file cell budget keep `rune_kit`'s
 /// existing fallback span rather than dropping highlights altogether.
 pub fn refine_word_changes(file: &mut FileDiff) {
+    refine_word_changes_with_options(file, false);
+}
+
+pub fn refine_word_changes_with_options(file: &mut FileDiff, ignore_edge_whitespace: bool) {
     let mut remaining_cells = MAX_WORD_DIFF_FILE_CELLS;
     for hunk in &mut file.hunks {
         let len = hunk.lines.len();
@@ -134,11 +140,43 @@ pub fn refine_word_changes(file: &mut FileDiff) {
                 && let Some(j) = line.pair
                 && j < len
                 && hunk.lines[j].kind == LineKind::Added
-                && let Some((old_ranges, new_ranges)) =
-                    word_diff_ranges_bounded(&line.text, &hunk.lines[j].text, &mut remaining_cells)
             {
-                updates.push((i, old_ranges));
-                updates.push((j, new_ranges));
+                let old_text = line.text.as_str();
+                let new_text = hunk.lines[j].text.as_str();
+                let (old_slice, old_offset) = if ignore_edge_whitespace {
+                    let trimmed = old_text.trim_matches([' ', '\t']);
+                    let offset = old_text.len() - old_text.trim_start_matches([' ', '\t']).len();
+                    (trimmed, offset)
+                } else {
+                    (old_text, 0)
+                };
+                let (new_slice, new_offset) = if ignore_edge_whitespace {
+                    let trimmed = new_text.trim_matches([' ', '\t']);
+                    let offset = new_text.len() - new_text.trim_start_matches([' ', '\t']).len();
+                    (trimmed, offset)
+                } else {
+                    (new_text, 0)
+                };
+                if let Some((mut old_ranges, mut new_ranges)) =
+                    word_diff_ranges_bounded(old_slice, new_slice, &mut remaining_cells)
+                {
+                    if old_offset > 0 {
+                        old_ranges.retain_mut(|range| {
+                            range.start += old_offset;
+                            range.end += old_offset;
+                            range.end <= old_text.len()
+                        });
+                    }
+                    if new_offset > 0 {
+                        new_ranges.retain_mut(|range| {
+                            range.start += new_offset;
+                            range.end += new_offset;
+                            range.end <= new_text.len()
+                        });
+                    }
+                    updates.push((i, old_ranges));
+                    updates.push((j, new_ranges));
+                }
             }
         }
         for (index, ranges) in updates {

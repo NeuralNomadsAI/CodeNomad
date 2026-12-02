@@ -10,7 +10,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         ))
         .key("git-filter-bar"),
     );
-    let filter = ui.filter.text.to_lowercase();
+    let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
     let dates = ui.history.dates(locale());
     let matches = ui
         .history
@@ -18,10 +18,11 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         .iter()
         .flat_map(|page| &page.commits)
         .zip(dates.iter())
-        .filter(|(commit, _)| {
-            format!("{} {} {}", commit.subject, commit.author, commit.id)
+        .filter(|(commit, _)| match &filter {
+            None => true,
+            Some(filter) => format!("{} {} {}", commit.subject, commit.author, commit.id)
                 .to_lowercase()
-                .contains(&filter)
+                .contains(filter),
         });
     let mut empty = true;
     for (commit, date) in matches {

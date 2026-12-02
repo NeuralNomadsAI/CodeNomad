@@ -10,6 +10,7 @@ pub(super) fn handle_history(s: &mut State, messages: Vec<crate::history::Row>) 
         reader.clear_sync_undo();
     }
     s.messages = messages;
+    s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.transcript_display
         .reading_mut()
@@ -35,6 +36,7 @@ pub(super) fn handle_message(s: &mut State, m: crate::Message) {
     } else {
         s.messages.push(m.into());
     }
+    s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.transcript_display
         .reading_mut()
@@ -80,6 +82,7 @@ pub(super) fn handle_inbox_delta(
                 s.composer.clear_optimistic(Some(&item.id));
                 if let Some(index) = s.messages.iter().rposition(|row| row.id == item.id) {
                     s.messages.remove(index);
+                    s.transcript_display.note_session_candidates_changed();
                     s.revision += 1;
                     local_changed = true;
                 }
@@ -100,6 +103,7 @@ pub(super) fn handle_inbox_delta(
                 s.composer.clear_optimistic(Some(id));
                 if let Some(index) = s.messages.iter().rposition(|row| row.id == *id) {
                     s.messages.remove(index);
+                    s.transcript_display.note_session_candidates_changed();
                     s.revision += 1;
                     local_changed = true;
                 }
@@ -385,6 +389,7 @@ pub(super) fn handle_tool(
             .is_none_or(|(part, old)| chat::tools::tool_delta_visible(s, index, part, old, &tool));
     let inserted = old.is_none();
     content::install_tool(Arc::make_mut(&mut s.messages[index]), tool);
+    s.transcript_display.note_session_candidates_changed();
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
     }

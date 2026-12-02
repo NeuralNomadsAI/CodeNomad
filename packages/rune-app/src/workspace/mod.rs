@@ -73,6 +73,8 @@ pub(crate) use state::{
     SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
     session_parent_id,
 };
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) use state::{TabHoldState, inactive_tab_hold_state};
 pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};
 pub(crate) use state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, event_workspace_id,

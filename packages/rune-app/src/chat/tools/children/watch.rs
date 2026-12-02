@@ -231,6 +231,7 @@ impl Children {
         let mut mark_unavailable: Vec<ChildKey> = Vec::new();
         let mut clear_unavailable: Vec<ChildKey> = Vec::new();
         let mut revoked_children: Vec<String> = Vec::new();
+        let generation = &mut self.generation;
         for (ck, entry) in self.entries.iter_mut() {
             match &mut entry.watch {
                 WatchState::Active(watcher) => {
@@ -253,6 +254,7 @@ impl Children {
                                 entry.load_error = false;
                                 entry.settled = settled;
                                 entry.snapshot = next;
+                                entry.generation = bump_generation(generation);
                             }
                             ChildUpdate::Settled => {
                                 changed |= !entry.settled;
@@ -267,6 +269,7 @@ impl Children {
                                 entry.snapshot = Snapshot::default();
                                 entry.load_error = false;
                                 entry.settled = false;
+                                entry.generation = bump_generation(generation);
                             }
                             ChildUpdate::Failed => {
                                 changed |= !entry.load_error;
@@ -302,6 +305,7 @@ impl Children {
                         changed |= entry.load_error || entry.snapshot != Snapshot::default();
                         entry.snapshot = Snapshot::default();
                         entry.load_error = false;
+                        entry.generation = bump_generation(generation);
                     }
                     if woke || closed {
                         entry.settled = false;

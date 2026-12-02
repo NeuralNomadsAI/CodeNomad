@@ -51,8 +51,10 @@ pub struct Display {
             std::rc::Rc<super::tool_groups::Groups>,
         )>,
     >,
+    pub(super) local_images_cache: RefCell<super::document::LocalImagesCache>,
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
+    session_candidates_revision: u64,
     #[cfg(test)]
     pub(crate) task_row_builds: std::cell::Cell<usize>,
 }
@@ -255,6 +257,8 @@ impl Display {
         self.focused_key = None;
         self.task_focus_pinned.set(false);
         self.groups_cache.get_mut().take();
+        self.local_images_cache.get_mut().clear();
+        self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -308,6 +312,8 @@ impl Display {
             self.focused_key = None;
             self.task_focus_pinned.set(false);
             self.groups_cache.get_mut().take();
+            self.local_images_cache.get_mut().clear();
+            self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
         }
     }
 
@@ -481,6 +487,15 @@ impl Display {
 
     pub(super) fn groups_revision(&self, revision: u64) -> u64 {
         revision.wrapping_sub(self.in_place_group_neutral_deltas)
+    }
+
+    pub(crate) fn note_session_candidates_changed(&mut self) {
+        self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.local_images_cache.get_mut().invalidate_session();
+    }
+
+    pub(super) fn session_candidates_revision(&self) -> u64 {
+        self.session_candidates_revision
     }
 
     pub(super) fn row_keys_version(

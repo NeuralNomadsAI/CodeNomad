@@ -214,6 +214,7 @@ pub(super) fn handle_history_invalidated(s: &mut State) {
     s.composer.clear_optimistic(None);
     s.transcript_display.queue.clear();
     s.messages.clear();
+    s.transcript_display.note_session_candidates_changed();
     s.history_detached = false;
     s.can_older = false;
     s.paging = false;
@@ -252,6 +253,7 @@ pub(super) fn handle_content_failed(s: &mut State) {
         reader.failed();
         if reader.has_confirmed_fallback() {
             (s.messages, s.can_older) = reader.expire_preview();
+            s.transcript_display.note_session_candidates_changed();
             s.transcript_display
                 .reading_mut()
                 .note_content_layout_change();

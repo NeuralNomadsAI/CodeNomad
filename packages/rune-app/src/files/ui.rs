@@ -28,6 +28,7 @@ pub struct Ui {
     pub reader: Box<Reader>,
     pub tree: Box<Tree>,
     pub rows: Vec<Row>,
+    pub(super) rows_version: u64,
     pub panel: bool,
     pub(super) shell_managed: bool,
     pub(super) tree_scroll: rune_theme_codenomad::git_panel::ScrollBookmark,
@@ -53,6 +54,11 @@ pub struct Ui {
 impl Ui {
     pub(crate) fn workspace_id(&self) -> &str {
         &self.backend.workspace
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn is_online(&self) -> bool {
+        self.online
     }
 
     pub(crate) fn retained_bytes(
@@ -93,6 +99,7 @@ impl Ui {
         freed = freed.saturating_add(self.tree.evict_listings());
         freed = freed.saturating_add(self.rows.len().saturating_mul(size_of::<Row>()));
         self.rows.clear();
+        self.rows_version = self.rows_version.wrapping_add(1);
         if !self.document.has_unsaved_edits() {
             freed = freed.saturating_add(self.document.evict_clean_buffers());
             freed = freed.saturating_add(self.reader.evict_preview());
@@ -124,6 +131,7 @@ impl Ui {
             reader: Box::new(Reader::new(backend.clone(), reads.clone(), wake.clone())),
             tree: Box::new(Tree::new(directory)),
             rows: vec![],
+            rows_version: 0,
             panel: false,
             shell_managed: false,
             tree_scroll: Default::default(),
@@ -423,7 +431,7 @@ impl Ui {
     }
     fn focus_row(&mut self, path: String, tx: &mut rune::Tx) {
         let key = format!("file-row-{path}");
-        tx.focus(&key, true);
+        tx.focus_when_shown(&key, true);
         tx.scroll_into_view_in("workspace-tree-scroll", key);
         self.tree.select(path);
     }
@@ -659,6 +667,7 @@ impl Ui {
         if self.shell_managed {
             self.actions.retain_rows(&self.rows);
         }
+        self.rows_version = self.rows_version.wrapping_add(1);
     }
 }
 

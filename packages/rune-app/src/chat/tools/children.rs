@@ -161,6 +161,7 @@ pub(in crate::chat) struct ChildToolState<'a> {
     pub truncated_images: &'a [(Box<str>, Box<str>, crate::chat::document::ToolImageShadows)],
     pub dropped_images: &'a [crate::chat::document::ToolImageShadows],
     pub older_pages: bool,
+    pub generation: u64,
 }
 
 enum ChildUpdate {
@@ -239,6 +240,7 @@ impl ExpandKey {
 pub(crate) struct Children {
     backend: Option<Backend>,
     entries: HashMap<ChildKey, Entry>,
+    generation: u64,
     unavailable: HashSet<ChildKey>,
     unavailable_catalogue_gen: u64,
     waiting: VecDeque<(ChildKey, String, Weak<()>)>,
@@ -283,11 +285,24 @@ struct Entry {
     cards: HashMap<String, Weak<()>>,
     watch: WatchState,
     snapshot: Snapshot,
+    generation: u64,
     load_error: bool,
     settled: bool,
 }
 
+pub(super) fn bump_generation(counter: &mut u64) -> u64 {
+    *counter = counter.wrapping_add(1);
+    if *counter == 0 {
+        *counter = 1;
+    }
+    *counter
+}
+
 impl Children {
+    pub(super) fn next_generation(&mut self) -> u64 {
+        bump_generation(&mut self.generation)
+    }
+
     pub(crate) fn bind(&mut self, backend: Backend) {
         self.clear();
         self.backend = Some(backend);
@@ -295,6 +310,7 @@ impl Children {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.next_generation();
         self.unavailable.clear();
         self.waiting.clear();
         self.report_copy = ReportCopy::Idle;
@@ -371,6 +387,7 @@ impl Children {
         let owns_card =
             |card: &str| card == key || card.starts_with(&prefix) || card.contains(&nested_pane);
         let children = &mut s.transcript_display.children;
+        children.next_generation();
         children.entries.retain(|_, entry| {
             entry
                 .cards
@@ -457,6 +474,7 @@ impl Children {
                 truncated_images: entry.snapshot.truncated_tool_images.as_ref(),
                 dropped_images: entry.snapshot.dropped_tool_images.as_ref(),
                 older_pages: entry.snapshot.older_pages,
+                generation: entry.generation,
             })
     }
 
@@ -524,6 +542,7 @@ impl Children {
         .unwrap();
         let (cancel, _) = bounded(1);
         let (retry, _) = bounded(1);
+        let generation = self.next_generation();
         self.entries.insert(
             child_key(parent, child),
             Entry {
@@ -534,6 +553,7 @@ impl Children {
                     result,
                 }),
                 snapshot: Snapshot::default(),
+                generation,
                 load_error: false,
                 settled: true,
             },

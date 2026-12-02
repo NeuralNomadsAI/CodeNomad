@@ -23,6 +23,7 @@ const MIN_SIZE: (f32, f32) = (480.0, 360.0);
 pub(crate) struct Detached {
     pub(super) session_id: String,
     pub(super) tab_key: String,
+    workspace_id: Option<String>,
     window: WindowHandle,
     visible: bool,
     bounds: Option<[f32; 4]>,
@@ -38,16 +39,16 @@ pub(crate) struct Detached {
     hold: native_browser_hold::ViewHold,
     /// Whether the page was last shown: hiding it retires the agent's refs.
     shown: bool,
+    title_locale: Option<&'static str>,
     close_button: crate::components::window_close_button::WindowCloseState,
 }
 
-/// The floating window hosts a live native view, which the event loop keeps pumping.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-pub(super) fn is_native_active(s: &State) -> bool {
-    s.preview
-        .detached
-        .as_ref()
-        .is_some_and(|d| d.platform.is_native_active())
+/// The floating window hosts a live native view that is currently shown on screen.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) fn is_native_visible(s: &State) -> bool {
+    s.preview.detached.as_ref().is_some_and(|d| {
+        d.platform.is_native_active() && window_shown(s, d) && d.platform.document().visible
+    })
 }
 
 pub(crate) fn is_detached(s: &State, session_id: &str) -> bool {
@@ -103,72 +104,81 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         s.preview.platform.close();
     }
     s.preview.viewport_bounds = None;
-    let window = match &s.preview.detached_window {
+    let locale = crate::settings::app_locale(s);
+    let connection = active_backend(s);
+    let workspace_id = s
+        .screen
+        .launcher()
+        .and_then(|l| l.project.as_ref().map(|p| p.id.clone()))
+        .or_else(|| backend.as_ref().map(|b| b.workspace.clone()))
+        .or_else(|| connection.as_ref().map(|b| b.workspace.clone()));
+    let (window, title_locale) = match &s.preview.detached_window {
         Some(window) => {
             window.open();
             window.focus();
-            window.clone()
+            (window.clone(), None)
         }
         None => {
-            let spec = window_spec(s.preview.window.as_ref(), s.wake.clone());
+            let title =
+                crate::strings::with_locale(locale, || t("sessionPreview.title").to_owned());
+            let wake = s.wake.clone();
+            let main = s.preview.window.as_ref();
+            #[cfg(target_os = "windows")]
+            let on_created: Option<Box<dyn FnOnce(WindowHandle) + Send + 'static>> = main
+                .and_then(|main| rune_theme_codenomad::web_preview::win32_hwnd(main).ok())
+                .map(|owner| {
+                    Box::new(move |window: WindowHandle| {
+                        if let Ok(child) = rune_theme_codenomad::web_preview::win32_hwnd(&window) {
+                            use codenomad_desktop_webview::ParentWindow::Win32;
+                            let _ = codenomad_desktop_webview::set_window_owner(
+                                Win32(child),
+                                Win32(owner),
+                            );
+                        }
+                    }) as Box<dyn FnOnce(WindowHandle) + Send + 'static>
+                });
+            #[cfg(not(target_os = "windows"))]
+            let on_created: Option<Box<dyn FnOnce(WindowHandle) + Send + 'static>> = None;
+            let spec = theme::floating_window_spec(
+                WINDOW_KEY,
+                title,
+                DEFAULT_SIZE,
+                MIN_SIZE,
+                main,
+                view,
+                move |_| wake(),
+                |s: &mut State, visible, _| {
+                    if let Some(detached) = &mut s.preview.detached {
+                        detached.visible = visible;
+                    }
+                    super::sync(s);
+                },
+                closed,
+                on_created,
+            );
             let window = tx.open_shared_window(spec);
             s.preview.detached_window = Some(window.clone());
-            window
+            (window, Some(locale))
         }
     };
     s.preview.detached = Some(Detached {
         session_id,
         tab_key,
+        workspace_id,
         window,
         visible: true,
         bounds: None,
         platform: PlatformHost::default(),
-        connection: active_backend(s),
+        connection,
         hold_live: backend.is_some(),
         backend,
         hold: Default::default(),
         shown: false,
+        title_locale,
         close_button: Default::default(),
     });
     super::sync(s);
     tx.instant();
-}
-
-fn window_spec(
-    main: Option<&WindowHandle>,
-    wake: codenomad_client::Wake,
-) -> rune::SharedWindowSpec<State> {
-    let spec =
-        rune::SharedWindowSpec::new(WINDOW_KEY, t("sessionPreview.title"), DEFAULT_SIZE, view)
-            .min_size(MIN_SIZE)
-            .keep_running()
-            // The native view needs the window's first frame.
-            .on_ready(move |_| wake())
-            .on_visibility(|s: &mut State, visible, _| {
-                if let Some(detached) = &mut s.preview.detached {
-                    detached.visible = visible;
-                }
-                super::sync(s);
-            })
-            .on_close(closed);
-    let Some(main) = main else {
-        return spec;
-    };
-    #[cfg(target_os = "linux")]
-    let spec = spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()));
-    #[cfg(target_os = "windows")]
-    let spec = match rune_theme_codenomad::web_preview::win32_hwnd(main) {
-        Ok(owner) => spec.on_created(move |window| {
-            if let Ok(child) = rune_theme_codenomad::web_preview::win32_hwnd(&window) {
-                use codenomad_desktop_webview::ParentWindow::Win32;
-                let _ = codenomad_desktop_webview::set_window_owner(Win32(child), Win32(owner));
-            }
-        }),
-        Err(_) => spec,
-    };
-    #[cfg(target_os = "macos")]
-    let _ = main;
-    spec
 }
 
 /// Returns the floating preview to its tab in the main window (the pressed toggle, or the
@@ -305,43 +315,157 @@ fn retire_hidden_refs(detached: &mut Detached) {
     detached.shown = shown;
 }
 
+enum Authority {
+    Close,
+    Suspend,
+    Keep,
+    Update {
+        backend: Option<Backend>,
+        live: bool,
+        connection: Option<Backend>,
+    },
+}
+
+fn owner_tab_left_project(s: &State, detached: &Detached) -> bool {
+    match detached.workspace_id.as_deref() {
+        Some(ws_id) => {
+            let auth_screen_for_same_project = s.screen.is_launcher()
+                && s.screen.launcher().is_some_and(|l| {
+                    l.authentication_required
+                        && l.project
+                            .as_ref()
+                            .is_some_and(|project| project.id == ws_id)
+                });
+            if s.screen.is_launcher() && !auth_screen_for_same_project {
+                return true;
+            }
+            if s.screen.launcher().is_some_and(|l| {
+                l.project.as_ref().map(|project| project.id.as_str()) != Some(ws_id)
+            }) {
+                return true;
+            }
+            s.files
+                .as_ref()
+                .is_some_and(|ui| ui.stopped && ui.workspace_id() == ws_id)
+        }
+        None => s.screen.is_launcher(),
+    }
+}
+
+fn inactive_server_unauthenticated(s: &State, detached: &Detached) -> bool {
+    let Some(confirmed) = detached.backend.as_ref() else {
+        return false;
+    };
+    let Some(launcher) = s.screen.launcher() else {
+        return false;
+    };
+    let same_server = launcher.connection.as_ref().is_some_and(|conn| {
+        conn.client.same_connection(&confirmed.client) || conn.base == confirmed.base
+    }) || (launcher.local_connection()
+        && codenomad_client::http::is_loopback_http_url(&confirmed.base));
+    same_server && (launcher.authentication_required || launcher.connection.is_none())
+}
+
 /// Keeps the floating session's browser hold on the binding last confirmed for it, revalidated
 /// while its tab is the active one: the tab's binding for the session confirms (or reacquires)
-/// it, the same connection showing another conversation keeps it, and lost authority (offline,
-/// reconnecting, another connection) suspends it. Another active tab cannot judge it.
+/// it, the same connection showing another conversation keeps it, lost authority (offline,
+/// reconnecting, unauthenticated, another connection) suspends it, and leaving or stopping the
+/// owning tab's project closes the floating preview.
 pub(super) fn sync_hold(s: &mut State) {
     let current = authority(s);
-    let connection = active_backend(s);
+    match current {
+        Authority::Close => {
+            if let Some(detached) = take(s) {
+                release(s, &detached.session_id, &detached.tab_key);
+            }
+            return;
+        }
+        Authority::Suspend => {
+            let Some(detached) = &mut s.preview.detached else {
+                return;
+            };
+            detached.hold_live = false;
+            detached.hold.sync(None);
+            return;
+        }
+        Authority::Update {
+            backend,
+            live,
+            connection,
+        } => {
+            let Some(detached) = &mut s.preview.detached else {
+                return;
+            };
+            detached.backend = backend;
+            detached.hold_live = live;
+            if let Some(connection) = connection {
+                detached.connection = Some(connection);
+            }
+        }
+        Authority::Keep => {}
+    }
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
-    if let Some((confirmed, live)) = current {
-        detached.backend = confirmed;
-        detached.hold_live = live;
-        detached.connection = connection;
-    }
     let desired = detached.backend.clone().filter(|_| detached.hold_live);
     detached.hold.sync(desired);
 }
 
-/// The floating binding as its active tab judges it now, or `None` while another tab is active.
-fn authority(s: &State) -> Option<(Option<Backend>, bool)> {
-    let detached = s.preview.detached.as_ref()?;
+/// The floating binding's current authority from either its active tab or its inactive tab state.
+fn authority(s: &State) -> Authority {
+    let Some(detached) = s.preview.detached.as_ref() else {
+        return Authority::Keep;
+    };
     if detached.tab_key != active_tab_key(s) {
-        return None;
+        return match crate::workspace::inactive_tab_hold_state(
+            s,
+            &detached.tab_key,
+            detached.workspace_id.as_deref(),
+        ) {
+            crate::workspace::TabHoldState::Closed => Authority::Close,
+            crate::workspace::TabHoldState::Suspended => Authority::Suspend,
+            crate::workspace::TabHoldState::Live => {
+                if inactive_server_unauthenticated(s, detached) {
+                    Authority::Suspend
+                } else {
+                    Authority::Keep
+                }
+            }
+        };
     }
-    Some(match native_browser_hold::target(s) {
-        Some(binding) if binding.session == detached.session_id => (Some(binding), true),
+    if owner_tab_left_project(s, detached) {
+        return Authority::Close;
+    }
+    let matching_connection = active_backend(s).filter(|conn| {
+        detached
+            .workspace_id
+            .as_deref()
+            .is_none_or(|ws_id| conn.workspace == ws_id)
+    });
+    match native_browser_hold::target(s) {
+        Some(binding) if binding.session == detached.session_id => Authority::Update {
+            backend: Some(binding),
+            live: true,
+            connection: matching_connection,
+        },
         Some(binding) => {
             let kept = detached.backend.as_ref().is_some_and(|confirmed| {
                 confirmed.client.same_connection(&binding.client)
                     && confirmed.base == binding.base
                     && confirmed.workspace == binding.workspace
             });
-            (detached.backend.clone(), kept)
+            Authority::Update {
+                backend: detached.backend.clone(),
+                live: kept,
+                connection: matching_connection,
+            }
         }
-        None => (detached.backend.clone(), false),
-    })
+        None => Authority::Update {
+            backend: detached.backend.clone(),
+            live: false,
+            connection: None,
+        },
+    }
 }
 
 /// The agent's binding for the floating session, judged at the moment a request is admitted
@@ -349,8 +473,9 @@ fn authority(s: &State) -> Option<(Option<Backend>, bool)> {
 pub(super) fn hold_target(s: &State) -> Option<Backend> {
     let detached = s.preview.detached.as_ref()?;
     match authority(s) {
-        Some((confirmed, live)) => confirmed.filter(|_| live),
-        None => detached.backend.clone().filter(|_| detached.hold_live),
+        Authority::Close | Authority::Suspend => None,
+        Authority::Update { backend, live, .. } => backend.filter(|_| live),
+        Authority::Keep => detached.backend.clone().filter(|_| detached.hold_live),
     }
 }
 
@@ -396,10 +521,12 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
             .detached
             .as_mut()
             .and_then(|d| d.platform.navigate(url).err());
-        if let Some(key) = failed
-            && let Some(entry) = s.preview.sessions.get_mut(&session_id)
-        {
-            entry.error = Some(t(key).to_owned());
+        if let Some(key) = failed {
+            let message =
+                crate::strings::with_locale(crate::settings::app_locale(s), || t(key).to_owned());
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.error = Some(message);
+            }
         }
     }
     super::sync(s);
@@ -419,8 +546,10 @@ fn submit_address(s: &mut State, tx: &mut Tx) {
     match previews::normalize_url(&raw) {
         Ok(url) => navigate(s, &url, tx),
         Err(key) => {
+            let message =
+                crate::strings::with_locale(crate::settings::app_locale(s), || t(key).to_owned());
             if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
-                entry.error = Some(t(key).to_owned());
+                entry.error = Some(message);
             }
             tx.instant();
         }
@@ -527,11 +656,21 @@ fn reload(s: &mut State, tx: &mut Tx) {
 }
 
 fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
+    let locale = crate::settings::app_locale(s);
     let Some(detached) = &mut s.preview.detached else {
         return tx.live_only();
     };
+    let title_changed = detached.title_locale != Some(locale);
+    if title_changed {
+        detached.title_locale = Some(locale);
+        tx.set_title(crate::strings::with_locale(locale, || {
+            t("sessionPreview.title")
+        }));
+    }
     if detached.bounds == Some(rect) {
-        tx.live_only();
+        if !title_changed {
+            tx.live_only();
+        }
         return;
     }
     detached.bounds = Some(rect);

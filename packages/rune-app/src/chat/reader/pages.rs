@@ -186,6 +186,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
         }
         s.composer.clear_optimistic(None);
         s.messages = page.rows;
+        s.transcript_display.note_session_candidates_changed();
         if s.history_detached {
             s.transcript_display.tool_clock.pause();
         } else {
@@ -237,6 +238,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
         .picker
         .set_attachments_supported(page.user_file_references);
     s.messages = page.rows;
+    s.transcript_display.note_session_candidates_changed();
     crate::composer::reconcile(s);
     if s.history_detached {
         s.transcript_display.tool_clock.pause();

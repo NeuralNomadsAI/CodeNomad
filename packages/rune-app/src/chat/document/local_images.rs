@@ -971,6 +971,194 @@ fn image_stamp(image: &Image) -> u64 {
     hasher.finish()
 }
 
+type LocalOccurrence = (String, String, String);
+
+const LIFTED_CACHE_LIMIT: usize = 256;
+const CHILD_CACHE_LIMIT: usize = 32;
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct LiftedKey {
+    len: usize,
+    hash_a: u64,
+    hash_b: u64,
+    truncated: bool,
+}
+
+impl LiftedKey {
+    fn new(shown: &str, truncated: bool) -> Self {
+        let mut a = DefaultHasher::new();
+        shown.hash(&mut a);
+        let mut b = DefaultHasher::new();
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut b);
+        shown.len().hash(&mut b);
+        shown.as_bytes().hash(&mut b);
+        Self {
+            len: shown.len(),
+            hash_a: a.finish(),
+            hash_b: b.finish(),
+            truncated,
+        }
+    }
+}
+
+#[derive(Default)]
+struct LiftedCache {
+    entries: HashMap<LiftedKey, Rc<[LocalOccurrence]>>,
+    order: VecDeque<LiftedKey>,
+    #[cfg(test)]
+    parses: usize,
+}
+
+impl LiftedCache {
+    fn get_or_parse(&mut self, shown: &str, truncated: bool) -> Rc<[LocalOccurrence]> {
+        let key = LiftedKey::new(shown, truncated);
+        if let Some(cached) = self.entries.get(&key) {
+            return Rc::clone(cached);
+        }
+        #[cfg(test)]
+        {
+            self.parses += 1;
+        }
+        let local_occurrences: Rc<[LocalOccurrence]> =
+            markdown::prose_lifted_images(shown, truncated)
+                .into_iter()
+                .filter_map(|item| {
+                    let local = local_image_path(&item.src)?;
+                    let label = if item.alt.trim().is_empty() {
+                        filename_label(&local)
+                    } else {
+                        item.alt
+                    };
+                    Some((item.src, local, label))
+                })
+                .collect::<Vec<_>>()
+                .into();
+        if self.entries.len() >= LIFTED_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, Rc::clone(&local_occurrences));
+        self.order.push_back(key);
+        local_occurrences
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SessionCandidatesKey {
+    groups_revision: u64,
+    candidates_revision: u64,
+    rows_len: usize,
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct ChildCandidatesKey {
+    parent: Option<String>,
+    id: String,
+    generation: u64,
+}
+
+#[derive(Default)]
+pub(in crate::chat) struct Cache {
+    lifted: LiftedCache,
+    session: Option<(SessionCandidatesKey, Rc<[Candidate]>)>,
+    children: VecDeque<(ChildCandidatesKey, Rc<[Candidate]>)>,
+    #[cfg(test)]
+    session_scans: usize,
+    #[cfg(test)]
+    child_scans: usize,
+}
+
+impl Cache {
+    pub(in crate::chat) fn clear(&mut self) {
+        self.lifted.entries.clear();
+        self.lifted.order.clear();
+        self.session = None;
+        self.children.clear();
+    }
+
+    pub(in crate::chat) fn invalidate_session(&mut self) {
+        self.session = None;
+    }
+
+    fn session(&mut self, s: &State) -> Rc<[Candidate]> {
+        let rows = crate::chat::anchors::visible_rows(s);
+        let key = SessionCandidatesKey {
+            groups_revision: s.transcript_display.groups_revision(s.revision),
+            candidates_revision: s.transcript_display.session_candidates_revision(),
+            rows_len: rows.len(),
+        };
+        if let Some((cached_key, candidates)) = &self.session
+            && *cached_key == key
+        {
+            return Rc::clone(candidates);
+        }
+        #[cfg(test)]
+        {
+            self.session_scans += 1;
+        }
+        let candidates: Rc<[Candidate]> = session_candidates(rows).into();
+        self.session = Some((key, Rc::clone(&candidates)));
+        candidates
+    }
+
+    fn child(
+        &mut self,
+        parent: Option<&str>,
+        id: &str,
+        tool_state: crate::chat::tools::children::ChildToolState<'_>,
+    ) -> Rc<[Candidate]> {
+        if tool_state.generation == 0 {
+            self.children.retain(|(cached_key, _)| {
+                !(cached_key.parent.as_deref() == parent && cached_key.id == id)
+            });
+            return Rc::from([]);
+        }
+        if let Some((_, candidates)) = self.children.iter().find(|(cached_key, _)| {
+            cached_key.parent.as_deref() == parent
+                && cached_key.id == id
+                && cached_key.generation == tool_state.generation
+        }) {
+            return Rc::clone(candidates);
+        }
+        #[cfg(test)]
+        {
+            self.child_scans += 1;
+        }
+        let candidates: Rc<[Candidate]> = child_candidates(
+            tool_state.steps,
+            tool_state.truncated_images,
+            tool_state.dropped_images,
+        )
+        .into();
+        self.children.retain(|(cached_key, _)| {
+            !(cached_key.parent.as_deref() == parent && cached_key.id == id)
+        });
+        if self.children.len() >= CHILD_CACHE_LIMIT {
+            self.children.pop_front();
+        }
+        self.children.push_back((
+            ChildCandidatesKey {
+                parent: parent.map(str::to_owned),
+                id: id.to_owned(),
+                generation: tool_state.generation,
+            },
+            Rc::clone(&candidates),
+        ));
+        candidates
+    }
+
+    #[cfg(test)]
+    pub(super) fn stats(&self) -> (usize, usize, usize) {
+        (self.lifted.parses, self.session_scans, self.child_scans)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_child_count(&self) -> usize {
+        self.children.len()
+    }
+}
+
 pub(super) fn prepare(
     s: &State,
     group: &str,
@@ -979,31 +1167,24 @@ pub(super) fn prepare(
     conversation: Conversation<'_>,
 ) -> Plan {
     let clip = s.transcript_display.tool_clock.current_clip();
-    if matches!(conversation, Conversation::None) {
+    if matches!(conversation, Conversation::None) || !shown.contains("![") {
         return Plan::empty(clip);
     }
-    let lifted = markdown::prose_lifted_images(shown, truncated);
-    if lifted.is_empty() {
-        return Plan::empty(clip);
-    }
-    let local_occurrences: Vec<(String, String, String)> = lifted
-        .into_iter()
-        .filter_map(|item| {
-            let local = local_image_path(&item.src)?;
-            let label = if item.alt.trim().is_empty() {
-                filename_label(&local)
-            } else {
-                item.alt
-            };
-            Some((item.src, local, label))
-        })
-        .collect();
+    let local_occurrences = s
+        .transcript_display
+        .local_images_cache
+        .borrow_mut()
+        .lifted
+        .get_or_parse(shown, truncated);
     if local_occurrences.is_empty() {
         return Plan::empty(clip);
     }
     let (candidates, allow_relative) = match conversation {
         Conversation::Root => (
-            session_candidates(crate::chat::anchors::visible_rows(s)),
+            s.transcript_display
+                .local_images_cache
+                .borrow_mut()
+                .session(s),
             !s.can_older && !s.history_detached,
         ),
         Conversation::Child { parent, id } => {
@@ -1012,15 +1193,14 @@ pub(super) fn prepare(
                 .children
                 .verified_tool_state(parent, id);
             (
-                child_candidates(
-                    tool_state.steps,
-                    tool_state.truncated_images,
-                    tool_state.dropped_images,
-                ),
+                s.transcript_display
+                    .local_images_cache
+                    .borrow_mut()
+                    .child(parent, id, tool_state),
                 !tool_state.older_pages,
             )
         }
-        Conversation::None => (Vec::new(), false),
+        Conversation::None => (Rc::from([]), false),
     };
     if candidates.is_empty() {
         return Plan::empty(clip);
@@ -1033,18 +1213,21 @@ pub(super) fn prepare(
         clip,
         stamp: Vec::new(),
     };
-    let mut resolved: HashMap<String, Option<&Candidate>> = HashMap::new();
-    for (index, (raw_src, local, label)) in local_occurrences.into_iter().enumerate() {
-        let matched = *resolved.entry(raw_src.clone()).or_insert_with(|| {
+    let mut resolved: HashMap<&str, Option<&Candidate>> = HashMap::new();
+    for (index, (raw_src, local, label)) in local_occurrences.iter().enumerate() {
+        let matched = *resolved.entry(raw_src.as_str()).or_insert_with(|| {
             match_local_image_with_options(
                 &candidates,
-                &local,
-                !is_file_url(&raw_src),
+                local,
+                !is_file_url(raw_src),
                 allow_relative,
             )
         });
         let Some(matched) = matched else {
-            plan.occurrences.entry(raw_src).or_default().push(None);
+            plan.occurrences
+                .entry(raw_src.clone())
+                .or_default()
+                .push(None);
             continue;
         };
         let origin = matches!(matched.source, PictureSource::Http(_)).then_some(matched.origin);
@@ -1062,7 +1245,7 @@ pub(super) fn prepare(
                     SlotStamp::Ready(image_stamp(&image)),
                 ));
                 plan.occurrences
-                    .entry(raw_src)
+                    .entry(raw_src.clone())
                     .or_default()
                     .push(Some(Slot {
                         key,
@@ -1070,7 +1253,7 @@ pub(super) fn prepare(
                         mime: matched.mime.clone(),
                         lease,
                         drawn,
-                        label,
+                        label: label.clone(),
                         image: Some(image),
                         placeholder_size: None,
                     }));
@@ -1083,7 +1266,7 @@ pub(super) fn prepare(
                 ));
                 if plan.sentinel_ready {
                     plan.occurrences
-                        .entry(raw_src)
+                        .entry(raw_src.clone())
                         .or_default()
                         .push(Some(Slot {
                             key,
@@ -1091,13 +1274,16 @@ pub(super) fn prepare(
                             mime: matched.mime.clone(),
                             lease,
                             drawn,
-                            label,
+                            label: label.clone(),
                             image: None,
                             placeholder_size,
                         }));
                 } else {
                     // Wait for the web 1x1 sentinel microtask before lifting this slot into Block::Image.
-                    plan.occurrences.entry(raw_src).or_default().push(None);
+                    plan.occurrences
+                        .entry(raw_src.clone())
+                        .or_default()
+                        .push(None);
                 }
             }
             LocalImageState::Failed => {
@@ -1105,7 +1291,7 @@ pub(super) fn prepare(
                     .push((raw_src.clone(), key.clone(), SlotStamp::Failed));
                 if plan.sentinel_ready {
                     plan.occurrences
-                        .entry(raw_src)
+                        .entry(raw_src.clone())
                         .or_default()
                         .push(Some(Slot {
                             key,
@@ -1113,13 +1299,16 @@ pub(super) fn prepare(
                             mime: matched.mime.clone(),
                             lease,
                             drawn,
-                            label,
+                            label: label.clone(),
                             image: None,
                             placeholder_size: None,
                         }));
                 } else {
                     // Wait for the web 1x1 sentinel microtask before lifting this slot into Block::Image.
-                    plan.occurrences.entry(raw_src).or_default().push(None);
+                    plan.occurrences
+                        .entry(raw_src.clone())
+                        .or_default()
+                        .push(None);
                 }
             }
         }

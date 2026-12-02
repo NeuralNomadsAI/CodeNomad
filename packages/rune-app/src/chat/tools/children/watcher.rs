@@ -25,9 +25,11 @@ impl Children {
             retry,
             result,
         };
+        let generation = children.next_generation();
         if let Some(entry) = children.entries.get_mut(&ck) {
             entry.cards.insert(key.into(), Rc::downgrade(lease));
             entry.watch = WatchState::Active(watcher);
+            entry.generation = generation;
             entry.load_error = false;
             entry.settled = false;
         } else {
@@ -49,6 +51,7 @@ impl Children {
                     cards: HashMap::from([(key.into(), Rc::downgrade(lease))]),
                     watch: WatchState::Active(watcher),
                     snapshot: Snapshot::default(),
+                    generation,
                     load_error: false,
                     settled: false,
                 },

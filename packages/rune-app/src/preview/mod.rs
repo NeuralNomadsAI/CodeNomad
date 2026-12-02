@@ -368,8 +368,11 @@ pub(crate) fn open_session_preview(
         match url.map(previews::normalize_url) {
             Some(Ok(url)) => detached::navigate(s, &url, tx),
             Some(Err(key)) => {
+                let message = strings::with_locale(crate::settings::app_locale(s), || {
+                    strings::t(key).to_owned()
+                });
                 if let Some(entry) = s.preview.sessions.get_mut(session_id) {
-                    entry.error = Some(strings::t(key).to_owned());
+                    entry.error = Some(message);
                 }
             }
             None => {}
@@ -406,6 +409,9 @@ pub(crate) fn open_session_preview(
                 Ok(normalized) => normalized,
                 Err(key) => {
                     let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+                    let message = strings::with_locale(crate::settings::app_locale(s), || {
+                        strings::t(key).to_owned()
+                    });
                     let entry = s
                         .preview
                         .sessions
@@ -413,7 +419,7 @@ pub(crate) fn open_session_preview(
                         .or_insert_with(|| {
                             SessionPreview::new(DEFAULT_PREVIEW_URL.to_owned(), is_remote)
                         });
-                    entry.error = Some(strings::t(key).to_owned());
+                    entry.error = Some(message);
                     sync(s);
                     tx.instant();
                     return;
@@ -845,7 +851,25 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     let mut should_close_platform = false;
     for (session_id, _, _) in released {
         cancel_session_proxy_flight(s, &session_id);
-        if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+        let detached = {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            {
+                detached::is_detached(s, &session_id)
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+            {
+                false
+            }
+        };
+        let still_referenced = s.preview.owners.get(&session_id).is_some()
+            || s.preview.shown.iter().any(|(_, sid)| sid == &session_id);
+        if !detached && !still_referenced {
+            if let Some(mut removed) = s.preview.sessions.remove(&session_id)
+                && let Some((token, backend)) = take_entry_proxy_token(&mut removed)
+            {
+                cleanup_proxy_token(backend, token);
+            }
+        } else if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
             entry.loading = false;
             if let Some((token, backend)) = take_entry_proxy_token(entry) {
                 cleanup_proxy_token(backend, token);
@@ -1297,16 +1321,52 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         changed |= native_browser_bridge::poll(s, tx);
     }
-    // Keep GLib/WebKitGTK responsive while a Linux child WebView is active inside winit's loop.
+    // Keep GLib/WebKitGTK and macOS WKWebView responsive only while a native preview is visible.
     #[cfg(target_os = "linux")]
-    if s.preview.is_native_active() || detached::is_native_active(s) {
+    if needs_native_wake(s) {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
     #[cfg(target_os = "macos")]
-    if (s.preview.is_native_active() && has_active_preview(s)) || detached::is_native_active(s) {
+    if needs_native_wake(s) {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
+}
+
+#[cfg(any(
+    all(
+        test,
+        any(target_os = "windows", target_os = "macos", target_os = "linux")
+    ),
+    target_os = "macos",
+    target_os = "linux"
+))]
+fn should_wake_native(
+    docked_active: bool,
+    docked_has_preview: bool,
+    docked_occluded: bool,
+    docked_visible: bool,
+    detached_visible: bool,
+) -> bool {
+    (docked_active && docked_has_preview && !docked_occluded && docked_visible) || detached_visible
+}
+
+#[cfg(any(
+    all(
+        test,
+        any(target_os = "windows", target_os = "macos", target_os = "linux")
+    ),
+    target_os = "macos",
+    target_os = "linux"
+))]
+fn needs_native_wake(s: &State) -> bool {
+    should_wake_native(
+        s.preview.is_native_active(),
+        has_active_preview(s),
+        is_occluded(s),
+        s.preview.platform.document().visible,
+        detached::is_native_visible(s),
+    )
 }
 
 fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx: &mut Tx) {

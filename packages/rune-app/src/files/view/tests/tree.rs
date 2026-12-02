@@ -225,15 +225,29 @@ fn end_reveals_the_selected_row_and_exposes_every_row_selection_state() {
                     && node.focused
                     && node.visible[3] > 0.0)
         );
-        let selected = |target: &str| {
-            rt.accessibility_tree()
-                .nodes
-                .into_iter()
-                .find(|(_, node)| node.author_id() == Some(target))
-                .and_then(|(_, node)| node.is_selected())
-        };
-        assert_eq!(selected("file-row-file39.txt"), Some(true));
-        assert_eq!(selected("file-row-file00.txt"), Some(false));
+        let mounted_rows: Vec<(String, Option<bool>)> = rt
+            .accessibility_tree()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| {
+                let id = node.author_id()?;
+                id.starts_with("file-row-")
+                    .then(|| (id.to_owned(), node.is_selected()))
+            })
+            .collect();
+        assert!(mounted_rows.len() >= 2);
+        assert!(
+            mounted_rows
+                .iter()
+                .any(|(id, state)| id == "file-row-file39.txt" && *state == Some(true))
+        );
+        assert!(mounted_rows.iter().all(|(id, state)| {
+            if id == "file-row-file39.txt" {
+                *state == Some(true)
+            } else {
+                *state == Some(false)
+            }
+        }));
         assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
         http.quiet().await;
     });
@@ -382,6 +396,141 @@ fn listing_and_preview_errors_render_localized_alerts_without_raw_reqwest_text()
                 );
             });
         }
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn large_virtualized_tree_mounts_bounded_window_and_navigates_end_and_home() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = http.ui(Store::default(), "files-virtual-large");
+        seed(&mut ui, 400);
+        ui.panel = true;
+        let mut rt = shell_runtime(ui);
+        rt.set_viewport((1000.0, 320.0), 1.0);
+        rt.frame(0.02);
+
+        let mounted_rows = |rt: &Runtime<State>| {
+            rt.elements()
+                .iter()
+                .filter(|node| {
+                    node.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("file-row-"))
+                })
+                .count()
+        };
+        let initial_mounted = mounted_rows(&rt);
+        assert!(
+            initial_mounted > 0 && initial_mounted < 120,
+            "virtualized tree must mount only a bounded window of 400 rows, got {initial_mounted}"
+        );
+
+        rt.update(|_, tx| tx.focus("file-row-file00.txt", true));
+        rt.frame(0.02);
+        rt.key(KeyEvent {
+            key: Key::End,
+            mods: Mods::default(),
+        });
+        for _ in 0..60 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|node| node.key.as_deref() == Some("file-row-file399.txt")
+                    && node.focused
+                    && node.visible[3] > 0.0),
+            "End must reveal and focus the last virtualized row"
+        );
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("file399.txt")
+        );
+
+        rt.key(KeyEvent {
+            key: Key::Home,
+            mods: Mods::default(),
+        });
+        for _ in 0..60 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|node| node.key.as_deref() == Some("file-row-file00.txt")
+                    && node.focused
+                    && node.visible[3] > 0.0),
+            "Home must reveal and focus the first virtualized row"
+        );
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("file00.txt")
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn tab_reaches_visible_row_after_scrolling_large_virtualized_tree_past_tab_stop() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = http.ui(Store::default(), "files-virtual-tab");
+        seed(&mut ui, 400);
+        ui.panel = true;
+        let mut rt = shell_runtime(ui);
+        rt.set_viewport((1000.0, 320.0), 1.0);
+        rt.frame(0.02);
+
+        // Select the first row (previous manual tab_stop) then scroll far past it so it unmounts.
+        click(&mut rt, "file-row-file00.txt");
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("file00.txt")
+        );
+        rt.update(|_, tx| tx.scroll_to_instant("workspace-tree-scroll", 0.0, 2400.0));
+        for _ in 0..10 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.find("file-row-file00.txt").is_none(),
+            "selected initial row must be unmounted after scrolling past it"
+        );
+
+        let tab = |rt: &mut Runtime<State>, shift| {
+            let event = KeyEvent {
+                key: Key::Tab,
+                mods: Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.frame(0.02);
+            rt.key_up(event);
+            rt.frame(0.02);
+        };
+
+        rt.update(|_, tx| tx.focus("right-panel-toggle", true));
+        rt.frame(0.02);
+
+        let mut focused_row = None;
+        for _ in 0..16 {
+            tab(&mut rt, false);
+            if let Some(key) = rt.elements().iter().find_map(|node| {
+                let key = node.key.as_deref()?;
+                (node.focused && key.starts_with("file-row-") && node.visible[3] > 0.0)
+                    .then(|| key.to_owned())
+            }) {
+                focused_row = Some(key);
+                break;
+            }
+        }
+        assert!(
+            focused_row.is_some(),
+            "Tab must focus a visible mounted file-row-* even after the selected row scrolls off-screen"
+        );
         http.quiet().await;
     });
 }

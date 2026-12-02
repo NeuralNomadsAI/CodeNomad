@@ -323,6 +323,16 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     )
 }
 
+pub(super) fn open_overlay(s: &State, ui: &Ui, width: f32, touch: bool) -> Option<El> {
+    let path = ui
+        .actions
+        .open
+        .as_deref()
+        .and_then(|key| key.strip_prefix("workspace-actions:"))?;
+    let target = ui.rows.iter().find(|row| row.entry.path == path)?;
+    row(s, ui, target, width, touch).1
+}
+
 fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
     ui.actions_ready()
         && ui.tree.directory() == directory

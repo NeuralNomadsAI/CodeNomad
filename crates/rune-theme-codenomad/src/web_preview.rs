@@ -677,6 +677,42 @@ pub fn display_scale(window: &rune::WindowHandle) -> f64 {
     window.scale().unwrap_or(1.0)
 }
 
+/// Shared floating window specification for a detached desktop Web Preview.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[allow(clippy::too_many_arguments)]
+pub fn floating_window_spec<S: 'static>(
+    key: &'static str,
+    title: impl Into<String>,
+    default_size: (f32, f32),
+    min_size: (f32, f32),
+    main: Option<&rune::WindowHandle>,
+    view: fn(&S, &mut rune::Cx<S>) -> El,
+    on_ready: impl FnMut(&rune::WindowHandle) + Send + 'static,
+    on_visibility: fn(&mut S, bool, &mut Tx),
+    on_close: fn(&mut S, &mut Tx),
+    on_created: Option<Box<dyn FnOnce(rune::WindowHandle) + Send + 'static>>,
+) -> rune::SharedWindowSpec<S> {
+    let spec = rune::SharedWindowSpec::new(key, title, default_size, view)
+        .min_size(min_size)
+        .keep_running()
+        .on_ready(on_ready)
+        .on_visibility(on_visibility)
+        .on_close(on_close);
+    #[cfg(target_os = "linux")]
+    let spec = if let Some(main) = main {
+        spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()))
+    } else {
+        spec
+    };
+    #[cfg(not(target_os = "linux"))]
+    let _ = main;
+    if let Some(on_created) = on_created {
+        spec.on_created(move |window| on_created(window))
+    } else {
+        spec
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

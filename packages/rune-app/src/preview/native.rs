@@ -13,6 +13,36 @@ use codenomad_desktop_webview::{
 use rune::WindowHandle;
 use std::{cell::RefCell, rc::Rc};
 
+trait GeometryTarget {
+    fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError>;
+    fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool;
+    fn set_visible(&mut self, visible: bool);
+}
+
+impl GeometryTarget for EmbeddedWebView {
+    fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
+        EmbeddedWebView::set_bounds(self, bounds, scale)
+    }
+
+    fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+        EmbeddedWebView::set_preview_profile(self, mobile, zoom)
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        EmbeddedWebView::set_visible(self, visible)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CachedGeometry {
+    Hidden,
+    Visible {
+        logical_rect: Option<[u32; 4]>,
+        scale_bits: u64,
+        preset: Preset,
+    },
+}
+
 #[derive(Default)]
 pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
@@ -21,6 +51,7 @@ pub(super) struct PlatformHost {
     view: Option<EmbeddedWebView>,
     unavailable_key: Option<&'static str>,
     profile: Option<(Preset, f64)>,
+    last_geometry: Option<CachedGeometry>,
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
     document: Document,
@@ -252,31 +283,68 @@ impl PlatformHost {
         visible: bool,
         preset: Preset,
     ) {
-        let Some(view) = &mut self.view else {
+        let Some(mut view) = self.view.take() else {
             return;
         };
+        let scale = if visible {
+            window
+                .map(rune_theme_codenomad::web_preview::display_scale)
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        self.sync_geometry_on(&mut view, logical_rect, scale, visible, preset);
+        self.view = Some(view);
+    }
+
+    fn sync_geometry_on(
+        &mut self,
+        target: &mut impl GeometryTarget,
+        logical_rect: Option<[f32; 4]>,
+        scale: f64,
+        visible: bool,
+        preset: Preset,
+    ) -> bool {
         if !visible {
             self.document.visible = false;
-            view.set_visible(false);
-            return;
+            if self.last_geometry == Some(CachedGeometry::Hidden) {
+                return false;
+            }
+            target.set_visible(false);
+            self.last_geometry = Some(CachedGeometry::Hidden);
+            return true;
         }
-        let scale = window
-            .map(rune_theme_codenomad::web_preview::display_scale)
-            .unwrap_or(1.0);
+        let key = CachedGeometry::Visible {
+            logical_rect: logical_rect.map(|rect| rect.map(f32::to_bits)),
+            scale_bits: scale.to_bits(),
+            preset,
+        };
+        if self.last_geometry == Some(key) {
+            return false;
+        }
         if let Some((bounds, zoom)) = logical_rect
             .and_then(|rect| Bounds::from_logical(rect, scale))
             .and_then(|bounds| fit_native_viewport(bounds, scale, preset))
         {
-            self.document.visible = view.set_bounds(bounds, scale).is_ok();
+            let bounds_ok = target.set_bounds(bounds, scale).is_ok();
+            self.document.visible = bounds_ok;
             let profile = (preset, zoom);
-            if self.profile != Some(profile) && view.set_preview_profile(preset.mobile(), zoom) {
+            let profile_applied = if self.profile == Some(profile) {
+                true
+            } else if target.set_preview_profile(preset.mobile(), zoom) {
                 self.profile = Some(profile);
-            }
-            view.set_visible(self.document.visible);
+                true
+            } else {
+                false
+            };
+            target.set_visible(bounds_ok);
+            self.last_geometry = (bounds_ok && profile_applied).then_some(key);
         } else {
             self.document.visible = false;
-            view.set_visible(false);
+            target.set_visible(false);
+            self.last_geometry = Some(key);
         }
+        true
     }
 
     pub(super) fn poll_events(&mut self) -> Vec<WebViewEvent> {
@@ -301,7 +369,11 @@ impl PlatformHost {
         self.set_comment_mode(false);
         self.document.visible = false;
         if let Some(view) = &mut self.view {
+            if self.last_geometry == Some(CachedGeometry::Hidden) {
+                return;
+            }
             view.set_visible(false);
+            self.last_geometry = Some(CachedGeometry::Hidden);
         }
     }
 
@@ -309,6 +381,7 @@ impl PlatformHost {
         self.comment_mode = false;
         self.comment_read = None;
         self.profile = None;
+        self.last_geometry = None;
         self.document = Document::default();
         if let Some(mut view) = self.view.take() {
             view.close();
@@ -420,6 +493,83 @@ fn native_fixed_viewport_preserves_the_css_breakpoint_at_fractional_zoom() {
         assert_eq!(css, [1440.0, 900.0]);
         assert!(fitted.width <= canvas.width && fitted.height <= canvas.height);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn geometry_cache_skips_unchanged_updates_and_applies_resize_preset_scale_and_visibility_changes() {
+    #[derive(Default)]
+    struct MockTarget {
+        bounds_calls: usize,
+        profile_calls: usize,
+        visible_calls: Vec<bool>,
+        profile_ok: bool,
+    }
+    impl GeometryTarget for MockTarget {
+        fn set_bounds(&mut self, _bounds: Bounds, _scale: f64) -> Result<(), WebViewError> {
+            self.bounds_calls += 1;
+            Ok(())
+        }
+        fn set_preview_profile(&mut self, _mobile: Option<[u32; 2]>, _zoom: f64) -> bool {
+            self.profile_calls += 1;
+            self.profile_ok
+        }
+        fn set_visible(&mut self, visible: bool) {
+            self.visible_calls.push(visible);
+        }
+    }
+
+    let mut host = PlatformHost::default();
+    let mut target = MockTarget {
+        profile_ok: true,
+        ..Default::default()
+    };
+
+    let rect = Some([10.0, 20.0, 800.0, 600.0]);
+    // First update applies geometry, profile, and visibility.
+    assert!(host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Responsive));
+    assert_eq!((target.bounds_calls, target.profile_calls), (1, 1));
+    assert_eq!(target.visible_calls, vec![true]);
+    assert!(host.document.visible);
+
+    // Identical poll is a pure no-op.
+    assert!(!host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Responsive));
+    assert_eq!((target.bounds_calls, target.profile_calls), (1, 1));
+    assert_eq!(target.visible_calls, vec![true]);
+
+    // Resize triggers immediate update without re-applying unchanged profile.
+    let resized = Some([10.0, 20.0, 960.0, 600.0]);
+    assert!(host.sync_geometry_on(&mut target, resized, 1.0, true, Preset::Responsive));
+    assert_eq!((target.bounds_calls, target.profile_calls), (2, 1));
+    assert_eq!(target.visible_calls, vec![true, true]);
+
+    // Preset change updates bounds and profile immediately.
+    assert!(host.sync_geometry_on(&mut target, resized, 1.0, true, Preset::Desktop));
+    assert_eq!((target.bounds_calls, target.profile_calls), (3, 2));
+
+    // Scale change updates bounds immediately without re-applying an unchanged zoom profile.
+    assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Desktop));
+    assert_eq!((target.bounds_calls, target.profile_calls), (4, 2));
+
+    // Hiding applies once and skips repeated hidden polls.
+    assert!(host.sync_geometry_on(&mut target, resized, 2.0, false, Preset::Desktop));
+    assert!(!host.document.visible);
+    assert_eq!(target.visible_calls.last().copied(), Some(false));
+    let hidden_count = target.visible_calls.len();
+    assert!(!host.sync_geometry_on(&mut target, resized, 2.0, false, Preset::Desktop));
+    assert_eq!(target.visible_calls.len(), hidden_count);
+
+    // Showing again with the same rect re-applies immediately.
+    assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Desktop));
+    assert!(host.document.visible);
+    assert_eq!(target.bounds_calls, 5);
+
+    // If profile application is deferred (e.g. WebView2 async init), cache stays invalidated until it succeeds.
+    target.profile_ok = false;
+    assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
+    target.profile_ok = true;
+    assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
+    assert!(!host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
 }
 
 fn parse_selection(current: &str, result: &str) -> Option<Element> {
