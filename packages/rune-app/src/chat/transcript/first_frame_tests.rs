@@ -849,6 +849,7 @@ fn estimate_row_height_adapts_across_message_shapes_and_stays_stable() {
     );
     split_rows.extend((15..17).map(hidden_tool_only_message));
     s.messages = split_rows;
+    s.revision += 1;
     let before_split = estimate_row_height(&s, &s.messages);
     assert!(
         Groups::project(&s).get(15, 0).is_some_and(|c| !c.first),
@@ -861,6 +862,7 @@ fn estimate_row_height_adapts_across_message_shapes_and_stays_stable() {
     }))
     .unwrap()
     .into();
+    s.revision += 1;
     assert!(
         Groups::project(&s).get(15, 0).is_some_and(|c| c.first),
         "after first text delta, the trailing read rows must split into a new group"
