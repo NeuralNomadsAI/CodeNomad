@@ -853,7 +853,9 @@ fn deferred_reader_sync_checks_connection_and_preserves_consumption_frame_gestur
             .find(|e| e.key.as_deref() == Some("history"))
             .unwrap()
             .rect;
-        let (px, py) = (hr[0] + hr[2] / 2.0, hr[1] + hr[3] / 2.0);
+        // Start the touch pan away from the centered scroll-to-bottom floating button, which
+        // occupies the middle of a compact 260 px touch viewport.
+        let (px, py) = (hr[0] + 24.0, hr[1] + hr[3] / 2.0);
         rt.touch(21, rune::TouchPhase::Started, px, py, 9.0);
         rt.touch(21, rune::TouchPhase::Moved, px, py + 140.0, 9.02);
         rt.touch(21, rune::TouchPhase::Ended, px, py + 140.0, 9.35);
