@@ -234,11 +234,49 @@ jobs:
           if [[ -n "$TAURI_UPDATER_PUBKEY" ]]; then
             TRIMMED_PUBKEY="${TAURI_UPDATER_PUBKEY#"${TAURI_UPDATER_PUBKEY%%[![:space:]]*}"}"
             TRIMMED_PUBKEY="${TRIMMED_PUBKEY%"${TRIMMED_PUBKEY##*[![:space:]]}"}"
-            if [[ -z "$TRIMMED_PUBKEY" || "$TRIMMED_PUBKEY" =~ [[:space:]] || ! "$TRIMMED_PUBKEY" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-              echo "TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace" >&2
+            UPDATER_PUBKEY_SHA256=$(TRIMMED_PUBKEY="$TRIMMED_PUBKEY" python3 - <<'PY'
+          import base64, hashlib, os, sys
+
+          trimmed = os.environ.get("TRIMMED_PUBKEY", "")
+          if not trimmed or any(ch.isspace() for ch in trimmed):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must be single-line Base64 with no internal whitespace\n")
+              sys.exit(1)
+          try:
+              raw_text = base64.b64decode(trimmed.encode("ascii"), validate=True)
+          except Exception:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY outer Base64 decoding failed\n")
+              sys.exit(1)
+          if base64.b64encode(raw_text).decode("ascii") != trimmed:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY outer Base64 is not canonical padded STANDARD Base64\n")
+              sys.exit(1)
+          try:
+              text = raw_text.decode("utf-8")
+          except UnicodeDecodeError:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY decoded payload is not valid UTF-8\n")
+              sys.exit(1)
+          lines = [line[:-1] if line.endswith("\r") else line for line in text.rstrip("\r\n").split("\n")]
+          if len(lines) != 2 or not lines[0].startswith("untrusted comment:"):
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must decode to a 2-line minisign public key\n")
+              sys.exit(1)
+          inner = lines[1].strip()
+          try:
+              packet = base64.b64decode(inner.encode("ascii"), validate=True)
+          except Exception:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY inner key Base64 decoding failed\n")
+              sys.exit(1)
+          if base64.b64encode(packet).decode("ascii") != inner:
+              sys.stderr.write("TAURI_UPDATER_PUBKEY inner key Base64 is not canonical padded STANDARD Base64\n")
+              sys.exit(1)
+          if len(packet) != 42 or packet[:2] != b"Ed":
+              sys.stderr.write("TAURI_UPDATER_PUBKEY must contain a 42-byte Ed minisign public key packet\n")
+              sys.exit(1)
+          print(hashlib.sha256(trimmed.encode("ascii")).hexdigest())
+          PY
+          )
+            if [[ ! "$UPDATER_PUBKEY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Failed to compute canonical TAURI_UPDATER_PUBKEY fingerprint" >&2
               exit 1
             fi
-            UPDATER_PUBKEY_SHA256=$(printf '%s' "$TRIMMED_PUBKEY" | sha256sum | awk '{print $1}')
           else
             UPDATER_PUBKEY_SHA256="none"
           fi
@@ -510,11 +548,11 @@ jobs:
               exit 0
             fi
 
-            # A fresh plan is safe only when no earlier attempt succeeded in prepare-release or ran any build job.
+            # A fresh plan is safe only when no earlier attempt ran prepare-release or any build job.
             JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100")
             if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" '
                 [.[].jobs[] | select(.run_attempt < $attempt) | select(
-                  ((.name == "prepare-release" or (.name | endswith(" / prepare-release"))) and .conclusion == "success")
+                  ((.name == "prepare-release" or (.name | endswith(" / prepare-release"))) and .conclusion != "skipped")
                   or ((.name | test("(^| / )build-rune-")) and .conclusion != "skipped")
                 )] | length == 0
               ' <<< "$JOBS" >/dev/null; then
@@ -773,13 +811,15 @@ jobs:
               -f tag_name="$TAG" \
               -f target_commitish="$SHA" \
               -f name="$TAG" \
+              -f body="${PLAN_MARKER}"$'\n' \
               -F draft=true \
               -F prerelease="$PRERELEASE" \
               -F generate_release_notes=true)
             RELEASE_ID=$(jq -r '.id' <<< "$CREATED")
-            CUR_BODY=$(jq -r '.body // ""' <<< "$CREATED")
-            NEW_BODY="${CUR_BODY}"$'\n\n'"${PLAN_MARKER}"
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -f body="$NEW_BODY" >/dev/null
+            jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+              .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
+              and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
+            ' <<< "$CREATED" >/dev/null
           fi
           if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
             echo "Failed to resolve GitHub release id for ${TAG}" >&2
