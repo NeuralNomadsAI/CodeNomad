@@ -19,12 +19,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let scope = s.input_scope.clone();
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
-    let tab_stop = ui
-        .tree
-        .selected()
-        .filter(|path| ui.rows.iter().any(|row| row.entry.path == *path))
-        .or_else(|| ui.rows.first().map(|row| row.entry.path.as_str()))
-        .map(str::to_owned);
     let count = ui.rows.len();
     let rows_version = (
         ui.rows_version,
@@ -122,11 +116,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                 )
                 .key(format!("file-row-{path}"))
                 .help(&path)
-                .tab_index(if tab_stop.as_deref() == Some(path.as_str()) {
-                    0
-                } else {
-                    -1
-                })
                 .on_key({
                     let scope = row_scope.clone();
                     let path = path.clone();

@@ -315,6 +315,7 @@ fn drain_chat(
                                 (&mut s.messages, &mut s.can_older),
                                 page,
                             ) {
+                                s.transcript_display.note_session_candidates_changed();
                                 s.transcript_display
                                     .reading_mut()
                                     .note_content_layout_change();
@@ -325,6 +326,7 @@ fn drain_chat(
                         } else if s.messages.is_empty() && reader.preview_initial(fence, &page) {
                             s.can_older = page.older.is_some();
                             s.messages = page.rows;
+                            s.transcript_display.note_session_candidates_changed();
                             crate::timeline::first_window_visible(s);
                             s.revision += 1;
                             changed = true;
@@ -560,6 +562,7 @@ fn drain_chat(
         && reader.provisional_expired()
     {
         (s.messages, s.can_older) = reader.expire_preview();
+        s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()
             .note_content_layout_change();
@@ -580,6 +583,7 @@ fn drain_chat(
         let (rows, can_older) = sync::initial_viewport(s, page.rows, page.older.is_some());
         s.can_older = can_older;
         s.messages = rows;
+        s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);
         }

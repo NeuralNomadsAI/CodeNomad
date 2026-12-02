@@ -255,6 +255,7 @@ pub(crate) fn suspend(s: &mut State) {
         reader.discard_deferred_sync();
         if reader.has_confirmed_fallback() {
             (s.messages, s.can_older) = reader.expire_preview();
+            s.transcript_display.note_session_candidates_changed();
             crate::timeline::structure_changed(s);
         }
     }

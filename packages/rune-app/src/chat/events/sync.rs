@@ -152,6 +152,7 @@ pub(super) fn handle_sync(
         chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
     }
     s.messages = page.rows;
+    s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.history_detached = s.reader.is_some() && page.newer.is_some();
     crate::timeline::restore_search(s);
@@ -221,6 +222,7 @@ pub(super) fn handle_revert_changed(s: &mut State) {
         && reader.provisional()
     {
         (s.messages, s.can_older) = reader.expire_preview();
+        s.transcript_display.note_session_candidates_changed();
         s.transcript_display
             .reading_mut()
             .note_content_layout_change();
@@ -246,6 +248,7 @@ pub(super) fn install_initial_preview(
     }
     let (rows, can_older) = initial_viewport(s, rows, can_older);
     s.messages = rows;
+    s.transcript_display.note_session_candidates_changed();
     s.can_older = can_older;
     s.transcript_display
         .reading_mut()

@@ -158,6 +158,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
             if confirmed != attempted && s.messages.iter().any(|row| row.id == confirmed) {
                 s.composer.clear_optimistic(Some(attempted));
                 s.messages.remove(index);
+                s.transcript_display.note_session_candidates_changed();
             } else {
                 let row = std::sync::Arc::make_mut(&mut s.messages[index]);
                 for part in &mut row.parts {
@@ -171,6 +172,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                     }
                 }
                 row.id = confirmed.clone();
+                s.transcript_display.note_session_candidates_changed();
                 if s.composer.is_optimistic(attempted) {
                     s.composer.replace_optimistic(attempted, confirmed);
                 }
@@ -184,6 +186,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     crate::chat::reader::settle_bookmark(s, attempted, None);
     if let Some(index) = row {
         s.messages.remove(index);
+        s.transcript_display.note_session_candidates_changed();
     }
     s.composer.send_error = true;
     if may_restore && s.composer.draft.attachments.is_empty() {

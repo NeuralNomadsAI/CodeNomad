@@ -151,6 +151,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 s.attachments.cancel();
                 s.transcript_display.queue.clear();
                 s.messages.clear();
+                s.transcript_display.note_session_candidates_changed();
                 s.history_detached = false;
                 s.can_older = false;
                 s.phase = Phase::Reconnecting;
@@ -170,6 +171,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 if let Some(reader) = &mut s.reader {
                     if reader.provisional() {
                         (s.messages, s.can_older) = reader.expire_preview();
+                        s.transcript_display.note_session_candidates_changed();
                     }
                 }
                 s.composer.picker.set_attachments_supported(false);

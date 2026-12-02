@@ -1047,21 +1047,15 @@ impl LiftedCache {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SessionCandidatesKey {
     groups_revision: u64,
-    rows_ptr: usize,
+    candidates_revision: u64,
     rows_len: usize,
-    first_row: Option<usize>,
-    last_row: Option<usize>,
 }
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct ChildCandidatesKey {
-    steps_ptr: usize,
-    steps_len: usize,
-    last_step: Option<usize>,
-    truncated_ptr: usize,
-    truncated_len: usize,
-    dropped_ptr: usize,
-    dropped_len: usize,
+    parent: Option<String>,
+    id: String,
+    generation: u64,
 }
 
 #[derive(Default)]
@@ -1083,14 +1077,16 @@ impl Cache {
         self.children.clear();
     }
 
+    pub(in crate::chat) fn invalidate_session(&mut self) {
+        self.session = None;
+    }
+
     fn session(&mut self, s: &State) -> Rc<[Candidate]> {
         let rows = crate::chat::anchors::visible_rows(s);
         let key = SessionCandidatesKey {
             groups_revision: s.transcript_display.groups_revision(s.revision),
-            rows_ptr: rows.as_ptr() as usize,
+            candidates_revision: s.transcript_display.session_candidates_revision(),
             rows_len: rows.len(),
-            first_row: rows.first().map(|r| Arc::as_ptr(r) as usize),
-            last_row: rows.last().map(|r| Arc::as_ptr(r) as usize),
         };
         if let Some((cached_key, candidates)) = &self.session
             && *cached_key == key
@@ -1108,42 +1104,58 @@ impl Cache {
 
     fn child(
         &mut self,
-        steps: &[(String, Arc<Tool>)],
-        truncated_images: &[(Box<str>, Box<str>, ToolImageShadows)],
-        dropped_images: &[ToolImageShadows],
+        parent: Option<&str>,
+        id: &str,
+        tool_state: crate::chat::tools::children::ChildToolState<'_>,
     ) -> Rc<[Candidate]> {
-        let key = ChildCandidatesKey {
-            steps_ptr: steps.as_ptr() as usize,
-            steps_len: steps.len(),
-            last_step: steps.last().map(|(_, tool)| Arc::as_ptr(tool) as usize),
-            truncated_ptr: truncated_images.as_ptr() as usize,
-            truncated_len: truncated_images.len(),
-            dropped_ptr: dropped_images.as_ptr() as usize,
-            dropped_len: dropped_images.len(),
-        };
-        if let Some((_, candidates)) = self
-            .children
-            .iter()
-            .find(|(cached_key, _)| *cached_key == key)
-        {
+        if tool_state.generation == 0 {
+            self.children.retain(|(cached_key, _)| {
+                !(cached_key.parent.as_deref() == parent && cached_key.id == id)
+            });
+            return Rc::from([]);
+        }
+        if let Some((_, candidates)) = self.children.iter().find(|(cached_key, _)| {
+            cached_key.parent.as_deref() == parent
+                && cached_key.id == id
+                && cached_key.generation == tool_state.generation
+        }) {
             return Rc::clone(candidates);
         }
         #[cfg(test)]
         {
             self.child_scans += 1;
         }
-        let candidates: Rc<[Candidate]> =
-            child_candidates(steps, truncated_images, dropped_images).into();
+        let candidates: Rc<[Candidate]> = child_candidates(
+            tool_state.steps,
+            tool_state.truncated_images,
+            tool_state.dropped_images,
+        )
+        .into();
+        self.children.retain(|(cached_key, _)| {
+            !(cached_key.parent.as_deref() == parent && cached_key.id == id)
+        });
         if self.children.len() >= CHILD_CACHE_LIMIT {
             self.children.pop_front();
         }
-        self.children.push_back((key, Rc::clone(&candidates)));
+        self.children.push_back((
+            ChildCandidatesKey {
+                parent: parent.map(str::to_owned),
+                id: id.to_owned(),
+                generation: tool_state.generation,
+            },
+            Rc::clone(&candidates),
+        ));
         candidates
     }
 
     #[cfg(test)]
     pub(super) fn stats(&self) -> (usize, usize, usize) {
         (self.lifted.parses, self.session_scans, self.child_scans)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_child_count(&self) -> usize {
+        self.children.len()
     }
 }
 
@@ -1181,11 +1193,10 @@ pub(super) fn prepare(
                 .children
                 .verified_tool_state(parent, id);
             (
-                s.transcript_display.local_images_cache.borrow_mut().child(
-                    tool_state.steps,
-                    tool_state.truncated_images,
-                    tool_state.dropped_images,
-                ),
+                s.transcript_display
+                    .local_images_cache
+                    .borrow_mut()
+                    .child(parent, id, tool_state),
                 !tool_state.older_pages,
             )
         }

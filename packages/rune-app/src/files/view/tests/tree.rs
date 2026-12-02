@@ -471,3 +471,66 @@ fn large_virtualized_tree_mounts_bounded_window_and_navigates_end_and_home() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn tab_reaches_visible_row_after_scrolling_large_virtualized_tree_past_tab_stop() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = http.ui(Store::default(), "files-virtual-tab");
+        seed(&mut ui, 400);
+        ui.panel = true;
+        let mut rt = shell_runtime(ui);
+        rt.set_viewport((1000.0, 320.0), 1.0);
+        rt.frame(0.02);
+
+        // Select the first row (previous manual tab_stop) then scroll far past it so it unmounts.
+        click(&mut rt, "file-row-file00.txt");
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("file00.txt")
+        );
+        rt.update(|_, tx| tx.scroll_to_instant("workspace-tree-scroll", 0.0, 2400.0));
+        for _ in 0..10 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.find("file-row-file00.txt").is_none(),
+            "selected initial row must be unmounted after scrolling past it"
+        );
+
+        let tab = |rt: &mut Runtime<State>, shift| {
+            let event = KeyEvent {
+                key: Key::Tab,
+                mods: Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.frame(0.02);
+            rt.key_up(event);
+            rt.frame(0.02);
+        };
+
+        rt.update(|_, tx| tx.focus("right-panel-toggle", true));
+        rt.frame(0.02);
+
+        let mut focused_row = None;
+        for _ in 0..16 {
+            tab(&mut rt, false);
+            if let Some(key) = rt.elements().iter().find_map(|node| {
+                let key = node.key.as_deref()?;
+                (node.focused && key.starts_with("file-row-") && node.visible[3] > 0.0)
+                    .then(|| key.to_owned())
+            }) {
+                focused_row = Some(key);
+                break;
+            }
+        }
+        assert!(
+            focused_row.is_some(),
+            "Tab must focus a visible mounted file-row-* even after the selected row scrolls off-screen"
+        );
+        http.quiet().await;
+    });
+}
