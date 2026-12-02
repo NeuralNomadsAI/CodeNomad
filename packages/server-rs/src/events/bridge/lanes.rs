@@ -1,0 +1,209 @@
+//! Per-lane FIFO queues, memory/job backpressure budget and placement-change ingress tracking.
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    delivery::{deliver, route},
+    routes::Routes,
+};
+use crate::Shared;
+
+/// Routing work one upstream connection may hold, and one event's routing time, before it
+/// reconnects: the UI then reconciles every workspace (TS `InstanceEventQueue` limits).
+const ROUTING_JOBS: usize = 2048;
+pub(super) const ROUTING_BYTES: usize = 32 << 20;
+const ROUTING_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub(super) struct BytesLease {
+    pub(super) lanes: std::sync::Weak<Lanes>,
+    pub(super) bytes: usize,
+}
+
+impl Drop for BytesLease {
+    fn drop(&mut self) {
+        if let Some(lanes) = self.lanes.upgrade() {
+            lanes.bytes.fetch_sub(self.bytes, Relaxed);
+        }
+    }
+}
+
+pub(super) enum JobWork {
+    Route {
+        lane_key: String,
+        event: Arc<Value>,
+        endpoint: Arc<crate::opencode::Endpoint>,
+        received: (Instant, i64),
+        generation: u64,
+        app_generation: u64,
+    },
+    Deliver {
+        workspace: crate::Workspace,
+        event: Arc<Value>,
+        endpoint: Arc<crate::opencode::Endpoint>,
+        received: (Instant, i64),
+        directory: Option<Arc<str>>,
+        foreign_workspace: bool,
+        session_id: Option<Arc<str>>,
+        app_generation: u64,
+    },
+}
+
+pub(super) struct Job {
+    pub(super) received_at: Instant,
+    pub(super) lease: Arc<BytesLease>,
+    pub(super) work: JobWork,
+}
+
+/// One upstream connection's lanes; `failed` ends the connection.
+#[derive(Default)]
+pub(super) struct Lanes {
+    queues: Mutex<HashMap<String, VecDeque<Job>>>,
+    jobs: AtomicUsize,
+    bytes: AtomicUsize,
+    pub(super) failed: CancellationToken,
+    pub(super) receipts: Arc<crate::sessions::receipts::Recovery>,
+}
+
+/// Records `session.moved` / `session.deleted` placement changes immediately at native event
+/// ingress (before per-session lane queueing) so an in-flight `/api/session/active` publication
+/// guard sees the change even when an earlier routing job on that lane is still blocked.
+pub(super) fn observe_native_placement_change(app: &crate::App, event: &Value) {
+    let kind = event["type"].as_str().unwrap_or_default();
+    if matches!(kind, "session.moved" | "session.deleted") {
+        let affected = event["data"]["sessionID"]
+            .as_str()
+            .or_else(|| event["data"]["session"]["id"].as_str())
+            .or_else(|| event["data"]["id"].as_str())
+            .filter(|s| *s != "global" && crate::opencode::valid_id(s));
+        app.note_session_placement_change(affected);
+    }
+}
+
+impl Lanes {
+    /// Queues a root event job behind its lane, starting the lane when idle; false past the budget.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn enqueue_root(
+        self: &Arc<Self>,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        key: String,
+        bytes: usize,
+        event: Value,
+        endpoint: Arc<crate::opencode::Endpoint>,
+        received: (Instant, i64),
+        generation: u64,
+        app_generation: u64,
+    ) -> bool {
+        observe_native_placement_change(app, &event);
+        if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
+            self.bytes.fetch_sub(bytes, Relaxed);
+            return false;
+        }
+        let lease = Arc::new(BytesLease { lanes: Arc::downgrade(self), bytes });
+        let job = Job {
+            received_at: received.0,
+            lease,
+            work: JobWork::Route {
+                lane_key: key.clone(),
+                event: Arc::new(event),
+                endpoint,
+                received,
+                generation,
+                app_generation,
+            },
+        };
+        self.enqueue_job(app, routes, key, job)
+    }
+
+    pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
+        if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
+            self.jobs.fetch_sub(1, Relaxed);
+            return false;
+        }
+        let mut queues = self.queues.lock().unwrap();
+        if let Some(queue) = queues.get_mut(&key) {
+            queue.push_back(job);
+            return true;
+        }
+        queues.insert(key.clone(), VecDeque::from([job]));
+        tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
+        true
+    }
+    async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: String) {
+        loop {
+            let job = {
+                let mut queues = self.queues.lock().unwrap();
+                let Some(job) = queues.get_mut(&key).and_then(VecDeque::pop_front) else {
+                    queues.remove(&key);
+                    return;
+                };
+                job
+            };
+            let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
+            let done = tokio::select! {
+                biased;
+                _ = self.failed.cancelled() => {
+                    self.jobs.fetch_sub(1, Relaxed);
+                    return;
+                }
+                done = tokio::time::timeout(timeout, async {
+                    match job.work {
+                        JobWork::Route { lane_key, event, endpoint, received, generation, app_generation } => {
+                            route(
+                                &app,
+                                &routes,
+                                &self,
+                                lane_key,
+                                event,
+                                endpoint,
+                                received,
+                                generation,
+                                app_generation,
+                                job.lease,
+                            )
+                            .await;
+                        }
+                        JobWork::Deliver {
+                            workspace,
+                            event,
+                            endpoint,
+                            received,
+                            directory,
+                            foreign_workspace,
+                            session_id,
+                            app_generation,
+                        } => {
+                            let _lease = job.lease;
+                            deliver(
+                                &app,
+                                &routes,
+                                workspace,
+                                event,
+                                endpoint,
+                                received,
+                                directory,
+                                foreign_workspace,
+                                session_id,
+                                app_generation,
+                            )
+                            .await;
+                        }
+                    }
+                }) => done,
+            };
+            self.jobs.fetch_sub(1, Relaxed);
+            if done.is_err() {
+                return self.failed.cancel();
+            }
+        }
+    }
+}
