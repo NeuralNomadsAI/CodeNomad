@@ -474,8 +474,11 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
     let (row_alive, row_rect) = reading.live_row_handle(&id);
     let revision = s.revision;
     let scope = s.input_scope.clone();
-    let lease = super::super::receipts::Receipts::lease(s, &id);
-    let receipt = super::super::receipts::for_message(s, &id);
+    let is_shell = s.messages.iter().any(|m| m.id == id && m.role == "shell");
+    let lease = (!is_shell).then(|| super::super::receipts::Receipts::lease(s, &id));
+    let receipt = (!is_shell)
+        .then(|| super::super::receipts::for_message(s, &id))
+        .flatten();
     view.drawn_rect_into(&row_rect)
         .children(receipt)
         .on_drawn_layout_tx(move |s: &mut State, rect, tx| {
@@ -483,12 +486,14 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
             if !s.screen.is_launcher() && s.transcript_display.reading().same_scope(&reading_scope)
             {
                 let bounds = s.tool_diff_preferences.history_bounds.get();
-                if s.current_scope(&scope) {
+                if s.current_scope(&scope)
+                    && let Some(lease) = &lease
+                {
                     let visible = bounds[3] > 0.0
                         && rect[3] > 0.0
                         && rect[1] < bounds[1] + bounds[3]
                         && rect[1] + rect[3] > bounds[1];
-                    if super::super::receipts::Receipts::demand(s, &id, visible, &lease) {
+                    if super::super::receipts::Receipts::demand(s, &id, visible, lease) {
                         tx.wake_after(std::time::Duration::ZERO);
                     }
                 }

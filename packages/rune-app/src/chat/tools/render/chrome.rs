@@ -60,6 +60,7 @@ pub(super) struct HeaderSpec<'a> {
     pub(super) timing: Option<(u64, Option<u64>)>,
     pub(super) expanded: bool,
     pub(super) nested: bool,
+    pub(super) user_shell: bool,
     pub(super) is_task: bool,
     pub(super) pending: bool,
     pub(super) probe: bool,
@@ -88,6 +89,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         timing,
         expanded,
         nested,
+        user_shell,
         is_task,
         pending,
         probe,
@@ -143,6 +145,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         );
     }
     let backgroundable = !nested
+        && !user_shell
         && tool.status == "running"
         && matches!(
             tool.name.to_ascii_lowercase().as_str(),
@@ -232,6 +235,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     }
     let mut deleting = false;
     if !nested
+        && !user_shell
         && tool.part_index.is_some()
         && message_actions::has_backend(s)
         && s.messages

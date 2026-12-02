@@ -138,3 +138,39 @@ fn a_complete_latest_roll_keeps_the_old_outline_before_the_new_rows() {
     let error = project(&index, &resident, WindowPosition::Historical).unwrap_err();
     assert!(error.is::<UnplacedWindow>());
 }
+
+#[test]
+fn shell_outline_entries_project_tool_markers_while_hidden_controls_stay_omitted() {
+    let index = [
+        row("u1", 1, Kind::User),
+        row("sh1", 2, Kind::Shell),
+        row("syn", 3, Kind::Synthetic),
+        row("idl", 4, Kind::Idle),
+        row("skl", 5, Kind::Skill),
+        row("ag", 6, Kind::AgentSwitched),
+        row("md", 7, Kind::ModelSwitched),
+        row("loc", 8, Kind::LocationSwitched),
+    ];
+    let rail = project(&index, &[], WindowPosition::Latest).unwrap();
+    assert_eq!(
+        rail,
+        vec![
+            Marker {
+                message: "u1",
+                kind: User,
+                ordinal: 0,
+                continued: false,
+                omitted_before: false,
+                tool_name: None,
+            },
+            Marker {
+                message: "sh1",
+                kind: Tool,
+                ordinal: 0,
+                continued: false,
+                omitted_before: false,
+                tool_name: Some("shell"),
+            },
+        ]
+    );
+}

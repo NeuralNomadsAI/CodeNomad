@@ -109,11 +109,98 @@ pub struct SystemContext {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Shell {
+    pub command: String,
+    pub status: String,
+    pub exit: Option<i64>,
+    pub output: Option<String>,
+    pub created: Option<u64>,
+    pub completed: Option<u64>,
+}
+
+impl Shell {
+    pub(crate) fn resident_bytes(&self) -> usize {
+        size_of::<Self>() + self.command.len() + self.status.len()
+    }
+
+    pub(crate) fn min_resident_bytes(&self) -> usize {
+        size_of::<Self>() + self.status.len()
+    }
+
+    pub(crate) fn output_bytes(&self) -> usize {
+        self.output.as_ref().map_or(0, String::len)
+    }
+
+    pub(crate) fn with_resident_budget(&self, budget: usize) -> Self {
+        if self.resident_bytes() <= budget {
+            return self.clone();
+        }
+        let max_cmd = budget.saturating_sub(self.min_resident_bytes());
+        let end = self
+            .command
+            .floor_char_boundary(self.command.len().min(max_cmd));
+        Self {
+            command: self.command[..end].to_owned(),
+            status: self.status.clone(),
+            exit: self.exit,
+            output: self.output.clone(),
+            created: self.created,
+            completed: self.completed,
+        }
+    }
+
+    /// Synthesize a passive `Tool` view for the shared shell renderer.
+    /// `failure` carries the localized notice for cancelled, timed-out, or non-zero exits.
+    pub fn as_tool(&self, id: &str, failure: Option<String>) -> Tool {
+        let status = if self.status == "running" {
+            "running"
+        } else if failure.is_some() {
+            "error"
+        } else {
+            "completed"
+        };
+        let input = serde_json::json!({ "command": self.command });
+        let metadata = match &self.output {
+            Some(output) => serde_json::json!({ "output": output }),
+            None => serde_json::json!({}),
+        };
+        let output = if status == "completed" {
+            self.output.clone().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let error = failure.unwrap_or_default();
+        let (in_n, in_b) = resident_json(&input);
+        let (md_n, md_b) = resident_json(&metadata);
+        let bytes =
+            size_of::<Tool>() + id.len() + "shell".len() + status.len() + in_n + in_b + md_n;
+        let output_bytes = md_b + error.len() + output.len();
+        Tool {
+            part_index: None,
+            id: id.into(),
+            name: "shell".into(),
+            status: status.into(),
+            input,
+            metadata,
+            output,
+            error,
+            started: self.created,
+            message_created: self.created,
+            ended: self.completed,
+            pictures: Vec::new(),
+            bytes,
+            output_bytes,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     Text(Text),
     Reasoning(Reasoning),
     SubagentReport(SubagentReport),
     System(SystemContext),
+    Shell(Arc<Shell>),
     Tool(Arc<Tool>),
     Skill(Skill),
     File(File),
@@ -430,6 +517,7 @@ fn part_keys(parts: &[Part]) -> Vec<String> {
             Part::Reasoning(part) => format!("reasoning:{}", part.ordinal),
             Part::SubagentReport(report) => format!("report:{}", report.child),
             Part::System(_) => "system".into(),
+            Part::Shell(_) => "shell".into(),
             Part::Skill(s) => format!("skill:{}", s.id),
             Part::File(f) => format!("file:{}", f.id),
         })
@@ -578,6 +666,10 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
     {
         return Ok(vec![Part::SubagentReport(report)]);
     }
+    if v["type"] == "shell" {
+        let shell = decode_shell(v, None)?;
+        return Ok(vec![Part::Shell(Arc::new(shell))]);
+    }
     let mut result = vec![];
     let mut resident = 0usize;
     if v["type"] == "system"
@@ -713,6 +805,11 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
         && let Some(report) = subagent::decode(v)
     {
         return Ok(vec![Part::SubagentReport(report)]);
+    }
+    if v["type"] == "shell" {
+        let slot = size_of::<Part>();
+        let shell = decode_shell(v, Some(budget.saturating_sub(slot)))?;
+        return Ok(vec![Part::Shell(Arc::new(shell))]);
     }
     let mut result = Vec::new();
     let mut resident = 0usize;
@@ -927,6 +1024,57 @@ fn bounded_tool_json(
     (input, metadata, in_n, in_b, md_n, md_b)
 }
 
+fn decode_shell(v: &Value, budget: Option<usize>) -> Result<Shell> {
+    let command = v["command"].as_str().unwrap_or_default();
+    let status = match v["status"].as_str() {
+        Some(s) if s.len() <= 64 => s,
+        Some(_) => "unknown",
+        None => "",
+    };
+    let exit = v["exit"].as_i64();
+    let output = v["output"]["output"]
+        .as_str()
+        .or_else(|| v["output"].as_str());
+    let created = v["time"]["created"].as_u64().filter(|at| *at > 0);
+    let completed = v["time"]["completed"].as_u64().filter(|at| *at > 0);
+
+    let (command, output) = match budget {
+        None => {
+            let mut resident = 0usize;
+            charge(
+                &mut resident,
+                size_of::<Part>() + size_of::<Shell>() + command.len() + status.len(),
+            )?;
+            if let Some(text) = output
+                && text.len() > crate::history::MAX_TOOL_TEXT_BYTES
+            {
+                return Err(crate::history::ResidentLimit.into());
+            }
+            (command.to_owned(), output.map(str::to_owned))
+        }
+        Some(budget) => {
+            let base = size_of::<Shell>() + status.len();
+            let max_cmd = budget.saturating_sub(base);
+            let cmd_end = command.floor_char_boundary(command.len().min(max_cmd));
+            let kept_output = output.map(|text| {
+                let end =
+                    text.floor_char_boundary(text.len().min(crate::history::MAX_TOOL_TEXT_BYTES));
+                text[..end].to_owned()
+            });
+            (command[..cmd_end].to_owned(), kept_output)
+        }
+    };
+
+    Ok(Shell {
+        command,
+        status: status.into(),
+        exit,
+        output,
+        created,
+        completed,
+    })
+}
+
 pub fn bytes(parts: &[Part]) -> usize {
     std::mem::size_of_val(parts)
         + parts
@@ -936,6 +1084,7 @@ pub fn bytes(parts: &[Part]) -> usize {
                 Part::Reasoning(t) => t.text.len(),
                 Part::SubagentReport(_) => 0,
                 Part::System(s) => s.description.len(),
+                Part::Shell(s) => s.resident_bytes(),
                 Part::Tool(t) => t.bytes,
                 Part::Skill(s) => s.id.len() + s.skill_id.len() + s.name.len(),
                 Part::File(f) => file_bytes(f),
@@ -958,6 +1107,7 @@ pub(crate) fn tool_text_bytes(parts: &[Part]) -> usize {
         .iter()
         .filter_map(|part| match part {
             Part::Tool(tool) => Some(tool.output_bytes),
+            Part::Shell(shell) => Some(shell.output_bytes()),
             Part::SubagentReport(report) => {
                 Some(report.body.len() + report.child.len() + report.state.len())
             }

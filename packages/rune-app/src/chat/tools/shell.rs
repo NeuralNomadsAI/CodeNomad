@@ -1,6 +1,43 @@
 use super::{Tool, string};
-use crate::strings::locale;
+use crate::strings::{locale, t};
 use rune_theme_codenomad::catalogue;
+
+pub(super) fn failure_notice(shell: &crate::content::Shell) -> Option<String> {
+    match shell.status.as_str() {
+        "killed" => Some(t("messageBlock.shell.cancelled").into()),
+        "timeout" => Some(t("messageBlock.shell.timeout").into()),
+        "exited" => shell.exit.filter(|&code| code != 0).map(|code| {
+            catalogue::format(
+                locale(),
+                "messageBlock.shell.exitCode",
+                &[("code", &code.to_string())],
+            )
+        }),
+        _ => None,
+    }
+}
+
+pub(in crate::chat) fn fallback_from_message(m: &crate::Message) -> Option<crate::content::Shell> {
+    if m.role != "shell" || m.body.trim().is_empty() {
+        return None;
+    }
+    let (command, output) = if let Some(rest) = m.body.strip_prefix("$ ") {
+        match rest.split_once('\n') {
+            Some((cmd, out)) => (cmd.to_owned(), Some(out.to_owned())),
+            None => (rest.to_owned(), None),
+        }
+    } else {
+        (m.body.clone(), None)
+    };
+    Some(crate::content::Shell {
+        command,
+        status: if m.completed { "exited" } else { "running" }.into(),
+        exit: m.completed.then_some(0),
+        output,
+        created: None,
+        completed: None,
+    })
+}
 
 pub(super) fn summary(tool: &Tool) -> &str {
     string(&tool.input, &["description"])
@@ -119,4 +156,35 @@ fn running_bash_persists_ansi_state_across_incremental_progress_updates() {
     let tree2 = rt.accessibility_json().to_string();
     assert!(tree2.contains("PASS WARN ok"));
     assert!(!tree2.contains("[31m"));
+}
+
+#[cfg(test)]
+#[test]
+fn failure_notice_localizes_killed_timeout_and_nonzero_exit_only() {
+    use crate::content::Shell;
+    crate::strings::with_locale("en", || {
+        let shell = |status: &str, exit: Option<i64>| Shell {
+            command: "cmd".into(),
+            status: status.into(),
+            exit,
+            output: None,
+            created: None,
+            completed: None,
+        };
+        assert_eq!(
+            failure_notice(&shell("killed", None)).as_deref(),
+            Some("Command cancelled")
+        );
+        assert_eq!(
+            failure_notice(&shell("timeout", None)).as_deref(),
+            Some("Command timed out")
+        );
+        assert_eq!(
+            failure_notice(&shell("exited", Some(2))).as_deref(),
+            Some("Command exited with code 2")
+        );
+        assert_eq!(failure_notice(&shell("exited", Some(0))), None);
+        assert_eq!(failure_notice(&shell("exited", None)), None);
+        assert_eq!(failure_notice(&shell("running", None)), None);
+    });
 }

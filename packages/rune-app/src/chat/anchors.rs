@@ -55,6 +55,19 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
         });
     };
     if row.role != "assistant" || row.parts.is_empty() {
+        if row.role == "shell" {
+            push(
+                Tool,
+                0,
+                false,
+                super::tools::tool_key(&row.id, &row.id),
+                0,
+                Some("shell"),
+                row.body.as_str(),
+                None,
+            );
+            return out;
+        }
         let kind = match row.role.as_str() {
             "user" => User,
             "assistant" => Assistant,
@@ -252,4 +265,53 @@ pub(crate) fn reveal_parts(s: &mut State, id: &str, steps: usize) {
 
 pub(crate) fn steps(s: &State, id: &str) -> usize {
     s.transcript_display.steps(&format!("parts-gap-{id}"))
+}
+
+#[cfg(test)]
+#[test]
+fn shell_rows_emit_addressable_tool_anchors_while_hidden_controls_emit_none() {
+    use serde_json::json;
+
+    let shell = crate::history::decode_message(&json!({
+        "id": "shell-anchor",
+        "type": "shell",
+        "command": "echo hi",
+        "status": "exited",
+        "exit": 0,
+        "output": { "output": "hi\n" },
+        "time": { "created": 10, "completed": 20 }
+    }))
+    .unwrap();
+    let shell_blocks = blocks(&shell, 0, false);
+    assert_eq!(shell_blocks.len(), 1);
+    assert_eq!(shell_blocks[0].marker.message, "shell-anchor");
+    assert_eq!(shell_blocks[0].marker.kind, Tool);
+    assert_eq!(shell_blocks[0].marker.ordinal, 0);
+    assert_eq!(shell_blocks[0].marker.tool_name, Some("shell"));
+    assert_eq!(
+        shell_blocks[0].key,
+        super::tools::tool_key("shell-anchor", "shell-anchor")
+    );
+    assert_eq!(shell_blocks[0].text, "$ echo hi\nhi\n");
+    assert_eq!(shell_blocks[0].part, None);
+
+    for role in [
+        "synthetic",
+        "idle",
+        "skill",
+        "agent-switched",
+        "model-switched",
+        "location-switched",
+    ] {
+        let row = crate::history::decode_message(&json!({
+            "id": format!("hidden-{role}"),
+            "type": role,
+            "text": "never anchored"
+        }))
+        .unwrap();
+        assert!(
+            blocks(&row, 0, false).is_empty(),
+            "hidden control role {role} must not emit timeline anchors"
+        );
+    }
 }

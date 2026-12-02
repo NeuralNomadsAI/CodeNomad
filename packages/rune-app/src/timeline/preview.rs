@@ -498,7 +498,14 @@ fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, str>> {
             .0
             .as_ref()?;
         match marker.kind {
-            MarkerKind::Tool => excerpt_prefix(&entry.tools),
+            MarkerKind::Tool => {
+                let tools = excerpt_prefix(&entry.tools);
+                if tools.is_empty() && marker.tool.as_deref() == Some("shell") {
+                    excerpt_prefix(&entry.text)
+                } else {
+                    tools
+                }
+            }
             MarkerKind::Reasoning => return None,
             _ => excerpt_prefix(&entry.text),
         }
