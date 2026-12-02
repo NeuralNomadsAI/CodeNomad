@@ -25,7 +25,8 @@ function fixture() {
       if (failStart) {
         mission.runState = "running"; mission.revision = 2
         mission.control = { requestID: input.requestID, expectedRevision: input.expectedRevision, action: "start", pending: ["ses_coordinator"] }
-        throw new Error("control-pending")
+        // As the RPC rejects it: the start is saved, its admission is not.
+        throw Object.assign(new Error("Mission state saved; retry the remaining native controls"), { data: { code: "control-pending" } })
       }
       mission.runState = "running"; mission.revision = 3; delete mission.control
       return { mission }
@@ -77,7 +78,9 @@ test("later runs wait while the launch is active; the next launch replaces it in
 test("a launch whose start did not finish is started by the next run with its original request", async () => {
   const f = fixture()
   f.failStarts(true)
-  await assert.rejects(f.run(1), /control-pending/)
+  // The run still answers with its launch: the programming keeps naming it rather than the one it replaced.
+  assert.deepEqual(await f.run(1), launched("msn_calendar_aut_a_1"))
+  assert.equal((await f.run(2)).outcome, "waiting", "a start still refused fails no run either")
   f.failStarts(false)
   assert.equal((await f.run(2)).outcome, "waiting")
   assert.deepEqual(f.calls.slice(-1), ["start msn_calendar_aut_a_1 calendar-start 1"])

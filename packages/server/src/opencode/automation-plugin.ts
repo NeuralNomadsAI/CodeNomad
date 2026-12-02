@@ -699,7 +699,8 @@ export async function readMissionConfigurations(sessionID: string): Promise<unkn
 
 export async function sendMissionInput(sessionID: string,
   kind: "prompt" | "synthetic" | "cleanup" | "lifecycle" | "create-root" | "prepare" | "schedule" | "settings" | "project-read" | "project-control" | "project-control-verify" | "project-update" | "task-sessions" | "interrupt", input: unknown,
-  /** Runs instead when every CodeNomad backend disowns the session, or none runs: the caller's own native effect. */
+  /** Runs instead when no single CodeNomad backend owns the session (none runs, every one disowns it, or
+   * several claim it): the caller's own native effect, which picks no backend's profile. */
   unowned?: () => Promise<unknown>): Promise<unknown> {
   let targets: DiscoveredBridgeRegistration[]
   const requiresDefaults = kind === "prepare" || kind === "schedule" || kind === "settings" || kind === "project-read" || kind.startsWith("project-control") || kind === "project-update"
@@ -707,7 +708,7 @@ export async function sendMissionInput(sessionID: string,
     // A backend without native browsers can still claim the session for dispatch.
     const unknown = { count: 0 }
     targets = await probeMissionBridges(await registrations({ strict: requiresDefaults ? "mission" : undefined }), sessionID, requiresDefaults ? "mission-prepare" : "mission", unknown)
-    if (unowned && !targets.length && !unknown.count) return unowned()
+    if (unowned && (targets.length > 1 || !targets.length && !unknown.count)) return unowned()
     if (targets.length !== 1) throw new Error("Mission dispatch requires exactly one owning CodeNomad backend")
   } catch (error) {
     if (error instanceof MissionControlError && error.code === "mission-preferences-update-required") throw error

@@ -100,8 +100,15 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   const start = async (map: MissionPanelMap | MissionMap) => {
     const pending = map.control?.pending.length ? map.control : undefined
     if (map.runState !== "prepared" && pending?.action !== "start") return map
+    // A start saved but not yet admitted is the launch all the same: the run answers with it, so the
+    // programming keeps naming it, and the next run retries the start.
     return (await control.lifecycle({ missionID: map.id, action: "start", requestID: pending?.requestID ?? "calendar-start",
-      expectedRevision: pending?.expectedRevision ?? map.revision })).mission
+      expectedRevision: pending?.expectedRevision ?? map.revision }).catch(async error => {
+      // In process the refusal carries its code, over the RPC its data does.
+      const refusal = error as { code?: unknown; data?: { code?: unknown } } | undefined
+      if ((refusal?.code ?? refusal?.data?.code) !== "control-pending") throw error
+      return control.mission(map.id)
+    })).mission ?? map
   }
   const slot = slotSchema.safeParse(await storage.get(key)).data
   let launched = slot?.launched, checkpoints = slot?.checkpoints, history = slot?.history ?? [], retiring = slot?.retiring ?? []

@@ -172,6 +172,7 @@ test("mission discovery waits for cold ownership validation and still rejects co
     servers.push(competing.server)
     removals.push(await publishAutomationBridge(createAutomationBridgeRegistration(competing.url)))
     await assert.rejects(sendMissionInput("ses_cold", "prompt", {}), /exactly one owning/)
+    assert.equal(await sendMissionInput("ses_cold", "prompt", {}, async () => "own"), "own", "several owners: the caller's own effect, no backend picked")
     assert.equal(admissions, 1)
   } finally {
     await Promise.all(removals.map(remove => remove()))
