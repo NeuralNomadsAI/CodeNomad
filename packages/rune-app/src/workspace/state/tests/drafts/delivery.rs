@@ -74,18 +74,33 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
     let mut rt = runtime(s);
     rt.update(|_, tx| tx.focus("composer", false));
     rt.frame(0.0);
-    let png = [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
-    ];
-    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
-    // The Android selection toolbar's Paste hands the field the clipboard content directly.
-    rt.paste_content(ClipboardContent::default().with_image(image));
-    rt.frame(0.0);
-    rt.frame(0.0);
-    assert!(
-        rt.state.composer.device.busy() || !rt.state.composer.draft.attachments.is_empty(),
-        "the pasted image is read or attached"
-    );
+    let image = ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(ClipboardContent::default().with_image(image.clone()));
+    rt.use_clipboard(&clipboard);
+    // The Android selection toolbar's Paste runs the field menu's paste: a targeted clipboard
+    // read answered through the composer's paste hook, not the Ctrl+V read.
+    rt.update(|_, tx| tx.request_paste());
+    for _ in 0..200 {
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            crate::composer::device::poll(s, tx);
+        });
+        if !rt.state.composer.device.busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let attachments = &rt.state.composer.draft.attachments;
+    assert_eq!(attachments.len(), 1, "{attachments:?}");
+    let crate::composer::draft::Attachment::Device {
+        name, mime, bytes, ..
+    } = &attachments[0]
+    else {
+        panic!("{attachments:?}")
+    };
+    assert_eq!((name.as_str(), mime.as_str()), ("clipboard.png", "image/png"));
+    assert_eq!(&bytes[..], image.png());
 }
 
 #[test]

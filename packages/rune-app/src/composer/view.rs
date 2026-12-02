@@ -898,18 +898,9 @@ fn editor(
             if !s.current_scope(&paste_scope) || s.composer_editing_locked() {
                 return true;
             }
-            #[cfg(target_arch = "wasm32")]
+            // Native Ctrl+V reads the clipboard itself (`clipboard::request`); this hook hears the
+            // field's edit-menu paste (the Android selection toolbar) and every web paste.
             if platform::device_picker::paste(s, content) {
-                return true;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if !content.files().is_empty() || content.image().is_some() && content.text().is_empty()
-            {
-                // Ctrl+V reads the clipboard itself (`clipboard::request`); a paste from the
-                // field's edit menu (the Android selection toolbar) attaches here.
-                if s.composer.device.clipboard.is_none() {
-                    platform::device_picker::paste(s, content);
-                }
                 return true;
             }
             if super::long_paste::paste(s, content.text(), tx) {
