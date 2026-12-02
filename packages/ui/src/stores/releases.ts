@@ -87,7 +87,7 @@ async function refreshFromMeta() {
   try {
     const meta = await getServerMeta(true)
     setSupportInfo(meta.support ?? null)
-    setAvailableUpdate(meta.update ?? null)
+    setAvailableUpdate(meta.update && !meta.update.rune ? meta.update : null)
     maybeNotifyUiUpdated(meta)
     maybeNotifyDevReleaseAvailable(meta)
     ensureMetaRefresh(meta)
@@ -132,7 +132,7 @@ function maybeNotifyUiUpdated(meta: ServerMeta) {
 
 function maybeNotifyDevReleaseAvailable(meta: ServerMeta) {
   const update = meta.update
-  if (!update || !update.version || !update.url) return
+  if (!update || update.rune || !update.version || !update.url) return
 
   const lastSeen = safeReadLocalStorage(DEV_RELEASE_STORAGE_KEY)
   if (lastSeen === update.version) {

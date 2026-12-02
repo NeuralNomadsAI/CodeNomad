@@ -49,17 +49,7 @@ pub fn in_place_update_supported(current_version: &str) -> bool {
         let Some(root) = codenomad_windows_install::installed_root(&product) else {
             return false;
         };
-        let Ok(norm_exe_dir) = std::path::absolute(exe_dir) else {
-            return false;
-        };
-        let Ok(norm_root) = std::path::absolute(root) else {
-            return false;
-        };
-        let clean_exe: PathBuf = norm_exe_dir.components().collect();
-        let clean_root: PathBuf = norm_root.components().collect();
-        clean_exe
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&clean_root.to_string_lossy())
+        codenomad_windows_install::same_path(exe_dir, &root)
     }
     #[cfg(target_os = "macos")]
     {

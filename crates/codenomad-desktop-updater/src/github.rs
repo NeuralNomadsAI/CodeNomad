@@ -22,6 +22,7 @@ pub const DEFAULT_GITHUB_REPOSITORY: &str = "NeuralNomadsAI/CodeNomad";
 
 const MAX_RELEASES_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SINGLE_RELEASE_JSON_BYTES: usize = 1024 * 1024;
+const MAX_RELEASE_PAGES: usize = 20;
 
 /// A candidate GitHub release carrying `latest-rune.json`, paired with its repository-bound
 /// manifest and release page URLs.
@@ -92,7 +93,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             loop {
                 let query = format!("per_page=100&page={page}");
                 let mut releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
-                let last_page = releases.len() < 100;
+                let last_page = releases.len() < 100 || page >= MAX_RELEASE_PAGES;
                 if android_only {
                     releases.retain(has_android_apk);
                 }
@@ -111,12 +112,9 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             let mut listed_installed = None;
             let mut page = 1;
             loop {
-                let query = if android_only {
-                    format!("per_page=100&page={page}")
-                } else {
-                    "per_page=30".into()
-                };
+                let query = format!("per_page=100&page={page}");
                 let mut releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
+                let last_page = releases.len() < 100 || page >= MAX_RELEASE_PAGES;
                 if listed_installed.is_none() {
                     listed_installed = releases
                         .iter()
@@ -129,16 +127,13 @@ pub(crate) async fn fetch_release_candidate_with_policy(
                         })
                         .cloned();
                 }
-                if !android_only {
-                    list = releases;
-                    break;
+                if android_only {
+                    releases.retain(has_android_apk);
                 }
-                let last_page = releases.len() < 100;
-                releases.retain(has_android_apk);
                 if let Some(release) = latest_rune_release(&releases, feed) {
                     list.push(release.clone());
                 }
-                if last_page {
+                if last_page || (!android_only && !list.is_empty()) {
                     break;
                 }
                 page += 1;

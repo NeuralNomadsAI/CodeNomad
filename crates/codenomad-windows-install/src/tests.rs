@@ -371,6 +371,7 @@ fn a_copy_started_through_a_junction_is_seen_running() {
         .unwrap();
 
     let seen = running_under(&junction);
+    assert!(same_path(&junction, &s.root()));
     copy.kill().ok();
     copy.wait().ok();
     std::fs::remove_dir(&junction).unwrap();

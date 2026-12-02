@@ -777,20 +777,24 @@ fn has_reported_feed(meta: &Value) -> bool {
 fn release_offer(meta: &Value) -> (Option<&str>, Option<String>) {
     use codenomad_client::settings::info::release_link;
     let feed = value_text(&meta["updateFeed"]);
-    // Never fall back to `support.latestServerVersion` on `preview` or `alpha` feeds.
-    if matches!(feed, Some("preview" | "alpha")) {
-        // Legacy `/api/meta` preview offers target Tauri (`latest.json`); only `channel: "alpha"`
-        // identifies a Rune-specific `/api/meta` offer when desktop `platform::updater` is absent.
-        if value_text(&meta["update"]["channel"]) == Some("alpha") {
-            let latest = value_text(&meta["update"]["version"]);
-            let url = value_text(&meta["update"]["url"]).and_then(release_link);
-            return (latest, url);
-        }
+    // Never fall back to `support.latestServerVersion`, which tracks Tauri releases.
+    // Only `/api/meta` offers marked `rune: true` (in `update` or `runeUpdate`) or legacy
+    // `channel: "alpha"` target Rune when desktop `platform::updater` is absent.
+    if !matches!(feed, Some("stable" | "preview" | "alpha")) {
         return (None, None);
     }
-    // On `stable`, Rune desktop checks `latest-rune.json` via `platform::updater` so legacy
-    // Tauri `support.latestServerVersion` releases never leak into Rune.
-    (None, None)
+    let offer = if meta["update"]["rune"].as_bool() == Some(true)
+        || value_text(&meta["update"]["channel"]) == Some("alpha")
+    {
+        &meta["update"]
+    } else if meta["runeUpdate"]["rune"].as_bool() == Some(true) {
+        &meta["runeUpdate"]
+    } else {
+        return (None, None);
+    };
+    let latest = value_text(&offer["version"]);
+    let url = value_text(&offer["url"]).and_then(release_link);
+    (latest, url)
 }
 
 #[test]
@@ -833,6 +837,55 @@ fn release_offer_handles_alpha_and_blocks_tauri_preview_and_support_fallback() {
         "support": { "latestServerVersion": "1.2.0", "latestServerUrl": url },
     });
     assert_eq!(release_offer(&alpha_no_update), (None, None));
+
+    let rune_stable_url = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v1.2.1";
+    let alpha_to_rune_stable = serde_json::json!({
+        "updateFeed": "alpha",
+        "serverVersion": "1.2.1-alpha-20261202-b4e646c6",
+        "update": {
+            "version": "1.2.1",
+            "tag": "rune-v1.2.1",
+            "channel": "stable",
+            "rune": true,
+            "url": rune_stable_url
+        },
+        "support": { "latestServerVersion": "1.2.1", "latestServerUrl": url },
+    });
+    assert_eq!(
+        release_offer(&alpha_to_rune_stable),
+        (Some("1.2.1"), Some(rune_stable_url.to_owned()))
+    );
+
+    let stable_rune_update = serde_json::json!({
+        "updateFeed": "stable",
+        "serverVersion": "1.2.0",
+        "update": null,
+        "runeUpdate": {
+            "version": "1.2.1",
+            "tag": "rune-v1.2.1",
+            "channel": "stable",
+            "rune": true,
+            "url": rune_stable_url
+        },
+        "support": { "latestServerVersion": "1.3.0", "latestServerUrl": url },
+    });
+    assert_eq!(
+        release_offer(&stable_rune_update),
+        (Some("1.2.1"), Some(rune_stable_url.to_owned()))
+    );
+
+    let tauri_stable_offer = serde_json::json!({
+        "updateFeed": "stable",
+        "serverVersion": "1.2.0",
+        "update": {
+            "version": "1.2.1",
+            "tag": "v1.2.1",
+            "channel": "stable",
+            "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1"
+        },
+        "support": { "latestServerVersion": "1.2.1", "latestServerUrl": url },
+    });
+    assert_eq!(release_offer(&tauri_stable_offer), (None, None));
 }
 
 fn connectivity(value: &Value) -> El {

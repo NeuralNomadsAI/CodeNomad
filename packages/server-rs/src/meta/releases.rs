@@ -22,11 +22,15 @@ const INTERVAL: Duration = Duration::from_secs(15 * 60);
 struct State {
     feed: &'static str,
     update: Option<Value>,
+    rune_update: Option<Value>,
     latest_stable: Option<(String, String)>,
     latest_stable_generation: u64,
-    /// True on initial startup in `stable` mode and on periodic poll ticks; switching
-    /// `preview -> stable` never fires an extra stable-only request because any in-flight
-    /// Preview fetch is detached (not aborted) and still populates `latest_stable`.
+    latest_stable_rune: Option<Value>,
+    latest_stable_rune_generation: u64,
+    stable_checked: bool,
+    in_flight: usize,
+    /// True on initial startup in `stable` mode, on periodic poll ticks, and when switching to
+    /// `stable` before any release list has been fetched (and none is in flight).
     stable_due: bool,
     generation: u64,
 }
@@ -36,6 +40,21 @@ pub(crate) struct Monitor {
     changed: Notify,
 }
 
+struct InFlightGuard {
+    app: Shared,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut state = self.app.releases.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.in_flight = state.in_flight.saturating_sub(1);
+        if state.feed == "stable" && !state.stable_checked && state.in_flight == 0 && !state.stable_due {
+            state.stable_due = true;
+            self.app.releases.changed.notify_one();
+        }
+    }
+}
+
 impl Monitor {
     pub(crate) fn new(settings: &Settings) -> Self {
         let feed = read_feed(settings);
@@ -43,8 +62,13 @@ impl Monitor {
             state: Mutex::new(State {
                 feed,
                 update: (feed == "stable").then_some(Value::Null),
+                rune_update: None,
                 latest_stable: None,
                 latest_stable_generation: 0,
+                latest_stable_rune: None,
+                latest_stable_rune_generation: 0,
+                stable_checked: false,
+                in_flight: 0,
                 stable_due: feed == "stable",
                 generation: 0,
             }),
@@ -52,9 +76,9 @@ impl Monitor {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> (&'static str, Option<Value>, Option<(String, String)>) {
+    pub(crate) fn snapshot(&self) -> (&'static str, Option<Value>, Option<Value>, Option<(String, String)>) {
         let state = self.state.lock().unwrap();
-        (state.feed, state.update.clone(), state.latest_stable.clone())
+        (state.feed, state.update.clone(), state.rune_update.clone(), state.latest_stable.clone())
     }
 
     pub(crate) fn update_feed(&self, settings: &Settings) {
@@ -68,8 +92,15 @@ impl Monitor {
         if state.feed != feed {
             state.feed = feed;
             state.generation = state.generation.wrapping_add(1);
-            state.stable_due = false;
-            state.update = if feed == "stable" { Some(Value::Null) } else { None };
+            if feed == "stable" {
+                state.update = Some(Value::Null);
+                state.rune_update = state.latest_stable_rune.clone();
+                state.stable_due = !state.stable_checked && state.in_flight == 0;
+            } else {
+                state.update = None;
+                state.rune_update = None;
+                state.stable_due = false;
+            }
             self.changed.notify_one();
         }
     }
@@ -105,29 +136,40 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
         if feed == "preview" || feed == "alpha" {
             // Spawn so a mid-flight feed switch detaches rather than aborting:
             // `state.update` stays strictly fenced by `generation`/`feed`, while `latest_stable`
-            // still populates from the already-started response without firing an extra request.
+            // and `latest_stable_rune` still populate from the already-started response without
+            // firing an extra request.
+            monitor.state.lock().unwrap().in_flight += 1;
             let app_task = app.clone();
             let client_task = client.clone();
             let url_task = url.clone();
             let repo_task = repo.clone();
             let shutdown_task = shutdown.clone();
             let handle = tokio::spawn(async move {
+                let _in_flight = InFlightGuard { app: app_task.clone() };
                 let result = tokio::select! {
                     biased;
                     _ = shutdown_task.cancelled() => return,
                     result = latest(&client_task, url_task, &repo_task, VERSION, feed) => result,
                 };
-                if let Ok((update, stable)) = result {
+                if let Ok((update, stable, stable_rune)) = result {
                     let mut state = app_task.releases.state.lock().unwrap();
                     if state.generation == generation && state.feed == feed {
                         state.update = Some(update.unwrap_or(Value::Null));
                     }
+                    if !state.stable_checked || generation >= state.latest_stable_rune_generation {
+                        state.latest_stable_rune = stable_rune;
+                        state.latest_stable_rune_generation = generation;
+                        if state.feed == "stable" {
+                            state.rune_update = state.latest_stable_rune.clone();
+                        }
+                    }
+                    state.stable_checked = true;
+                    state.stable_due = false;
                     if let Some(stable) = stable
                         && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
                     {
                         state.latest_stable = Some(stable);
                         state.latest_stable_generation = generation;
-                        state.stable_due = false;
                     }
                 }
             });
@@ -146,10 +188,17 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                 biased;
                 _ = shutdown.cancelled() => return,
                 _ = monitor.changed.notified() => continue,
-                result = latest_stable_only(&client, url.clone(), &repo) => {
-                    if let Ok(stable) = result {
+                result = latest_stable_only(&client, url.clone(), &repo, VERSION) => {
+                    if let Ok((rune_offer, stable)) = result {
                         let mut state = monitor.state.lock().unwrap();
                         if state.generation == generation && state.feed == "stable" {
+                            state.update = Some(Value::Null);
+                            if !state.stable_checked || generation >= state.latest_stable_rune_generation {
+                                state.latest_stable_rune = rune_offer;
+                                state.latest_stable_rune_generation = generation;
+                            }
+                            state.rune_update = state.latest_stable_rune.clone();
+                            state.stable_checked = true;
                             if let Some(stable) = stable
                                 && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
                             {
@@ -180,7 +229,14 @@ fn tag(value: &Value) -> &str {
 }
 fn version(tag: &str) -> &str {
     let tag = crate::shared::js_trim(tag);
-    tag.strip_prefix(['v', 'V']).unwrap_or(tag)
+    tag.strip_prefix("rune-v")
+        .or_else(|| tag.strip_prefix("rune-V"))
+        .or_else(|| tag.strip_prefix(['v', 'V']))
+        .unwrap_or(tag)
+}
+fn is_rune_stable_tag(tag: &str) -> bool {
+    let tag = crate::shared::js_trim(tag);
+    tag.starts_with("rune-v") || tag.starts_with("rune-V")
 }
 fn timestamp(release: &Value) -> i64 {
     release["published_at"]
@@ -240,6 +296,15 @@ async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, ()> {
     crate::opencode::read_json(response, bytes).await
 }
 
+async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, ()> {
+    let response = client.get(url).header("accept", "application/vnd.github+json").send().await.map_err(|_| ())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let response = response.error_for_status().map_err(|_| ())?;
+    crate::opencode::read_json(response, bytes).await.map(Some)
+}
+
 fn release_url(repo: &str, release: &Value, release_tag: &str) -> String {
     if let Some(url) = release.get("html_url").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         return url.to_owned();
@@ -270,32 +335,45 @@ fn stable_from_list(list: &[Value], repo: &str) -> Option<(String, String)> {
     stable_release(best, repo)
 }
 
-async fn latest_stable_endpoint(client: &Client, mut base: Url, repo: &str) -> Result<Option<(String, String)>, ()> {
+async fn latest_stable_endpoint_release(client: &Client, mut base: Url, repo: &str) -> Result<Option<Value>, ()> {
     base.path_segments_mut()
         .map_err(|_| ())?
         .clear()
         .push("repos")
         .extend(repo.split('/'))
         .extend(["releases", "latest"]);
-    let response = client.get(base).header("accept", "application/vnd.github+json").send().await.map_err(|_| ())?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let response = response.error_for_status().map_err(|_| ())?;
-    let release = crate::opencode::read_json(response, 2 << 20).await?;
-    Ok(stable_release(&release, repo))
+    get_optional(client, base, 2 << 20).await
 }
 
-async fn latest_stable_only(client: &Client, base: Url, repo: &str) -> Result<Option<(String, String)>, ()> {
-    if let Ok(Some(stable)) = latest_stable_endpoint(client, base.clone(), repo).await {
-        return Ok(Some(stable));
+async fn latest_stable_endpoint(client: &Client, base: Url, repo: &str) -> Result<Option<(String, String)>, ()> {
+    Ok(latest_stable_endpoint_release(client, base, repo).await?.and_then(|release| stable_release(&release, repo)))
+}
+
+async fn latest_stable_only(
+    client: &Client,
+    base: Url,
+    repo: &str,
+    installed: &str,
+) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+    let mut stable = None;
+    if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
+        stable = stable_release(&release, repo);
+        if is_rune_stable_tag(tag(&release)) && has_asset(&release, "latest-rune.json") {
+            return Ok((stable_rune_offer(&release, repo, installed), stable));
+        }
     }
     let mut list_url = base;
     list_url.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
     list_url.query_pairs_mut().append_pair("per_page", "30");
-    let page = get(client, list_url, 16 << 20).await?;
-    let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
-    Ok(stable_from_list(list, repo))
+    match get(client, list_url, 16 << 20).await {
+        Ok(page) => {
+            let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
+            let offer = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
+            Ok((offer, stable.or_else(|| stable_from_list(list, repo))))
+        }
+        Err(()) if stable.is_some() => Ok((None, stable)),
+        Err(()) => Err(()),
+    }
 }
 
 pub(super) fn is_alpha(label: &str) -> bool {
@@ -311,6 +389,53 @@ fn has_asset(release: &Value, name: &str) -> bool {
     release["assets"].as_array().is_some_and(|assets| assets.iter().any(|asset| asset["name"] == name))
 }
 
+fn build_offer(release: &Value, repo: &str, newest: &str, newest_tag: &str) -> Value {
+    let channel = if is_alpha(newest_tag) {
+        "alpha"
+    } else if release["prerelease"] == true {
+        "preview"
+    } else {
+        "stable"
+    };
+    let mut offer = json!({
+        "version": newest,
+        "tag": newest_tag,
+        "url": release
+            .get("html_url")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| json!(release_url(repo, release, newest_tag))),
+        "channel": channel,
+    });
+    if has_asset(release, "latest-rune.json") {
+        offer["rune"] = json!(true);
+    }
+    if let Some(date) = release.get("published_at").filter(|v| !v.is_null()).or_else(|| release.get("created_at")) {
+        offer["publishedAt"] = date.clone();
+    }
+    if let Some(notes) = release.get("body") {
+        offer["notes"] = notes.clone();
+    }
+    offer
+}
+
+fn stable_rune_offer(release: &Value, repo: &str, installed: &str) -> Option<Value> {
+    let newest_tag = tag(release);
+    if !listed(release)
+        || release["prerelease"] == true
+        || !is_rune_stable_tag(newest_tag)
+        || !has_asset(release, "latest-rune.json")
+    {
+        return None;
+    }
+    let current = version(installed);
+    let newest = version(newest_tag);
+    if current.is_empty() || newest == current || !compare_versions(newest, installed).is_gt() {
+        return None;
+    }
+    Some(build_offer(release, repo, newest, newest_tag))
+}
+
 fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
     let newest_matching = |predicate: &dyn Fn(&Value) -> bool| {
         list.iter()
@@ -318,11 +443,20 @@ fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
             .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
     };
     match feed {
-        "alpha" => newest_matching(&|r| has_asset(r, "latest-rune.json"))
-            .or_else(|| newest_matching(&|r| has_asset(r, "latest.json"))),
+        "alpha" => newest_matching(&|r| has_asset(r, "latest-rune.json")),
         "preview" => {
             newest_matching(&|r| !is_alpha(tag(r)) && (has_asset(r, "latest.json") || has_asset(r, "latest-rune.json")))
         }
+        "stable" => list
+            .iter()
+            .filter(|r| {
+                listed(r) && r["prerelease"] != true && is_rune_stable_tag(tag(r)) && has_asset(r, "latest-rune.json")
+            })
+            .reduce(|best, r| {
+                let ordering = compare_versions(version(tag(r)), version(tag(best)))
+                    .then_with(|| timestamp(r).cmp(&timestamp(best)));
+                if ordering.is_gt() { r } else { best }
+            }),
         _ => None,
     }
 }
@@ -333,7 +467,7 @@ async fn latest(
     repo: &str,
     installed: &str,
     feed: &str,
-) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+) -> Result<(Option<Value>, Option<(String, String)>, Option<Value>), ()> {
     let origin = base.clone();
     base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
     let mut list_url = base.clone();
@@ -344,45 +478,52 @@ async fn latest(
     if stable.is_none() && crate::bench::releases_fixture().is_none() {
         stable = latest_stable_endpoint(client, origin, repo).await.ok().flatten();
     }
+    let stable_rune = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
     let Some(latest) = select_latest(list, feed) else {
-        return Ok((None, stable));
+        return Ok((None, stable, stable_rune));
     };
     let current = version(installed);
     let newest_tag = tag(latest);
     let newest = version(newest_tag);
     if current.is_empty() || newest == current {
-        return Ok((None, stable));
+        return Ok((None, stable, stable_rune));
     }
-    let known = if let Some(known) = list.iter().find(|r| listed(r) && version(tag(r)) == current) {
+    let known = if let Some(known) = list
+        .iter()
+        .find(|r| listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json")))
+    {
         Some(timestamp(known))
     } else {
-        base.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("v{current}")]);
-        get(client, base, 2 << 20)
-            .await
-            .ok()
-            .filter(|r| listed(r) && version(tag(r)) == current && timestamp(r) != 0)
-            .map(|r| timestamp(&r))
+        let prefixes: &[&str] = if !current.contains('-') && (feed == "alpha" || has_asset(latest, "latest-rune.json"))
+        {
+            &["rune-v", "v"]
+        } else {
+            &["v"]
+        };
+        let mut found = None;
+        for prefix in prefixes {
+            let mut tag_url = base.clone();
+            tag_url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
+            if let Some(ts) = get_optional(client, tag_url, 2 << 20)
+                .await?
+                .filter(|r| {
+                    listed(r)
+                        && version(tag(r)) == current
+                        && timestamp(r) != 0
+                        && (feed != "alpha" || has_asset(r, "latest-rune.json"))
+                })
+                .map(|r| timestamp(&r))
+            {
+                found = Some(ts);
+                break;
+            }
+        }
+        found
     };
     if !known.map_or_else(|| compare_versions(newest, installed).is_gt(), |known| timestamp(latest) > known) {
-        return Ok((None, stable));
+        return Ok((None, stable, stable_rune));
     }
-    let channel = if is_alpha(newest_tag) {
-        "alpha"
-    } else if latest["prerelease"] == true {
-        "preview"
-    } else {
-        "stable"
-    };
-    let mut offer = json!({"version": newest, "tag": newest_tag,
-        "url": latest.get("html_url").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!(release_url(repo, latest, newest_tag))),
-        "channel": channel});
-    if let Some(date) = latest.get("published_at").filter(|v| !v.is_null()).or_else(|| latest.get("created_at")) {
-        offer["publishedAt"] = date.clone();
-    }
-    if let Some(notes) = latest.get("body") {
-        offer["notes"] = notes.clone();
-    }
-    Ok((Some(offer), stable))
+    Ok((Some(build_offer(latest, repo, newest, newest_tag)), stable, stable_rune))
 }
 
 #[cfg(test)]
@@ -432,7 +573,7 @@ mod tests {
         let preview = select_latest(&releases, "preview").expect("preview release selected");
         assert_eq!(preview["tag_name"], "v0.21.0-dev-20261129-11111111");
 
-        // Stable is not handled by select_latest.
+        // Stable ignores non-rune-v* releases even if they carry latest-rune.json.
         assert!(select_latest(&releases, "stable").is_none());
 
         // When only an -alpha release exists, preview returns None.
@@ -498,18 +639,282 @@ mod tests {
         let client = Client::builder().no_proxy().build().unwrap();
         let base = Url::parse(&origin).unwrap();
 
-        let (alpha_offer, stable) =
+        let (alpha_offer, stable, _) =
             latest(&client, base.clone(), "NeuralNomadsAI/CodeNomad", "8.0.0", "alpha").await.unwrap();
         let alpha_offer = alpha_offer.expect("alpha offer expected");
         assert_eq!(alpha_offer["channel"], "alpha");
         assert_eq!(alpha_offer["version"], "9.0.0-alpha-20261129-08f1a3ea");
         assert_eq!(stable.as_ref().map(|(v, _)| v.as_str()), Some("8.0.0"));
 
-        let (preview_offer, _) = latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
+        let (preview_offer, _, _) =
+            latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
         let preview_offer = preview_offer.expect("preview offer expected");
         assert_eq!(preview_offer["channel"], "preview");
         assert_eq!(preview_offer["version"], "8.9.0-dev-20261128-aaaaaaaa");
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn rune_v_prefix_stripping_alpha_to_stable_offer_and_tauri_isolation() {
+        assert_eq!(version("rune-v1.2.1"), "1.2.1");
+        assert_eq!(version("rune-V1.2.1"), "1.2.1");
+        assert!(compare_versions("rune-v1.2.1", "1.2.1-alpha-20261202-b4e646c6").is_gt());
+
+        let tauri_latest = json!({
+            "tag_name": "v1.3.0",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-03T12:00:00Z",
+            "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0",
+            "assets": [{"name": "latest.json"}]
+        })
+        .to_string();
+        let with_rune_stable = json!([
+            {
+                "tag_name": "v1.3.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-03T12:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0",
+                "assets": [{"name": "latest.json"}]
+            },
+            {
+                "tag_name": "rune-v1.2.1",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-03T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v1.2.1",
+                "assets": [{"name": "latest-rune.json"}]
+            },
+            {
+                "tag_name": "v1.2.1-alpha-20261202-b4e646c6",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-02T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1-alpha-20261202-b4e646c6",
+                "assets": [{"name": "latest-rune.json"}]
+            }
+        ])
+        .to_string();
+        let tauri_only = json!([
+            {
+                "tag_name": "v1.2.1",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-03T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1",
+                "assets": [{"name": "latest.json"}]
+            }
+        ])
+        .to_string();
+        let installed_rune_tag = json!({
+            "tag_name": "rune-v1.2.1",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-03T11:00:00Z",
+            "assets": [{"name": "latest-rune.json"}]
+        })
+        .to_string();
+        let installed_tauri_tag = json!({
+            "tag_name": "v1.2.1",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [{"name": "latest.json"}]
+        })
+        .to_string();
+        let rune_older_alpha = json!([
+            {
+                "tag_name": "v1.2.1-alpha-20261202-b4e646c6",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-02T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1-alpha-20261202-b4e646c6",
+                "assets": [{"name": "latest-rune.json"}]
+            }
+        ])
+        .to_string();
+        let tauri_preview = json!([
+            {
+                "tag_name": "v0.0.1-dev-fixture",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-02T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v0.0.1-dev-fixture",
+                "assets": [{"name": "latest.json"}]
+            },
+            {
+                "tag_name": "v0.0.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-01T10:00:00Z",
+                "html_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v0.0.0",
+                "assets": [{"name": "latest.json"}]
+            }
+        ])
+        .to_string();
+
+        let requests = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let req_log = requests.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                if let Some(target) = head.lines().next().and_then(|line| line.split_whitespace().nth(1)) {
+                    req_log.lock().unwrap().push(target.to_owned());
+                }
+                let (status, body) = if head.contains("/repos/NeuralNomadsAI/RuneMix/releases/latest ") {
+                    ("200 OK", tauri_latest.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/RuneMix/releases?per_page=30 ") {
+                    ("200 OK", with_rune_stable.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TauriOnly/releases?per_page=30 ") {
+                    ("200 OK", tauri_only.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TagProbe/releases?per_page=30 ") {
+                    ("200 OK", rune_older_alpha.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TagProbe/releases/tags/rune-v1.2.1 ") {
+                    ("200 OK", installed_rune_tag.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TagProbe/releases/tags/v1.2.1 ") {
+                    ("200 OK", installed_tauri_tag.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/RateLimited/releases?per_page=30 ") {
+                    ("200 OK", rune_older_alpha.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/RateLimited/releases/tags/rune-v1.2.1 ") {
+                    ("503 Service Unavailable", "{}")
+                } else if head.contains("/repos/NeuralNomadsAI/RateLimited/releases/tags/v1.2.1 ") {
+                    ("200 OK", installed_tauri_tag.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TauriTagLeak/releases?per_page=30 ") {
+                    ("200 OK", rune_older_alpha.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/TauriTagLeak/releases/tags/v1.2.1 ") {
+                    ("200 OK", installed_tauri_tag.as_str())
+                } else if head.contains("/repos/NeuralNomadsAI/PreviewParity/releases?per_page=30 ") {
+                    ("200 OK", tauri_preview.as_str())
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let base = Url::parse(&origin).unwrap();
+
+        // Alpha user upgrades to Stable rune-v1.2.1 (marked rune: true), ignoring Tauri v1.3.0.
+        let (alpha_offer, _, stable_rune) =
+            latest(&client, base.clone(), "NeuralNomadsAI/RuneMix", "1.2.1-alpha-20261202-b4e646c6", "alpha")
+                .await
+                .unwrap();
+        let alpha_offer = alpha_offer.expect("rune-v1.2.1 offer expected for alpha user");
+        assert_eq!(alpha_offer["version"], "1.2.1");
+        assert_eq!(alpha_offer["tag"], "rune-v1.2.1");
+        assert_eq!(alpha_offer["channel"], "stable");
+        assert_eq!(alpha_offer["rune"], true);
+        assert_eq!(stable_rune.as_ref().map(|v| &v["tag"]), Some(&json!("rune-v1.2.1")));
+
+        // Alpha user never receives a Tauri-only v1.2.1 release without latest-rune.json.
+        let (tauri_offer, _, _) =
+            latest(&client, base.clone(), "NeuralNomadsAI/TauriOnly", "1.2.1-alpha-20261202-b4e646c6", "alpha")
+                .await
+                .unwrap();
+        assert!(tauri_offer.is_none(), "Tauri-only release without latest-rune.json must be ignored");
+
+        // latest_stable_only discovers rune-v1.2.1 from /releases even when /releases/latest is Tauri v1.3.0,
+        // while preserving Tauri v1.3.0 in `support`.
+        let (stable_offer, support_stable) =
+            latest_stable_only(&client, base.clone(), "NeuralNomadsAI/RuneMix", "1.2.0").await.unwrap();
+        let stable_offer = stable_offer.expect("rune-v1.2.1 stable offer expected");
+        assert_eq!(stable_offer["version"], "1.2.1");
+        assert_eq!(stable_offer["tag"], "rune-v1.2.1");
+        assert_eq!(stable_offer["channel"], "stable");
+        assert_eq!(stable_offer["rune"], true);
+        assert_eq!(support_stable.as_ref().map(|(v, _)| v.as_str()), Some("1.3.0"));
+
+        // Installed stable Rune 1.2.1 probes tags/rune-v1.2.1 before tags/v1.2.1 so an older alpha is not offered.
+        let (probed_offer, _, _) =
+            latest(&client, base.clone(), "NeuralNomadsAI/TagProbe", "1.2.1", "alpha").await.unwrap();
+        assert!(probed_offer.is_none(), "tags/rune-v1.2.1 timestamp must beat older alpha");
+
+        // Transient/rate-limit failure on tags/rune-v1.2.1 fails closed without probing tags/v1.2.1.
+        requests.lock().unwrap().clear();
+        let rate_limited = latest(&client, base.clone(), "NeuralNomadsAI/RateLimited", "1.2.1", "alpha").await;
+        assert!(rate_limited.is_err(), "HTTP 503 on tags/rune-v1.2.1 must fail closed");
+        let probed_paths = requests.lock().unwrap().clone();
+        assert!(
+            probed_paths.iter().any(|p| p == "/repos/NeuralNomadsAI/RateLimited/releases/tags/rune-v1.2.1"),
+            "expected tags/rune-v1.2.1 probe: {probed_paths:?}"
+        );
+        assert!(
+            !probed_paths.iter().any(|p| p == "/repos/NeuralNomadsAI/RateLimited/releases/tags/v1.2.1"),
+            "must not probe tags/v1.2.1 after non-404 error: {probed_paths:?}"
+        );
+
+        // When tags/rune-v1.2.1 is 404 and tags/v1.2.1 is Tauri-only (no latest-rune.json),
+        // alpha must not accept Tauri's earlier timestamp and falsely offer an older alpha.
+        let (leak_offer, _, _) =
+            latest(&client, base.clone(), "NeuralNomadsAI/TauriTagLeak", "1.2.1", "alpha").await.unwrap();
+        assert!(leak_offer.is_none(), "Tauri-only tags/v1.2.1 timestamp must not leak into alpha");
+
+        // Preview feed with Tauri-only latest.json keeps exact Node parity (probes tags/v* only, never tags/rune-v*).
+        requests.lock().unwrap().clear();
+        let _ = latest(&client, base, "NeuralNomadsAI/PreviewParity", "0.1.0", "preview").await.unwrap();
+        let preview_paths = requests.lock().unwrap().clone();
+        assert_eq!(
+            preview_paths,
+            vec![
+                "/repos/NeuralNomadsAI/PreviewParity/releases?per_page=30",
+                "/repos/NeuralNomadsAI/PreviewParity/releases/tags/v0.1.0",
+            ]
+        );
+
+        server.abort();
+    }
+
+    #[test]
+    fn switching_to_stable_surfaces_cached_rune_offer_or_marks_stable_due_immediately() {
+        let dir = crate::shared::test_dir("releases-set-feed");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.yaml");
+        std::fs::write(&config_path, "server:\n  updateFeed: alpha\n").unwrap();
+        let settings = Settings::new(crate::settings::document::Location::resolve(config_path.to_str().unwrap()));
+        let monitor = Monitor::new(&settings);
+
+        // Before any fetch completes (and with none in flight), switching alpha -> stable marks stable_due
+        // immediately instead of stalling for the 15-minute poll interval.
+        monitor.set_feed("stable");
+        {
+            let state = monitor.state.lock().unwrap();
+            assert_eq!(state.feed, "stable");
+            assert!(state.stable_due);
+            assert_eq!(state.update, Some(Value::Null));
+        }
+
+        // Once a fetch has populated latest_stable_rune, switching alpha -> stable surfaces runeUpdate
+        // immediately without firing a redundant stable request.
+        monitor.set_feed("alpha");
+        let cached_offer = json!({
+            "version": "1.2.1",
+            "tag": "rune-v1.2.1",
+            "channel": "stable",
+            "rune": true,
+            "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v1.2.1"
+        });
+        {
+            let mut state = monitor.state.lock().unwrap();
+            state.latest_stable_rune = Some(cached_offer.clone());
+            state.stable_checked = true;
+        }
+        monitor.set_feed("stable");
+        let (feed, update, rune_update, _) = monitor.snapshot();
+        assert_eq!(feed, "stable");
+        assert_eq!(update, Some(Value::Null));
+        assert_eq!(rune_update, Some(cached_offer));
+        assert!(!monitor.state.lock().unwrap().stable_due);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
