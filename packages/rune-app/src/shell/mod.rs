@@ -172,7 +172,7 @@ fn body(
         );
     }
     if launcher_replaces_project(s) {
-        return launcher_view::view(s);
+        return launcher_view::view(s, cx);
     }
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
     let body = match &s.screen {

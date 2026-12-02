@@ -7,7 +7,7 @@ use crate::{
     strings::{locale, t},
     workspace,
 };
-use rune::{El, Tx, col, text};
+use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, field_kit, git_panel, launcher as theme,
     layout::{self, Layout, literal_field},
@@ -315,7 +315,7 @@ fn source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, &str) 
     }
 }
 
-pub fn view(s: &State) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(l) = s.screen.launcher() else {
         return rune::el();
     };
@@ -326,8 +326,9 @@ pub fn view(s: &State) -> El {
     let scope = s.input_scope.clone();
     let waiting = !workspace::input_ready(s);
     let busy = l.pending || l.managed_renewal.is_some();
-    let stacked = theme::is_stacked(s.shell.width());
-    let corner_actions = theme::uses_corner_actions(s.shell.width());
+    let viewport_width = theme::viewport_width(cx, s.shell.width());
+    let stacked = theme::is_stacked(viewport_width);
+    let corner_actions = theme::uses_corner_actions(viewport_width);
     let hero = hero_section(s);
 
     let status = if busy || l.error.is_some() {
@@ -553,21 +554,29 @@ pub fn view(s: &State) -> El {
             }),
         ));
     }
-    let browse_footer = l
+    let allows_server_add = l
         .version_meta
         .as_ref()
-        .is_none_or(launcher::VersionMeta::allows_server_add)
-        .then(|| launcher::server_add::view(s, l.pending || waiting));
+        .is_none_or(launcher::VersionMeta::allows_server_add);
+    let stacked_metrics = theme::measure_stacked(
+        cx,
+        stacked,
+        allows_server_add,
+        l.server_add.browse_height_hold(),
+    );
+    let browse_footer = allows_server_add.then(|| {
+        launcher::server_add::view(s, l.pending || waiting, stacked_metrics.browse_height)
+    });
 
     let browse_card = theme::card(
-        "launcher-browse-card",
+        theme::BROWSE_CARD_KEY,
         t("folderSelection.browseMenu.title"),
         t("folderSelection.browseMenu.title"),
         Some(browse_count),
         None,
         browse_body,
         browse_footer,
-        !stacked,
+        true,
     );
 
     // Right card: Recent tabs.
@@ -651,7 +660,7 @@ pub fn view(s: &State) -> El {
     };
 
     let recent_card = theme::card(
-        "launcher-recent-card",
+        theme::RECENT_CARD_KEY,
         t("newInstanceLauncher.recentTitle"),
         t("newInstanceLauncher.recentTitle"),
         Some(recent_count),
@@ -666,7 +675,7 @@ pub fn view(s: &State) -> El {
         corner_actions,
         top_actions,
         hero,
-        theme::columns(stacked, browse_card, recent_card),
+        theme::columns(stacked, stacked_metrics, browse_card, recent_card),
         status,
         version_footer,
     )
