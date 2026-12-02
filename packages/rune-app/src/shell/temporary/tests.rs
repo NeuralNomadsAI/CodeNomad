@@ -117,7 +117,8 @@ impl MockServer {
                 let body = String::from_utf8_lossy(&buf[header_end..end]).into_owned();
                 let method = request_line.split_whitespace().next().unwrap_or("");
                 let path = request_line.split_whitespace().nth(1).unwrap_or("");
-                if method == "GET" && path.split('?').next() == Some("/api/events") {
+                let path_no_query = path.split('?').next().unwrap_or(path);
+                if method == "GET" && path_no_query == "/api/events" {
                     // Closing the stream would race the initial preferences reads and hide the shell.
                     if stream
                         .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\n\n")
@@ -127,18 +128,22 @@ impl MockServer {
                     }
                     continue;
                 }
-                let is_temporary_list = method == "GET" && path == "/api/workspaces/temporary";
+                let is_temporary_list =
+                    method == "GET" && path_no_query == "/api/workspaces/temporary";
+                let is_session_list =
+                    method == "GET" && path_no_query.ends_with("/instance/api/session");
                 let is_tracked = is_temporary_list
                     || (method == "POST"
-                        && (path == "/api/workspaces/temporary"
-                            || path == "/api/workspaces/temporary/abandon"
-                            || path == "/api/workspaces"
-                            || (path.starts_with("/api/workspaces/")
-                                && (path.ends_with("/keep") || path.ends_with("/discard")))))
+                        && (path_no_query == "/api/workspaces/temporary"
+                            || path_no_query == "/api/workspaces/temporary/abandon"
+                            || path_no_query == "/api/workspaces"
+                            || (path_no_query.starts_with("/api/workspaces/")
+                                && (path_no_query.ends_with("/keep")
+                                    || path_no_query.ends_with("/discard")))))
                     || (method == "DELETE"
-                        && path.starts_with("/api/workspaces/")
-                        && !path.contains("/creation/"))
-                    || (method == "GET" && path.contains("/instance/api/session"));
+                        && path_no_query.starts_with("/api/workspaces/")
+                        && !path_no_query.contains("/creation/"))
+                    || is_session_list;
                 let reply = if is_tracked {
                     seen.lock()
                         .unwrap()
@@ -160,7 +165,7 @@ impl MockServer {
                         })
                     };
                     if method == "POST"
-                        && path == "/api/workspaces"
+                        && path_no_query == "/api/workspaces"
                         && reply.status.starts_with("200")
                         && let Ok(req_json) = serde_json::from_str::<serde_json::Value>(&body)
                         && let Some(req_id) = req_json["requestId"].as_str()
@@ -172,7 +177,13 @@ impl MockServer {
                         reply.body = resp_json.to_string();
                     }
                     reply
-                } else if path.starts_with("/api/meta") {
+                } else if method == "GET" && path_no_query.ends_with("/instance/api/session/active")
+                {
+                    MockReply {
+                        status: "200 OK",
+                        body: r#"{"data":{},"paginated":true,"nextCursor":null}"#.into(),
+                    }
+                } else if path_no_query.starts_with("/api/meta") {
                     MockReply {
                         status: "200 OK",
                         body: meta_body.clone(),
