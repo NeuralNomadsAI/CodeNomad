@@ -14,6 +14,7 @@ use rune_theme_codenomad::{output_window, shell_output};
 use std::time::Duration;
 
 const POLL_INTERVAL_SECS: f64 = 1.0;
+const MAX_ERROR_BACKOFF_SECS: f64 = 30.0;
 
 type OutputReadFlight = (Sender<()>, Receiver<Result<ShellOutput, ()>>);
 type ActionFn = Box<dyn Fn(&mut State, &mut Tx)>;
@@ -29,6 +30,7 @@ pub(crate) struct OutputDialogState {
     pub(crate) error: bool,
     position: output_window::Position,
     dirty: bool,
+    consecutive_errors: u32,
     next_poll_at: Option<f64>,
     read: Option<OutputReadFlight>,
 }
@@ -46,13 +48,33 @@ impl OutputDialogState {
             error: false,
             position: output_window::Position::default(),
             dirty: true,
+            consecutive_errors: 0,
             next_poll_at: None,
             read: None,
         }
     }
 
+    fn is_running(&self) -> bool {
+        self.shell.status == "running"
+    }
+
+    fn error_backoff_secs(&self) -> f64 {
+        let shift = self.consecutive_errors.clamp(1, 5);
+        (POLL_INTERVAL_SECS * (1u64 << shift) as f64).min(MAX_ERROR_BACKOFF_SECS)
+    }
+
+    pub(crate) fn update_shell(&mut self, fresh: ShellInfo) {
+        let was_running = self.is_running();
+        self.shell = fresh;
+        if was_running && !self.is_running() {
+            self.dirty = true;
+            self.next_poll_at = None;
+        }
+    }
+
     pub(crate) fn request_refresh(&mut self) {
         self.error = false;
+        self.consecutive_errors = 0;
         self.dirty = true;
         self.next_poll_at = None;
     }
@@ -60,7 +82,8 @@ impl OutputDialogState {
     pub(crate) fn cancel_read(&mut self) {
         self.read = None;
         self.loading = false;
-        self.dirty = true;
+        self.consecutive_errors = 0;
+        self.dirty = self.is_running() || self.output.is_empty();
         self.next_poll_at = None;
     }
 
@@ -83,7 +106,7 @@ impl OutputDialogState {
                 self.loading = false;
                 changed = true;
             }
-            self.dirty = true;
+            self.dirty = self.is_running() || self.output.is_empty();
             self.next_poll_at = None;
             return changed;
         }
@@ -96,6 +119,7 @@ impl OutputDialogState {
             match result {
                 Ok(chunk) => {
                     self.error = false;
+                    self.consecutive_errors = 0;
                     self.cursor = chunk.cursor;
                     if !chunk.output.is_empty() {
                         let (next_out, local_trunc) =
@@ -105,13 +129,23 @@ impl OutputDialogState {
                     } else if chunk.truncated {
                         self.truncated = true;
                     }
+                    self.next_poll_at = self.is_running().then_some(now + POLL_INTERVAL_SECS);
                 }
                 Err(()) => {
                     self.error = true;
+                    if self.is_running() {
+                        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+                        self.next_poll_at = Some(now + self.error_backoff_secs());
+                    } else {
+                        self.next_poll_at = None;
+                    }
                 }
             }
-            self.next_poll_at = Some(now + POLL_INTERVAL_SECS);
             changed = true;
+        }
+
+        if !self.is_running() {
+            self.next_poll_at = None;
         }
 
         if !self.dirty
@@ -122,7 +156,7 @@ impl OutputDialogState {
                 self.dirty = true;
                 self.next_poll_at = None;
             } else {
-                let wait = (due - now).clamp(0.05, POLL_INTERVAL_SECS);
+                let wait = (due - now).clamp(0.05, MAX_ERROR_BACKOFF_SECS);
                 tx.wake_after(Duration::from_secs_f64(wait));
             }
         }

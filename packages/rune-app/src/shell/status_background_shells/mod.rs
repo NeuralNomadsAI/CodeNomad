@@ -329,7 +329,7 @@ impl BackgroundShellsPanel {
                             .find(|item| item.id == dialog.shell.id)
                             .cloned()
                     {
-                        dialog.shell = fresh;
+                        dialog.update_shell(fresh);
                     }
                 }
                 BackgroundShellsListOutcome::Unsupported => {

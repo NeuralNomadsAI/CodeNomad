@@ -652,3 +652,200 @@ fn open_catalog_recovers_controls_and_returns_focus_across_worktree_changes() {
         assert!(plugins_heading_focused(&rt));
     });
 }
+
+#[test]
+fn disabled_integration_correlates_across_windows_path_casing_and_separators() {
+    use codenomad_client::{
+        plugins::{ConfigScope, ConfiguredRule, ScopeRuleState},
+        settings::integrations::{ConfiguredSourceRef, IntegrationScope, RuntimeState},
+    };
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+        rt.update(|s, _| {
+            let panel = &mut s.status_services.plugins;
+            let snap = panel.snapshot.as_mut().unwrap();
+            snap.targets[0].path = r"C:\Users\Admin\.config\opencode\opencode.jsonc".into();
+            snap.runtime
+                .retain(|r| r.id.as_deref() != Some("blender-plugin"));
+            let control = snap
+                .controls
+                .iter_mut()
+                .find(|c| c.id == "blender-plugin")
+                .unwrap();
+            control.runtime = None;
+            control.global = ScopeRuleState::Disabled;
+            control.effective = ScopeRuleState::Disabled;
+            let source = &mut snap.configured_sources[1];
+            source.plugin_id = None;
+            source.path = Some("c:/users/admin/.config/opencode/opencode.jsonc".into());
+            snap.configured_rules.push(ConfiguredRule {
+                selector: control.id.clone(),
+                enabled: false,
+                scope: ConfigScope::Global,
+                path: Some("c:/Users/ADMIN/.config/opencode/opencode.jsonc".into()),
+                entry_index: 2,
+            });
+            let association = ConfiguredSourceRef {
+                scope: IntegrationScope::Global,
+                entry_index: 1,
+                expected_revision: source.expected_revision.clone(),
+            };
+            let entry = &mut panel.integrations.as_mut().unwrap().integrations[0];
+            entry.plugin.runtime = None;
+            entry.plugin.runtime_id = None;
+            entry.state = RuntimeState::Inactive;
+            entry.version = None;
+            entry.status = None;
+            entry.configured_sources = vec![association.clone()];
+            entry.configured_rules = vec![ConfiguredSourceRef {
+                entry_index: 2,
+                ..association
+            }];
+        });
+        rt.frame(1.0);
+        let tree = rt.accessibility_json();
+        assert_eq!(
+            node(&tree, "plugin-row-blender-plugin").unwrap()["name"],
+            "Blender integration"
+        );
+        assert!(
+            node(&tree, "plugin-src-@example/blender").is_none(),
+            "Windows path casing/separator differences must not split a disabled integration into a duplicate Not confirmed row"
+        );
+
+        // POSIX paths remain case-sensitive.
+        rt.update(|s, _| {
+            let snap = s.status_services.plugins.snapshot.as_mut().unwrap();
+            snap.targets[0].path = "/Home/admin/opencode.jsonc".into();
+            snap.configured_sources[1].path = Some("/home/admin/opencode.jsonc".into());
+            snap.configured_rules[0].path = Some("/home/admin/opencode.jsonc".into());
+        });
+        rt.frame(1.0);
+        assert!(node(&rt.accessibility_json(), "plugin-src-@example/blender").is_some());
+    });
+}
+
+#[test]
+fn toggle_activation_refreshes_integrations_without_flicker_and_recovers_after_refresh_failure() {
+    let rev_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let rev_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+
+        // Start a stale integrations refresh before toggling so we also verify toggle cancels it.
+        rt.update(|s, _| {
+            s.status_services
+                .event(&WorkspaceEvent::IntegrationsChanged {
+                    workspace_id: "owned".into(),
+                    session_id: None,
+                    directory: Some("/repo".into()),
+                });
+        });
+        poll(&mut rt, 1.5);
+        let stale_read = http.accept().await;
+        assert!(stale_read.header.contains("/integrations?"));
+
+        // Disable Blender via toggle_activation: PATCH returns REV_B with disabled control and unlinked source.
+        rt.update(|s, _| {
+            s.status_services.plugins.toggle_activation(
+                "blender-plugin".into(),
+                codenomad_client::plugins::Scope::Global,
+                false,
+                false,
+                &s.wake,
+            );
+        });
+        stale_read.disconnected().await;
+        let patch = http.accept().await;
+        assert!(
+            patch
+                .header
+                .starts_with("PATCH /api/workspaces/owned/plugin-controls")
+        );
+        let mut disabled_controls = controls();
+        disabled_controls["targets"][0]["expectedRevision"] = json!(rev_b);
+        disabled_controls["runtime"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r["id"] != "blender-plugin");
+        disabled_controls["configured"]["sources"][1]["pluginId"] = Value::Null;
+        disabled_controls["configured"]["sources"][1]["expectedRevision"] = json!(rev_b);
+        disabled_controls["configured"]["rules"] = json!([{
+            "selector": "blender-plugin",
+            "enabled": false,
+            "scope": "global",
+            "path": "/home/opencode.json",
+            "entryIndex": 2
+        }]);
+        disabled_controls["controls"][1]["global"] = json!("disabled");
+        disabled_controls["controls"][1]["effective"] = json!("disabled");
+        disabled_controls["controls"][1]["runtime"] = Value::Null;
+        patch
+            .reply(
+                200,
+                json!({
+                    "snapshot": disabled_controls,
+                    "changed": true,
+                    "reloadPending": false
+                }),
+            )
+            .await;
+        until(&mut rt, 2.0, |s| {
+            !s.status_services.plugins.write_active && s.status_services.plugins.catalog_reading()
+        });
+        // Existing display snapshot is preserved while the fresh integrations read is in flight.
+        assert!(rt.state.status_services.plugins.integrations.is_some());
+
+        // First post-toggle integrations read fails (500): display snapshot is still preserved and failure is recorded.
+        let failed_read = http.accept().await;
+        assert!(failed_read.header.contains("/integrations?"));
+        failed_read.reply(500, json!({})).await;
+        until(&mut rt, 2.0, |s| {
+            !s.status_services.plugins.catalog_reading()
+                && s.status_services.plugins.integrations_failed
+        });
+        assert!(rt.state.status_services.plugins.integrations.is_some());
+
+        // A subsequent plugin-controls reconciliation (even with identical snapshot) re-arms integrations refresh.
+        rt.update(|s, _| {
+            s.status_services.show(false);
+            s.status_services.show(true);
+        });
+        poll(&mut rt, 2.5);
+        let reread_controls = http.accept().await;
+        assert!(reread_controls.header.contains("/plugin-controls?"));
+        reread_controls.reply(200, disabled_controls).await;
+        until(&mut rt, 2.5, |s| {
+            !s.status_services.plugins.reading() && s.status_services.plugins.catalog_reading()
+        });
+        let fresh_read = http.accept().await;
+        assert!(fresh_read.header.contains("/integrations?"));
+        let mut disabled_catalog = catalog();
+        disabled_catalog["integrations"][0]["plugin"] = json!({"declared": true});
+        disabled_catalog["integrations"][0]["state"] = json!("inactive");
+        disabled_catalog["integrations"][0]["status"] = Value::Null;
+        disabled_catalog["integrations"][0]["configuredSources"] = json!([{
+            "scope": "global", "entryIndex": 1, "expectedRevision": rev_b
+        }]);
+        disabled_catalog["integrations"][0]["configuredRules"] = json!([{
+            "scope": "global", "entryIndex": 2, "expectedRevision": rev_b
+        }]);
+        fresh_read.reply(200, disabled_catalog).await;
+        until(&mut rt, 2.5, |s| {
+            s.status_services.plugins.integrations_writable()
+        });
+        let tree = rt.accessibility_json();
+        assert_eq!(
+            node(&tree, "plugin-row-blender-plugin").unwrap()["name"],
+            "Blender integration"
+        );
+        assert!(
+            node(&tree, "plugin-src-@example/blender").is_none(),
+            "post-toggle integrations refresh must correlate REV_B and eliminate duplicate Not confirmed row"
+        );
+        assert_ne!(rev_a, rev_b);
+        http.quiet().await;
+    });
+}

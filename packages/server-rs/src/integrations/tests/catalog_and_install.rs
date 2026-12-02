@@ -591,3 +591,52 @@ async fn recognition_handles_alias_git_and_timeout_status() {
     assert_eq!(rec.len(), 1);
     assert_eq!(rec[0].scopes, vec![ConfigScope::Global]);
 }
+
+#[test]
+fn same_config_path_normalizes_windows_casing_and_separators_only() {
+    assert!(reader::same_config_path(
+        r"C:\Users\Admin\.config\opencode\opencode.jsonc",
+        "c:/users/admin/.config/opencode/opencode.jsonc",
+    ));
+    assert!(reader::same_config_path(
+        r"\\Server\Share\opencode\opencode.jsonc",
+        r"\\server/SHARE/opencode/opencode.jsonc",
+    ));
+    assert!(reader::same_config_path(
+        "/home/admin/.config/opencode/opencode.jsonc",
+        "/home/admin/.config/opencode/opencode.jsonc",
+    ));
+    assert!(!reader::same_config_path(
+        "/Home/admin/.config/opencode/opencode.jsonc",
+        "/home/admin/.config/opencode/opencode.jsonc",
+    ));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn reader_correlates_configured_refs_across_windows_path_casing_and_separators() {
+    let h = Harness::new().await;
+    let dir = h.dir();
+    h.app
+        .integration_catalog
+        .seed_for_test(IntegrationCatalog { integrations: vec![entry("fixture", "native")] })
+        .await;
+    fs::write(&h.global_file, r#"{"plugins":["@neuralnomads/opencode-fixture@0.1.0","-neuralnomads.fixture"]}"#)
+        .unwrap();
+    // Simulate a daemon returning lowercase forward-slashed document paths while resolved targets keep native Win32 spelling.
+    let alt_spelling = h.global_file.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    h.mock.lock().unwrap().global_file = alt_spelling.into();
+
+    let res = reader::read(&h.app, &h.ws_id.to_string(), &ControlLocation::new(dir, None), None, true).await.unwrap();
+    assert_eq!(res.integrations.len(), 1);
+    let view = &res.integrations[0];
+    assert_eq!(view.state, reader::IntegrationRuntimeState::Inactive);
+    assert_eq!(view.configured_sources.len(), 1);
+    assert_eq!(view.configured_sources[0].scope, "global");
+    assert_eq!(view.configured_sources[0].entry_index, 0);
+    assert!(view.configured_sources[0].expected_revision.is_some());
+    assert_eq!(view.configured_rules.len(), 1);
+    assert_eq!(view.configured_rules[0].scope, "global");
+    assert_eq!(view.configured_rules[0].entry_index, 1);
+    assert!(view.configured_rules[0].expected_revision.is_some());
+}
