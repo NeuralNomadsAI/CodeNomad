@@ -12,6 +12,7 @@ use super::{
 use crate::{Space, layout, tokens};
 use rune::{Color, El, col};
 
+#[allow(clippy::too_many_arguments)]
 pub fn form_textarea<S: 'static>(
     key: &str,
     edit: &rune::TextEdit,

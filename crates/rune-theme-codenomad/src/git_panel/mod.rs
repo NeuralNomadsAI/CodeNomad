@@ -86,7 +86,7 @@ pub fn tools() -> El {
     band("gitTools").items_start()
 }
 
-pub(super) fn band(component: &str) -> El {
+fn band(component: &str) -> El {
     let t = tokens(dark());
     let px = t.metric(component, "paddingLeft").px();
     let py = t.metric(component, "paddingTop").px();

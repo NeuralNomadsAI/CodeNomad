@@ -31,6 +31,6 @@ use contrast::{
 #[cfg(test)]
 use rune::{Color, El, col};
 
-pub(super) fn non_empty(value: Option<&str>) -> Option<&str> {
+fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
 }

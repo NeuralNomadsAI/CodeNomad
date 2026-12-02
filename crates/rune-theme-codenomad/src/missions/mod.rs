@@ -50,7 +50,7 @@ pub use reader::{
 pub use rows::{ChevronRead, empty_state, mission_row, row_chevron, task_row};
 pub use rune::Icon as Glyph;
 
-pub(super) const TASK_STATUS_ICON_SIZE: f32 = 14.0;
-pub(super) const META_ICON_SIZE: f32 = 12.0;
-pub(super) const TOOLBAR_ICON_SIZE: f32 = 14.0;
-pub(super) const TOOLBAR_BUTTON_SIZE: f32 = 26.0;
+const TASK_STATUS_ICON_SIZE: f32 = 14.0;
+const META_ICON_SIZE: f32 = 12.0;
+const TOOLBAR_ICON_SIZE: f32 = 14.0;
+const TOOLBAR_BUTTON_SIZE: f32 = 26.0;
