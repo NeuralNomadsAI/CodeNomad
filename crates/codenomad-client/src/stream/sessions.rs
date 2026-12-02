@@ -378,6 +378,15 @@ pub(super) async fn relay(
                 ))
                 .await?;
             }
+            Some("shell.exited") => {
+                out.send(Input::Workspace(
+                    epoch,
+                    WorkspaceEvent::ShellExited {
+                        workspace_id: b.workspace.clone(),
+                    },
+                ))
+                .await?;
+            }
             _ => {}
         }
     }

@@ -266,6 +266,9 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         "config.updated" => Some(WorkspaceEvent::ServicesConfigChanged {
             workspace_id: id.into(),
         }),
+        "shell.exited" => Some(WorkspaceEvent::ShellExited {
+            workspace_id: id.into(),
+        }),
         "mcp.status.changed"
         | "mcp.resources.changed"
         | "integration.updated"

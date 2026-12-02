@@ -492,8 +492,21 @@ impl HistoryInventory {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResolveMode {
+    Validated,
+    RegisteredFirst,
+    RegisteredOnly,
+}
+
 pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned> {
     resolve_checked(app, w, directory, false).await.ok().flatten()
+}
+
+/// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered
+/// worktree inventory (`ReadMode::Registered`) without triggering full `git worktree list` scans.
+pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Option<Owned> {
+    resolve_checked_in(app, w, directory, false, ResolveMode::RegisteredOnly).await.ok().flatten()
 }
 
 /// Admits a subfolder under a non-Git workspace root only while the opened root's physical path
@@ -517,7 +530,7 @@ async fn admit_non_git(root: &Path, resolved: &Path, target_exists: bool, strict
 
 /// In strict discovery, distinguish a confirmed non-owner from an unreadable checkout.
 pub async fn resolve_checked(app: &App, w: &Workspace, directory: &str, strict: bool) -> Result<Option<Owned>, ()> {
-    resolve_checked_in(app, w, directory, strict, false).await
+    resolve_checked_in(app, w, directory, strict, ResolveMode::Validated).await
 }
 
 pub(crate) async fn resolve_prompt(
@@ -527,7 +540,7 @@ pub(crate) async fn resolve_prompt(
 ) -> Result<Option<(Owned, DirectoryAuthority)>, ()> {
     for _ in 0..4 {
         let authority = DirectoryAuthority::capture(app, w);
-        let result = resolve_checked_in(app, w, directory, false, true).await;
+        let result = resolve_checked_in(app, w, directory, false, ResolveMode::RegisteredFirst).await;
         if authority.current(app) {
             return result.map(|owner| owner.map(|owner| (owner, authority)));
         }
@@ -540,7 +553,7 @@ async fn resolve_checked_in(
     w: &Workspace,
     directory: &str,
     strict: bool,
-    registered_first: bool,
+    mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
     let root = &w.path;
     if !crate::files::paths::local_absolute(directory) {
@@ -579,7 +592,7 @@ async fn resolve_checked_in(
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};
-    if registered_first {
+    if matches!(mode, ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly) {
         let registered = http_read(app, w, ReadMode::Registered).await.map_err(|_| ())?;
         let registered_only = registered.registered_only;
         match registered.snapshot {
@@ -598,7 +611,7 @@ async fn resolve_checked_in(
                 if let Some(checkout) = owner {
                     return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
                 }
-                if !registered_only {
+                if !registered_only || mode == ResolveMode::RegisteredOnly {
                     return Ok(None);
                 }
             }

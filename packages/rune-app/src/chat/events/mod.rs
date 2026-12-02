@@ -145,7 +145,8 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                 }
                 | codenomad_client::transport::WorkspaceEvent::ServicesConfigChanged {
                     ..
-                }),
+                }
+                | codenomad_client::transport::WorkspaceEvent::ShellExited { .. }),
             ) => s.status_services.event(&event),
             Event::InboxDelta(delta) => match &delta {
                 codenomad_client::inbox::InboxDelta::Upsert(item) => {

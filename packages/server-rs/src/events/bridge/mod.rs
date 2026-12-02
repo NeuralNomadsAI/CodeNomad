@@ -259,12 +259,14 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                         break;
                     }
                     connected = true;
+                    crate::missions::activity::cache::observe_status(&endpoint, true);
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::extensions::lifecycle::connected();
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
+                crate::missions::activity::cache::observe_event(&endpoint, &kind);
                 if kind == crate::native_browser::CONTROL_EVENT {
                     app.native_browser.control(&endpoint, &event["data"]);
                     continue;
@@ -338,6 +340,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             }
             drop(browser_source);
             lanes.failed.cancel();
+            crate::missions::activity::cache::observe_status(&endpoint, false);
         }
         if shutdown.is_cancelled() {
             return;

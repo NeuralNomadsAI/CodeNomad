@@ -7,7 +7,48 @@ use codenomad_client::{
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::{Future, poll_fn},
+    pin::Pin,
+    sync::atomic::{AtomicUsize, Ordering},
+    task::Poll,
+};
+
+const CHILD_CONCURRENCY: usize = 6;
+const COORDINATOR_PAGE_LIMIT: usize = 4;
+
+async fn join_all<T, F: Future<Output = T>>(futures: Vec<F>) -> Vec<T> {
+    let mut slots: Vec<(Option<Pin<Box<F>>>, Option<T>)> = futures
+        .into_iter()
+        .map(|fut| (Some(Pin::from(Box::new(fut))), None))
+        .collect();
+    poll_fn(|cx| {
+        let mut pending = false;
+        for (fut_slot, out_slot) in &mut slots {
+            if let Some(fut) = fut_slot.as_mut() {
+                match fut.as_mut().poll(cx) {
+                    Poll::Ready(val) => {
+                        *fut_slot = None;
+                        *out_slot = Some(val);
+                    }
+                    Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(
+                slots
+                    .iter_mut()
+                    .map(|(_, out)| out.take().expect("completed future"))
+                    .collect(),
+            )
+        }
+    })
+    .await
+}
 
 /// When the family projection hits its descendant limit, the native direct-child
 /// query still proves the parent and project without walking the whole tree.
@@ -75,6 +116,16 @@ pub(in crate::missions) async fn observe(
         .iter()
         .filter_map(|task| task.actor_session_id.as_deref())
         .collect();
+    let child_order: Vec<&str> = children
+        .iter()
+        .filter(|child| {
+            valid_id(&child.session_id)
+                && child.session_id != coordinator
+                && child.session_id != "global"
+                && !owned.contains(child.session_id.as_str())
+        })
+        .map(|child| child.session_id.as_str())
+        .collect();
     let children: HashMap<_, _> = children
         .iter()
         .filter(|child| {
@@ -100,23 +151,59 @@ pub(in crate::missions) async fn observe(
         .iter()
         .map(|(key, id)| (key.clone(), (0, *id)))
         .collect();
-    for id in children.keys().copied().filter(|_| kept.len() < keys.len()) {
-        let path = format!("session/{id}/message?limit=1&order=asc&type=user");
-        let response = signal
-            .with_background(reads, backend.control_get(&path))
-            .await
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
-        let first = &response["data"][0];
-        let at = created_at(first);
-        if first["type"] == "user"
-            && let Some(key) = first["text"]
-                .as_str()
-                .and_then(|text| assignment(text, mission))
-            && keys.contains(key.as_str())
-            && !kept.contains_key(&key)
-        {
-            keep_latest(&mut links, key, at, id);
+    if kept.len() < keys.len() {
+        let mut seen_pending = HashSet::new();
+        let pending: Vec<&str> = child_order
+            .into_iter()
+            .filter(|id| seen_pending.insert(*id))
+            .collect();
+        let workers = CHILD_CONCURRENCY.min(pending.len());
+        let next = AtomicUsize::new(0);
+        let batches = join_all(
+            (0..workers)
+                .map(|_| {
+                    let pending = &pending;
+                    let next = &next;
+                    let keys = &keys;
+                    let kept = &kept;
+                    async move {
+                        let mut found = Vec::new();
+                        loop {
+                            if signal.is_cancelled() {
+                                break;
+                            }
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&id) = pending.get(idx) else {
+                                break;
+                            };
+                            let path = format!("session/{id}/message?limit=1&order=asc&type=user");
+                            let response = signal
+                                .with_background(reads, backend.control_get(&path))
+                                .await
+                                .and_then(std::result::Result::ok)
+                                .unwrap_or_default();
+                            let first = &response["data"][0];
+                            let at = created_at(first);
+                            if first["type"] == "user"
+                                && let Some(key) = first["text"]
+                                    .as_str()
+                                    .and_then(|text| assignment(text, mission))
+                                && keys.contains(key.as_str())
+                                && !kept.contains_key(&key)
+                            {
+                                found.push((key, at, id));
+                            }
+                        }
+                        found
+                    }
+                })
+                .collect(),
+        )
+        .await;
+        for batch in batches {
+            for (key, at, id) in batch {
+                keep_latest(&mut links, key, at, id);
+            }
         }
     }
 
@@ -124,7 +211,8 @@ pub(in crate::missions) async fn observe(
     let mut cursor = None::<String>;
     if children.len() > 1 || links.len() < keys.len() {
         let mut found = HashSet::new();
-        for _ in 0..30 {
+        let mut seen_cursors = HashSet::new();
+        for _ in 0..COORDINATOR_PAGE_LIMIT {
             let path = cursor.as_deref().map_or_else(
                 || format!("session/{coordinator}/message?limit=100&order=desc"),
                 |cursor| {
@@ -172,10 +260,13 @@ pub(in crate::missions) async fn observe(
             let next = page["cursor"]["next"]
                 .as_str()
                 .filter(|next| !next.is_empty() && next.len() <= 8192);
-            if found.len() == keys.len() || next.is_none() || next == cursor.as_deref() {
+            let Some(next) = next else {
+                break;
+            };
+            if found.len() == keys.len() || !seen_cursors.insert(next.to_owned()) {
                 break;
             }
-            cursor = next.map(str::to_owned);
+            cursor = Some(next.to_owned());
         }
     }
     if links.is_empty() {
@@ -638,5 +729,122 @@ mod tests {
                 server.await.unwrap();
             });
         }
+    }
+
+    #[test]
+    fn child_reads_run_in_bounded_parallel_batches_and_coordinator_scan_caps_at_4_pages() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let server = tokio::spawn(async move {
+                // Accept 8 child first-message requests concurrently, verifying >1 in flight and <= CHILD_CONCURRENCY.
+                let mut child_reqs = Vec::new();
+                let mut max_in_flight = 0usize;
+                let mut accepted = 0usize;
+                let reply_child = |req: crate::files::test_http::Request| async move {
+                    let id = req
+                        .header
+                        .split("/session/")
+                        .nth(1)
+                        .unwrap()
+                        .split('/')
+                        .next()
+                        .unwrap()
+                        .to_owned();
+                    let key = id.strip_prefix("ses_").unwrap();
+                    let text = format!(
+                        "# CodeNomad Mission Assignment\n\nYou are a native task actor in mission msn.\n\nPlaybook: Custom\nRole: Specialist\nTask key: {key}\nBlocked by: none"
+                    );
+                    req.reply(
+                        200,
+                        json!({"data":[{"type":"user","createdAt":10,"text":text}]}),
+                    )
+                    .await;
+                };
+                while accepted < 8 {
+                    let req = http.accept().await;
+                    assert!(req.header.contains("/message?limit=1&order=asc&type=user"));
+                    child_reqs.push(req);
+                    accepted += 1;
+                    // Drain any immediately queued parallel requests before replying to the first batch.
+                    while accepted < 8 && child_reqs.len() < CHILD_CONCURRENCY + 1 {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_millis(25),
+                            http.accept(),
+                        )
+                        .await
+                        {
+                            Ok(next) => {
+                                assert!(
+                                    next.header.contains("/message?limit=1&order=asc&type=user")
+                                );
+                                child_reqs.push(next);
+                                accepted += 1;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    max_in_flight = max_in_flight.max(child_reqs.len());
+                    if let Some(req) = child_reqs.pop() {
+                        reply_child(req).await;
+                    }
+                }
+                while let Some(req) = child_reqs.pop() {
+                    reply_child(req).await;
+                }
+                assert!(
+                    max_in_flight >= 2 && max_in_flight <= CHILD_CONCURRENCY,
+                    "expected bounded parallelism (2..={CHILD_CONCURRENCY}), observed {max_in_flight}"
+                );
+
+                // Coordinator message scan: keep returning cursors and verify it stops at COORDINATOR_PAGE_LIMIT (4 pages).
+                for page in 1..=COORDINATOR_PAGE_LIMIT {
+                    let req = http.accept().await;
+                    assert!(req.header.contains("/ses_coord/message?limit=100"));
+                    req.reply(
+                        200,
+                        json!({"data": [], "cursor": {"next": format!("cur_{page}")}}),
+                    )
+                    .await;
+                }
+                let active_req = http.accept().await;
+                assert!(
+                    active_req.header.contains("/session/active "),
+                    "coordinator scan must stop after {COORDINATOR_PAGE_LIMIT} pages"
+                );
+                active_req.reply(200, json!({"data":{"ses_t1":true}})).await;
+            });
+
+            let tasks: Vec<TaskMark> = (1..=8)
+                .map(|i| {
+                    serde_json::from_value(
+                        json!({"id":format!("id_{i}"),"key":format!("t{i}"),"status":"ready","updatedAt":1}),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let children: Vec<NativeChild> = (1..=8)
+                .map(|i| NativeChild {
+                    session_id: format!("ses_t{i}"),
+                    request: None,
+                    requests_observed: true,
+                })
+                .collect();
+            let (_cancel, signal) = CancelToken::new();
+            let evidence = observe(
+                &backend,
+                "msn",
+                "ses_coord",
+                &tasks,
+                &children,
+                &HashMap::new(),
+                &Reads::default(),
+                &signal,
+            )
+            .await;
+            assert_eq!(evidence.links.len(), 8);
+            assert_eq!(evidence.states.get("t1"), Some(&ActorState::Running));
+            server.await.unwrap();
+        });
     }
 }

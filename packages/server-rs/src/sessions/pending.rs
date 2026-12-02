@@ -7,24 +7,108 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
-    sync::atomic::Ordering::Relaxed,
+    sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering::Relaxed},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    App, Error, Shared, Workspace, error, unavailable,
+    App, Error, Shared, Workspace, error,
+    opencode::Endpoint,
+    unavailable,
     worktrees::{fence, ownership},
 };
 
-/// `PENDING_REQUEST_SNAPSHOT_TIMEOUT_MS` and `READINESS_WAIT_MS` of the reference.
+/// `PENDING_REQUEST_SNAPSHOT_TIMEOUT_MS`, `PENDING_PLUGIN_ACTIVATION_TIMEOUT_MS` and `READINESS_WAIT_MS`.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 const READINESS_WAIT: Duration = Duration::from_secs(5);
+/// Cold Location boot + plugin loading regularly exceeds 5 s on Windows; keep it inside the 30 s route deadline.
+const PENDING_PLUGIN_ACTIVATION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Short bound for an empty `GET /api/plugin` catalogue (`[]`) while a cold Location activates.
 const EMPTY_CATALOGUE_WAIT: Duration = Duration::from_millis(500);
 pub const SESSION_PRUNING_PLUGIN: &str = "codenomad-session-pruning";
+const MAX_WARM_ENDPOINTS: usize = 16;
+const MAX_WARM_BOOTSTRAPS: usize = 128;
+
+struct EndpointWarmState {
+    endpoint: Weak<Endpoint>,
+    supported: Option<bool>,
+    bootstraps: VecDeque<String>,
+}
+
+impl EndpointWarmState {
+    fn new(endpoint: &Arc<Endpoint>) -> Self {
+        Self { endpoint: Arc::downgrade(endpoint), supported: None, bootstraps: VecDeque::new() }
+    }
+
+    fn matches(&self, endpoint: &Arc<Endpoint>) -> bool {
+        self.endpoint.upgrade().is_some_and(|alive| Arc::ptr_eq(&alive, endpoint))
+    }
+}
+
+struct WarmBootstrapCache {
+    endpoints: Mutex<Vec<EndpointWarmState>>,
+}
+
+impl WarmBootstrapCache {
+    fn new() -> Self {
+        Self { endpoints: Mutex::new(Vec::new()) }
+    }
+
+    fn is_warm(&self, endpoint: &Arc<Endpoint>, bootstrap: &str) -> bool {
+        let mut guard = self.endpoints.lock().unwrap();
+        guard.retain(|entry| entry.endpoint.strong_count() > 0);
+        guard
+            .iter()
+            .find(|entry| entry.matches(endpoint))
+            .is_some_and(|entry| entry.supported == Some(true) && entry.bootstraps.iter().any(|dir| dir == bootstrap))
+    }
+
+    fn mark_supported(&self, endpoint: &Arc<Endpoint>, supported: bool, bootstrap: Option<&str>) {
+        let mut guard = self.endpoints.lock().unwrap();
+        guard.retain(|entry| entry.endpoint.strong_count() > 0);
+        let pos = match guard.iter().position(|entry| entry.matches(endpoint)) {
+            Some(pos) => pos,
+            None => {
+                while guard.len() >= MAX_WARM_ENDPOINTS {
+                    guard.remove(0);
+                }
+                guard.push(EndpointWarmState::new(endpoint));
+                guard.len() - 1
+            }
+        };
+        let entry = &mut guard[pos];
+        entry.supported = Some(supported);
+        if !supported {
+            entry.bootstraps.clear();
+            return;
+        }
+        let Some(dir) = bootstrap else { return };
+        if !entry.bootstraps.iter().any(|existing| existing == dir) {
+            while entry.bootstraps.len() >= MAX_WARM_BOOTSTRAPS {
+                entry.bootstraps.pop_front();
+            }
+            entry.bootstraps.push_back(dir.to_owned());
+        }
+    }
+
+    fn clear_warm(&self, endpoint: &Arc<Endpoint>, bootstrap: &str) {
+        let mut guard = self.endpoints.lock().unwrap();
+        guard.retain(|entry| entry.endpoint.strong_count() > 0);
+        if let Some(entry) = guard.iter_mut().find(|entry| entry.matches(endpoint)) {
+            entry.bootstraps.retain(|dir| dir != bootstrap);
+        }
+    }
+}
+
+static WARM_BOOTSTRAPS: OnceLock<WarmBootstrapCache> = OnceLock::new();
+
+fn warm_cache() -> &'static WarmBootstrapCache {
+    WARM_BOOTSTRAPS.get_or_init(WarmBootstrapCache::new)
+}
 
 pub enum PluginWait {
     TimedOut,
@@ -51,7 +135,7 @@ fn settled_status(status: Option<&str>) -> bool {
 
 /// Reference `awaitNativePlugin`: prepares only a caller-authorized Location
 /// by polling the native plugin catalogue until the plugin is active, within
-/// the 5 s readiness wait and the caller's deadline.
+/// `PENDING_PLUGIN_ACTIVATION_TIMEOUT` (15 s) and the caller's deadline.
 pub async fn await_plugin(
     app: &crate::App,
     plugin: &str,
@@ -63,7 +147,14 @@ pub async fn await_plugin(
     } else {
         PluginPollMode::Builtin
     };
-    await_plugin_with_mode(plugin, directory, deadline, mode, || Some(app.native.get("/api/plugin"))).await
+    poll_plugin_until_mode(
+        plugin,
+        directory,
+        deadline.min(tokio::time::Instant::now() + PENDING_PLUGIN_ACTIVATION_TIMEOUT),
+        mode,
+        || Some(app.native.get("/api/plugin")),
+    )
+    .await
 }
 
 pub(super) async fn await_plugin_with_mode(
@@ -209,7 +300,8 @@ impl Batch<'_> {
         let mut ancestor = PathBuf::from(candidate);
         for _ in 0..64 {
             if !missing(&ancestor.to_string_lossy()) {
-                let owned = ownership::resolve(self.app, self.workspace, &ancestor.to_string_lossy()).await?;
+                let owned =
+                    ownership::resolve_registered(self.app, self.workspace, &ancestor.to_string_lossy()).await?;
                 let fence = fence::identity(&owned.checkout);
                 let common = self.workspace_common().await?;
                 if fence::is_blocked(&fence)
@@ -228,7 +320,7 @@ impl Batch<'_> {
         if !crate::files::paths::local_absolute(candidate) {
             return Candidate::Error(if optional { "unverified" } else { "not-owned" });
         }
-        let Some(owned) = ownership::resolve(self.app, self.workspace, candidate).await else {
+        let Some(owned) = ownership::resolve_registered(self.app, self.workspace, candidate).await else {
             if !optional {
                 return Candidate::Error("not-owned");
             }
@@ -265,7 +357,7 @@ impl Batch<'_> {
     }
     /// `revalidateCandidates`: each admitted or excluded directory still stands as it was read.
     async fn still(&self, submitted: &str, candidate: &Candidate) -> bool {
-        let owned = || ownership::resolve(self.app, self.workspace, submitted);
+        let owned = || ownership::resolve_registered(self.app, self.workspace, submitted);
         match candidate {
             Candidate::Owned { directory, fence, common } => {
                 !fence::is_blocked(fence)
@@ -301,6 +393,7 @@ impl Batch<'_> {
     }
 }
 
+#[derive(Debug)]
 enum Refusal {
     Unavailable,
     Timeout,
@@ -380,16 +473,22 @@ async fn read(
 ) -> Result<Value, Result<Response, Refusal>> {
     let bootstrap = workspace.location["directory"].as_str().ok_or(Err(Refusal::Unavailable))?.to_owned();
     let placement = same_file::Handle::from_path(&workspace.path).map_err(|_| Err(Refusal::Unavailable))?;
-    let root =
-        ownership::resolve(app, workspace, &workspace.path.to_string_lossy()).await.ok_or(Err(Refusal::Unavailable))?;
+    let root = ownership::resolve_registered(app, workspace, &workspace.path.to_string_lossy())
+        .await
+        .ok_or(Err(Refusal::Unavailable))?;
     let root_fence = fence::identity(&root.checkout);
     let root_display = fence::capture_display(&root_fence);
     let batch = Batch { app, workspace, root: root.directory.clone(), common: Default::default() };
-    if !Path::new(&bootstrap).is_absolute()
-        || ownership::resolve(app, workspace, &bootstrap).await.map(|o| o.directory) != Some(root.directory.clone())
-    {
-        return Err(Err(Refusal::Unavailable));
-    }
+    let assert_origin = || async {
+        if !Path::new(&bootstrap).is_absolute()
+            || ownership::resolve_registered(app, workspace, &bootstrap).await.map(|o| o.directory)
+                != Some(root.directory.clone())
+        {
+            return Err(Err(Refusal::Unavailable));
+        }
+        Ok(())
+    };
+    assert_origin().await?;
     let endpoint = app.native.endpoint().ok_or(Err(Refusal::Unavailable))?;
     let current = || {
         if !app.native.endpoint().is_some_and(|now| std::sync::Arc::ptr_eq(&now, &endpoint)) {
@@ -425,23 +524,18 @@ async fn read(
     }
     let resolved: Vec<&(String, Candidate)> =
         candidates.iter().filter(|(_, c)| matches!(c, Candidate::Owned { .. })).collect();
-    let forbidden = |directories: Vec<Value>| {
-        Err(Ok((
+    let forbidden_response = |directories: Vec<Value>| {
+        Ok((
             Status::FORBIDDEN,
             Json(json!({"error": "Directory does not belong to workspace", "directories": directories})),
         )
-            .into_response()))
+            .into_response())
     };
     if resolved.is_empty() && reported.iter().any(|d| d["status"] != "excluded") {
-        return forbidden(reported);
+        return Err(forbidden_response(reported));
     }
     if !current() {
         return Err(Err(Refusal::Unavailable));
-    }
-    match await_plugin(app, SESSION_PRUNING_PLUGIN, &bootstrap, deadline).await {
-        Ok(()) => {}
-        Err(PluginWait::TimedOut) => return Err(Err(Refusal::Timeout)),
-        Err(PluginWait::Failed) => return Err(Err(Refusal::Unavailable)),
     }
     let revalidate = || async {
         let mut failed: Vec<(String, &'static str)> = Vec::new();
@@ -454,53 +548,116 @@ async fn read(
         }
         failed
     };
-    let failed = revalidate().await;
-    if !current() {
-        return Err(Err(Refusal::Unavailable));
-    }
-    let admitted: Vec<&String> = resolved
-        .iter()
-        .filter(|(d, _)| !failed.iter().any(|(f, _)| f == d))
-        .map(|(_, c)| match c {
-            Candidate::Owned { directory, .. } => directory,
-            _ => unreachable!(),
-        })
-        .collect();
     let with_failures = |reported: &[Value], failed: &[(String, &str)]| {
         let mut out: Vec<Value> =
             reported.iter().filter(|d| !failed.iter().any(|(f, _)| d["directory"] == f.as_str())).cloned().collect();
         out.extend(failed.iter().map(|(d, reason)| json!({"directory": d, "status": "error", "reason": reason})));
         out
     };
-    if admitted.is_empty() && !failed.is_empty() {
-        return forbidden(with_failures(&reported, &failed));
-    }
-    let mut expected: Vec<String> = Vec::new();
-    for directory in if admitted.is_empty() { vec![&root.directory] } else { admitted } {
-        if !expected.contains(directory) {
-            expected.push(directory.clone());
+    let select_expected = |failed: &[(String, &str)]| -> Result<Vec<String>, Result<Response, Refusal>> {
+        let admitted: Vec<&String> = resolved
+            .iter()
+            .filter(|(d, _)| !failed.iter().any(|(f, _)| f == d))
+            .map(|(_, c)| match c {
+                Candidate::Owned { directory, .. } => directory,
+                _ => unreachable!(),
+            })
+            .collect();
+        if admitted.is_empty() && !failed.is_empty() {
+            return Err(forbidden_response(with_failures(&reported, failed)));
         }
-    }
-    let response = app
-        .native
-        .rpc("codenomad.pending-requests/snapshot", &bootstrap, &json!({"directories": expected}))
-        .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()))
-        .send()
-        .await
-        .map_err(|e| Err(if e.is_timeout() { Refusal::Timeout } else { Refusal::Unavailable }))?;
-    let status = response.status();
-    if !current() {
-        return Err(Err(Refusal::Unavailable));
-    }
-    if status == Status::BAD_REQUEST {
-        let data: Option<Value> = response.json().await.ok();
-        data.filter(|d| crate::opencode::native_rpc_absent(d, status)).ok_or(Err(Refusal::Unavailable))?;
-        revalidate().await;
-        if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false) {
+        let mut expected: Vec<String> = Vec::new();
+        for directory in if admitted.is_empty() { vec![&root.directory] } else { admitted } {
+            if !expected.contains(directory) {
+                expected.push(directory.clone());
+            }
+        }
+        Ok(expected)
+    };
+    let activate_bootstrap = || async {
+        match await_plugin(app, SESSION_PRUNING_PLUGIN, &bootstrap, deadline).await {
+            Ok(()) => {}
+            Err(PluginWait::TimedOut) => return Err(Err(Refusal::Timeout)),
+            Err(PluginWait::Failed) => return Err(Err(Refusal::Unavailable)),
+        }
+        assert_origin().await?;
+        let failed = revalidate().await;
+        if !current() {
             return Err(Err(Refusal::Unavailable));
         }
-        return Ok(json!({"supported": false}));
-    }
+        select_expected(&failed)
+    };
+
+    let activated = !warm_cache().is_warm(&endpoint, &bootstrap);
+    let mut expected = if activated { activate_bootstrap().await? } else { select_expected(&[])? };
+
+    let fetch_snapshot = |dirs: &[String]| {
+        let payload = json!({"directories": dirs});
+        let current = &current;
+        let bootstrap = &bootstrap;
+        async move {
+            if !current() {
+                return Err(Err(Refusal::Unavailable));
+            }
+            let response = app
+                .native
+                .rpc("codenomad.pending-requests/snapshot", bootstrap, &payload)
+                .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .send()
+                .await
+                .map_err(|e| Err(if e.is_timeout() { Refusal::Timeout } else { Refusal::Unavailable }))?;
+            if !current() {
+                return Err(Err(Refusal::Unavailable));
+            }
+            Ok(response)
+        }
+    };
+    let is_absent_rpc = |response: reqwest::Response| async {
+        let status = response.status();
+        if status == Status::BAD_REQUEST {
+            let data: Option<Value> = response.json().await.ok();
+            let absent = data.is_some_and(|d| crate::opencode::native_rpc_absent(&d, status));
+            return Ok(Err(absent));
+        }
+        Ok(Ok(response))
+    };
+
+    let response = fetch_snapshot(&expected).await?;
+    let response = match is_absent_rpc(response).await? {
+        Ok(ok) => ok,
+        Err(false) => return Err(Err(Refusal::Unavailable)),
+        Err(true) => {
+            if !activated {
+                // A previously warm bootstrap may have been evicted while idle; activate once and retry.
+                warm_cache().clear_warm(&endpoint, &bootstrap);
+                expected = activate_bootstrap().await?;
+                let retried = fetch_snapshot(&expected).await?;
+                match is_absent_rpc(retried).await? {
+                    Ok(ok) => ok,
+                    Err(false) => return Err(Err(Refusal::Unavailable)),
+                    Err(true) => {
+                        warm_cache().mark_supported(&endpoint, false, None);
+                        assert_origin().await?;
+                        revalidate().await;
+                        if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false)
+                        {
+                            return Err(Err(Refusal::Unavailable));
+                        }
+                        return Ok(json!({"supported": false}));
+                    }
+                }
+            } else {
+                warm_cache().mark_supported(&endpoint, false, None);
+                assert_origin().await?;
+                revalidate().await;
+                if !current() || !crate::worktrees::exact_root_supported(app, workspace).await.unwrap_or(false) {
+                    return Err(Err(Refusal::Unavailable));
+                }
+                return Ok(json!({"supported": false}));
+            }
+        }
+    };
+    let status = response.status();
     if !status.is_success() {
         return Err(Err(Refusal::Unavailable));
     }
@@ -540,7 +697,7 @@ async fn read(
             let at = snapshot["location"]["directory"].as_str().unwrap_or_default();
             let owned = snapshot["location"].get("workspaceID").is_none()
                 && Path::new(at).is_absolute()
-                && ownership::resolve(app, workspace, at).await.is_some_and(|o| o.directory == directory);
+                && ownership::resolve_registered(app, workspace, at).await.is_some_and(|o| o.directory == directory);
             if !owned {
                 rejected = Some("not-owned");
                 break;
@@ -561,13 +718,17 @@ async fn read(
     }
     let origin = native["originDirectory"].as_str().unwrap_or_default();
     if !Path::new(origin).is_absolute()
-        || ownership::resolve(app, workspace, origin).await.map(|o| o.directory) != Some(root.directory.clone())
+        || ownership::resolve_registered(app, workspace, origin).await.map(|o| o.directory)
+            != Some(root.directory.clone())
     {
         return Err(Err(Refusal::Unavailable));
     }
     let mut failed = revalidate().await;
     if !current() {
         return Err(Err(Refusal::Unavailable));
+    }
+    if placement_failed.is_empty() && failed.is_empty() {
+        warm_cache().mark_supported(&endpoint, true, Some(&bootstrap));
     }
     for (directory, reason) in placement_failed {
         if !failed.iter().any(|(f, _)| *f == directory) {
@@ -576,4 +737,183 @@ async fn read(
     }
     reported.extend(ok);
     Ok(json!({"supported": true, "directories": with_failures(&reported, &failed)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activation_timeout_is_15s_inside_30s_snapshot_deadline() {
+        assert_eq!(PENDING_PLUGIN_ACTIVATION_TIMEOUT, Duration::from_secs(15));
+        assert_eq!(SNAPSHOT_TIMEOUT, Duration::from_secs(30));
+        assert!(PENDING_PLUGIN_ACTIVATION_TIMEOUT < SNAPSHOT_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn warm_bootstrap_skips_plugin_poll_and_reactivates_once_on_rpc_unavailable() {
+        use axum::{
+            Router,
+            extract::State as AxState,
+            routing::{get, post},
+        };
+
+        #[derive(Default)]
+        struct FakePending {
+            plugin_calls: usize,
+            snapshot_calls: usize,
+            fail_once: bool,
+            fail_always: bool,
+        }
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("pending-warm-1807")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let st = Arc::new(Mutex::new(FakePending::default()));
+
+        let d_plugin = dir_str.clone();
+        let d_snap = dir_str.clone();
+        let router = Router::new()
+            .route(
+                "/api/plugin",
+                get(move |AxState(st): AxState<Arc<Mutex<FakePending>>>| {
+                    let d = d_plugin.clone();
+                    async move {
+                        st.lock().unwrap().plugin_calls += 1;
+                        Json(json!({
+                            "location": { "directory": d },
+                            "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/rpc/codenomad.pending-requests/snapshot",
+                post(move |AxState(st): AxState<Arc<Mutex<FakePending>>>| {
+                    let d = d_snap.clone();
+                    async move {
+                        let mut g = st.lock().unwrap();
+                        g.snapshot_calls += 1;
+                        if g.fail_always {
+                            return (
+                                Status::BAD_REQUEST,
+                                Json(json!({
+                                    "_tag": "RpcError",
+                                    "type": "rpc.unavailable",
+                                    "message": "Missing RPC"
+                                })),
+                            );
+                        }
+                        if g.fail_once {
+                            g.fail_once = false;
+                            return (
+                                Status::BAD_REQUEST,
+                                Json(json!({
+                                    "_tag": "RpcError",
+                                    "type": "rpc.unavailable",
+                                    "message": "Cold location"
+                                })),
+                            );
+                        }
+                        (
+                            Status::OK,
+                            Json(json!({
+                                "output": {
+                                    "originDirectory": d,
+                                    "data": [{
+                                        "directory": d,
+                                        "status": "complete",
+                                        "locations": [{
+                                            "location": { "directory": d },
+                                            "permissions": [],
+                                            "forms": []
+                                        }]
+                                    }]
+                                }
+                            })),
+                        )
+                    }
+                }),
+            )
+            .with_state(st.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        );
+        let wid = uuid::Uuid::new_v4();
+        let ws = Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_str }),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        let app = Arc::new(app);
+        let deadline = || tokio::time::Instant::now() + SNAPSHOT_TIMEOUT;
+        let submitted = vec![dir_str.clone()];
+
+        // 1. Cold call activates plugin and marks bootstrap warm.
+        let r1 = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(r1["supported"], true);
+        assert_eq!(st.lock().unwrap().plugin_calls, 1);
+
+        // 2. Warm call dispatches directly without polling /api/plugin.
+        let r2 = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(r2["supported"], true);
+        assert_eq!(st.lock().unwrap().plugin_calls, 1, "warm bootstrap skips plugin activation");
+
+        // 3. Evicted warm bootstrap (400 rpc.unavailable) re-activates once and retries.
+        st.lock().unwrap().fail_once = true;
+        let r3 = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(r3["supported"], true);
+        assert_eq!(st.lock().unwrap().plugin_calls, 2, "evicted warm bootstrap re-activates once");
+
+        // 4. Persistent 400 rpc.unavailable after re-activation returns supported: false and clears warm cache.
+        st.lock().unwrap().fail_always = true;
+        let r4 = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await.unwrap();
+        assert_eq!(r4, json!({ "supported": false }));
+        assert_eq!(st.lock().unwrap().plugin_calls, 3);
+        let ep = app.native.endpoint().unwrap();
+        assert!(!warm_cache().is_warm(&ep, &dir_str), "unsupported clears warm cache");
+    }
 }

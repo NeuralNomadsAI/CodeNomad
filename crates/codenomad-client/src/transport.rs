@@ -54,6 +54,9 @@ pub enum WorkspaceEvent {
     ServicesConfigChanged {
         workspace_id: String,
     },
+    ShellExited {
+        workspace_id: String,
+    },
     NativeStreamStatus {
         workspace_id: String,
         connected: bool,

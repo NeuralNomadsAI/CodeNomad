@@ -73,7 +73,14 @@ pub(super) async fn ready(app: &App, scope: &Scope, row: &Value) -> Result<(), E
     let busy = || refusal("recovery-busy");
     let current = || scope.current(app);
     let deadline = Instant::now() + Duration::from_secs(15);
-    let obs = Observer::new(app, &scope.workspace, deadline, &current);
+    let obs = Observer::new(
+        app,
+        &scope.workspace,
+        scope.endpoint.clone(),
+        super::activity::cache::global(),
+        deadline,
+        &current,
+    );
     let source: J = serde_json::from_value(row.clone()).map_err(|_| unknown())?;
     let session = Session::read(&source);
     let loc = session.location.as_ref().ok_or_else(unknown)?;

@@ -262,6 +262,44 @@ async fn read_location(obs: &Observer<'_>, location: &Loc) -> LocationRead {
     }
 }
 
+async fn actor_above(
+    obs: &Observer<'_>,
+    session_id: &str,
+    actors: &HashSet<String>,
+    parents: &mut HashMap<String, Option<String>>,
+    budget: &mut i64,
+) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut cursor = (session_id != "global" && !session_id.is_empty()).then(|| session_id.to_owned());
+    while let Some(id) = cursor.clone() {
+        if actors.contains(&id) || !seen.insert(id.clone()) {
+            break;
+        }
+        if !parents.contains_key(&id) {
+            if let Some(kept) = obs.cache.parent(&obs.endpoint, &id) {
+                parents.insert(id.clone(), kept);
+            } else {
+                if *budget <= 0 {
+                    return None;
+                }
+                *budget -= 1;
+                let epoch = obs.cache.current_epoch(&obs.endpoint);
+                let parent = match obs.observe(obs.session(&id, obs.deadline)).await {
+                    Ok(s) => {
+                        let parent = Session::read(&s).parent;
+                        obs.cache.keep_parent(&obs.endpoint, &id, parent.clone(), epoch);
+                        parent
+                    }
+                    Err(_) => None,
+                };
+                parents.insert(id.clone(), parent);
+            }
+        }
+        cursor = parents.get(&id).cloned().flatten();
+    }
+    cursor.filter(|id| actors.contains(id))
+}
+
 pub async fn project(obs: &Observer<'_>, project_id: &str, missions: &[Mission]) -> Projection {
     if !obs.assert() {
         return unknown(missions);
@@ -284,15 +322,34 @@ pub async fn project(obs: &Observer<'_>, project_id: &str, missions: &[Mission])
         }
     }
     let working: HashSet<String> = missing_reports.iter().chain(unsettled.iter()).map(|(_, s)| s.clone()).collect();
+    // Actors belonging only to completed missions with no open reports or calls skip
+    // recursive session.list family walks; own activity, own forms/permissions and
+    // active-descendant probes still observe them without O(tree) fan-out. A pending
+    // request that descends from such an actor walks its family after all.
+    let mut walk_family: HashSet<String> = occurrences
+        .iter()
+        .filter(|(m, a)| {
+            let key = (m.id.clone(), a.session.clone());
+            m.status != "completed" || missing_reports.contains(&key) || unsettled.contains(&key)
+        })
+        .map(|(_, a)| a.session.clone())
+        .collect();
     // The route admits at most MISSION_ACTIVITY_ACTORS declared actors, so the
     // reference's actor prioritisation and family-size budgets never apply here.
 
+    let tree_epoch = obs.cache.current_epoch(&obs.endpoint);
     let mut reads: Vec<(String, ActorRead)> = bounded(actor_ids.len(), |i| {
         let id = &actor_ids[i];
         async move {
+            if obs.cache.is_missing(&obs.endpoint, id) {
+                return (id.clone(), ActorRead { missing: true, ..Default::default() });
+            }
             let read = match obs.observe(obs.session(id, obs.deadline)).await {
                 Ok(s) => ActorRead { session: Some(Session::read(&s)), ..Default::default() },
-                Err(Fail::Missing) => ActorRead { missing: true, ..Default::default() },
+                Err(Fail::Missing) => {
+                    obs.cache.mark_missing(&obs.endpoint, id);
+                    ActorRead { missing: true, ..Default::default() }
+                }
                 Err(Fail::Other) => ActorRead { failed: true, ..Default::default() },
             };
             (id.clone(), read)
@@ -300,42 +357,99 @@ pub async fn project(obs: &Observer<'_>, project_id: &str, missions: &[Mission])
     })
     .await;
 
-    // Owned location, same project/identity/location as a declared actor, then its family.
+    // Owned location, same project/identity/location as a declared actor.
     let occurrences = &occurrences;
-    let rows = &reads;
-    let families: Vec<Option<(bool, Option<Result<Tree, Fail>>)>> = bounded(rows.len(), |i| {
-        let (id, read) = &rows[i];
+    let owned_outcomes: Vec<Option<bool>> = bounded(reads.len(), |i| {
+        let (id, read) = &reads[i];
         async move {
             let session = read.session.as_ref().filter(|_| !read.failed)?;
             let owned = match session.location.as_ref() {
                 Some(l) => obs.observe(async { Ok(obs.owns(l).await) }).await.unwrap_or(false),
                 None => false,
             };
-            if !owned || !admitted(session, id, project_id, occurrences.iter().map(|(_, a)| *a)) {
-                return Some((false, None));
-            }
-            Some((true, Some(obs.family(session).await)))
+            Some(owned && admitted(session, id, project_id, occurrences.iter().map(|(_, a)| *a)))
         }
     })
     .await;
     let mut authorized: Vec<Loc> = Vec::new();
-    for ((_, read), outcome) in reads.iter_mut().zip(families) {
+    for ((_, read), outcome) in reads.iter_mut().zip(owned_outcomes) {
         match outcome {
             None => {}
-            Some((false, _)) => read.failed = true,
-            Some((true, family)) => {
+            Some(false) => read.failed = true,
+            Some(true) => {
                 let location = read.session.as_ref().and_then(|s| s.location.clone()).expect("owned location");
                 if !authorized.iter().any(|l| l.key() == location.key()) {
                     authorized.push(location);
                 }
                 read.owned = true;
-                match family {
-                    Some(Ok(tree)) => read.tree = Some(tree),
-                    _ => {
-                        read.failed = true;
-                        read.family_failed = true;
-                    }
+            }
+        }
+    }
+
+    // Read locations before family walks so a pending request descending from an
+    // unwalked (completed-only) actor promotes that actor into `walk_family`.
+    let locations: HashMap<String, LocationRead> = bounded(authorized.len(), |i| {
+        let l = &authorized[i];
+        async move { (l.key(), read_location(obs, l).await) }
+    })
+    .await
+    .into_iter()
+    .collect();
+
+    let unwalked: HashSet<String> = reads
+        .iter()
+        .filter(|(id, read)| read.owned && !walk_family.contains(id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !unwalked.is_empty() {
+        let mut parents: HashMap<String, Option<String>> = HashMap::new();
+        let mut budget = ANCESTRY_READS;
+        for resources in locations.values() {
+            if resources.failed {
+                continue;
+            }
+            for item in resources.forms.iter().chain(&resources.permissions) {
+                let sid = session_of(item);
+                if sid.is_empty() || unwalked.contains(sid) {
+                    continue;
                 }
+                if let Some(actor) = actor_above(obs, sid, &unwalked, &mut parents, &mut budget).await {
+                    walk_family.insert(actor);
+                }
+            }
+        }
+    }
+
+    let walk_family = &walk_family;
+    let family_outcomes: Vec<Option<Option<Result<Tree, Fail>>>> = bounded(reads.len(), |i| {
+        let (id, read) = &reads[i];
+        async move {
+            if !read.owned {
+                return None;
+            }
+            let session = read.session.as_ref()?;
+            if !walk_family.contains(id) {
+                return Some(None);
+            }
+            if let Some(kept) = obs.cache.tree(&obs.endpoint, session, Instant::now()) {
+                return Some(Some(if obs.assert() { Ok(kept) } else { Err(Fail::Other) }));
+            }
+            let result = obs.family(session).await;
+            if let Ok(ref tree) = result {
+                obs.cache.keep_tree(&obs.endpoint, session.clone(), tree.clone(), tree_epoch, Instant::now());
+            }
+            Some(Some(result))
+        }
+    })
+    .await;
+    for ((_, read), outcome) in reads.iter_mut().zip(family_outcomes) {
+        match outcome {
+            None => {}
+            Some(None) => read.family_failed = true,
+            Some(Some(Ok(tree))) => read.tree = Some(tree),
+            Some(Some(Err(_))) => {
+                read.failed = true;
+                read.family_failed = true;
             }
         }
     }
@@ -348,14 +462,6 @@ pub async fn project(obs: &Observer<'_>, project_id: &str, missions: &[Mission])
         .await
         .ok();
     let is_active = |id: &str| active.as_ref().is_some_and(|a| a.iter().any(|(k, v)| k == id && truthy(v)));
-
-    let locations: HashMap<String, LocationRead> = bounded(authorized.len(), |i| {
-        let l = &authorized[i];
-        async move { (l.key(), read_location(obs, l).await) }
-    })
-    .await
-    .into_iter()
-    .collect();
 
     // Queued input decides only for an actor owing a report or with an open call
     // that no request, run or background work already describes.
@@ -723,5 +829,346 @@ mod tests {
         assert_eq!(state(&m, actor, Some(&big), &forms, true, &me, &reports, &none), "form");
         assert_eq!(state(&m, actor, Some(&big), &empty, true, &me, &reports, &none), "running");
         assert_eq!(state(&m, actor, Some(&big), &empty, true, &idle, &reports, &none), "unknown");
+    }
+
+    struct FakeActivityNative {
+        sessions: HashMap<String, Option<String>>,
+        active: Vec<String>,
+        permissions: Vec<String>,
+        forms: Vec<String>,
+        get_calls: usize,
+        list_calls: usize,
+    }
+
+    async fn spawn_activity_fixture(
+        dir: String,
+        state: std::sync::Arc<std::sync::Mutex<FakeActivityNative>>,
+    ) -> std::net::SocketAddr {
+        use axum::{
+            Json, Router,
+            extract::{Path, Query, State},
+            http::StatusCode,
+            routing::get,
+        };
+        use serde_json::{Value, json};
+        let app = Router::new()
+            .route(
+                "/api/session/{id}",
+                get({
+                    let d = dir.clone();
+                    move |State(st): State<std::sync::Arc<std::sync::Mutex<FakeActivityNative>>>, Path(id): Path<String>| {
+                        let d = d.clone();
+                        async move {
+                            let mut g = st.lock().unwrap();
+                            g.get_calls += 1;
+                            match g.sessions.get(&id).cloned() {
+                                Some(parent) => Ok(Json(json!({
+                                    "data": {
+                                        "id": id,
+                                        "projectID": "p",
+                                        "parentID": parent,
+                                        "location": { "directory": d }
+                                    }
+                                }))),
+                                None => Err(StatusCode::NOT_FOUND),
+                            }
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/session",
+                get({
+                    let d = dir.clone();
+                    move |State(st): State<std::sync::Arc<std::sync::Mutex<FakeActivityNative>>>,
+                          Query(q): Query<HashMap<String, String>>| {
+                        let d = d.clone();
+                        async move {
+                            let mut g = st.lock().unwrap();
+                            g.list_calls += 1;
+                            let parent = q.get("parentID").cloned();
+                            let rows: Vec<Value> = g
+                                .sessions
+                                .iter()
+                                .filter(|(_, p)| *p == &parent)
+                                .map(|(id, p)| {
+                                    json!({
+                                        "id": id,
+                                        "projectID": "p",
+                                        "parentID": p,
+                                        "location": { "directory": d }
+                                    })
+                                })
+                                .collect();
+                            Json(json!({ "data": rows, "cursor": { "next": Value::Null } }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/session/active",
+                get(|State(st): State<std::sync::Arc<std::sync::Mutex<FakeActivityNative>>>| async move {
+                    let g = st.lock().unwrap();
+                    let mut map = serde_json::Map::new();
+                    for id in &g.active {
+                        map.insert(id.clone(), json!({ "type": "running" }));
+                    }
+                    Json(json!({ "data": Value::Object(map) }))
+                }),
+            )
+            .route(
+                "/api/shell",
+                get({
+                    let d = dir.clone();
+                    move || {
+                        let d = d.clone();
+                        async move { Json(json!({ "data": [], "location": { "directory": d } })) }
+                    }
+                }),
+            )
+            .route(
+                "/api/form",
+                get({
+                    let d = dir.clone();
+                    move |State(st): State<std::sync::Arc<std::sync::Mutex<FakeActivityNative>>>| {
+                        let d = d.clone();
+                        async move {
+                            let g = st.lock().unwrap();
+                            let rows: Vec<Value> =
+                                g.forms.iter().map(|s| json!({ "id": format!("f_{s}"), "sessionID": s })).collect();
+                            Json(json!({ "data": rows, "location": { "directory": d } }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/permission/request",
+                get({
+                    let d = dir.clone();
+                    move |State(st): State<std::sync::Arc<std::sync::Mutex<FakeActivityNative>>>| {
+                        let d = d.clone();
+                        async move {
+                            let g = st.lock().unwrap();
+                            let rows: Vec<Value> = g
+                                .permissions
+                                .iter()
+                                .map(|s| json!({ "id": format!("p_{s}"), "sessionID": s }))
+                                .collect();
+                            Json(json!({ "data": rows, "location": { "directory": d } }))
+                        }
+                    }
+                }),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        addr
+    }
+
+    fn test_app_and_workspace(
+        dir: &std::path::Path,
+        dir_str: &str,
+        addr: std::net::SocketAddr,
+    ) -> (std::sync::Arc<crate::App>, crate::Workspace) {
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = crate::App::new(
+            auth,
+            0,
+            dir.to_path_buf(),
+            dir.to_path_buf(),
+            false,
+            settings,
+            serde_json::Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        );
+        let wid = uuid::Uuid::new_v4();
+        let ws = crate::Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.to_path_buf(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: std::path::PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: serde_json::json!({ "directory": dir_str }),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        (std::sync::Arc::new(app), ws)
+    }
+
+    fn mission_at(dir: &str, status: &str, actor_id: &str) -> Mission {
+        Mission {
+            id: format!("m_{status}_{actor_id}"),
+            project: "p".into(),
+            status: status.into(),
+            run_state: None,
+            control_unavailable: false,
+            pausing_control: false,
+            actors: vec![Actor {
+                session: actor_id.into(),
+                location: Loc { directory: dir.into(), workspace: None },
+            }],
+            report_owed: HashSet::new(),
+            call_open: HashSet::new(),
+            task_contexts: HashMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn completed_mission_skips_family_walk_and_session_updated_keeps_cached_trees() {
+        let dir = dunce::canonicalize(crate::shared::test_dir("missions-act-1753")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let st = std::sync::Arc::new(std::sync::Mutex::new(FakeActivityNative {
+            sessions: HashMap::from([
+                ("coord".into(), None),
+                ("child".into(), Some("coord".into())),
+                ("live".into(), None),
+            ]),
+            active: vec!["child".into()],
+            permissions: vec![],
+            forms: vec![],
+            get_calls: 0,
+            list_calls: 0,
+        }));
+        let addr = spawn_activity_fixture(dir_str.clone(), st.clone()).await;
+        let (app, ws) = test_app_and_workspace(&dir, &dir_str, addr);
+        let ep = app.native.endpoint().unwrap();
+        let cache = super::super::cache::ActivityCache::new();
+        let current = || true;
+
+        let done = vec![mission_at(&dir_str, "completed", "coord")];
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        let result = project(&obs, "p", &done).await;
+        assert_eq!(st.lock().unwrap().list_calls, 0, "completed mission skips session.list family walk");
+        assert_eq!(result.missions[0].actors[0].1, "background", "active descendant still observed");
+
+        let active = vec![mission_at(&dir_str, "active", "live")];
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        project(&obs, "p", &active).await;
+        let after_warm = st.lock().unwrap().list_calls;
+        assert!(after_warm > 0, "active mission walks family");
+
+        cache.observe_event(&ep, "session.updated");
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        project(&obs, "p", &active).await;
+        assert_eq!(st.lock().unwrap().list_calls, after_warm, "session.updated does not flush cached trees");
+
+        cache.observe_event(&ep, "session.created");
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        project(&obs, "p", &active).await;
+        assert!(st.lock().unwrap().list_calls > after_warm, "structural event invalidates cached trees");
+    }
+
+    #[tokio::test]
+    async fn completed_mission_walks_family_when_descendant_asks_and_caches_request_ancestry() {
+        let dir = dunce::canonicalize(crate::shared::test_dir("missions-act-1779-1782")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let base_sessions = HashMap::from([
+            ("coord".into(), None),
+            ("child".into(), Some("coord".into())),
+            ("grandchild".into(), Some("child".into())),
+            ("stranger".into(), None),
+        ]);
+        let run = |permissions: Vec<&str>, forms: Vec<&str>| {
+            let dir = dir.clone();
+            let dir_str = dir_str.clone();
+            let sessions = base_sessions.clone();
+            let permissions: Vec<String> = permissions.into_iter().map(str::to_owned).collect();
+            let forms: Vec<String> = forms.into_iter().map(str::to_owned).collect();
+            async move {
+                let st = std::sync::Arc::new(std::sync::Mutex::new(FakeActivityNative {
+                    sessions,
+                    active: vec![],
+                    permissions,
+                    forms,
+                    get_calls: 0,
+                    list_calls: 0,
+                }));
+                let addr = spawn_activity_fixture(dir_str.clone(), st.clone()).await;
+                let (app, ws) = test_app_and_workspace(&dir, &dir_str, addr);
+                let ep = app.native.endpoint().unwrap();
+                let cache = super::super::cache::ActivityCache::new();
+                let current = || true;
+                let done = vec![mission_at(&dir_str, "completed", "coord")];
+                let obs =
+                    Observer::new(&app, &ws, ep, &cache, Instant::now() + Duration::from_secs(15), &current);
+                let res = project(&obs, "p", &done).await;
+                let list_calls = st.lock().unwrap().list_calls;
+                (res, list_calls)
+            }
+        };
+
+        let (asked, _) = run(vec!["grandchild"], vec![]).await;
+        assert_eq!(asked.missions[0].actors[0].1, "permission");
+        assert_eq!(asked.missions[0].family.state, "observed");
+        let mut members: Vec<&str> = asked.missions[0].family.members.iter().map(|m| m.session.as_str()).collect();
+        members.sort();
+        assert_eq!(members, vec!["child", "coord", "grandchild"]);
+
+        let (form, _) = run(vec![], vec!["child"]).await;
+        assert_eq!(form.missions[0].actors[0].1, "form");
+
+        let (stranger_res, stranger_lists) = run(vec!["stranger"], vec![]).await;
+        assert_eq!(stranger_lists, 0, "unrelated request leaves completed family unwalked");
+        assert_eq!(stranger_res.missions[0].actors[0].1, "unknown");
+
+        let (own_res, own_lists) = run(vec!["coord"], vec![]).await;
+        assert_eq!(own_lists, 0, "actor own request leaves completed family unwalked");
+        assert_eq!(own_res.missions[0].actors[0].1, "permission");
+
+        // #1782: A pending request's ancestry is read once across observations, not at each of them.
+        let st = std::sync::Arc::new(std::sync::Mutex::new(FakeActivityNative {
+            sessions: base_sessions,
+            active: vec![],
+            permissions: vec!["stranger".into()],
+            forms: vec![],
+            get_calls: 0,
+            list_calls: 0,
+        }));
+        let addr = spawn_activity_fixture(dir_str.clone(), st.clone()).await;
+        let (app, ws) = test_app_and_workspace(&dir, &dir_str, addr);
+        let ep = app.native.endpoint().unwrap();
+        let cache = super::super::cache::ActivityCache::new();
+        let current = || true;
+        let done = vec![mission_at(&dir_str, "completed", "coord")];
+
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        project(&obs, "p", &done).await;
+        let first_gets = st.lock().unwrap().get_calls;
+        assert_eq!(first_gets, 2, "first read gets coord + stranger");
+
+        let obs = Observer::new(&app, &ws, ep.clone(), &cache, Instant::now() + Duration::from_secs(15), &current);
+        project(&obs, "p", &done).await;
+        assert_eq!(
+            st.lock().unwrap().get_calls,
+            first_gets + 1,
+            "second read only re-reads actor, reusing cached stranger parent"
+        );
     }
 }

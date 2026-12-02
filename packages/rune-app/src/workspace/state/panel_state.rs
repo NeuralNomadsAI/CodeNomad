@@ -864,6 +864,7 @@ pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
         | WorkspaceEvent::WorktreesChanged { workspace_id }
         | WorkspaceEvent::SessionMoved { workspace_id, .. }
         | WorkspaceEvent::ServicesConfigChanged { workspace_id }
+        | WorkspaceEvent::ShellExited { workspace_id }
         | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
         | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
         | WorkspaceEvent::Stopped { workspace_id, .. } => Some(workspace_id.as_str()),

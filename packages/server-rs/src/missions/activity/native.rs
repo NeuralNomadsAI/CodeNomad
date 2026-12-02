@@ -1,12 +1,18 @@
 //! Bounded native reads of one observation, fenced before and after each read
 //! (reference `observe` in `missions/activity.ts`, family readers in
 //! `missions/native-session-family.ts`).
-use super::ojson::{J, parse};
-use crate::{App, Workspace};
+use super::{
+    cache::ActivityCache,
+    ojson::{J, parse},
+};
+use crate::{App, Workspace, opencode::Endpoint};
 use axum::http::Method;
 use std::{
     collections::{HashMap, HashSet},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
@@ -94,13 +100,22 @@ pub enum Fail {
 pub struct Observer<'a> {
     pub app: &'a App,
     pub workspace: &'a Workspace,
+    pub endpoint: Arc<Endpoint>,
+    pub cache: &'a ActivityCache,
     pub deadline: Instant,
     pub current: &'a (dyn Fn() -> bool + Sync),
     stale: AtomicBool,
 }
 impl<'a> Observer<'a> {
-    pub fn new(app: &'a App, workspace: &'a Workspace, deadline: Instant, current: &'a (dyn Fn() -> bool + Sync)) -> Self {
-        Observer { app, workspace, deadline, current, stale: AtomicBool::new(false) }
+    pub fn new(
+        app: &'a App,
+        workspace: &'a Workspace,
+        endpoint: Arc<Endpoint>,
+        cache: &'a ActivityCache,
+        deadline: Instant,
+        current: &'a (dyn Fn() -> bool + Sync),
+    ) -> Self {
+        Observer { app, workspace, endpoint, cache, deadline, current, stale: AtomicBool::new(false) }
     }
     /// Reference `assertCurrent`: staleness is sticky.
     pub fn assert(&self) -> bool {
@@ -125,11 +140,13 @@ impl<'a> Observer<'a> {
         if remaining.is_zero() {
             return Err(Fail::Other);
         }
-        let url = self.app.native.url().join(path).map_err(|_| Fail::Other)?;
+        let url = self.endpoint.url.join(path).map_err(|_| Fail::Other)?;
         let mut response = self
             .app
             .native
+            .client
             .request(Method::GET, url)
+            .basic_auth("opencode", Some(&self.endpoint.password))
             .query(query)
             .timeout(remaining.min(Duration::from_secs(15)))
             .send()

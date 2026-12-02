@@ -250,6 +250,64 @@ enum ResolveOutcome {
     Unavailable,
 }
 
+fn is_schedule_carrier(session: &Value) -> bool {
+    session["metadata"].get("codenomad.schedule-carrier").is_some()
+        || session["model"]["providerID"].as_str() == Some("codenomad-missions-local")
+        || session["title"].as_str() == Some("Mission schedule carrier")
+}
+
+fn is_current(app: &App, wid: &str, owned: &OwnedSession) -> bool {
+    app.native.endpoint().is_some_and(|ep| Arc::ptr_eq(&ep, &owned.endpoint))
+        && app.workspace(wid).is_ok_and(|w| {
+            w.id == owned.workspace.id
+                && w.path == owned.workspace.path
+                && w.location == owned.workspace.location
+                && w.created_at == owned.workspace.created_at
+        })
+}
+
+enum RevalidateOutcome {
+    Ok,
+    Forbidden,
+    Unavailable,
+}
+
+async fn revalidate_owned_session(
+    app: &Shared,
+    wid: &str,
+    session_id: &str,
+    owned: &OwnedSession,
+    deadline: Instant,
+) -> RevalidateOutcome {
+    if !is_current(app, wid, owned) {
+        return RevalidateOutcome::Unavailable;
+    }
+    let latest = match timeout_at(deadline, opencode::session_record_at(app, &owned.endpoint, session_id)).await {
+        Ok(Ok(record)) => record,
+        _ => return RevalidateOutcome::Unavailable,
+    };
+    if !is_current(app, wid, owned) {
+        return RevalidateOutcome::Unavailable;
+    }
+    if is_schedule_carrier(&latest) {
+        return RevalidateOutcome::Forbidden;
+    }
+    let Some(latest_dir) = session_directory(&latest) else {
+        return RevalidateOutcome::Unavailable;
+    };
+    let Some(latest_project) = latest["projectID"].as_str().filter(|s| !s.is_empty()) else {
+        return RevalidateOutcome::Unavailable;
+    };
+    if !same_directory(latest_dir, &owned.directory) || latest_project != owned.project_id {
+        return RevalidateOutcome::Unavailable;
+    }
+    let still_owned = timeout_at(deadline, owned_location(app, &owned.workspace, latest_dir)).await.unwrap_or(false);
+    if !still_owned || !is_current(app, wid, owned) {
+        return RevalidateOutcome::Unavailable;
+    }
+    RevalidateOutcome::Ok
+}
+
 async fn resolve_owned_session(app: &Shared, wid: &str, session_id: &str, deadline: Instant) -> ResolveOutcome {
     if session_id.starts_with("ses_cn_schedule_") {
         return ResolveOutcome::Forbidden;
@@ -265,10 +323,7 @@ async fn resolve_owned_session(app: &Shared, wid: &str, session_id: &str, deadli
         Ok(Err((Status::NOT_FOUND, _))) => return ResolveOutcome::NotFound,
         _ => return ResolveOutcome::Unavailable,
     };
-    if session["metadata"].get("codenomad.schedule-carrier").is_some()
-        || session["model"]["providerID"].as_str() == Some("codenomad-missions-local")
-        || session["title"].as_str() == Some("Mission schedule carrier")
-    {
+    if is_schedule_carrier(&session) {
         return ResolveOutcome::Forbidden;
     }
     let Some(directory) = session_directory(&session).map(str::to_owned) else {
@@ -418,7 +473,13 @@ pub(crate) async fn list(
         }
     }
 
-    no_store(Json(json!({ "status": "ok", "automations": automations })).into_response())
+    match revalidate_owned_session(&app, &wid, &session_id, &owned, deadline).await {
+        RevalidateOutcome::Ok => no_store(Json(json!({ "status": "ok", "automations": automations })).into_response()),
+        RevalidateOutcome::Forbidden => {
+            no_store(error(Status::FORBIDDEN, "Session does not belong to workspace").into_response())
+        }
+        RevalidateOutcome::Unavailable => no_store(Json(json!({ "status": "unavailable" })).into_response()),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -503,6 +564,24 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
                 .into_response(),
         );
     }
+    match revalidate_owned_session(&app, &wid, &session_id, &owned, deadline).await {
+        RevalidateOutcome::Ok => {}
+        RevalidateOutcome::Forbidden => {
+            return no_store(
+                (
+                    Status::FORBIDDEN,
+                    Json(json!({ "status": "error", "error": "Session does not belong to workspace" })),
+                )
+                    .into_response(),
+            );
+        }
+        RevalidateOutcome::Unavailable => {
+            return no_store(
+                (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not update the automation" })))
+                    .into_response(),
+            );
+        }
+    }
 
     let (method, target_path) = match action {
         Action::Pause => (Method::POST, format!("/api/experimental/automation/{automation_id}/pause")),
@@ -530,6 +609,12 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
             json!({ "status": "error", "error": "Could not update the automation" })
         };
         return no_store((Status::BAD_GATEWAY, Json(payload)).into_response());
+    }
+    if !is_current(&app, &wid, &owned) {
+        return no_store(
+            (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not update the automation" })))
+                .into_response(),
+        );
     }
     if matches!(action, Action::Delete) {
         return no_store(Json(json!({ "status": "ok" })).into_response());
@@ -602,5 +687,189 @@ mod tests {
         assert_eq!(projected.automation["runCount"], 36);
         assert!(projected.automation["nextDueAt"].as_f64().is_some());
         assert!(projected.automation.get("secret").is_none());
+    }
+
+    #[tokio::test]
+    async fn list_revalidates_session_toctou_and_fails_closed_on_move_or_carrier_change() {
+        use axum::{Router, extract::State as AxState, routing::get};
+        use std::sync::Mutex;
+
+        struct FakeAuto {
+            session_calls: usize,
+            second_directory: Option<String>,
+            second_carrier: bool,
+            remove_workspace_on_list: bool,
+            wid: uuid::Uuid,
+            app_slot: Option<Arc<App>>,
+        }
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("automations-toctou-1821")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let foreign = dunce::canonicalize(crate::shared::test_dir("automations-foreign-1821")).unwrap();
+        let foreign_str = foreign.to_string_lossy().into_owned();
+
+        let run_case = |second_directory: Option<String>, second_carrier: bool, remove_workspace_on_list: bool| {
+            let dir = dir.clone();
+            let dir_str = dir_str.clone();
+            async move {
+                let wid = uuid::Uuid::new_v4();
+                let st = Arc::new(Mutex::new(FakeAuto {
+                    session_calls: 0,
+                    second_directory,
+                    second_carrier,
+                    remove_workspace_on_list,
+                    wid,
+                    app_slot: None,
+                }));
+                let d_ses = dir_str.clone();
+                let d_list = dir_str.clone();
+                let router = Router::new()
+                    .route(
+                        "/api/session/{id}",
+                        get(move |AxState(st): AxState<Arc<Mutex<FakeAuto>>>| {
+                            let d = d_ses.clone();
+                            async move {
+                                let mut g = st.lock().unwrap();
+                                g.session_calls += 1;
+                                let is_second = g.session_calls >= 2;
+                                let loc = if is_second { g.second_directory.clone().unwrap_or(d) } else { d };
+                                let title = if is_second && g.second_carrier {
+                                    "Mission schedule carrier"
+                                } else {
+                                    "Ordinary session"
+                                };
+                                Json(json!({
+                                    "data": {
+                                        "id": "ses_a",
+                                        "projectID": "proj_1",
+                                        "title": title,
+                                        "location": { "directory": loc }
+                                    }
+                                }))
+                            }
+                        }),
+                    )
+                    .route(
+                        "/api/experimental/automation",
+                        get(move |AxState(st): AxState<Arc<Mutex<FakeAuto>>>| {
+                            let d = d_list.clone();
+                            async move {
+                                {
+                                    let g = st.lock().unwrap();
+                                    if g.remove_workspace_on_list
+                                        && let Some(app) = &g.app_slot
+                                    {
+                                        app.inner.lock().unwrap().workspaces.retain(|w| w.id != g.wid);
+                                    }
+                                }
+                                let rows: Vec<Value> = (0..5)
+                                    .map(|i| {
+                                        json!({
+                                            "id": format!("aut_{i}"),
+                                            "name": format!("Check {i}"),
+                                            "projectID": "proj_1",
+                                            "directory": d,
+                                            "sessionID": "ses_a",
+                                            "status": "active",
+                                            "trigger": { "type": "every", "every": "5 minutes" },
+                                            "tz": "UTC",
+                                            "action": { "type": "shell", "command": "echo hi" },
+                                            "runCount": 1,
+                                            "time": { "created": 1000, "updated": 1000 }
+                                        })
+                                    })
+                                    .collect();
+                                Json(json!({ "data": rows }))
+                            }
+                        }),
+                    )
+                    .with_state(st.clone());
+
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                tokio::spawn(async move {
+                    axum::serve(listener, router).await.unwrap();
+                });
+
+                let auth = crate::auth::Auth::new(crate::auth::Settings {
+                    username: "opencode".into(),
+                    password: None,
+                    file: None,
+                    cookie: "cn".into(),
+                    token: false,
+                    skip: true,
+                    managed_local: false,
+                    idle: Duration::from_secs(60),
+                    absolute: Duration::from_secs(60),
+                })
+                .unwrap();
+                let (tx, _rx) = tokio::sync::mpsc::channel(1);
+                let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+                    dir.join("config.yaml").to_str().unwrap(),
+                ));
+                let app = Arc::new(App::new(
+                    auth,
+                    0,
+                    dir.clone(),
+                    dir.clone(),
+                    false,
+                    settings,
+                    Value::Null,
+                    crate::opencode::Native::test_connection(addr),
+                    std::path::PathBuf::new(),
+                    None,
+                    crate::files::watch::Watches::new(tx),
+                    None,
+                ));
+                app.inner.lock().unwrap().workspaces.push(Workspace {
+                    id: wid,
+                    request_id: None,
+                    path: dir.clone(),
+                    name: None,
+                    status: "ready",
+                    proxy_path: format!("/workspaces/{wid}/instance"),
+                    binary_id: std::path::PathBuf::new(),
+                    binary_label: String::new(),
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                    location: json!({ "directory": dir_str }),
+                    temporary: None,
+                });
+                st.lock().unwrap().app_slot = Some(app.clone());
+
+                let resp = list(
+                    State(app),
+                    Path((wid.to_string(), "ses_a".into())),
+                    Extension(Principal(tokio_util::sync::CancellationToken::new())),
+                )
+                .await;
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let calls = st.lock().unwrap().session_calls;
+                (status, body, calls)
+            }
+        };
+
+        // 1. Clean read succeeds after revalidation (2 session.get calls: initial + post-loop revalidate).
+        let (status, body, calls) = run_case(None, false, false).await;
+        assert_eq!(status, Status::OK);
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["automations"].as_array().unwrap().len(), 5);
+        assert_eq!(calls, 2);
+
+        // 2. Session moved to foreign directory mid-read fails closed as unavailable.
+        let (status, body, _) = run_case(Some(foreign_str), false, false).await;
+        assert_eq!(status, Status::OK);
+        assert_eq!(body, json!({ "status": "unavailable" }));
+
+        // 3. Session became a schedule carrier mid-read returns 403.
+        let (status, _, _) = run_case(None, true, false).await;
+        assert_eq!(status, Status::FORBIDDEN);
+
+        // 4. Workspace closed mid-read fails closed as unavailable.
+        let (status, body, _) = run_case(None, false, true).await;
+        assert_eq!(status, Status::OK);
+        assert_eq!(body, json!({ "status": "unavailable" }));
     }
 }

@@ -128,6 +128,7 @@ fn workspace_event_bytes(event: &WorkspaceEvent) -> usize {
         }),
         WorkspaceEvent::NativeFilesystemChanged { workspace_id }
         | WorkspaceEvent::WorktreesChanged { workspace_id }
+        | WorkspaceEvent::ShellExited { workspace_id }
         | WorkspaceEvent::Stopped { workspace_id, .. } => workspace_id.len() + 64,
         WorkspaceEvent::IntegrationsChanged {
             workspace_id,
@@ -755,6 +756,7 @@ impl CatalogueWatch {
                 | WorkspaceEvent::WorktreesChanged { workspace_id }
                 | WorkspaceEvent::SessionMoved { workspace_id, .. }
                 | WorkspaceEvent::ServicesConfigChanged { workspace_id }
+                | WorkspaceEvent::ShellExited { workspace_id }
                 | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
                 | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
                 | WorkspaceEvent::Stopped { workspace_id, .. } => {
