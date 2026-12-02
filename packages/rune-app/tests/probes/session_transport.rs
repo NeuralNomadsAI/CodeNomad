@@ -154,6 +154,7 @@ pub fn contract() {
             | Event::AgentControl(_)
             | Event::ObservedRunning { .. }
             | Event::ShellObserved { .. }
+            | Event::ExternalRequestResolved { .. }
             | Event::Workspace(_)
             | Event::Preferences(_)
             | Event::Reasoning(..)
@@ -161,12 +162,10 @@ pub fn contract() {
             | Event::SessionUsage(_)
             | Event::FamilyUsage(_)
             | Event::PromptAcknowledged { .. }
-            | Event::ShellObserved { .. }
             | Event::Tool(..)
             | Event::Inbox { .. }
             | Event::InboxDelta(_)
             | Event::InboxFailed
-            | Event::ShellObserved { .. }
             | Event::PagingFailed => {}
             Event::Message(message) => {
                 assert!(
