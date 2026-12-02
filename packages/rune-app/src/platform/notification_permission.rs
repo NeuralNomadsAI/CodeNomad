@@ -1,3 +1,5 @@
+// Variants constructed per platform and matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Permission {
     Unsupported,

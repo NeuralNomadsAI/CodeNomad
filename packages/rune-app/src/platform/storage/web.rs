@@ -336,6 +336,7 @@ impl Store {
             .filter(|text| text.len() <= OUTLINE_BYTES)
             .map(String::into_bytes))
     }
+    #[cfg(test)]
     pub fn start_save_outlines(
         &self,
         bytes: Vec<u8>,
@@ -368,6 +369,7 @@ impl Store {
                 .map_err(|_| "outline write failed".into())
         }
     }
+    #[cfg(test)]
     pub async fn save_outlines(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save_outlines(bytes).await
     }
@@ -387,6 +389,7 @@ impl Store {
             store.save_now(&bytes)
         }
     }
+    #[cfg(test)]
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save(bytes).await
     }

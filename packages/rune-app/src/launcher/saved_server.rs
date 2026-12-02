@@ -62,6 +62,7 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rebind_home_server(
     l: &mut Launcher,
     verified: Backend,

@@ -161,6 +161,7 @@ impl Setting {
         changed
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_pending_write(&self) -> bool {
         self.pending.is_some() || matches!(self.flight, Some((_, Some(_), _)))
     }
@@ -170,10 +171,12 @@ impl Setting {
         self.review.writing()
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_unconfirmed_entry_write(&self) -> bool {
         self.review.has_unconfirmed_write()
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.has_pending_write()
             || self.unconfirmed_desired.is_some()

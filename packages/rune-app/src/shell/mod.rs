@@ -320,26 +320,29 @@ pub(super) fn panel_keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> 
         && s.shell.close_floating(tx)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn set_zoom(s: &mut State, zoom: f32, tx: &mut Tx) {
     let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
     if (s.ui_zoom - clamped).abs() >= 1e-4 {
         s.ui_zoom = clamped;
-        #[cfg(not(target_arch = "wasm32"))]
         crate::platform::window_placement::set_live_zoom(clamped);
         tx.instant();
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn zoom_in(s: &mut State, tx: &mut Tx) {
     let next = ((s.ui_zoom + rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
     set_zoom(s, next, tx);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn zoom_out(s: &mut State, tx: &mut Tx) {
     let next = ((s.ui_zoom - rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
     set_zoom(s, next, tx);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn zoom_reset(s: &mut State, tx: &mut Tx) {
     set_zoom(s, 1.0, tx);
 }

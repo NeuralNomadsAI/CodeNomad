@@ -130,15 +130,9 @@ fn scope(backend: &Backend) -> (&str, &str) {
 }
 
 impl Host {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn covers_status(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active_panel().is_some()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
+        self.active_panel().is_some()
     }
 
     pub(crate) fn installed(&self) -> &[Package] {

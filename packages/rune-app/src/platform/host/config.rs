@@ -476,6 +476,7 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
         .collect()
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> {
     let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     let profile = crate::platform::data_profiles::active().ok()?;
@@ -511,6 +512,7 @@ pub(crate) fn standalone_state_directory_with_env(
     standalone_state_directory_for(backend_base, inherited, &home, &profile)
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn standalone_state_directory_for(
     backend_base: &str,
     inherited: &BTreeMap<OsString, OsString>,

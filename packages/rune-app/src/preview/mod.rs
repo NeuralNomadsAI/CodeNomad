@@ -40,6 +40,8 @@ mod stub;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;
+// Viewport presets are desktop-only; Preset::default remains shared with preview state.
+#[allow(dead_code)]
 pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -138,6 +140,7 @@ impl Host {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn attach_window(s: &mut State, window: WindowHandle) {
     s.preview.window = Some(window);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

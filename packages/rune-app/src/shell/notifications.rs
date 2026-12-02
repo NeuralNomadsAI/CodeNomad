@@ -526,33 +526,38 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             continue;
         }
-        let Some(index) = s
-            .notifications
-            .routes
-            .iter()
-            .position(|(entry, _, _)| *entry == id)
-        else {
-            continue;
-        };
-        let (_, clicked, _) = s.notifications.routes.remove(index).unwrap();
-        if ticket != s.notifications.navigation_ticket() {
-            continue;
+        #[cfg(target_os = "android")]
+        let _ = ticket;
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(index) = s
+                .notifications
+                .routes
+                .iter()
+                .position(|(entry, _, _)| *entry == id)
+            else {
+                continue;
+            };
+            let (_, clicked, _) = s.notifications.routes.remove(index).unwrap();
+            if ticket != s.notifications.navigation_ticket() {
+                continue;
+            }
+            // The click can restore its locally owned window while the conversation is revalidated.
+            // Doing so immediately also preserves short-lived compositor tokens.
+            s.notifications.focus(token);
+            target = None;
+            s.notifications.click_wait = None;
+            s.notifications.click_check =
+                crate::workspace::check_notification(s, &clicked).map(|check| {
+                    (
+                        Click {
+                            target: clicked,
+                            ticket,
+                        },
+                        check,
+                    )
+                });
         }
-        // The click can restore its locally owned window while the conversation is revalidated.
-        // Doing so immediately also preserves short-lived compositor tokens.
-        s.notifications.focus(token);
-        target = None;
-        s.notifications.click_wait = None;
-        s.notifications.click_check =
-            crate::workspace::check_notification(s, &clicked).map(|check| {
-                (
-                    Click {
-                        target: clicked,
-                        ticket,
-                    },
-                    check,
-                )
-            });
     }
     if let Some(waiting) = s.notifications.click_wait.take()
         && waiting.ticket == s.notifications.navigation_ticket()

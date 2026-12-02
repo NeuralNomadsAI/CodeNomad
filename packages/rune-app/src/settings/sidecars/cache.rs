@@ -7,7 +7,7 @@ use codenomad_client::{
 };
 
 impl SharedSideCars {
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_os = "android", test))]
     pub(in crate::settings) fn has_unconfirmed(&self) -> bool {
         self.uncertain.is_some()
     }

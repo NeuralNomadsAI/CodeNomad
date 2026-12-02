@@ -116,6 +116,7 @@ pub(crate) fn scroll_controls_in_timeline_corner(s: &crate::State) -> bool {
         .scroll_controls_in_timeline_corner()
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn toggle_message_timeline(s: &crate::State) -> bool {
     use preferences::behavior::GeneralToggle;
     let mut prefs = s.settings.shared.borrow_mut();

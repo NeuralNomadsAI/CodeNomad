@@ -35,6 +35,8 @@ const MAX_CHOICE_BYTES: u64 = 257;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 const MAX_RECEIPT_BYTES: u64 = 4096;
 
+// Hex device engine is desktop-only; Api remains shared across web and desktop.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::settings) enum DeviceEngine {
     Api,
@@ -79,6 +81,8 @@ enum DeviceReply {
     },
 }
 
+// Reading and selecting states are used on desktop native builds.
+#[allow(dead_code)]
 #[derive(Default)]
 pub(in crate::settings) struct DeviceSpeech {
     pub(super) loaded: bool,

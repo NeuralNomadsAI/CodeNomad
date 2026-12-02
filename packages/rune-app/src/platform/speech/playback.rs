@@ -1,6 +1,8 @@
 //! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Unix native players).
 use codenomad_client::{Receiver, Wake};
 
+// Constructed on desktop and web; matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackOutcome {
     Finished,

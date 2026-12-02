@@ -38,6 +38,8 @@ pub(crate) fn bump_capabilities_change_epoch() {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Picker {
+    // Constructed on desktop native builds; matched cross-platform.
+    #[allow(dead_code)]
     DeviceEngine,
     PlaybackMode,
     TtsFormat,

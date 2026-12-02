@@ -170,10 +170,10 @@ fn is_application_bundle(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("app") || ext.eq_ignore_ascii_case("workflow"))
 }
 
+// Variants constructed per platform and matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenError {
-    // Constructed on non-desktop targets and in tests; matched cross-platform.
-    #[allow(dead_code)]
     Unavailable,
     CheckoutUnavailable,
     WorktreeChanged,

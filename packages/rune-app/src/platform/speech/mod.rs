@@ -16,6 +16,8 @@ pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_
 /// Authoritative dictation routing decision based on the desktop `choice.json` preference.
 /// When `Hex` is selected (or the preference file cannot be read), dictation MUST NEVER
 /// fall back to uploading audio to a cloud speech API.
+// Variants constructed on desktop and matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DictationRoute {
     Api,
@@ -259,9 +261,6 @@ pub(crate) fn dictation_route() -> DictationRoute {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn invalidate_dictation_route_cache(_wake: Option<codenomad_client::Wake>) {}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn update_cached_dictation_route(_route: DictationRoute) {}
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn authorize_api_upload() -> bool {

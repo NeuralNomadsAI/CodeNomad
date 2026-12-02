@@ -84,6 +84,7 @@ pub(crate) fn has_pending_install() -> bool {
 
 /// Cancels a pending update install (for example when the user aborts closing Preferences),
 /// cleaning up all staged files and releasing the update lease.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn cancel_pending_install() {
     SHUTDOWN_REQUESTED.store(false, Ordering::Release);
     let pending = pending_install_slot()

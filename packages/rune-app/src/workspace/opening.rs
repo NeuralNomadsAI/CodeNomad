@@ -221,6 +221,7 @@ impl Openings {
             })
             .collect()
     }
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn allow_cleanup(&self) {
         if let Ok(mut state) = self.state() {
             if !state.cleanup_allowed {
@@ -250,6 +251,7 @@ impl Openings {
             })
             .unwrap_or_default()
     }
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn settled(&self) -> bool {
         self.state()
             .is_ok_and(|s| s.entries.iter().all(|c| !c.revoked || c.settled()))

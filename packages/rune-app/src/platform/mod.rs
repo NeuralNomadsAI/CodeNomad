@@ -3,7 +3,9 @@
 pub(crate) mod automation;
 pub(crate) mod collation;
 mod connection;
+// Desktop profile-management UI is gated off Android; active()/linked()/presence remain used there.
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
 pub(crate) mod data_profiles;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_file;
@@ -78,6 +80,7 @@ pub use boot::LocalHost;
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::ManagedRenewal;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum ManagedRenewal {
     Renewed(crate::backend::Backend),

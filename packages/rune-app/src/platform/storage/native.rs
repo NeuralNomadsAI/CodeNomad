@@ -420,6 +420,7 @@ pub struct Store {
     manages_profile: bool,
     state_lock: std::sync::Arc<std::sync::Mutex<()>>,
     file_drafts_lock: std::sync::Arc<std::sync::Mutex<()>>,
+    #[cfg(not(target_os = "android"))]
     preferences_frame_lock: std::sync::Arc<std::sync::Mutex<()>>,
     staged: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     staged_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -762,11 +763,13 @@ impl Store {
         })
         .await?
     }
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn preferences_frame(&self) -> Option<Vec<u8>> {
         let _guard = self.preferences_frame_lock.lock().ok()?;
         self.files.load_file("preferences.json", 512).ok().flatten()
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn save_preferences_frame(&self, bytes: &[u8]) -> Result<()> {
         let _guard = self
             .preferences_frame_lock
@@ -907,6 +910,7 @@ impl Store {
             manages_profile,
             state_lock: Default::default(),
             file_drafts_lock: Default::default(),
+            #[cfg(not(target_os = "android"))]
             preferences_frame_lock: Default::default(),
             staged: Default::default(),
             staged_seq: Default::default(),
@@ -916,6 +920,7 @@ impl Store {
         };
         Ok(store)
     }
+    #[cfg(any(not(target_os = "android"), test))]
     pub async fn load(&self) -> Result<Option<Vec<u8>>> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();

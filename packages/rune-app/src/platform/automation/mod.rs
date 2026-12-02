@@ -11,8 +11,11 @@ pub(crate) mod restart;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+// Secondary desktop windows are gated off Android; window_status remains shared.
+#[allow(dead_code)]
 mod windows;
 
+#[cfg(not(target_os = "android"))]
 pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
 
 use crate::State;
@@ -527,6 +530,7 @@ pub(crate) fn has_valid_relaunch_handoff() -> bool {
 }
 
 /// True when a scoped automation relaunch is queued for process exit.
+#[allow(dead_code)]
 pub(crate) fn has_pending_relaunch() -> bool {
     lock_recover(&global().pending_relaunch).is_some()
 }

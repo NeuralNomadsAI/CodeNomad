@@ -5,11 +5,16 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
+#[cfg(not(target_os = "android"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::{Receiver, Sender, Wake, bounded};
+#[cfg(not(target_os = "android"))]
+use codenomad_client::bounded;
+use codenomad_client::{Receiver, Sender, Wake};
 
 use super::CaptureError;
 
+// Constructed on desktop and web; matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum LiveAudioEvent {
     InputPcm { pcm_base64: String, rms: f32 },
@@ -17,6 +22,7 @@ pub enum LiveAudioEvent {
     Error(CaptureError),
 }
 
+#[allow(dead_code)]
 pub(crate) enum LiveOutputCommand {
     Chunk { generation: u64, bytes: Vec<u8> },
     Flush,
@@ -116,6 +122,7 @@ pub fn pcm16_rms(pcm: &[u8]) -> f32 {
     ((sum / samples as f64).sqrt() as f32 * 4.0).clamp(0.0, 1.0)
 }
 
+#[cfg(not(target_os = "android"))]
 fn zero_pcm_base64(byte_len: usize) -> String {
     let aligned = (byte_len & !1).max(2);
     STANDARD.encode(vec![0u8; aligned])

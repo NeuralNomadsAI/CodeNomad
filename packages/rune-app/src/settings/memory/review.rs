@@ -543,6 +543,7 @@ impl Review {
         self.pending.is_some() || self.write.is_some()
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.writing() || !self.unconfirmed_writes.is_empty()
     }

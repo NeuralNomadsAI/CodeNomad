@@ -9,10 +9,9 @@ pub(crate) mod meta;
 #[cfg(all(test, target_os = "windows"))]
 pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use desktop_updates::{
-    start_install as start_desktop_update_install_for_version,
-    trigger_check as trigger_desktop_update_check,
-};
+pub(crate) use desktop_updates::start_install as start_desktop_update_install_for_version;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) use desktop_updates::trigger_check as trigger_desktop_update_check;
 pub(crate) mod disconnected;
 mod folders;
 pub(crate) mod github_stars;
@@ -91,9 +90,9 @@ pub use sessions::{
 };
 use std::{collections::HashSet, future::Future};
 pub(crate) use stream::{can_retry_detached_workspace, retry_detached_reconcile};
-pub(crate) use version::{
-    UpdateOffer, VersionMeta, server_update_offer, update_backend, update_offer,
-};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use version::UpdateOffer;
+pub(crate) use version::{VersionMeta, server_update_offer, update_backend, update_offer};
 pub(crate) use visits::Visits;
 
 /// Whether the server sees this client from another machine (`localRequest: false`); while
@@ -372,15 +371,9 @@ impl Launcher {
             false
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn state_directory(&self) -> Option<std::path::PathBuf> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.host.as_ref().and_then(|h| h.state_directory())
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
+        self.host.as_ref().and_then(|h| h.state_directory())
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn has_owned_server(&self) -> bool {

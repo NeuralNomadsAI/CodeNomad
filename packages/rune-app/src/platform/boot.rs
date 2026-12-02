@@ -447,6 +447,8 @@ fn run_owner_loop<C>(
             Err(_) => break,
         }
     }
+    #[cfg(target_os = "android")]
+    let _ = forced;
     #[cfg(not(target_os = "android"))]
     if keep_alive_while_attached && !forced && !force_stop.load(Ordering::SeqCst) {
         loop {

@@ -659,7 +659,7 @@ impl Controls {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(super) fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,

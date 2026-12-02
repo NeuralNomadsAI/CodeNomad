@@ -24,16 +24,17 @@ pub struct RecordedAudio {
     pub canonical_wav: bool,
 }
 
+// Variants constructed per platform and matched cross-platform.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureError {
     Unavailable,
-    // Constructed on macOS, Linux, and wasm32; matched cross-platform.
-    #[allow(dead_code)]
     PermissionDenied,
     Empty,
     Failed,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureEvent {
     Started,

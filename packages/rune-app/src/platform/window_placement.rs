@@ -21,6 +21,8 @@ struct Live {
     window: WindowHandle,
     path: PathBuf,
     reset: Option<(String, Frame)>,
+    // Read during desktop window frame restore; written cross-platform.
+    #[allow(dead_code)]
     before_mutation: Option<Frame>,
     #[cfg(not(target_os = "android"))]
     observed: Option<Frame>,
@@ -182,6 +184,7 @@ pub(crate) fn set_live_zoom(ui_zoom: f32) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn attach(window: WindowHandle) {
     let Some(path) = frame_path(false) else {
         return;
