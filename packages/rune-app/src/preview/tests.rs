@@ -587,3 +587,135 @@ fn another_tab_takes_a_floating_preview_only_through_the_revision_checked_transf
     assert!(!detached::is_detached(&rt.state, "direct-session"));
     assert_eq!(owner(&rt.state), "other");
 }
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn hidden_or_minimized_previews_do_not_request_idle_native_wake() {
+    // Pure gating matrix: docked requires active + showing + unoccluded + visible; detached requires visible.
+    assert!(should_wake_native(true, true, false, true, false));
+    assert!(!should_wake_native(true, false, false, true, false));
+    assert!(!should_wake_native(true, true, true, true, false));
+    assert!(!should_wake_native(true, true, false, false, false));
+    assert!(should_wake_native(false, false, true, false, true));
+    assert!(!should_wake_native(false, false, false, false, false));
+
+    // Detached preview with a hidden/unready window never triggers native idle wake.
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(!detached::is_native_visible(&rt.state));
+    assert!(!needs_native_wake(&rt.state));
+}
+
+#[test]
+fn closing_tab_evicts_released_unowned_sessions_from_preview_cache() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "ses-evict".into(),
+        SessionPreview::new("http://localhost:3000/".into(), false),
+    );
+    s.preview
+        .owners
+        .request("ses-evict", MAIN_WINDOW_ID, "tab-a", None);
+    s.preview.shown.insert(("tab-a".into(), "ses-evict".into()));
+
+    on_tab_closed(&mut s, "tab-a");
+    assert!(
+        !s.preview.sessions.contains_key("ses-evict"),
+        "released unowned preview session must be evicted when its tab closes"
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn detached_preview_closes_on_project_switch_or_launcher_return_and_localizes_errors() {
+    let mut s = test_state();
+    let mut l = crate::launcher::Launcher::fixture();
+    l.project = Some(crate::catalog::Project {
+        id: "ws-1".into(),
+        path: "/repo-1".into(),
+        temporary: false,
+    });
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(l)),
+    };
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+
+    // Invalid URL errors on a detached preview follow app_locale rather than English fallback.
+    let fr_invalid = strings::with_locale("fr", || {
+        strings::t("sessionPreview.open.invalidUrl").to_owned()
+    });
+    let en_invalid = strings::with_locale("en", || {
+        strings::t("sessionPreview.open.invalidUrl").to_owned()
+    });
+    assert_ne!(fr_invalid, en_invalid);
+    crate::settings::fixture_settings(&rt.state, serde_json::json!({ "locale": "fr" }));
+    assert_eq!(crate::settings::app_locale(&rt.state), "fr");
+    rt.update(|s, tx| {
+        open_session_preview(s, "direct-session", "direct", Some("ftp://bad"), None, tx)
+    });
+    assert_eq!(
+        rt.state
+            .preview
+            .sessions
+            .get("direct-session")
+            .and_then(|entry| entry.error.as_deref()),
+        Some(fr_invalid.as_str())
+    );
+
+    // Switching the owning tab to a different project closes the detached preview and releases ownership.
+    rt.state.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
+        id: "ws-2".into(),
+        path: "/repo-2".into(),
+        temporary: false,
+    });
+    detached::sync_hold(&mut rt.state);
+    assert!(
+        !detached::is_detached(&rt.state, "direct-session"),
+        "switching project on the owning tab must close its detached preview"
+    );
+    assert!(rt.state.preview.owners.get("direct-session").is_none());
+
+    // Returning the owning tab to the launcher also closes the detached preview cleanly.
+    rt.state.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
+        id: "ws-1".into(),
+        path: "/repo-1".into(),
+        temporary: false,
+    });
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+    if let crate::Screen::Chat { launcher: Some(l) } =
+        std::mem::replace(&mut rt.state.screen, crate::Screen::Chat { launcher: None })
+    {
+        rt.state.screen = crate::Screen::Launcher(l);
+    }
+    detached::sync_hold(&mut rt.state);
+    assert!(
+        !detached::is_detached(&rt.state, "direct-session"),
+        "returning to launcher must close the detached preview"
+    );
+}

@@ -150,6 +150,22 @@ impl Cache {
         self.launcher_visible
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn workspace_stopped(&self, workspace_id: &str) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| files.stopped && files.workspace_id() == workspace_id)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn is_hold_suspended(&self) -> bool {
+        self.stream_offline
+            || self.phase.reconnecting()
+            || self.phase == Phase::Failed
+            || self.launcher_visible
+            || self.files.as_ref().is_some_and(|files| !files.is_online())
+    }
+
     fn is_detached(&self) -> bool {
         self.launcher_visible && self.incoming.is_none()
     }

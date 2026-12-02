@@ -65,6 +65,8 @@ use lifecycle::busy;
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use lifecycle::revoke_cached_sessions;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) use lifecycle::{TabHoldState, inactive_tab_hold_state};
 pub use lifecycle::{
     active_session, connected, conversation_stream_clients_for, has_conversation_stream_for,
     input_ready, opened, prepare_open, resume, retry, schedule_catalogue,

@@ -6,6 +6,51 @@ use super::{
 use crate::platform;
 use std::collections::HashSet;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabHoldState {
+    Live,
+    Suspended,
+    Closed,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn inactive_tab_hold_state(
+    s: &State,
+    tab_key: &str,
+    workspace_id: Option<&str>,
+) -> TabHoldState {
+    let Some(ui) = s.workspace.as_ref() else {
+        return TabHoldState::Live;
+    };
+    let Some(entry) = ui.entries.iter().find(|entry| entry.key == tab_key) else {
+        return TabHoldState::Closed;
+    };
+    if let Some(ws_id) = workspace_id {
+        let same_project = entry
+            .project
+            .as_ref()
+            .is_some_and(|project| project.id == ws_id)
+            || (entry.project.is_none()
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.workspace == ws_id));
+        if !same_project
+            || entry
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.workspace_stopped(ws_id))
+        {
+            return TabHoldState::Closed;
+        }
+    }
+    if entry.cache.as_ref().is_some_and(Cache::is_hold_suspended) {
+        return TabHoldState::Suspended;
+    }
+    TabHoldState::Live
+}
+
 pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
     let ui = s.workspace.as_ref()?;
     let entry = ui.entries.get(ui.active)?;

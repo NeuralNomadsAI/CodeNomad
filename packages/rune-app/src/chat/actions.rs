@@ -51,6 +51,7 @@ pub struct Display {
             std::rc::Rc<super::tool_groups::Groups>,
         )>,
     >,
+    pub(super) local_images_cache: RefCell<super::document::LocalImagesCache>,
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
     #[cfg(test)]
@@ -252,6 +253,7 @@ impl Display {
         self.focused_key = None;
         self.task_focus_pinned.set(false);
         self.groups_cache.get_mut().take();
+        self.local_images_cache.get_mut().clear();
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -305,6 +307,7 @@ impl Display {
             self.focused_key = None;
             self.task_focus_pinned.set(false);
             self.groups_cache.get_mut().take();
+            self.local_images_cache.get_mut().clear();
         }
     }
 

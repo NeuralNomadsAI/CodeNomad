@@ -96,6 +96,28 @@ pub fn with_actions(tree: El, overlays: Vec<El>) -> El {
     rune_kit::root(tree, overlays)
 }
 
+/// Virtualized workspace tree rows with scroll anchoring disabled (`no_scroll_anchor`),
+/// so expanding/collapsing folders or updating row states never shifts the scroll position.
+pub fn rows<S: 'static>(
+    count: usize,
+    key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
+    let appearance = crate::layout::dark();
+    let palette = crate::palettes::current();
+    let estimated_height = tokens(appearance).metric("workspaceRow", "minHeight").px();
+    rune::col()
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .no_scroll_anchor()
+        .instant_changes()
+        .virtual_rows(count, estimated_height, key, move |state, index| {
+            crate::palettes::with_resolved(palette.clone(), || {
+                crate::layout::with_appearance(appearance, || build(state, index))
+            })
+        })
+}
+
 pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
     let t = tokens(dark);
     let m = |name| t.metric("workspaceRow", name).px();

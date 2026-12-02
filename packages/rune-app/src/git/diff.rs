@@ -1,4 +1,4 @@
-use crate::components::diff::{DiffMode, DiffState, FileDiff, parse};
+use crate::components::diff::{DiffMode, DiffOptions, DiffState, FileDiff, parse};
 use codenomad_client::git::Diff;
 use rune_theme_codenomad::git_diff::{Image, ImageCache};
 use std::borrow::Cow;
@@ -70,22 +70,6 @@ fn classify(before: &str, after: &str, old: &str, new: &str) -> Option<Hidden> {
     }
 }
 
-fn trimmed(model: &str) -> String {
-    // A final line of blanks stays a line, even if it contains no newline.
-    // Normalize every other line to the same convention for Myers comparisons.
-    let mut result = String::with_capacity(model.len());
-    for line in model.split_inclusive('\n') {
-        let text = line.strip_suffix('\n').unwrap_or(line);
-        result.push_str(trim(text));
-        if line.ends_with('\n') {
-            result.push('\n');
-        } else if trim(text).is_empty() {
-            result.push(' ');
-        }
-    }
-    result
-}
-
 fn text_diff(
     path: &str,
     before: &str,
@@ -100,35 +84,29 @@ fn text_diff(
     } else {
         3
     };
-    let mut file = FileDiff::from_texts_with_context(path, &old, &new, context);
-    if hide && !old.is_empty() && !new.is_empty() {
-        let (a, b) = (trimmed(&old), trimmed(&new));
-        if a != old || b != new {
-            let mut canonical = FileDiff::from_texts_with_context(path, &a, &b, context);
-            rune_theme_codenomad::git_diff::refine_word_changes(&mut canonical);
-            file.hunks = canonical.hunks;
-            let olds: Vec<_> = old.lines().collect();
-            let news: Vec<_> = new.lines().collect();
-            for line in file.hunks.iter_mut().flat_map(|h| &mut h.lines) {
-                let text = line
-                    .new
-                    .and_then(|n| news.get((n - 1) as usize))
-                    .or_else(|| line.old.and_then(|n| olds.get((n - 1) as usize)));
-                if let Some(text) = text {
-                    let offset = text.len() - text.trim_start_matches([' ', '\t']).len();
-                    line.changes.retain_mut(|range| {
-                        range.start += offset;
-                        range.end += offset;
-                        range.end <= text.len()
-                    });
-                    line.text = (*text).into();
-                }
+    let ignore_edge_whitespace = hide && !old.is_empty() && !new.is_empty();
+    let options = DiffOptions::new()
+        .context(context)
+        .ignore_edge_whitespace(ignore_edge_whitespace);
+    let mut file = FileDiff::from_texts_with(path, &old, &new, options);
+    rune_theme_codenomad::git_diff::refine_word_changes_with_options(
+        &mut file,
+        ignore_edge_whitespace,
+    );
+    if ignore_edge_whitespace && !file.hunks.is_empty() {
+        let news: Vec<_> = new.lines().collect();
+        for line in file
+            .hunks
+            .iter_mut()
+            .flat_map(|h| &mut h.lines)
+            .filter(|l| l.kind == rune_theme_codenomad::git_diff::LineKind::Context)
+        {
+            if let Some(n) = line.new
+                && let Some(text) = news.get((n - 1) as usize)
+            {
+                line.text = (*text).into();
             }
-        } else {
-            rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
         }
-    } else {
-        rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
     }
     // The Kit builds no rows for equal texts, including ignored whitespace. A
     // context-only hunk keeps the actual modified-side text readable/selectable.
@@ -457,6 +435,69 @@ mod tests {
         assert_eq!(
             text_diff("x", &blanks, "\t", true, false).1,
             Some(Hidden::Whitespace)
+        );
+    }
+
+    #[test]
+    fn hide_whitespace_single_pass_matches_trimmed_hunks_ranges_and_stats() {
+        let before =
+            "  fn alpha() {\n    let x = 1;  \n\tlet keep = true;\n    let y = foo(1, 2);\n  }\n";
+        let after =
+            "\tfn alpha() {\n\tlet x = 2;\n  let keep = true;\t\n\tlet y = foo(1, 3);\n  }\n";
+
+        let (file, notice) = text_diff("lib.rs", before, after, true, false);
+        assert_eq!(notice, None);
+        assert_eq!((file.additions(), file.deletions()), (2, 2));
+        assert_eq!(file.text(Side::Old), Some(before));
+        assert_eq!(file.text(Side::New), Some(after));
+        assert_eq!(file.hunks.len(), 1);
+
+        let lines = &file.hunks[0].lines;
+        // Context lines keep the modified side's original indentation.
+        assert_eq!(lines[0].kind, LineKind::Context);
+        assert_eq!(lines[0].text, "\tfn alpha() {");
+        assert_eq!(lines[3].kind, LineKind::Context);
+        assert_eq!(lines[3].text, "  let keep = true;\t");
+
+        // Changed lines highlight only the semantic token diff, not leading/trailing indentation.
+        let removed_x = &lines[1];
+        let added_x = &lines[2];
+        assert_eq!(removed_x.kind, LineKind::Removed);
+        assert_eq!(added_x.kind, LineKind::Added);
+        assert_eq!(
+            removed_x
+                .changes
+                .iter()
+                .map(|r| &removed_x.text[r.clone()])
+                .collect::<Vec<_>>(),
+            vec!["1"]
+        );
+        assert_eq!(
+            added_x
+                .changes
+                .iter()
+                .map(|r| &added_x.text[r.clone()])
+                .collect::<Vec<_>>(),
+            vec!["2"]
+        );
+
+        let removed_y = &lines[4];
+        let added_y = &lines[5];
+        assert_eq!(
+            removed_y
+                .changes
+                .iter()
+                .map(|r| &removed_y.text[r.clone()])
+                .collect::<Vec<_>>(),
+            vec!["2"]
+        );
+        assert_eq!(
+            added_y
+                .changes
+                .iter()
+                .map(|r| &added_y.text[r.clone()])
+                .collect::<Vec<_>>(),
+            vec!["3"]
         );
     }
 }

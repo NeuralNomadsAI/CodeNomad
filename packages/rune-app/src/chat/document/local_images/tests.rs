@@ -2074,3 +2074,85 @@ fn decoded_empty_alt_local_image_keeps_filename_accessible_label() {
         );
     });
 }
+
+#[test]
+fn prepare_caches_lifted_images_and_session_candidates_and_invalidates_on_changes() {
+    let stats = |s: &State| s.transcript_display.local_images_cache.borrow().stats();
+    let tool_1 = history::decode_message(&json!({
+        "id": "m1", "type": "assistant", "time": {"completed": 1},
+        "content": [{
+            "type": "tool", "id": "call-1", "name": "read",
+            "state": {
+                "status": "completed",
+                "input": {"filePath": "/tmp/chart.png"},
+                "content": [{"type": "file", "name": "chart.png", "mime": "image/png", "uri": format!("data:image/png;base64,{PNG_A}")}]
+            }
+        }]
+    }))
+    .unwrap();
+    let tool_2 = history::decode_message(&json!({
+        "id": "m2", "type": "assistant", "time": {"completed": 2},
+        "content": [{
+            "type": "tool", "id": "call-2", "name": "read",
+            "state": {
+                "status": "completed",
+                "input": {"filePath": "/tmp/chart2.png"},
+                "content": [{"type": "file", "name": "chart2.png", "mime": "image/png", "uri": format!("data:image/png;base64,{PNG_B}")}]
+            }
+        }]
+    }))
+    .unwrap();
+    let mut state = init();
+    state.messages = vec![tool_1.clone().into()];
+    let source = "Look at this:\n\n![Chart](/tmp/chart.png)";
+
+    // First frame parses once and scans session candidates once.
+    let plan_1 = prepare(&state, "frag-a", source, false, Conversation::Root);
+    assert_eq!(plan_1.stamp.len(), 1);
+    assert_eq!(stats(&state), (1, 1, 0));
+
+    // Repeated frames on unchanged text & revision hit both caches (0 parses, 0 scans).
+    for _ in 0..5 {
+        let plan = prepare(&state, "frag-a", source, false, Conversation::Root);
+        assert_eq!(plan.stamp.len(), 1);
+    }
+    assert_eq!(stats(&state), (1, 1, 0));
+
+    // Group-neutral text streaming deltas keep session_candidates warm while skipping scans.
+    state.revision += 1;
+    state.transcript_display.note_group_neutral_delta();
+    let _ = prepare(&state, "frag-a", source, false, Conversation::Root);
+    assert_eq!(stats(&state), (1, 1, 0));
+
+    // Text change invalidates lifted-image parse without rescanning unchanged session candidates.
+    let updated_source = "Look at both:\n\n![Chart](/tmp/chart.png)\n\n![Two](/tmp/chart2.png)";
+    let plan_before_tool2 = prepare(&state, "frag-a", updated_source, false, Conversation::Root);
+    assert_eq!(plan_before_tool2.stamp.len(), 1);
+    assert_eq!(stats(&state), (2, 1, 0));
+
+    // Tool update / new message invalidates session_candidates cache and resolves the second image.
+    state.messages = vec![tool_1.into(), tool_2.into()];
+    state.revision += 1;
+    let plan_after_tool2 = prepare(&state, "frag-a", updated_source, false, Conversation::Root);
+    assert_eq!(plan_after_tool2.stamp.len(), 2);
+    assert_eq!(stats(&state), (2, 2, 0));
+
+    // Subsequent frame hits both caches again.
+    let _ = prepare(&state, "frag-a", updated_source, false, Conversation::Root);
+    assert_eq!(stats(&state), (2, 2, 0));
+
+    // Truncated flag change invalidates the lifted-image parse key cleanly.
+    let _ = prepare(&state, "frag-a", updated_source, true, Conversation::Root);
+    assert_eq!(stats(&state), (3, 2, 0));
+
+    // Prose without "![" bypasses both caches completely.
+    let empty = prepare(
+        &state,
+        "frag-plain",
+        "plain prose without images",
+        false,
+        Conversation::Root,
+    );
+    assert!(empty.stamp.is_empty());
+    assert_eq!(stats(&state), (3, 2, 0));
+}
