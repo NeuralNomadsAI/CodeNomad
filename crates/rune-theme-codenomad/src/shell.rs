@@ -598,10 +598,15 @@ pub fn header_overflow_item<S: 'static>(
     let t = tokens(layout::dark());
     let press = Rc::new(press);
     let click = press.clone();
+    let min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        32.0
+    };
     row()
         .key(key)
         .w_full()
-        .min_h(32.0)
+        .min_h(min_h)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .items_center()

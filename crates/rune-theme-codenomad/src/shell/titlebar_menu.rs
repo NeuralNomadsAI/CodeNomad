@@ -212,19 +212,20 @@ pub fn titlebar_menu_popover<S: 'static>(
                     if !enabled || ev.mods != Mods::default() {
                         return false;
                     }
-                    match ev.key {
-                        Key::Right => {
-                            key_open(s, true, tx);
-                            if let Some(first) = first_sub_id {
-                                tx.focus(first, true);
-                            }
-                            true
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    let open_key = if rtl { Key::Left } else { Key::Right };
+                    let close_key = if rtl { Key::Right } else { Key::Left };
+                    if ev.key == open_key {
+                        key_open(s, true, tx);
+                        if let Some(first) = first_sub_id {
+                            tx.focus(first, true);
                         }
-                        Key::Left if open => {
-                            key_open(s, false, tx);
-                            true
-                        }
-                        _ => false,
+                        true
+                    } else if ev.key == close_key && open {
+                        key_open(s, false, tx);
+                        true
+                    } else {
+                        false
                     }
                 });
                 rows.push(item);
@@ -268,11 +269,13 @@ pub fn titlebar_menu_popover<S: 'static>(
                     true
                 }
                 Key::Left => {
-                    on_nav(s, false, tx);
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    on_nav(s, rtl, tx);
                     true
                 }
                 Key::Right => {
-                    on_nav(s, true, tx);
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    on_nav(s, !rtl, tx);
                     true
                 }
                 _ => false,
@@ -338,13 +341,14 @@ pub fn titlebar_menu_popover<S: 'static>(
                 if ev.mods != Mods::default() {
                     return false;
                 }
-                match ev.key {
-                    Key::Left | Key::Escape => {
-                        sub_toggle(s, false, tx);
-                        tx.focus(sub_anchor, true);
-                        true
-                    }
-                    _ => false,
+                let rtl = tx.key_direction() == rune::Direction::Rtl;
+                let close_key = if rtl { Key::Right } else { Key::Left };
+                if ev.key == close_key || ev.key == Key::Escape {
+                    sub_toggle(s, false, tx);
+                    tx.focus(sub_anchor, true);
+                    true
+                } else {
+                    false
                 }
             })
             .children(sub_rows);
@@ -437,6 +441,7 @@ fn build_item_row<S: 'static>(
             .child(
                 rune::icon(&icons::FORWARD, 12.0)
                     .color(t.color("text-muted"))
+                    .mirror_in_rtl()
                     .a11y_hidden(),
             );
     }
@@ -455,10 +460,122 @@ fn build_item_row<S: 'static>(
             let press = action.clone();
             item = item
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx))
-                .on_key(enter_action(Rc::new(move |s: &mut S, tx: &mut Tx| {
-                    action(s, tx)
-                })));
+                .on_key(crate::primitives::enter_or_space_action(action));
         }
     }
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Direction, Env, Runtime};
+
+    #[derive(Default)]
+    struct MenuApp {
+        sub_open: bool,
+        selected: usize,
+        nav_dirs: Vec<bool>,
+    }
+
+    #[test]
+    fn titlebar_menu_rtl_arrows_and_space_activation() {
+        let mut rt = Runtime::new(
+            MenuApp::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let entries = vec![
+                        TitlebarMenuEntry::Item {
+                            id: "item-act",
+                            label: "Action".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: None,
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        },
+                        TitlebarMenuEntry::Submenu {
+                            id: "item-sub",
+                            label: "More".into(),
+                            enabled: true,
+                            open: s.sub_open,
+                            on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
+                            items: vec![TitlebarMenuEntry::Item {
+                                id: "sub-first",
+                                label: "Nested".into(),
+                                enabled: true,
+                                checked: None,
+                                shortcut: None,
+                                on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 10),
+                            }],
+                        },
+                    ];
+                    titlebar_menu_popover(
+                        "menu-anchor",
+                        "menu-anchor",
+                        "File",
+                        entries,
+                        |_: &mut MenuApp, _| {},
+                        |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
+                        &mut layers,
+                    );
+                    let mut root = col()
+                        .w(400.0)
+                        .h(300.0)
+                        .dir(Direction::Rtl)
+                        .child(el().key("menu-anchor").size(40.0, 24.0).focusable(true));
+                    for layer in layers {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (400.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        // Space activates regular menu item.
+        rt.update(|_, tx| tx.focus("item-act", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.selected, 1, "Space must activate menu item");
+
+        // In RTL, Left on a non-submenu item navigates to next menu (forward = true).
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.nav_dirs, vec![true]);
+
+        let focused_key = |rt: &mut Runtime<MenuApp>| -> Option<String> {
+            let mut out = None;
+            rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+            out
+        };
+
+        // In RTL, Left on submenu item opens the submenu and focuses first child; Right closes it.
+        rt.update(|_, tx| tx.focus("item-sub", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert!(rt.state.sub_open, "Left in RTL must open submenu");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("sub-first"));
+
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert!(!rt.state.sub_open, "Right in RTL must close submenu");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("item-sub"));
+    }
 }

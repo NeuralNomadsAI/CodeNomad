@@ -5,9 +5,18 @@ use rune::{El, icon, row};
 
 pub fn close_button(dark: bool, hovered: bool) -> El {
     let t = tokens(dark);
+    let (w, h) = if crate::layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
     row()
-        .w(t.metric("windowIcon", "width").px())
-        .h(t.metric("windowIcon", "height").px())
+        .w(w)
+        .h(h)
         .radius(t.metric("windowIcon", "borderRadius").px())
         .center()
         .fill(if hovered {

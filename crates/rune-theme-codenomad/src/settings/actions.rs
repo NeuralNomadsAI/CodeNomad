@@ -442,6 +442,10 @@ pub fn icon_label_action<S: 'static>(
     } else {
         t.color("text-primary")
     };
+    let mut glyph_el = rune::icon(glyph, 14.0).color(ink).a11y_hidden();
+    if icon_kind == "back" {
+        glyph_el = glyph_el.mirror_in_rtl();
+    }
     let mut btn = row()
         .role("button")
         .label(label)
@@ -454,7 +458,7 @@ pub fn icon_label_action<S: 'static>(
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .motion(rune::Spring::NONE)
-        .child(rune::icon(glyph, 14.0).color(ink).a11y_hidden())
+        .child(glyph_el)
         .child(text(label).font(style).color(ink).a11y_hidden());
     if disabled {
         btn = btn.opacity(0.55);

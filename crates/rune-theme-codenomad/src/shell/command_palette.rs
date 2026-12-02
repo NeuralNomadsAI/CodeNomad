@@ -125,6 +125,7 @@ pub fn modal<S: 'static>(
         .child(list);
     k.elevate(surface, &k.elevation.overlay)
         .pin(Some(left), Some(top), None, None)
+        .unmirrored()
         .on_key(on_key)
         .focus_return(return_focus)
         .modal_tx(true, close)

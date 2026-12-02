@@ -76,12 +76,17 @@ pub fn automation_row<S: 'static>(
     } else {
         format!("{status_label} · {name} · {meta}")
     };
+    let summary_min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        24.0
+    };
     let summary_key = format!("automation-summary-{id}");
     let summary_btn = row()
         .key(&summary_key)
         .grow(1.0)
         .min_w(0.0)
-        .min_h(24.0)
+        .min_h(summary_min_h)
         .items_center()
         .gap(t.space(Space::Sm).px())
         .role("button")
@@ -159,10 +164,15 @@ pub fn automations_done_toggle<S: 'static>(
     let chev = crate::disclosure::chevron_rtl(expanded, 12.0).color(t.color("text-muted"));
     let action = Rc::new(press);
     let on_press = action.clone();
+    let toggle_min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        26.0
+    };
     let mut btn = row()
         .key("status-automations-done-toggle")
         .full_width()
-        .min_h(26.0)
+        .min_h(toggle_min_h)
         .items_center()
         .gap(t.space(Space::Xs).px())
         .pl(t.space(Space::Md).px())
@@ -172,6 +182,11 @@ pub fn automations_done_toggle<S: 'static>(
         .label(label)
         .expanded(expanded)
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .hover(t.color("surface-hover-overlay"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(enter_action(action))

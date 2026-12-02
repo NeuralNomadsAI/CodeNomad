@@ -12,7 +12,7 @@ pub fn history_row<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    history_action(name, &COMMIT, 2.0, content, disabled, press)
+    history_action(name, &COMMIT, 2.0, false, content, disabled, press)
 }
 
 pub fn history_back<S: 'static>(
@@ -23,6 +23,7 @@ pub fn history_back<S: 'static>(
         name.into(),
         &ARROW_LEFT,
         0.0,
+        true,
         text(name).text_role(TextRole::Small),
         false,
         press,
@@ -33,6 +34,7 @@ fn history_action<S: 'static>(
     name: String,
     glyph: &'static rune::Icon,
     icon_top: f32,
+    mirror_in_rtl: bool,
     content: El,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + Clone + 'static,
@@ -40,6 +42,10 @@ fn history_action<S: 'static>(
     let t = tokens(dark());
     let metric = |name| t.metric("gitHistoryRow", name).px();
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
+    let mut glyph_el = icon(glyph, t.length(crate::Length::Icon).px()).color(t.color("text-muted"));
+    if mirror_in_rtl {
+        glyph_el = glyph_el.mirror_in_rtl();
+    }
     let body = row()
         .full_width()
         .px(metric("paddingLeft"))
@@ -56,12 +62,7 @@ fn history_action<S: 'static>(
         .label(name)
         .focusable(!disabled)
         .disabled(disabled)
-        .child(
-            col()
-                .pt(icon_top)
-                .child(icon(glyph, t.length(crate::Length::Icon).px()).color(t.color("text-muted")))
-                .a11y_hidden(),
-        )
+        .child(col().pt(icon_top).child(glyph_el).a11y_hidden())
         .child(content.remaining().shrink().min_w(0.0).a11y_hidden());
     if disabled {
         body

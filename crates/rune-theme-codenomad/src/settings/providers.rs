@@ -78,7 +78,13 @@ pub fn tool_icon_button<S: 'static>(
         "volume" => &icons::VOLUME_2,
         _ => &icons::INFO,
     };
-    crate::primitives::control_icon_button(glyph, label, 34.0, disabled, 0.5, true, press)
+    if icon_kind == "back" {
+        crate::primitives::control_icon_button_mirrored(
+            glyph, label, 34.0, disabled, 0.5, true, press,
+        )
+    } else {
+        crate::primitives::control_icon_button(glyph, label, 34.0, disabled, 0.5, true, press)
+    }
 }
 
 /// Static lock indicator on environment-variable provider accounts (`PR30`).

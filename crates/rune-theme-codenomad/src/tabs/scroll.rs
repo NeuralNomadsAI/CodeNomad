@@ -596,7 +596,7 @@ pub(super) fn scroll_button<S: 'static>(
         &CHEVRON_LEFT
     };
     let border = t.metric("tabActive", "borderBottomWidth").px();
-    let inner_right = forward == rtl;
+    let inner_right = !forward;
     let sides = [
         0.0,
         if inner_right { border } else { 0.0 },

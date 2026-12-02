@@ -239,11 +239,6 @@ pub(super) fn tab_with_help<S: 'static>(
     } else {
         0.0
     };
-    let (left, right) = if catalogue::direction(locale) == "rtl" {
-        (end, start)
-    } else {
-        (start, end)
-    };
     let (id, action) = (tab.id.to_owned(), select);
     let mut slot = rune::row()
         .key(format!("occurrence-{}", tab.id))
@@ -275,13 +270,13 @@ pub(super) fn tab_with_help<S: 'static>(
         .border_sides(
             [
                 border,
-                right,
+                end,
                 if selected {
                     0.0
                 } else {
                     metric("borderBottomWidth")
                 },
-                left,
+                start,
             ],
             t.color("tab-border"),
         )

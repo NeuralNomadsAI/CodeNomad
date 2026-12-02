@@ -566,3 +566,66 @@ fn worktree_menu_is_440px_wide_with_full_path_copy_and_delete() {
         "disabled trigger with current_label must not flicker to Unavailable"
     );
 }
+
+#[test]
+fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
+    let mut rt = rune::Runtime::new(
+        0usize,
+        |selected, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                fit_modes(
+                    &["Files", "Changes", "History"],
+                    "View mode",
+                    Some(*selected),
+                    320.0,
+                    |state: &mut usize, idx, _| *state = idx,
+                )
+            })
+        },
+        (360.0, 80.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    fn find_accesskit<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_accesskit(child, key))
+    }
+    let is_checked = |tree: &serde_json::Value, key: &str| {
+        let node = find_accesskit(tree, key).unwrap_or_else(|| panic!("missing radio {key}"));
+        assert_eq!(node["role"], "radio-button");
+        node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "checked"))
+    };
+    let tree = rt.accessibility_json();
+    assert!(is_checked(&tree, "segment0"));
+    assert!(!is_checked(&tree, "segment1"));
+
+    // Focus segment1 and activate with Space.
+    rt.update(|_, tx| tx.focus("segment1", true));
+    rt.frame(0.016);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state, 1, "Space must activate focused fit_modes radio");
+    let tree_after = rt.accessibility_json();
+    assert!(is_checked(&tree_after, "segment1"));
+    assert!(!is_checked(&tree_after, "segment0"));
+
+    // Focus segment2 and activate with Enter.
+    rt.update(|_, tx| tx.focus("segment2", true));
+    rt.frame(0.016);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state, 2, "Enter must activate focused fit_modes radio");
+}

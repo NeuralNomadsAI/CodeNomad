@@ -882,11 +882,8 @@ fn chrome_controls_and_geometry_match_solid() {
                         shell::notices::sidebar::SessionRowSlots::default(),
                         |_, _| {},
                     );
-                    let customize_host = col()
-                        .key("customize-host")
-                        .w(360.0)
-                        .h(140.0)
-                        .child(status_panel::right_panel_header(
+                    let customize_host = col().key("customize-host").w(360.0).h(140.0).child(
+                        status_panel::right_panel_header(
                             false,
                             false,
                             false,
@@ -897,16 +894,8 @@ fn chrome_controls_and_geometry_match_solid() {
                                 |count, _| *count += 1,
                             ),
                             el().size(60.0, 36.0),
-                        ))
-                        .child(status_panel::customization_popover::<usize>(
-                            "Customize right panel",
-                            320.0,
-                            Vec::new(),
-                            "Reset",
-                            |_, _| {},
-                            |_, _| {},
-                            None,
-                        ));
+                        ),
+                    );
                     let unified_toggles = rune::row()
                         .key("unified-toggles")
                         .child(
@@ -1293,15 +1282,51 @@ fn chrome_controls_and_geometry_match_solid() {
         );
 
         // Right-panel customize trigger sits on the 27 px action line, clearing the 44 px popover.
-        let customize_host = elements
+        let mut pop_rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .key("customize-host")
+                        .w(360.0)
+                        .h(140.0)
+                        .child(status_panel::right_panel_header(
+                            false,
+                            false,
+                            false,
+                            status_panel::customize_trigger::<()>(
+                                "Customize",
+                                true,
+                                false,
+                                |_, _| {},
+                            ),
+                            el().size(60.0, 36.0),
+                        ))
+                        .child(status_panel::customization_popover::<()>(
+                            "Customize right panel",
+                            320.0,
+                            Vec::new(),
+                            "Reset",
+                            |_, _| {},
+                            |_, _| {},
+                            None,
+                        ))
+                })
+            },
+            (360.0, 140.0),
+            Env::new(dark, 1.0),
+        );
+        pop_rt.frame(0.0);
+        let pop_elements = pop_rt.elements();
+        let customize_host = pop_elements
             .iter()
             .find(|n| n.key.as_deref() == Some("customize-host"))
             .expect("customize host");
-        let customize_btn = elements
+        let customize_btn = pop_elements
             .iter()
             .find(|n| n.key.as_deref() == Some("right-panel-customize-toggle"))
             .expect("customize trigger");
-        let customize = elements
+        let customize = pop_elements
             .iter()
             .find(|n| n.key.as_deref() == Some("right-panel-customization-popover"))
             .expect("customization popover");

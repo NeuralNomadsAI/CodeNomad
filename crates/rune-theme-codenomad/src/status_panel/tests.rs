@@ -367,3 +367,247 @@ fn status_panel_ba36_ba26_and_mcp_empty_note_parity() {
         "MCP empty note must match muted 0.55 opacity"
     );
 }
+
+#[test]
+fn customization_popover_is_modal_dialog_with_overlay_fill_escape_and_focus_return() {
+    #[derive(Default)]
+    struct App {
+        open: bool,
+        background_clicks: usize,
+    }
+    let mut rt = Runtime::new(
+        App {
+            open: true,
+            background_clicks: 0,
+        },
+        |s, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                let mut root = col()
+                    .w(360.0)
+                    .h(260.0)
+                    .child(
+                        layout::button("Background", false, |s: &mut App| {
+                            s.background_clicks += 1;
+                        })
+                        .key("bg-btn"),
+                    )
+                    .child(customize_trigger(
+                        "Customize",
+                        s.open,
+                        false,
+                        |s: &mut App, _| {
+                            s.open = !s.open;
+                        },
+                    ));
+                if s.open {
+                    root = root.child(customization_popover(
+                        "Customize right panel",
+                        320.0,
+                        Vec::new(),
+                        "Reset",
+                        |_: &mut App, _| {},
+                        |s: &mut App, _| s.open = false,
+                        None,
+                    ));
+                }
+                root
+            })
+        },
+        (360.0, 260.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let t = tokens(true);
+    let elements = rt.elements();
+    let popover = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("right-panel-customization-popover"))
+        .expect("customization popover mounted");
+    assert_eq!(popover.role, "dialog");
+    assert_eq!(popover.fill, t.color("surface-overlay"));
+
+    // Escape dismisses modal dialog and restores focus to customize trigger.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!rt.state.open, "Escape must dismiss customization popover");
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("right-panel-customize-toggle"),
+        "focus must return to right-panel-customize-toggle after dismiss"
+    );
+}
+
+#[test]
+fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(360.0)
+                    .h(480.0)
+                    .child(crate::window_control::close_button(true, false).key("win-close"))
+                    .child(
+                        compact_icon_button(&PLUS, "Add", false, false, |_: &mut (), _| {})
+                            .key("compact-add"),
+                    )
+                    .child(
+                        compact_ghost_icon_button(
+                            &MORE_HORIZONTAL,
+                            "More",
+                            false,
+                            false,
+                            |_: &mut (), _| {},
+                        )
+                        .key("compact-ghost"),
+                    )
+                    .child(
+                        activation_switch(
+                            "Global",
+                            true,
+                            false,
+                            false,
+                            SwitchTone::Accent,
+                            |_: &mut ()| {},
+                        )
+                        .key("touch-switch"),
+                    )
+                    .child(status_section_header(
+                        "plugins",
+                        "Plugins",
+                        true,
+                        None,
+                        None,
+                        None,
+                        "Reorder",
+                        false,
+                        |_: &mut (), _| {},
+                        |_: &mut (), _, _| {},
+                        |_: &mut (), _, _| {},
+                    ))
+                    .child(automations_done_toggle(
+                        "Done (1)",
+                        false,
+                        false,
+                        |_: &mut (), _| {},
+                    ))
+                    .child(permissions_toggle(
+                        "Permissions",
+                        ["Auto", "Ask"],
+                        Some(0),
+                        false,
+                        "en",
+                        |_: &mut (), _| {},
+                    ))
+                    .child(crate::shell::header_overflow_item(
+                        "overflow-item",
+                        &PLUS,
+                        "Command",
+                        false,
+                        |_: &mut (), _| {},
+                    ))
+            })
+        },
+        (360.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.set_touch_controls(true);
+    rt.frame(0.0);
+    let min_touch = tokens(true).length(Length::TouchTarget).px();
+    let elements = rt.elements();
+    for key in [
+        "win-close",
+        "compact-add",
+        "compact-ghost",
+        "touch-switch",
+        "trigger",
+        "status-grip-plugins",
+        "status-automations-done-toggle",
+        "segment0",
+        "overflow-item",
+    ] {
+        let el = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        assert!(
+            el.rect[3] >= min_touch - 0.5,
+            "{key} height must meet TouchTarget ({min_touch}), got {:?}",
+            el.rect
+        );
+    }
+    for square_key in [
+        "win-close",
+        "compact-add",
+        "compact-ghost",
+        "touch-switch",
+        "status-grip-plugins",
+    ] {
+        let el = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some(square_key))
+            .unwrap();
+        assert!(
+            el.rect[2] >= min_touch - 0.5,
+            "{square_key} width must meet TouchTarget ({min_touch}), got {:?}",
+            el.rect
+        );
+    }
+}
+
+#[test]
+fn permissions_toggle_single_mirrors_layout_in_rtl() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                col()
+                    .w(240.0)
+                    .dir(rune::Direction::Rtl)
+                    .child(permissions_toggle(
+                        "Permissions",
+                        ["Auto", "Ask"],
+                        Some(0),
+                        false,
+                        "he",
+                        |_: &mut (), _| {},
+                    ))
+            })
+        },
+        (240.0, 80.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let seg0 = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("segment0"))
+        .expect("segment0");
+    let seg1 = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("segment1"))
+        .expect("segment1");
+    assert!(
+        seg0.rect[0] > seg1.rect[0],
+        "in RTL segment0 must sit on the right of segment1: seg0={:?} seg1={:?}",
+        seg0.rect,
+        seg1.rect
+    );
+    // Outer left edge of segment1 must keep its 1px border (no double-mirroring back to 0).
+    let seg1_left_inset = seg1.rect[0];
+    let seg1_child = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("permission-mode-icon-1"))
+        .expect("segment1 icon");
+    assert!(
+        seg1_child.rect[0] > seg1_left_inset,
+        "segment1 content stays inside its outer left border"
+    );
+}

@@ -142,6 +142,15 @@ impl AutomationsPanel {
         }
     }
 
+    pub(crate) fn cancel_delete_confirm(&mut self, tx: &mut Tx) -> bool {
+        let Some(id) = self.confirm_delete_id.take() else {
+            return false;
+        };
+        tx.return_focus(format!("automation-delete-{id}"), tx.focus_visible());
+        tx.instant();
+        true
+    }
+
     pub(crate) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -578,6 +587,9 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
     let message = t("instanceShell.automations.delete.message")
         .replace("{name}", &bounded_text(&item.name, 120));
     let target_id = item.id.clone();
+    let return_key = format!("automation-delete-{}", item.id);
+    let modal_scope = s.input_scope.clone();
+    let escape_scope = s.input_scope.clone();
     col()
         .key("automation-delete-confirm")
         .full_width()
@@ -587,22 +599,29 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
         .role("alertdialog")
         .label(title)
         .description(&message)
+        .focus_return(return_key)
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services.automations.cancel_delete_confirm(tx);
+            }
+        })
         .child(text(title).text_role(TextRole::Button).role("heading"))
         .child(settings::stats::caption(&message))
         .child(
             layout::action_row()
                 .child(
-                    layout::button(
-                        t("settings.providers.actions.close"),
+                    layout::button_tx(
+                        t("alertDialog.actions.cancel"),
                         false,
-                        screen::action(&s.input_scope, |s| {
-                            s.status_services.automations.confirm_delete_id = None;
+                        screen::action_tx(&s.input_scope, |s, tx| {
+                            s.status_services.automations.cancel_delete_confirm(tx);
                         }),
                     )
-                    .key("automation-delete-cancel"),
+                    .key("automation-delete-cancel")
+                    .autofocus(),
                 )
                 .child(
-                    settings::primary_action(
+                    layout::danger_button(
                         t("instanceShell.automations.actions.delete"),
                         busy,
                         screen::action(&s.input_scope, move |s| {
@@ -617,6 +636,17 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
                     .key("automation-delete-accept"),
                 ),
         )
+        .on_key(move |s: &mut State, key, tx| {
+            if s.current_scope(&escape_scope)
+                && !tx.key_repeat()
+                && key.mods == rune::Mods::default()
+                && key.key == rune::Key::Escape
+            {
+                s.status_services.automations.cancel_delete_confirm(tx)
+            } else {
+                false
+            }
+        })
 }
 
 fn detail_card(s: &State, item: &SessionAutomation) -> El {
@@ -881,5 +911,66 @@ mod tests {
         panel.dirty = false;
         panel.schedule_due_refresh(99_000.0, &mut tx);
         assert!(!panel.dirty);
+    }
+
+    #[test]
+    fn confirm_delete_card_is_modal_autofocuses_cancel_dismisses_on_escape_and_restores_focus() {
+        let mut state = crate::init();
+        state.status_services.automations.items = vec![sample_active(Some(10_000.0))];
+        state.status_services.automations.confirm_delete_id = Some("aut_1".into());
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, cx| {
+                crate::strings::with_locale("en", || {
+                    layout::render(cx, |_| view(s).unwrap_or_else(col))
+                })
+            },
+            (360.0, 420.0),
+            rune::Env::new(true, 1.0),
+        );
+        let focused_key = |rt: &mut rune::Runtime<State>| -> Option<String> {
+            let mut out = None;
+            rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+            out
+        };
+        rt.frame(0.0);
+        rt.frame(0.016);
+
+        let elements = rt.elements();
+        let dialog = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("automation-delete-confirm"))
+            .expect("delete confirmation dialog");
+        assert_eq!(dialog.role, "alertdialog");
+        let cancel = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("automation-delete-cancel"))
+            .expect("cancel button");
+        assert_eq!(
+            cancel.label.as_deref(),
+            Some(t("alertDialog.actions.cancel")),
+            "cancel button must use alertDialog.actions.cancel"
+        );
+        assert_eq!(
+            focused_key(&mut rt).as_deref(),
+            Some("automation-delete-cancel"),
+            "modal alertdialog must autofocus cancel button"
+        );
+
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.status_services.automations.confirm_delete_id, None,
+            "Escape must dismiss delete confirmation"
+        );
+        assert_eq!(
+            focused_key(&mut rt).as_deref(),
+            Some("automation-delete-aut_1"),
+            "dismissing delete confirmation must restore focus to triggering delete button"
+        );
     }
 }

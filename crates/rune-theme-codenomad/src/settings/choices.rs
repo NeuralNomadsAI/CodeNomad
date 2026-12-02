@@ -399,14 +399,24 @@ pub fn transcript_filter_row<S: 'static>(
         disabled: bool,
         disabled_tag: &str,
         active: bool,
+        mirror_in_rtl: bool,
         press: impl Fn(&mut S, &mut rune::Tx) + 'static,
     ) -> El {
         let press = std::rc::Rc::new(press);
         let by_pointer = press.clone();
-        let button =
+        let button = if mirror_in_rtl {
+            crate::git_panel::icon_button_mirrored(
+                glyph,
+                label,
+                disabled,
+                Some(active),
+                move |s, tx| by_pointer(s, tx),
+            )
+        } else {
             crate::git_panel::icon_button(glyph, label, disabled, Some(active), move |s, tx| {
                 by_pointer(s, tx)
-            });
+            })
+        };
         #[cfg(target_arch = "wasm32")]
         let button = if disabled {
             button.description(disabled_tag)
@@ -449,6 +459,7 @@ pub fn transcript_filter_row<S: 'static>(
                 disabled,
                 disabled_tag,
                 visible,
+                false,
                 set_visibility,
             )
             .key("visibility"),
@@ -465,6 +476,7 @@ pub fn transcript_filter_row<S: 'static>(
                 disabled || !visible,
                 disabled_tag,
                 expanded,
+                !expanded,
                 set_expansion,
             )
             .key("expansion"),
