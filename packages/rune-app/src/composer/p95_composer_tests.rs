@@ -985,22 +985,38 @@ fn command_palette_and_btw_floating_windows_are_draggable_within_window() {
     let mut offset_rt = Runtime::new(
         offset_state,
         |s, cx| {
-            rune_theme_codenomad::layout::render(cx, |_cx| {
-                let mut host = rune::el().w(1000.0).h(700.0).on_layout_tx(
-                    |s: &mut crate::State, bounds, tx| {
+            use rune_theme_codenomad::layout::{self, Layout};
+            layout::render(cx, |_cx| {
+                let mut host = rune::el()
+                    .key("offset-palette-host")
+                    .remaining()
+                    .full_height()
+                    .on_layout_tx(|s: &mut crate::State, bounds, tx| {
                         crate::shell::command_palette::measure(s, bounds, tx);
-                    },
-                );
+                    });
                 if let Some(overlay) = crate::shell::command_palette::overlay(s) {
                     host = host.child(overlay);
                 }
-                rune::col().w_full().h_full().pt(48.0).pl(24.0).child(host)
+                rune::col()
+                    .full_height()
+                    .child(layout::button("top", false, |_: &mut crate::State| {}))
+                    .child(
+                        rune::row()
+                            .remaining()
+                            .child(layout::button("left", false, |_: &mut crate::State| {}))
+                            .child(host),
+                    )
             })
         },
         (1280.0, 800.0),
         Env::new(false, 1.0),
     );
     offset_rt.frame(0.02);
+    let offset_host = rect(&offset_rt, "offset-palette-host");
+    assert!(
+        offset_host[0] > 0.0 && offset_host[1] > 0.0,
+        "offset palette host must have non-zero origin: {offset_host:?}"
+    );
     offset_rt.update(|s, tx| crate::shell::command_palette::open(s, tx));
     offset_rt.frame(0.02);
     let offset_before = rect(&offset_rt, "command-palette");
