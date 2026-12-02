@@ -38,7 +38,7 @@ Der Wiedergabetest verwendet den gewählten Modus und das Format sofort, aber En
 
 1. Lassen Sie **Prompt-Spracheingabe** unter **Sprache** aktiviert (standardmäßig eingeschaltet).
 2. Aktivieren Sie **Diktiermodus** unter **Weitere Aktionen**. Deaktivieren Sie den aktiven Modus, bevor Sie den anderen wählen. In CodeNomad Rune wechselt das Aktivieren eines Modus direkt dorthin und zeigt seine Schaltfläche neben **Weitere Aktionen**.
-3. Halten Sie das Mikrofon neben **Weitere Aktionen** gedrückt, sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Bedarf den Mikrofonzugriff. In einem kompatiblen Remote-Fenster öffnet ein Klick die lokale Diktiersteuerung. In CodeNomad Rune klicken Sie auf das Mikrofon, um die Aufnahme zu starten, und erneut, um zu transkribieren.
+3. Halten Sie das Mikrofon neben **Weitere Aktionen** gedrückt, sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Bedarf den Mikrofonzugriff. In einem kompatiblen Remote-Fenster öffnet ein Klick die lokale Diktiersteuerung.
 4. Prüfen Sie den Text. Er ersetzt die ursprüngliche Auswahl nur, wenn Entwurf und Auswahl unverändert sind. Andernfalls wählen Sie vor dem nächsten Diktat **Transkription einfügen** im normalen Modus oder **Transkription verwerfen**. Beim Diktieren wird nichts gesendet.
 
 Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am Größenlimit der Anfrage (etwa 49 Sekunden bei der Desktop-WAV-Aufnahme oder bis zu 120 Sekunden im Rahmen des Browser-Größenlimits) und werden automatisch transkribiert.
