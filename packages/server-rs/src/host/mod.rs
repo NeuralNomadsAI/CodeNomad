@@ -6,15 +6,30 @@ pub mod native_parent;
 pub mod ui;
 
 use std::{
+    ffi::OsStr,
     io::{self, BufRead, Write},
     net::IpAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub const SHUTDOWN_COMMAND: &str = "codenomad:shutdown";
+
+/// Returns `<App>.app/Contents/Resources` when `exe_dir` is `<App>.app/Contents/MacOS`.
+pub(crate) fn macos_bundle_resources_dir(exe_dir: &Path) -> Option<PathBuf> {
+    if exe_dir.file_name() != Some(OsStr::new("MacOS")) {
+        return None;
+    }
+    let contents = exe_dir.parent()?;
+    if contents.file_name() != Some(OsStr::new("Contents")) {
+        return None;
+    }
+    let app = contents.parent()?;
+    let is_app_bundle = app.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    is_app_bundle.then(|| contents.join("Resources"))
+}
 
 /// One way to start: `serve` (the reference's contract) or the positional bench launch.
 pub struct Launch {
@@ -279,5 +294,24 @@ mod tests {
         read_stdin_loop(&mut input, &stop, false, |line| seen.push(line.to_string()));
         assert!(stop.is_cancelled());
         assert_eq!(seen, vec!["hello", "world"]);
+    }
+
+    #[test]
+    fn macos_bundle_resources_dir_matches_app_bundle_layout_only() {
+        assert_eq!(
+            macos_bundle_resources_dir(Path::new("/Applications/CodeNomad Rune.app/Contents/MacOS")),
+            Some(PathBuf::from("/Applications/CodeNomad Rune.app/Contents/Resources"))
+        );
+        assert_eq!(
+            macos_bundle_resources_dir(Path::new("/Applications/CodeNomad Rune.APP/Contents/MacOS")),
+            Some(PathBuf::from("/Applications/CodeNomad Rune.APP/Contents/Resources"))
+        );
+        assert_eq!(macos_bundle_resources_dir(Path::new("/Applications/.app/Contents/MacOS")), None);
+        assert_eq!(macos_bundle_resources_dir(Path::new("/Applications/PlainDir/Contents/MacOS")), None);
+        assert_eq!(
+            macos_bundle_resources_dir(Path::new("/Applications/CodeNomad.app/Contents/Resources/server")),
+            None
+        );
+        assert_eq!(macos_bundle_resources_dir(Path::new("/tmp/target/debug")), None);
     }
 }

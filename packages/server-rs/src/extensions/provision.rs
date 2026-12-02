@@ -4,8 +4,9 @@
 //! Always the reference set under `serve`, like the reference; the positional
 //! launch opts in with `CNRS_PROVISION_PLUGINS` (`1` = the reference set, see
 //! `selected`, or a comma list). Payloads (`<feature>/plugin.mjs`, Missions
-//! `provider.mjs`) come from the packaged TypeScript build's `dist/plugins/`
-//! beside the binary, else `plugins/` (positional launch: `CNRS_PLUGIN_ASSETS` first).
+//! `provider.mjs`) come from `../Resources/plugins` in a macOS `.app` bundle,
+//! else the packaged TypeScript build's `dist/plugins/` beside the binary,
+//! else `plugins/` (positional launch: `CNRS_PLUGIN_ASSETS` first).
 //! `lifecycle` runs it on every daemon connection.
 //! The discovery root is the one the connected daemon reports through
 //! `GET /api/config`, never this process's environment. Payloads are
@@ -395,10 +396,27 @@ fn assets() -> io::Result<PathBuf> {
     Ok(plugin_folder(folder))
 }
 
-/// A desktop package keeps the binary beside the TypeScript build: its `dist/plugins/`, else `plugins/`.
+/// Candidate bundled plugin payload folders for a binary in `folder`, in priority order.
+/// Inside a macOS `<App>.app/Contents/MacOS` bundle, `../Resources/plugins` precedes
+/// `dist/plugins/` and `plugins/` beside the binary.
+fn plugin_folder_candidates(folder: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::with_capacity(3);
+    if let Some(resources) = crate::host::macos_bundle_resources_dir(folder) {
+        candidates.push(resources.join("plugins"));
+    }
+    candidates.push(folder.join("dist").join("plugins"));
+    candidates.push(folder.join("plugins"));
+    candidates
+}
+
+/// Bundled plugin payload folder: `../Resources/plugins` in a macOS `.app` bundle, else a packaged
+/// TypeScript build's `dist/plugins/`, else `plugins/` beside the executable.
 fn plugin_folder(folder: &Path) -> PathBuf {
-    let packaged = folder.join("dist").join("plugins");
-    if packaged.is_dir() { packaged } else { folder.join("plugins") }
+    let candidates = plugin_folder_candidates(folder);
+    candidates.iter().find(|dir| dir.is_dir()).cloned().unwrap_or_else(|| {
+        crate::host::macos_bundle_resources_dir(folder)
+            .map_or_else(|| folder.join("plugins"), |resources| resources.join("plugins"))
+    })
 }
 
 pub fn payloads(feature: &str) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {

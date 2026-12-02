@@ -1187,3 +1187,34 @@ fn launch_cancellable_aborts_slow_startup_promptly_without_waiting_startup_timeo
     stopper.join().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn discover_sibling_server_works_in_macos_app_bundle_with_resources_layout() {
+    let root = fresh_root("macos-bundle-layout");
+    let app = root.join("CodeNomad Rune.app");
+    let macos = app.join("Contents").join("MacOS");
+    let resources = app.join("Contents").join("Resources");
+    fs::create_dir_all(&macos).unwrap();
+    fs::create_dir_all(resources.join("plugins").join("memory")).unwrap();
+    fs::create_dir_all(resources.join("public")).unwrap();
+    fs::write(
+        resources.join("plugins").join("memory").join("plugin.mjs"),
+        b"",
+    )
+    .unwrap();
+    fs::write(
+        resources.join("public").join("index.html"),
+        b"<!doctype html>",
+    )
+    .unwrap();
+
+    let rune_exe = macos.join("codenomad-rune");
+    let server_exe = macos.join(config::SERVER_BINARY_NAME);
+    fs::write(&rune_exe, b"rune").unwrap();
+    assert_eq!(discover_sibling_server(&rune_exe), None);
+
+    fs::write(&server_exe, b"server").unwrap();
+    assert_eq!(discover_sibling_server(&rune_exe), Some(server_exe));
+
+    let _ = fs::remove_dir_all(&root);
+}
