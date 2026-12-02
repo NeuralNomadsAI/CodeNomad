@@ -16,6 +16,7 @@ mod mutation;
 mod p95_contracts_tests;
 mod prepare;
 mod request;
+mod session_list;
 #[cfg(test)]
 mod session_patch_tests;
 #[cfg(test)]

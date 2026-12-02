@@ -22,14 +22,10 @@ impl CursorScope {
     }
 }
 
-// Continuations carry the complete scope; caller-supplied replacement selectors
-// cannot widen or replace the scope embedded in the native token.
-pub fn parse_cursor(target: &mut Url) -> Result<Option<CursorScope>, Error> {
+/// Decode and validate one native session-list cursor token.
+pub fn decode_cursor_token(cursor: &str) -> Result<CursorScope, Error> {
     let bad = || error(Status::BAD_REQUEST, "Session list does not belong to workspace");
-    let pairs: Vec<_> = target.query_pairs().into_owned().collect();
-    let mut cursors = pairs.iter().filter(|(key, _)| key == "cursor");
-    let Some((_, cursor)) = cursors.next() else { return Ok(None) };
-    if cursors.next().is_some() || cursor.is_empty() || cursor.len() > 65536 {
+    if cursor.is_empty() || cursor.len() > 65536 {
         return Err(bad());
     }
     let decoded = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| bad())?;
@@ -48,7 +44,7 @@ pub fn parse_cursor(target: &mut Url) -> Result<Option<CursorScope>, Error> {
         return Err(bad());
     }
     let foreign = || error(Status::FORBIDDEN, "Session list does not belong to workspace");
-    let resolved = if let Some(scope) = value["directory"].as_str().filter(|s| !s.trim().is_empty()) {
+    if let Some(scope) = value["directory"].as_str().filter(|s| !s.trim().is_empty()) {
         let global = match fields.get("project") {
             None => false,
             Some(Value::String(project)) if project == "global" => true,
@@ -57,7 +53,7 @@ pub fn parse_cursor(target: &mut Url) -> Result<Option<CursorScope>, Error> {
         if fields.contains_key("subpath") {
             return Err(bad());
         }
-        CursorScope::Directory { directory: scope.into(), global }
+        Ok(CursorScope::Directory { directory: scope.into(), global })
     } else if let Some(project) = value["project"].as_str().filter(|s| !s.trim().is_empty()) {
         if fields.contains_key("directory") || fields.get("subpath").is_some_and(|p| !p.is_string()) {
             return Err(bad());
@@ -73,10 +69,23 @@ pub fn parse_cursor(target: &mut Url) -> Result<Option<CursorScope>, Error> {
         if project == "global" {
             return Err(foreign());
         }
-        CursorScope::Project(project.into())
+        Ok(CursorScope::Project(project.into()))
     } else {
+        Err(bad())
+    }
+}
+
+// Continuations carry the complete scope; caller-supplied replacement selectors
+// cannot widen or replace the scope embedded in the native token.
+pub fn parse_cursor(target: &mut Url) -> Result<Option<CursorScope>, Error> {
+    let bad = || error(Status::BAD_REQUEST, "Session list does not belong to workspace");
+    let pairs: Vec<_> = target.query_pairs().into_owned().collect();
+    let mut cursors = pairs.iter().filter(|(key, _)| key == "cursor");
+    let Some((_, cursor)) = cursors.next() else { return Ok(None) };
+    if cursors.next().is_some() {
         return Err(bad());
-    };
+    }
+    let resolved = decode_cursor_token(cursor)?;
     target.set_query(None);
     target.query_pairs_mut().extend_pairs(
         pairs
