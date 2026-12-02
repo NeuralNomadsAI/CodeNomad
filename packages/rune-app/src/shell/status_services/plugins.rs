@@ -669,6 +669,78 @@ impl PluginsPanel {
         });
     }
 
+    pub(in crate::shell) fn active_target(&self) -> Option<(&Backend, Option<&str>)> {
+        let backend = self.backend.as_ref()?;
+        let directory = (!self.location_unconfirmed)
+            .then(|| {
+                self.snapshot
+                    .as_ref()
+                    .map(|snap| snap.directory.as_str())
+                    .or(backend.session_directory.as_deref())
+            })
+            .flatten();
+        Some((backend, directory))
+    }
+
+    pub(in crate::shell) fn apply_missions_activation(
+        &mut self,
+        backend: &Backend,
+        enabled: bool,
+        outcome: Result<ActivationResult, ActionError>,
+    ) {
+        let same_workspace = self.backend.as_ref().is_some_and(|cur| {
+            cur.base == backend.base
+                && cur.workspace == backend.workspace
+                && cur.client.same_connection(&backend.client)
+        });
+        if !same_workspace {
+            return;
+        }
+        match outcome {
+            Ok(ActivationResult {
+                snapshot: snap,
+                reload_pending,
+            }) if !self.write_active
+                && !self.location_unconfirmed
+                && self.snapshot.as_ref().is_some_and(|cur| {
+                    plugins::location_matches(&cur.directory, &snap.directory)
+                }) =>
+            {
+                let missing_revisions = snap.targets.iter().any(|target| {
+                    target.scope == Scope::Global
+                        && (target.exists || reload_pending)
+                        && target.expected_revision.is_none()
+                });
+                if enabled
+                    && reload_pending
+                    && snap
+                        .controls
+                        .iter()
+                        .any(|c| c.id == plugins::MISSIONS_PLUGIN_ID && c.managed_by_codenomad)
+                {
+                    self.runtime_unconfirmed
+                        .insert(plugins::MISSIONS_PLUGIN_ID.to_owned());
+                } else if !enabled {
+                    self.runtime_unconfirmed.remove(plugins::MISSIONS_PLUGIN_ID);
+                }
+                self.prune_loaded_installs(&snap);
+                self.revoke_consent();
+                self.snapshot = Some(snap);
+                self.failed = false;
+                self.integrations_dirty = true;
+                if missing_revisions {
+                    self.unconfirmed_revision_scope = Some(Scope::Global);
+                    self.write_unconfirmed = true;
+                    self.dirty = true;
+                }
+            }
+            Ok(_) | Err(_) => {
+                self.dirty = true;
+                self.integrations_dirty = true;
+            }
+        }
+    }
+
     pub(super) fn submit_add(&mut self, wake: &rune::Waker) {
         if self.mutations_locked() || !self.visible || !self.expanded {
             return;

@@ -1,10 +1,14 @@
 //! Right-panel customization: tab and Status section order/visibility,
 //! drag-reorder and keyboard-reorder state, Solid-compatible JSON persistence, and popover view.
 
-use crate::{State, strings::t, workspace::RightPanelTab};
+use crate::{State, backend::Backend, platform, strings::t, workspace::RightPanelTab};
+use codenomad_client::{
+    Receiver, TryRecvError, bounded,
+    plugins::{self, ActionError, ActivationResult, MISSIONS_PLUGIN_ID, Scope},
+};
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, catalogue,
     layout::{self, Layout},
     settings as chrome, status_panel,
     toggle_sweep::{Sweep, Timing},
@@ -243,11 +247,20 @@ pub(crate) fn set_for_test(config: RightPanelCustomization) {
     });
 }
 
+struct MissionsActivationFlight {
+    backend: Backend,
+    directory: String,
+    enabled: bool,
+    rx: Receiver<Result<ActivationResult, ActionError>>,
+}
+
 pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
     pub(crate) confirm_disable_missions: bool,
+    missions_activation: Option<MissionsActivationFlight>,
+    queued_missions_activation: Option<(Backend, String, bool)>,
     sweep: Sweep<Visibility>,
 }
 
@@ -264,12 +277,20 @@ impl Default for CustomizationState {
             status_group_expanded: true,
             dragging_section: None,
             confirm_disable_missions: false,
+            missions_activation: None,
+            queued_missions_activation: None,
             sweep: Sweep::default(),
         }
     }
 }
 
 impl CustomizationState {
+    pub(super) fn reset_for_scope_change(&mut self) {
+        self.confirm_disable_missions = false;
+        self.missions_activation = None;
+        self.queued_missions_activation = None;
+    }
+
     pub(crate) fn handle_section_drag(
         &mut self,
         section_id: &'static str,
@@ -316,6 +337,132 @@ pub(crate) fn section_label(id: &str) -> &'static str {
         SECTION_PLUGINS => "instanceShell.rightPanel.sections.plugins",
         _ => "instanceShell.rightPanel.tabs.status",
     })
+}
+
+fn missions_activation_target(s: &State) -> Option<(Backend, String)> {
+    let (backend, panel_dir) = match s.status_services.plugins.active_target() {
+        Some((backend, dir)) => (backend.clone(), dir),
+        None => (s.screen.launcher().and_then(|l| l.project_backend())?, None),
+    };
+    if !codenomad_client::history::valid_id(&backend.workspace) {
+        return None;
+    }
+    let directory = panel_dir
+        .or_else(|| {
+            s.screen
+                .launcher()
+                .and_then(|l| l.project.as_ref())
+                .filter(|p| p.id == backend.workspace)
+                .map(|p| p.path.as_str())
+        })
+        .or_else(|| crate::workspace::active_workspace(s).map(|(_, w)| w.folder.as_str()))
+        .filter(|dir| codenomad_client::absolute_server_path(dir))?
+        .to_owned();
+    Some((backend, directory))
+}
+
+fn same_missions_target(s: &State, backend: &Backend, directory: &str) -> bool {
+    missions_activation_target(s).is_some_and(|(current_backend, current_dir)| {
+        current_backend.base == backend.base
+            && current_backend.workspace == backend.workspace
+            && current_backend.client.same_connection(&backend.client)
+            && plugins::location_matches(&current_dir, directory)
+    })
+}
+
+fn start_missions_activation(s: &mut State, backend: Backend, directory: String, enabled: bool) {
+    let (tx, rx) = bounded(1);
+    let wake = s.wake.clone();
+    let req_backend = backend.clone();
+    let req_dir = directory.clone();
+    s.status_services.customize.missions_activation = Some(MissionsActivationFlight {
+        backend,
+        directory,
+        enabled,
+        rx,
+    });
+    platform::spawn(async move {
+        let outcome = plugins::set_activation(
+            &req_backend,
+            &req_dir,
+            MISSIONS_PLUGIN_ID,
+            Scope::Global,
+            enabled,
+            true,
+        )
+        .await;
+        let _ = tx.send(outcome).await;
+        wake();
+    });
+}
+
+fn dispatch_missions_activation(s: &mut State, enabled: bool) {
+    let Some((backend, directory)) = missions_activation_target(s) else {
+        return;
+    };
+    if s.status_services.customize.missions_activation.is_some() {
+        s.status_services.customize.queued_missions_activation =
+            Some((backend, directory, enabled));
+    } else {
+        start_missions_activation(s, backend, directory, enabled);
+    }
+}
+
+fn missions_save_error_message() -> String {
+    catalogue::format(
+        crate::strings::locale(),
+        "instanceServiceStatus.plugins.errors.save",
+        &[
+            ("name", t("instanceShell.rightPanel.tabs.missions")),
+            ("scope", t("instanceServiceStatus.plugins.scope.global")),
+        ],
+    )
+}
+
+pub(super) fn poll(s: &mut State) -> bool {
+    let outcome = match s.status_services.customize.missions_activation.as_ref() {
+        Some(flight) => match flight.rx.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(TryRecvError::Closed) => Some(Err(ActionError::Failed)),
+            Err(TryRecvError::Empty) => None,
+        },
+        None => None,
+    };
+    let Some(outcome) = outcome else {
+        return false;
+    };
+    let flight = s
+        .status_services
+        .customize
+        .missions_activation
+        .take()
+        .unwrap();
+    if same_missions_target(s, &flight.backend, &flight.directory) {
+        if outcome.is_err() {
+            super::notifications::emit_from(
+                s,
+                flight.backend.clone(),
+                super::notifications::Category::Opencode,
+                missions_save_error_message(),
+                true,
+            );
+        }
+        s.status_services.plugins.apply_missions_activation(
+            &flight.backend,
+            flight.enabled,
+            outcome,
+        );
+    }
+    if let Some((q_backend, q_dir, q_enabled)) = s
+        .status_services
+        .customize
+        .queued_missions_activation
+        .take()
+        && same_missions_target(s, &q_backend, &q_dir)
+    {
+        start_missions_activation(s, q_backend, q_dir, q_enabled);
+    }
+    true
 }
 
 pub(super) fn popover_view(
@@ -442,10 +589,15 @@ pub(super) fn popover_view(
                             s.status_services.customize.confirm_disable_missions = true;
                             tx.instant();
                         }
-                    } else {
-                        if tab == RightPanelTab::Missions {
+                    } else if tab == RightPanelTab::Missions {
+                        if s.current_scope(&toggle_scope)
+                            && s.status_services.customize.popover_open
+                        {
                             s.status_services.customize.confirm_disable_missions = false;
+                            toggle(s, vec![choice], true, tx);
+                            dispatch_missions_activation(s, true);
                         }
+                    } else {
                         toggle(s, vec![choice], !visible, tx);
                     }
                 },
@@ -523,6 +675,7 @@ pub(super) fn popover_view(
                                                     false,
                                                     tx,
                                                 );
+                                                dispatch_missions_activation(s, false);
                                                 tx.return_focus(
                                                     "customize-tab-missions",
                                                     tx.focus_visible(),
@@ -1360,6 +1513,265 @@ mod tests {
         );
         assert!(!current().is_tab_hidden("missions"));
 
+        reset();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn missions_popover_runtime(backend: Option<Backend>) -> rune::Runtime<State> {
+        let mut state = crate::init();
+        if let Some(backend) = backend {
+            state.status_services.bind(&backend);
+        }
+        state.status_services.customize.popover_open = true;
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, _| {
+                crate::strings::with_locale("en", || {
+                    rune::el().full_width().full_height().children(popover_view(
+                        s,
+                        360.0,
+                        false,
+                        &[
+                            RightPanelTab::Status,
+                            RightPanelTab::Files,
+                            RightPanelTab::Missions,
+                        ],
+                        &[SECTION_TOKENS, SECTION_MCP],
+                    ))
+                })
+            },
+            (360.0, 560.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        rt
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sample_missions_activation_reply(dir: &str, enabled: bool) -> serde_json::Value {
+        serde_json::json!({
+            "snapshot": {
+                "location": { "directory": dir },
+                "targets": [
+                    {
+                        "scope": "global",
+                        "path": "/home/u/.config/opencode/opencode.json",
+                        "exists": true
+                    }
+                ],
+                "runtime": [],
+                "configured": { "rules": [], "sources": [] },
+                "controls": [
+                    {
+                        "id": MISSIONS_PLUGIN_ID,
+                        "builtin": false,
+                        "orphan": false,
+                        "managedBy": "codenomad",
+                        "effective": if enabled { "enabled" } else { "disabled" },
+                        "global": if enabled { "enabled" } else { "disabled" },
+                        "project": "default"
+                    }
+                ]
+            },
+            "reloadPending": false
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn wait_missions_activation_settled(state: &mut State) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while state
+            .status_services
+            .customize
+            .missions_activation
+            .is_some()
+        {
+            let _ = crate::strings::with_locale("en", || poll(state));
+            if state
+                .status_services
+                .customize
+                .missions_activation
+                .is_none()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for Missions plugin activation"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn missions_disable_confirm_and_reenable_mutate_global_plugin_activation() {
+        reset();
+        crate::platform::block_on(async {
+            let http = crate::files::test_http::Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let mut rt = missions_popover_runtime(Some(backend));
+
+            // Click Missions -> opens confirmation dialog without sending any HTTP request yet.
+            let (x, y) = rt.find("customize-tab-missions").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert!(
+                rt.state
+                    .status_services
+                    .customize
+                    .missions_activation
+                    .is_none()
+            );
+
+            // Confirm disable -> dispatches PATCH /api/workspaces/owned/plugin-controls (enabled: false).
+            let (ok_x, ok_y) = rt.find("customize-missions-disable-confirm").unwrap();
+            rt.pointer_down(ok_x, ok_y);
+            rt.pointer_up(ok_x, ok_y);
+            rt.frame(0.02);
+            assert!(current().is_tab_hidden("missions"));
+
+            let disable_req = http.accept().await;
+            assert!(
+                disable_req
+                    .header
+                    .starts_with("PATCH /api/workspaces/owned/plugin-controls "),
+                "{}",
+                disable_req.header
+            );
+            assert_eq!(
+                disable_req.body,
+                serde_json::json!({
+                    "location": { "directory": "/repo" },
+                    "pluginId": MISSIONS_PLUGIN_ID,
+                    "scope": "global",
+                    "enabled": false,
+                    "managedBy": "codenomad",
+                })
+            );
+            disable_req
+                .reply(200, sample_missions_activation_reply("/repo", false))
+                .await;
+            wait_missions_activation_settled(&mut rt.state).await;
+            assert!(rt.state.notifications.queued_messages().is_empty());
+
+            // Direct re-enable -> dispatches PATCH /api/workspaces/owned/plugin-controls (enabled: true).
+            let (x, y) = rt.find("customize-tab-missions").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert!(!current().is_tab_hidden("missions"));
+
+            let enable_req = http.accept().await;
+            assert!(
+                enable_req
+                    .header
+                    .starts_with("PATCH /api/workspaces/owned/plugin-controls "),
+                "{}",
+                enable_req.header
+            );
+            assert_eq!(
+                enable_req.body,
+                serde_json::json!({
+                    "location": { "directory": "/repo" },
+                    "pluginId": MISSIONS_PLUGIN_ID,
+                    "scope": "global",
+                    "enabled": true,
+                    "managedBy": "codenomad",
+                })
+            );
+            enable_req
+                .reply(200, sample_missions_activation_reply("/repo", true))
+                .await;
+            wait_missions_activation_settled(&mut rt.state).await;
+            assert!(rt.state.notifications.queued_messages().is_empty());
+        });
+        reset();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn missions_activation_failure_emits_opencode_error_notification_and_fences_scope_switch() {
+        reset();
+        crate::platform::block_on(async {
+            let http = crate::files::test_http::Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let mut rt = missions_popover_runtime(Some(backend.clone()));
+
+            // 1. Confirmed disable fails with HTTP 500 -> emits formatted save error toast.
+            let (x, y) = rt.find("customize-tab-missions").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            let (ok_x, ok_y) = rt.find("customize-missions-disable-confirm").unwrap();
+            rt.pointer_down(ok_x, ok_y);
+            rt.pointer_up(ok_x, ok_y);
+            rt.frame(0.02);
+
+            let disable_req = http.accept().await;
+            disable_req
+                .reply(500, serde_json::json!({ "error": "boom" }))
+                .await;
+            wait_missions_activation_settled(&mut rt.state).await;
+
+            let expected_msg = crate::strings::with_locale("en", missions_save_error_message);
+            assert_eq!(expected_msg, "Could not save Missions in Global.");
+            assert_eq!(
+                rt.state.notifications.queued_messages(),
+                vec![(
+                    crate::shell::notifications::Category::Opencode,
+                    expected_msg.clone()
+                )]
+            );
+
+            // 2. Direct re-enable fails with HTTP 500 -> emits second save error toast.
+            let (x, y) = rt.find("customize-tab-missions").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            let enable_req = http.accept().await;
+            enable_req
+                .reply(500, serde_json::json!({ "error": "boom" }))
+                .await;
+            wait_missions_activation_settled(&mut rt.state).await;
+            assert_eq!(
+                rt.state.notifications.queued_messages(),
+                vec![
+                    (
+                        crate::shell::notifications::Category::Opencode,
+                        expected_msg.clone()
+                    ),
+                    (
+                        crate::shell::notifications::Category::Opencode,
+                        expected_msg
+                    ),
+                ]
+            );
+
+            // 3. Switching workspace while a Missions mutation is in flight fences out late errors.
+            let (x, y) = rt.find("customize-tab-missions").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            let (ok_x, ok_y) = rt.find("customize-missions-disable-confirm").unwrap();
+            rt.pointer_down(ok_x, ok_y);
+            rt.pointer_up(ok_x, ok_y);
+            rt.frame(0.02);
+            let stale_req = http.accept().await;
+            let mut other_backend = backend;
+            other_backend.workspace = "other".into();
+            other_backend.session_directory = Some("/repo-other".into());
+            rt.state.status_services.bind(&other_backend);
+            stale_req
+                .reply(500, serde_json::json!({ "error": "late" }))
+                .await;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let _ = crate::strings::with_locale("en", || poll(&mut rt.state));
+            assert_eq!(rt.state.notifications.queued_messages().len(), 2);
+        });
         reset();
     }
 }

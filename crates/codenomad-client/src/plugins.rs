@@ -240,7 +240,7 @@ pub struct Snapshot {
     pub targets: Vec<ControlTarget>,
 }
 
-const MISSIONS_PLUGIN_ID: &str = "codenomad.missions";
+pub const MISSIONS_PLUGIN_ID: &str = "codenomad.missions";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemAttentionKind {
