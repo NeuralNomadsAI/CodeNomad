@@ -1137,21 +1137,43 @@ mod tests {
         settle(rt);
     }
 
+    struct MockRouterGuard {
+        addr: std::net::SocketAddr,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Drop for MockRouterGuard {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = std::net::TcpStream::connect(self.addr);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
     fn mock_router(
         handler: impl Fn(&str) -> (&'static str, String) + Send + 'static,
-        max_requests: usize,
-    ) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+        _max_requests: usize,
+    ) -> (String, Arc<Mutex<Vec<String>>>, MockRouterGuard) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = format!("http://{}/", listener.local_addr().unwrap());
+        let socket_addr = listener.local_addr().unwrap();
+        let addr = format!("http://{socket_addr}/");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let seen_bg = seen.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_bg = stop.clone();
         let handle = thread::spawn(move || {
-            for _ in 0..max_requests {
-                let Ok((mut stream, _)) = listener.accept() else {
+            while let Ok((mut stream, _)) = listener.accept() {
+                if stop_bg.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
-                };
+                }
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
                 let req = String::from_utf8_lossy(&buf[..n]).into_owned();
                 let first_line = req.lines().next().unwrap_or("");
                 seen_bg.lock().unwrap().push(req.clone());
@@ -1161,9 +1183,18 @@ mod tests {
                     body.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
             }
         });
-        (addr, seen, handle)
+        (
+            addr,
+            seen,
+            MockRouterGuard {
+                addr: socket_addr,
+                stop,
+                handle: Some(handle),
+            },
+        )
     }
 
     fn ready_state_with_server(base: &str, trees: Vec<Worktree>) -> State {
