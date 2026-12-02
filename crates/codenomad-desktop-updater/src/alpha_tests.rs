@@ -882,7 +882,7 @@ fn publication_order_only_falls_back_to_semver_if_the_installed_tag_is_absent() 
             "assets": [{"name": RUNE_MANIFEST_FILENAME}],
         }]);
         let routes = BTreeMap::from([(
-            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30".into(),
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".into(),
             ("200 OK", serde_json::to_vec(&latest).unwrap()),
         )]);
         let absent = start_mock_server(routes.clone()).await;
@@ -1112,4 +1112,58 @@ fn macos_archive_extraction_ignores_binary_pax_xattrs_and_rejects_exact_alpha_bo
         b"<plist/>"
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn desktop_alpha_paginates_past_non_rune_releases_to_discover_rune_release() {
+    run_async(async {
+        let tauri_release = serde_json::json!({
+            "tag_name": "v1.2.1-dev-20261203-11111111",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-03T12:00:00Z",
+            "assets": [{"name": "latest.json"}]
+        });
+        let page1 = vec![tauri_release; 100];
+        let page2 = serde_json::json!([
+            {
+                "tag_name": "rune-v1.2.1",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-03T10:00:00Z",
+                "assets": [{"name": RUNE_MANIFEST_FILENAME}]
+            },
+            {
+                "tag_name": "v1.2.1-alpha-20261202-b4e646c6",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-02T10:00:00Z",
+                "assets": [{"name": RUNE_MANIFEST_FILENAME}]
+            }
+        ]);
+        let routes = BTreeMap::from([
+            (
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".into(),
+                ("200 OK", serde_json::to_vec(&page1).unwrap()),
+            ),
+            (
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=2".into(),
+                ("200 OK", serde_json::to_vec(&page2).unwrap()),
+            ),
+        ]);
+        let base_url = start_mock_server(routes).await;
+        let found = fetch_release_candidate_with_policy(
+            &base_url,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.1-alpha-20261202-b4e646c6",
+            UpdateFeed::Alpha,
+            true,
+        )
+        .await
+        .expect("desktop alpha pagination succeeds")
+        .expect("rune-v1.2.1 discovered on page 2");
+        assert_eq!(found.candidate.tag, "rune-v1.2.1");
+        assert_eq!(found.candidate.version, "1.2.1");
+        assert!(found.candidate.preview_ordering.is_some());
+    });
 }

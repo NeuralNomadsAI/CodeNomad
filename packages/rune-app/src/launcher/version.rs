@@ -67,9 +67,11 @@ impl VersionMeta {
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
         let update_feed = non_empty(&value["updateFeed"]);
-        // The server's alpha offer targets Rune. The native updater verifies its
-        // manifest on demand; the server's preview offer targets Tauri.
-        let update = (value["update"]["channel"].as_str() == Some("alpha"))
+        // Rune offers carry `rune: true` (or legacy `channel: "alpha"`). The native updater
+        // verifies the manifest on demand; non-Rune preview/stable offers target Tauri.
+        let is_rune_offer = value["update"]["rune"].as_bool() == Some(true)
+            || value["update"]["channel"].as_str() == Some("alpha");
+        let update = is_rune_offer
             .then(|| {
                 non_empty(&value["update"]["version"])
                     .zip(
@@ -121,5 +123,68 @@ impl VersionMeta {
             || meta.update_feed.is_some()
             || meta.update_pending)
             .then_some(meta)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn from_json_surfaces_rune_stable_offer_to_alpha_and_blocks_tauri_offers() {
+        let rune_url = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v1.2.1";
+        let alpha_to_stable = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.1-alpha-20261202-b4e646c6",
+            "updateFeed": "alpha",
+            "update": {
+                "version": "1.2.1",
+                "tag": "rune-v1.2.1",
+                "channel": "stable",
+                "rune": true,
+                "url": rune_url
+            }
+        }))
+        .expect("alpha client parses rune-v1.2.1 stable offer");
+        assert_eq!(
+            alpha_to_stable.update,
+            Some(UpdateOffer {
+                version: "1.2.1".into(),
+                url: rune_url.into(),
+            })
+        );
+
+        let stable_rune = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "updateFeed": "stable",
+            "update": {
+                "version": "1.2.1",
+                "tag": "rune-v1.2.1",
+                "channel": "stable",
+                "rune": true,
+                "url": rune_url
+            }
+        }))
+        .expect("stable client parses rune-v1.2.1 offer");
+        assert_eq!(
+            stable_rune.update,
+            Some(UpdateOffer {
+                version: "1.2.1".into(),
+                url: rune_url.into(),
+            })
+        );
+
+        let tauri_stable = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "updateFeed": "stable",
+            "update": {
+                "version": "1.2.1",
+                "tag": "v1.2.1",
+                "channel": "stable",
+                "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1"
+            }
+        }))
+        .expect("meta parses without non-Rune offer");
+        assert_eq!(tauri_stable.update, None);
     }
 }
