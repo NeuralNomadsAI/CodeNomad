@@ -122,7 +122,9 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     let startup_mutating = ui.persistence.mutating;
     let item = &mut ui.entries[ui.active];
-    if let Some(mut cache) = item.cache.take() {
+    if let Some(cache) = item.cache.take() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut cache = cache;
         #[cfg(not(target_arch = "wasm32"))]
         if startup_mutating {
             cache.forget_transcript_cache();

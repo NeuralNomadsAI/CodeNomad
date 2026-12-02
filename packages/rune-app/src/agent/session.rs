@@ -86,6 +86,7 @@ impl Ui {
         self.mark_pending_known();
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
     pub fn rebind(&mut self, handle: Handle) {
         self.permissions.clear();
         self.forms.clear();

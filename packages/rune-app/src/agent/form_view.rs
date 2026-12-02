@@ -260,6 +260,7 @@ pub fn form_panel(s: &State, form: &Form) -> (El, El) {
     )
 }
 
+#[cfg(test)]
 pub fn fields(s: &State, form: &Form) -> El {
     let Some(a) = s.agent.as_ref() else {
         return rune::el();
@@ -904,6 +905,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
     }
     body
 }
+#[cfg(test)]
 pub fn actions(s: &State, form: &Form) -> El {
     let Some(a) = s.agent.as_ref() else {
         return rune::el();

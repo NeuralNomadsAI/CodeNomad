@@ -46,7 +46,7 @@ impl Family {
             let key = format!("{}{}_{}", crate::FAMILY_ENV_PREFIX, std::process::id(), seq);
             let val = format!("{nanos}");
             command.env(&key, &val);
-            return Some((key.clone(), format!("{key}={val}")));
+            Some((key.clone(), format!("{key}={val}")))
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -245,7 +245,10 @@ fn descendants_of(
     known_descendants
         .retain(|pid, expected_start| by_pid.get(pid).copied() == Some(expected_start.as_str()));
     seeds.extend(known_descendants.keys().copied());
+    #[cfg(target_os = "macos")]
     let mut complete = true;
+    #[cfg(not(target_os = "macos"))]
+    let complete = true;
     #[cfg(target_os = "macos")]
     if let Some(marker) = tree_marker {
         let mut scratch = vec![0u8; macos_argmax()];

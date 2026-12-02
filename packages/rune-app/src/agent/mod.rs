@@ -58,6 +58,7 @@ enum Result {
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
+    #[cfg(test)]
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),
     AgentCatalog(
@@ -68,6 +69,7 @@ enum Result {
     ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
     ActPermission(bool, Option<String>, Option<Vec<Permission>>, u64),
+    #[cfg(test)]
     ActForm(
         crate::agent_api::FormReplyOutcome,
         Option<String>,
@@ -106,6 +108,7 @@ impl RequestLane {
     fn mutation_pending(&self) -> bool {
         self.busy || self.reconciling
     }
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
     fn idle(&self) -> bool {
         !self.reading && !self.busy && !self.reconciling && !self.trailing
     }
@@ -113,6 +116,7 @@ impl RequestLane {
         self.generation = self.generation.wrapping_add(1);
         self.generation
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn reset(&mut self) {
         let generation = self.generation.wrapping_add(1);
         *self = Self {
@@ -364,6 +368,7 @@ impl Ui {
         false
     }
 
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
     pub fn idle(&self) -> bool {
         !self.reading
             && !self.busy

@@ -143,7 +143,7 @@ impl Window {
         self.speech.cancel_drafts(&mut prefs);
     }
 
-    pub fn new(shared: Rc<RefCell<Preferences>>, token: Rc<Cell<bool>>) -> Self {
+    pub(super) fn new(shared: Rc<RefCell<Preferences>>, token: Rc<Cell<bool>>) -> Self {
         Self {
             shared,
             token: Some(token),
@@ -203,7 +203,7 @@ impl Window {
         true
     }
 
-    pub fn with_close_request(
+    pub(super) fn with_close_request(
         mut self,
         request: Rc<CloseRequest>,
         editor: Option<super::memory::editor::Editor>,

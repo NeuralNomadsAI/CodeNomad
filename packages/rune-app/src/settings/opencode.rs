@@ -57,6 +57,7 @@ impl Status {
             || self.service_unconfirmed
     }
 
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn suspend(&mut self) {
         #[cfg(target_os = "android")]
         let login_unconfirmed = self.login_start.has_unresolved_write();

@@ -93,6 +93,7 @@ impl LocalHost {
         None
     }
 }
+
 pub fn local_server_available() -> bool {
     cfg!(not(target_arch = "wasm32"))
 }
@@ -109,6 +110,7 @@ pub(crate) fn desktop_window_title() -> &'static str {
         crate::strings::t("window.title.main")
     }
 }
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn resolve_reference_viewport_height(
     visible_height: Option<f32>,
     editing: bool,
@@ -514,16 +516,9 @@ pub fn default_backend() -> String {
             .unwrap_or_default()
     }
 }
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub fn has_flag(flag: &str) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::env::args().any(|arg| arg == flag)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = flag;
-        false
-    }
+    std::env::args().any(|arg| arg == flag)
 }
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn preferences_window<S: 'static>(
@@ -598,30 +593,32 @@ pub fn folder_picker_available() -> bool {
     cfg!(not(any(target_arch = "wasm32", target_os = "android")))
 }
 pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
-    let scope = s.input_scope.clone();
     #[cfg(not(target_arch = "wasm32"))]
-    tx.open_folder(
-        rune::file_dialog::FileDialogOptions {
-            title: crate::strings::t("instanceInfo.labels.folder").into(),
-            ..Default::default()
-        },
-        move |s: &mut crate::State, result, tx| {
-            if !s.current_scope(&scope) {
-                return;
-            }
-            let Some(l) = s.screen.launcher_mut() else {
-                return;
-            };
-            match result {
-                Ok(Some(path)) => {
-                    l.folder = rune::edit::TextEdit::new(path.to_string_lossy());
-                    crate::launcher::open(s, tx);
+    {
+        let scope = s.input_scope.clone();
+        tx.open_folder(
+            rune::file_dialog::FileDialogOptions {
+                title: crate::strings::t("instanceInfo.labels.folder").into(),
+                ..Default::default()
+            },
+            move |s: &mut crate::State, result, tx| {
+                if !s.current_scope(&scope) {
+                    return;
                 }
-                Ok(None) => {}
-                Err(_) => l.error = Some("rune.open_error"),
-            }
-        },
-    );
+                let Some(l) = s.screen.launcher_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(Some(path)) => {
+                        l.folder = rune::edit::TextEdit::new(path.to_string_lossy());
+                        crate::launcher::open(s, tx);
+                    }
+                    Ok(None) => {}
+                    Err(_) => l.error = Some("rune.open_error"),
+                }
+            },
+        );
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = tx;

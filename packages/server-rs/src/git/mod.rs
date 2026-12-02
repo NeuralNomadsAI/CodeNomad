@@ -90,7 +90,7 @@ impl Output {
     }
 }
 /// `core.hooksPath` names an empty folder of the server's private data
-/// (audit I2) rather than relying on how Git for Windows maps `/dev/null`.
+/// rather than relying on how Git for Windows maps `/dev/null`.
 static HOOKS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 pub fn empty_hooks(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;

@@ -479,16 +479,6 @@ impl DeviceSpeech {
         }
         self.save_failed = false;
     }
-
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(super) fn fixture_hex_needs_preparation(&mut self, plan: HexPlan) {
-        self.loaded = true;
-        self.read_failed = false;
-        self.engine = DeviceEngine::Api;
-        self.hex_ready = false;
-        self.hex_state = Some(HexCapabilitiesState::NeedsPreparation(plan));
-        self.save_failed = false;
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

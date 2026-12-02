@@ -615,6 +615,7 @@ pub(super) fn open_notifications(s: &mut State) {
     open_section(s, Section::Notifications);
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(super) fn open_voice(s: &mut State) {
     open_section(s, Section::Voice);
 }

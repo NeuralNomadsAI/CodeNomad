@@ -278,12 +278,12 @@ fn sync_locale(menu: &MenuState, locale: &'static str) -> bool {
     true
 }
 
-#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, feature = "test-support", target_os = "windows"))]
 pub(crate) fn sync_locale_for_test(state: &State, locale: &'static str) -> bool {
     sync_locale(&state.titlebar_menu, locale)
 }
 
-#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, feature = "test-support", target_os = "windows"))]
 pub(crate) fn native_locale_for_test(state: &State) -> Option<&'static str> {
     state.titlebar_menu.native_locale.get()
 }

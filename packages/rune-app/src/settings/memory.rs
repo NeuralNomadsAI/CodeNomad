@@ -165,6 +165,7 @@ impl Setting {
         self.pending.is_some() || matches!(self.flight, Some((_, Some(_), _)))
     }
 
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub fn has_pending_entry_write(&self) -> bool {
         self.review.writing()
     }
@@ -179,7 +180,7 @@ impl Setting {
             || self.has_unconfirmed_entry_write()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub fn acknowledge_write_failure(&mut self) {
         if self.current.is_some() {
             self.unconfirmed_desired = None;

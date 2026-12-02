@@ -339,6 +339,7 @@ pub fn field_required(field: &Value) -> bool {
 /// validated bounds enforced by `value()` (malformed bounds, empty/normalized-away required closed
 /// choices, contradictory `minItems`/`maxItems` or `minLength`/`maxLength`, or closed options
 /// exceeding the 20,000 UTF-16 code-unit limit).
+#[cfg(test)]
 pub fn field_unanswerable(field: &Value) -> bool {
     let mut budget = string_constraints::MatchBudget::new();
     field_unanswerable_budgeted(field, &mut budget)
@@ -596,6 +597,7 @@ impl BoundedProvenance {
         self.values.is_empty() && !self.exhausted
     }
 
+    #[cfg(test)]
     pub fn is_exhausted(&self) -> bool {
         self.exhausted
     }
@@ -1722,6 +1724,7 @@ pub fn active(field: &Value, values: &serde_json::Map<String, Value>) -> bool {
         })
     })
 }
+#[cfg(test)]
 pub fn supported(form: &Form) -> bool {
     let mut budget = string_constraints::MatchBudget::new();
     supported_budgeted(form, &mut budget)
@@ -1770,11 +1773,13 @@ pub fn free_string_has_explicit_empty(field: &Value, d: &Draft) -> bool {
     }
 }
 
+#[cfg(test)]
 pub fn validate(field: &Value, d: &Draft) -> Result<Option<Value>, ValidationError> {
     let mut budget = string_constraints::MatchBudget::new();
     validate_budgeted(field, d, &mut budget)
 }
 
+#[cfg(test)]
 pub fn validate_budgeted(
     field: &Value,
     d: &Draft,
@@ -2283,6 +2288,7 @@ pub fn visible_validation_error_for(err: &ValidationError, d: &Draft) -> Option<
     Some(err.clone())
 }
 
+#[cfg(test)]
 pub fn value(field: &Value, d: &Draft) -> Result<Option<Value>, ()> {
     validate(field, d).map_err(|_| ())
 }

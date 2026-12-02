@@ -10,8 +10,10 @@ mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) use shortcuts::open_help_home;
 pub(crate) use shortcuts::{
-    global_blocked as shortcut_blocked, occludes_preview, open_help_home, open_sponsor_page,
+    global_blocked as shortcut_blocked, occludes_preview, open_sponsor_page,
 };
 mod sidebar;
 #[cfg(test)]

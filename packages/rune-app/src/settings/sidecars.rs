@@ -84,14 +84,14 @@ impl SharedSideCars {
         self.uncertain.is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub(super) fn has_unacknowledged_unconfirmed(&self) -> bool {
         self.uncertain
             .as_ref()
             .is_some_and(|u| !u.close_warning_acknowledged)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub(super) fn acknowledge_close_warning(&mut self) {
         if let Some(uncertain) = &mut self.uncertain {
             uncertain.close_warning_acknowledged = true;
@@ -409,6 +409,7 @@ struct UncertainSideCarWrite {
     draft_rev: Option<u64>,
     expected_op: ExpectedSideCarOp,
     reconcile: ReconcileState,
+    #[cfg(any(target_os = "android", test))]
     close_warning_acknowledged: bool,
 }
 
@@ -675,6 +676,7 @@ impl SideCarsSection {
                             draft_rev: flight.draft_rev,
                             expected_op: flight.expected_op,
                             reconcile: ReconcileState::PendingStart,
+                            #[cfg(any(target_os = "android", test))]
                             close_warning_acknowledged: false,
                         });
                         self.record_mutation_error(is_form, message, active);
@@ -687,6 +689,7 @@ impl SideCarsSection {
                             draft_rev: flight.draft_rev,
                             expected_op: flight.expected_op,
                             reconcile: ReconcileState::PendingStart,
+                            #[cfg(any(target_os = "android", test))]
                             close_warning_acknowledged: false,
                         });
                         self.record_mutation_error(
@@ -706,6 +709,7 @@ impl SideCarsSection {
                     draft_rev: flight.draft_rev,
                     expected_op: flight.expected_op,
                     reconcile: ReconcileState::PendingStart,
+                    #[cfg(any(target_os = "android", test))]
                     close_warning_acknowledged: false,
                 });
                 self.record_mutation_error(

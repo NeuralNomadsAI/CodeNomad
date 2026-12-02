@@ -159,6 +159,7 @@ impl Ui {
                         self.apply_forms_with_authority(Some(snapshot), None, false);
                     }
                 }
+                #[cfg(test)]
                 Result::Forms(forms, generation) => {
                     // `forms_lane.reading` exclusively owns the background `handle.forms` worker,
                     // so every `Result::Forms` releases it even when superseded mid-reconciliation.
@@ -256,6 +257,7 @@ impl Ui {
                         }
                     }
                 }
+                #[cfg(test)]
                 Result::ActForm(outcome, settled_id, forms, generation) => {
                     self.handle_act_form_outcome(outcome, generation, false);
                     self.handle_act_form_snapshot(forms, settled_id.as_deref(), generation);

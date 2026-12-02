@@ -45,7 +45,7 @@ fn env_theme_override() -> Option<bool> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "android", test))]
 pub(super) struct CloseDrain {
     started: std::time::Instant,
     last_progress: std::time::Instant,
@@ -784,7 +784,7 @@ impl Preferences {
         !self.has_unconfirmed_writes()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub(super) fn begin_close_drain(&mut self, wake: Option<rune::Waker>) -> Option<CloseDrain> {
         use std::time::{Duration, Instant};
         self.missions.suspend_reads();
@@ -828,7 +828,7 @@ impl Preferences {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", test))]
     pub(super) fn step_close_drain(&mut self, drain: &mut CloseDrain) -> (bool, bool) {
         use std::time::Instant;
         if self.backend.is_none() || self.authentication_required {
@@ -1192,6 +1192,7 @@ impl Preferences {
         }
     }
 
+    #[cfg(test)]
     pub fn observe_authentication(&mut self) -> bool {
         self.observe_authentication_backend().is_some()
     }
@@ -2017,6 +2018,7 @@ impl Preferences {
         super::palettes::legacy_scheme(state, config)
     }
 
+    #[cfg(test)]
     pub fn palette(&self, dark: bool) -> Option<&'static Palette> {
         let state = self.saved(Owner::State)?;
         let mode = if dark { "dark" } else { "light" };
@@ -2371,6 +2373,7 @@ impl Preferences {
             && self.state.requested(Choice::Mode).is_none()
     }
 
+    #[cfg(test)]
     pub fn palette_display(&self, dark: bool) -> Option<&'static Palette> {
         (!self.state.choice_failed(Choice::Palette(dark)))
             .then(|| self.state.requested(Choice::Palette(dark)))
