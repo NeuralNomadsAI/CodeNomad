@@ -8,7 +8,19 @@ import path from 'node:path'
 import {runeSource} from './source.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const {values} = parseArgs({options: {lib: {type: 'string'}, abi: {type: 'string'}, out: {type: 'string', default: 'target/rune-android'}}})
+const {values} = parseArgs({options: {
+  lib: {type: 'string'},
+  abi: {type: 'string'},
+  out: {type: 'string', default: 'target/rune-android'},
+  version: {type: 'string'},
+  'version-code': {type: 'string'},
+}})
+const version = values.version
+const versionCode = values['version-code']
+// Keep version names safe to forward through the Windows Gradle batch launcher.
+assert(version === undefined || /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version), 'Pass --version with a valid release label (e.g. 1.2.3-alpha.4)')
+assert(versionCode === undefined || (/^[1-9]\d*$/.test(versionCode) && Number(versionCode) <= 2_100_000_000),
+  'Pass --version-code with an integer in 1..=2100000000')
 const target = process.env.CARGO_TARGET_DIR
 assert(target && path.isAbsolute(target), 'Set CARGO_TARGET_DIR to the absolute existing Cargo cache')
 const within = (base, file) => {const relative = path.relative(base, file); return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)}
@@ -47,7 +59,10 @@ await access(path.join(kotlin, 'dev/rune/RuneActivity.kt')).catch(() => assert.f
 // Gradle's caches and Kotlin's session files stay under the output, out of the source tree.
 const args = ['--quiet', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', `-Pkotlin.project.persistent.dir=${path.join(out, 'kotlin')}`,
   '--project-dir', project, '--project-cache-dir', path.join(out, 'gradle-cache'),
-  `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-Poutput=${path.join(out, 'build')}`, 'assembleDebug']
+  `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-Poutput=${path.join(out, 'build')}`]
+if (version !== undefined) args.push(`-PappVersionName=${version}`)
+if (versionCode !== undefined) args.push(`-PappVersionCode=${versionCode}`)
+args.push('assembleDebug')
 // Gradle's Windows launcher is a batch file, which Node starts only through a shell. A bare
 // name stays unquoted: quoted, the batch file resolves its own directory from the current one.
 const quote = text => `"${text}"`

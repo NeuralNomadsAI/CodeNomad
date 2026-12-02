@@ -26,6 +26,7 @@ static FOLDER: Icon = Icon {
 };
 
 const TOUCH_BAR_TARGET: f32 = 44.0;
+const COMPACT_BAR_WIDTH: f32 = 640.0;
 
 pub enum BarAction {
     Settings,
@@ -570,6 +571,7 @@ pub fn strip_with_help<S: 'static>(
 ) -> El {
     strip_inner(
         touch,
+        cfg!(target_os = "android"),
         locale,
         tabs,
         active,
@@ -601,6 +603,7 @@ pub fn strip_interactive<S: 'static>(
 ) -> El {
     strip_inner(
         touch,
+        cfg!(target_os = "android"),
         locale,
         tabs,
         active,
@@ -618,6 +621,7 @@ pub fn strip_interactive<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 fn strip_inner<S: 'static>(
     touch: bool,
+    compact_on_touch: bool,
     locale: &str,
     tabs: &[ProjectTab<'_>],
     active: Option<&str>,
@@ -633,6 +637,10 @@ fn strip_inner<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let word = |key| catalogue::message(locale, key).expect("generated tab catalogue key");
+    let compact = touch
+        && compact_on_touch
+        && rune::memo::window_layout_with("project-tabs", |rect| rect[2] < COMPACT_BAR_WIDTH)
+            .unwrap_or(false);
     let new_size = if touch {
         TOUCH_BAR_TARGET
     } else {
@@ -651,6 +659,11 @@ fn strip_inner<S: 'static>(
         new = new
             .has_popup(rune::HasPopup::Dialog)
             .on_secondary_press(move |s, _, tx| on_context(s, tx));
+    }
+    if compact {
+        new = new
+            .mx(t.space(crate::Space::Xs).px())
+            .fill(Color::TRANSPARENT);
     }
     let raw_select = Rc::new(on_select);
     let select: Rc<dyn Fn(&mut S, &str, &mut Tx)> = if let Some(ref ix) = interaction {
@@ -814,6 +827,12 @@ fn strip_inner<S: 'static>(
             tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
             true
         });
+    let baseline = t.metric("tabActive", "borderBottomWidth").px();
+    let divider_height = if compact {
+        t.length(Length::TouchCompact).px()
+    } else {
+        height
+    };
     let actions: Vec<El> = actions.into_iter().collect();
     let actions_row = if actions.is_empty() {
         rune::row().key("project-tabs-actions").items_center()
@@ -824,8 +843,9 @@ fn strip_inner<S: 'static>(
             .gap(t.space(crate::Space::Sm).px())
             .child(
                 rune::el()
+                    .key("project-tabs-actions-divider")
                     .w(t.metric("tabActive", "borderTopWidth").px())
-                    .h(height)
+                    .h(divider_height)
                     .fill(t.color("border-base"))
                     .a11y_hidden(),
             )
@@ -908,13 +928,12 @@ fn strip_inner<S: 'static>(
             .child(list);
         (None, None, scroller)
     };
-    let baseline = t.metric("tabActive", "borderBottomWidth").px();
     // Solid reserves the top scrollbar lane plus the strip's baseline.
     let bar_height = (t.length(Length::Chrome).px()
         + t.space(crate::Space::Xs).px()
         + t.length(Length::Scrollbar).px()
         + baseline)
-        .max(height);
+        .max(height + if compact { baseline } else { 0.0 });
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
@@ -925,22 +944,29 @@ fn strip_inner<S: 'static>(
         .fill(t.color("surface-secondary"))
         .child(
             rune::el()
+                .key("project-tabs-baseline")
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(baseline)
                 .fill(t.color("tab-border"))
                 .inert()
                 .a11y_hidden(),
         );
-    if let Some(prev) = prev_btn {
-        bar = bar.child(prev);
+    if compact {
+        bar = bar.px(t.space(crate::Space::Xs).px());
     }
-    bar = bar.child(scroller);
-    if let Some(next) = next_btn {
-        bar = bar.child(next);
-    }
-    bar.child(new.mb((height - new_size) / 2.0))
+    let touch_margin = (bar_height - new_size + baseline) / 2.0;
+    bar.children(prev_btn)
+        .child(scroller)
+        .children(next_btn)
+        .child(new.mb(if compact {
+            touch_margin
+        } else {
+            (height - new_size) / 2.0
+        }))
         .child(rune::el().grow(1.0).shrink().min_w(0.0))
-        .child(if touch {
+        .child(if compact {
+            actions_row.mb(touch_margin)
+        } else if touch {
             actions_row
         } else {
             actions_row.self_center()
@@ -1489,6 +1515,131 @@ mod tests {
                         && e.label.as_deref()
                             == catalogue::message(locale, "instanceTabs.new.ariaLabel"))
             );
+        }
+    }
+
+    #[test]
+    fn narrow_phone_tab_bar_keeps_baseline_unbroken_and_actions_cleanly_separated() {
+        fn single_tab_phone(s: &App, cx: &mut Cx<App>) -> El {
+            catalogue::with_locale(s.locale, || {
+                layout::render(cx, |_| {
+                    let settings = BarAction::Settings
+                        .button(
+                            true,
+                            catalogue::message(s.locale, "settings.title").unwrap(),
+                            |_: &mut App| {},
+                        )
+                        .key("open-preferences");
+                    let bell = crate::shell::notices::bell(
+                        catalogue::message(s.locale, "toastHistory.title").unwrap(),
+                        None,
+                        false,
+                        true,
+                        false,
+                        |_: &mut App, _| {},
+                    );
+                    strip_inner::<App>(
+                        true,
+                        true,
+                        s.locale,
+                        &[ProjectTab {
+                            id: "a",
+                            title: "CodeNomad",
+                            help: None,
+                            blank: false,
+                            status: Some(Status::Idle),
+                            closable: true,
+                            temporary: false,
+                        }],
+                        Some("a"),
+                        catalogue::message(s.locale, "instanceTabs.new.title").unwrap(),
+                        catalogue::message(s.locale, "instanceTab.actions.close.ariaLabel")
+                            .unwrap(),
+                        false,
+                        None,
+                        |_, _, _| {},
+                        |_, _, _| {},
+                        |_, _| {},
+                        [settings, bell],
+                    )
+                })
+            })
+        }
+
+        for dark in [false, true] {
+            for locale in ["fr", "he"] {
+                for width in [360.0_f32, 390.0, 412.0, 900.0] {
+                    let mut rt = rune::Runtime::new(
+                        App {
+                            active: "a".into(),
+                            closed: vec![],
+                            new: 0,
+                            locale,
+                        },
+                        single_tab_phone,
+                        (width, 120.0),
+                        rune::Env::new(dark, 1.0),
+                    );
+                    for _ in 0..3 {
+                        rt.frame(1.0 / 60.0);
+                    }
+                    let elements = rt.elements();
+                    let rect = |key: &str| {
+                        elements
+                            .iter()
+                            .find(|e| e.key.as_deref() == Some(key))
+                            .unwrap_or_else(|| panic!("missing {key}"))
+                            .rect
+                    };
+                    let bar = rect("project-tabs");
+                    let baseline = rect("project-tabs-baseline");
+                    let tab = rect("occurrence-a");
+                    let new_btn = rect("project-tabs-new");
+                    let divider = rect("project-tabs-actions-divider");
+                    let settings = rect("open-preferences");
+                    let bell = rect(crate::shell::notices::ANCHOR);
+                    if width == 900.0 {
+                        assert_eq!(divider[3], settings[3]);
+                        assert_eq!(new_btn[1] + new_btn[3], bar[3]);
+                        continue;
+                    }
+
+                    // Baseline spans the entire bar width at the very bottom.
+                    assert_eq!(baseline, [0.0, bar[3] - 1.0, width, 1.0]);
+                    // Active tab merges with the bottom edge of the bar.
+                    assert_eq!(tab[1] + tab[3], bar[3]);
+                    // Touch controls (+, settings, bell) and divider stay strictly above the baseline
+                    // and vertically centered in the lane above it.
+                    for (name, r) in [
+                        ("new", new_btn),
+                        ("settings", settings),
+                        ("bell", bell),
+                        ("divider", divider),
+                    ] {
+                        assert!(
+                            r[1] >= bar[1] && r[1] + r[3] <= baseline[1],
+                            "{locale} w={width} dark={dark}: {name}={r:?} must sit above baseline={baseline:?}"
+                        );
+                    }
+                    assert_eq!(new_btn[1], settings[1]);
+                    assert_eq!(settings[1], bell[1]);
+                    assert!(
+                        divider[3] < settings[3] && divider[1] > settings[1],
+                        "divider {divider:?} must sit compactly centered relative to touch actions {settings:?}"
+                    );
+                    // Clean horizontal inset from both screen edges and positive gap between tab and +.
+                    let rtl = catalogue::direction(locale) == "rtl";
+                    if rtl {
+                        assert!(tab[0] + tab[2] < width);
+                        assert!(new_btn[0] + new_btn[2] < tab[0]);
+                        assert!(bell[0] > 0.0);
+                    } else {
+                        assert!(tab[0] > 0.0);
+                        assert!(new_btn[0] > tab[0] + tab[2]);
+                        assert!(bell[0] + bell[2] < width);
+                    }
+                }
+            }
         }
     }
 }

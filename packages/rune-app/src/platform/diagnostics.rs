@@ -30,6 +30,7 @@ pub(crate) fn os() -> &'static str {
         "windows" => "Windows",
         "macos" => "macOS",
         "linux" => "Linux",
+        "android" => "Android",
         _ => "—",
     }
 }
@@ -43,10 +44,10 @@ pub(crate) struct Client {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn desktop_arch_label() -> &'static str {
+fn native_arch_label() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows" | "macos", "x86_64") => "x64",
-        ("windows" | "macos", "aarch64") => "arm64",
+        ("windows" | "macos" | "android", "aarch64") => "arm64",
         (_, arch) => arch,
     }
 }
@@ -72,9 +73,13 @@ impl Client {
     pub fn snapshot() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         return Self {
-            os: format!("{} {}", local_os_display_name(), desktop_arch_label()),
+            os: format!("{} {}", local_os_display_name(), native_arch_label()),
             runtime: RUNTIME,
-            platform: "desktop",
+            platform: if cfg!(target_os = "android") {
+                "mobile"
+            } else {
+                "desktop"
+            },
             context: "preferences",
             browser: None,
         };
