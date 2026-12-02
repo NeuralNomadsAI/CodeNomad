@@ -28,6 +28,15 @@ pub(crate) fn can_preview_backend(s: &crate::State, backend: &crate::backend::Ba
         .is_some_and(|ui| ui.backend.workspace == backend.workspace && ui.uses_connection(backend))
 }
 
+pub(crate) fn can_list_backend(s: &crate::State, backend: &crate::backend::Backend) -> bool {
+    s.files.as_ref().is_some_and(|ui| {
+        ui.backend.workspace == backend.workspace
+            && ui.uses_connection(backend)
+            && ui.is_online()
+            && !ui.stopped
+    })
+}
+
 pub(crate) fn modal_open(s: &crate::State) -> bool {
     s.files
         .as_ref()
@@ -53,6 +62,16 @@ pub(crate) fn open_session_path(
     directory: String,
     path: String,
 ) -> bool {
+    open_session_path_at(s, backend, directory, path, None)
+}
+
+pub(crate) fn open_session_path_at(
+    s: &mut crate::State,
+    backend: &crate::backend::Backend,
+    directory: String,
+    path: String,
+    line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+) -> bool {
     let Some(ui) = s
         .files
         .as_mut()
@@ -60,7 +79,7 @@ pub(crate) fn open_session_path(
     else {
         return false;
     };
-    ui.open_session_path(directory, path)
+    ui.open_session_path_at(directory, path, line_target)
 }
 
 pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {

@@ -713,3 +713,45 @@ fn whitespace_padded_file_urls_open_with_system_and_trim_paths() {
         assert!(s.files.as_ref().unwrap().reader.target().is_none());
     });
 }
+
+#[test]
+fn colon_and_hash_line_anchors_resolve_to_clean_file_paths_and_tooltips() {
+    let scope = Some(("/fixture-root", "/fixture-root"));
+    for (href, want_rel, want_local) in [
+        ("src/app.ts:123", "src/app.ts", "/fixture-root/src/app.ts"),
+        ("src/app.ts:10:5", "src/app.ts", "/fixture-root/src/app.ts"),
+        ("README.md:42", "README.md", "/fixture-root/README.md"),
+        (
+            "docs/算法.md#L10-L20",
+            "docs/算法.md",
+            "/fixture-root/docs/算法.md",
+        ),
+        (
+            "docs/算法.md:8:2",
+            "docs/算法.md",
+            "/fixture-root/docs/算法.md",
+        ),
+    ] {
+        assert_eq!(
+            resolve(href, "/fixture-root").as_deref(),
+            Some(want_rel),
+            "{href}"
+        );
+        assert_eq!(
+            local_link_path(href, scope).as_deref(),
+            Some(want_local),
+            "{href}"
+        );
+    }
+    assert_eq!(
+        resolve(r"C:\work\linked\src\app.ts:10:5", r"C:\work\linked").as_deref(),
+        Some("src/app.ts")
+    );
+    assert_eq!(resolve("javascript:1", "/fixture-root"), None);
+    assert_eq!(resolve("http:80", "/fixture-root"), None);
+    crate::strings::with_locale("en", || {
+        let help = help_for_scope("src/app.ts:10:5", true, scope).expect("desktop tooltip");
+        assert!(help.starts_with("/fixture-root/src/app.ts\n"), "{help}");
+        assert!(help.ends_with(crate::strings::t("markdown.link.pathOpens")));
+    });
+}

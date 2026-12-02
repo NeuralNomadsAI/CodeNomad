@@ -2,6 +2,7 @@ use crate::State;
 use rune::Tx;
 use std::{borrow::Cow, rc::Rc};
 
+pub(in crate::chat) mod bare_paths;
 mod project;
 pub(crate) use project::display_path;
 pub(super) use project::{native_file, open_native};

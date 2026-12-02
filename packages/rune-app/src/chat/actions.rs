@@ -52,6 +52,7 @@ pub struct Display {
         )>,
     >,
     pub(super) local_images_cache: RefCell<super::document::LocalImagesCache>,
+    pub(super) bare_paths: RefCell<super::links::bare_paths::Cache>,
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
     session_candidates_revision: u64,
@@ -258,6 +259,7 @@ impl Display {
         self.task_focus_pinned.set(false);
         self.groups_cache.get_mut().take();
         self.local_images_cache.get_mut().clear();
+        self.bare_paths.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
@@ -313,6 +315,7 @@ impl Display {
             self.task_focus_pinned.set(false);
             self.groups_cache.get_mut().take();
             self.local_images_cache.get_mut().clear();
+            self.bare_paths.get_mut().clear();
             self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
         }
     }
@@ -694,6 +697,7 @@ impl Display {
         let timeline = crate::timeline::poll(s, tx)
             | crate::timeline::search::poll(s, now, tx)
             | super::tools::children::Children::poll_actions(s, tx)
+            | super::links::bare_paths::poll(s, now, tx)
             | clock;
         let dirty = timeline | focus_changed;
         if changed {

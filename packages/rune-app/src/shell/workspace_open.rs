@@ -13,6 +13,7 @@ pub(crate) struct LocalPathFallback {
     pub(crate) backend: crate::backend::Backend,
     pub(crate) directory: String,
     pub(crate) path: String,
+    pub(crate) line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
 }
 
 struct PendingFallback {
@@ -314,11 +315,12 @@ pub(crate) fn poll(s: &mut State) -> bool {
                         && reader_unchanged
                         && !web_opened_meanwhile
                     {
-                        changed |= crate::files::open_session_path(
+                        changed |= crate::files::open_session_path_at(
                             s,
                             &pending.target.backend,
                             pending.target.directory,
                             pending.target.path,
+                            pending.target.line_target,
                         );
                     }
                 } else {
