@@ -605,7 +605,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             || !crate::timeline::conversation_shown(s)
             || s.reader
                 .as_ref()
-                .is_some_and(crate::chat::reader::Reader::has_visible_window))
+                .is_some_and(|reader| reader.has_visible_window() || reader.has_empty_preview()))
         && let Some(drawn) = s
             .reader
             .as_ref()

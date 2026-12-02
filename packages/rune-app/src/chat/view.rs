@@ -63,6 +63,12 @@ fn session_is_empty(s: &State) -> bool {
 }
 
 fn awaiting_first_window(s: &State) -> bool {
+    if s.reader
+        .as_ref()
+        .is_some_and(crate::chat::reader::Reader::has_empty_preview)
+    {
+        return false;
+    }
     s.phase == Phase::Loading
         || (s.messages.is_empty()
             && !s.history_error

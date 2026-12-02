@@ -71,6 +71,7 @@ pub(crate) struct Reader {
     generation: u64,
     prefetched: Option<PrefetchedWindow>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
+    provisional_empty: bool,
     cached_preview: bool,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(super) pending_placement: bool,
@@ -152,6 +153,7 @@ impl Reader {
                 generation: 0,
                 prefetched: None,
                 provisional: None,
+                provisional_empty: false,
                 cached_preview: false,
                 tail_fallback: None,
                 pending_placement: false,
@@ -663,6 +665,7 @@ impl Reader {
         self.cached_context_avail = None;
         self.prefetched = None;
         self.provisional = None;
+        self.provisional_empty = false;
         self.cached_preview = false;
         self.tail_fallback = None;
         self.installed = true;
@@ -725,8 +728,18 @@ impl Reader {
         }
         let result = match pending.response.try_recv() {
             Err(codenomad_client::TryRecvError::Empty) => return None,
-            Ok((stamp, page)) if stamp == pending.stamp && !page.rows.is_empty() => {
+            Ok((stamp, page))
+                if stamp == pending.stamp
+                    && (!page.rows.is_empty()
+                        || (page.older.is_none() && page.newer.is_none())) =>
+            {
                 self.provisional = Some(pending.fence.boundary());
+                self.cached_preview = false;
+                self.provisional_empty = page.rows.is_empty();
+                if self.provisional_empty {
+                    self.pending_placement = false;
+                    self.departing_display = None;
+                }
                 Some(page)
             }
             _ => None,
@@ -739,6 +752,10 @@ impl Reader {
         self.pending_placement || self.provisional.is_some()
     }
 
+    pub(crate) fn has_empty_preview(&self) -> bool {
+        self.provisional_empty && self.provisional.is_some()
+    }
+
     fn has_latest_preview(&self) -> bool {
         self.resuming_latest() && self.provisional.is_some()
     }
@@ -748,12 +765,17 @@ impl Reader {
         fence: codenomad_client::backend::HistoryFence,
         page: &crate::history::Page,
     ) -> bool {
-        if self.installed || self.resuming_oldest() || page.rows.is_empty() {
+        if self.installed
+            || self.resuming_oldest()
+            || (page.rows.is_empty() && (page.older.is_some() || page.newer.is_some()))
+        {
             return false;
         }
         self.pending_placement = false;
         self.provisional = Some(fence);
-        self.pending_scroll = true;
+        self.provisional_empty = page.rows.is_empty();
+        self.departing_display = None;
+        self.pending_scroll = !self.provisional_empty;
         true
     }
 
@@ -775,6 +797,7 @@ impl Reader {
             self.tail_fallback = Some(previous);
         }
         self.provisional = Some(fence);
+        self.provisional_empty = false;
         self.pending_scroll = true;
         true
     }
@@ -787,6 +810,7 @@ impl Reader {
 
     pub(super) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.provisional_empty = false;
         self.cached_preview = false;
         self.cached_context_avail = None;
         self.tail_fallback = None;
@@ -818,6 +842,19 @@ impl Reader {
         self.cached_preview
     }
 
+    pub(crate) fn mark_cached_empty_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        if !self.mark_cached_preview(boundary) {
+            return false;
+        }
+        self.pending_placement = false;
+        self.provisional_empty = true;
+        self.departing_display = None;
+        true
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_cached_preview(&mut self) -> bool {
         self.snapshot_scope = None;
@@ -836,6 +873,7 @@ impl Reader {
             return false;
         }
         self.prefetched = None;
+        self.provisional_empty = false;
         self.provisional = Some(boundary);
         true
     }

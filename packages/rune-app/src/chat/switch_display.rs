@@ -11,42 +11,9 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    pub(crate) fn capture(s: &State) -> Option<Self> {
-        if !crate::timeline::conversation_shown(s)
-            || s.reader
-                .as_ref()
-                .is_some_and(super::reader::Reader::provisional)
-        {
-            return None;
-        }
-        if s.phase.reconnecting() || s.stream_offline || matches!(s.phase, crate::Phase::Failed) {
-            return None;
-        }
-        let source = s.transcript_display.messages.backend()?.history_fence();
-        let mut passages: Vec<_> = super::anchors::visible_rows(s)
-            .iter()
-            .rev()
-            .filter(|row| {
-                super::transcript::paints_message(s, row)
-                    && matches!(row.role.as_str(), "user" | "assistant")
-                    && !row.body.is_empty()
-                    && !s.composer.is_optimistic(&row.id)
-            })
-            .take(3)
-            .map(|row| {
-                let end = row.body.len();
-                (
-                    format!("message-{}", row.id),
-                    row.body[row.body.ceil_char_boundary(end.saturating_sub(4096))..].to_owned(),
-                )
-            })
-            .collect();
-        passages.reverse();
-        (!passages.is_empty() && source.is_current()).then(|| Self {
-            title: s.chat_title.clone(),
-            passages,
-            source,
-        })
+    pub(crate) fn capture(_s: &State) -> Option<Self> {
+        // Never render stripped unformatted prose from the departing session during switches.
+        None
     }
 
     pub(crate) fn view(&self) -> El {

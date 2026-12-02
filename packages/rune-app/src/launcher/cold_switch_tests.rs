@@ -141,17 +141,31 @@ async fn fixture(
                     }
                     let gate = trace.1.lock().unwrap().clone();
                     if !outline
-                        && id == "ses-b"
+                        && matches!(id, "ses-b" | "ses-rich")
                         && let Some(gate) = gate
                     {
                         let _ = gate.recv().await;
                     }
                     tokio::time::sleep(Duration::from_millis(if outline { 95 } else { 70 })).await;
                     let value = if outline {
-                        json!({"status":"outline","entries":[{"id":"cold-row","type":"user","seq":1,
-                            "tools":0,"reasoning":0}],"cursor":null,"total":1,"checkpoints":[
-                            {"after":-1,"through":1,"digest":"a".repeat(64),"changed":true}
-                        ]})
+                        if id == "ses-empty" {
+                            json!({"status":"outline","entries":[],"cursor":null,"total":0,"checkpoints":[]})
+                        } else {
+                            json!({"status":"outline","entries":[{"id":"cold-row","type":"user","seq":1,
+                                "tools":0,"reasoning":0}],"cursor":null,"total":1,"checkpoints":[
+                                {"after":-1,"through":1,"digest":"a".repeat(64),"changed":true}
+                            ]})
+                        }
+                    } else if id == "ses-empty" {
+                        json!({"status":"window","messages":[],"older":null,"newer":null,"latest":true})
+                    } else if id == "ses-rich" {
+                        json!({"status":"window","messages":[
+                            {"id":"rich-user","type":"user","text":"Inspect repo"},
+                            {"id":"rich-asst","type":"assistant","time":{"completed":1},"content":[
+                                {"type":"reasoning","text":"Checking workspace files"},
+                                {"type":"text","text":"Rich hydrated reply"}
+                            ]}
+                        ],"older":null,"newer":null,"latest":true})
                     } else {
                         json!({"status":"window","messages":[{"id":"cold-row","type":"user",
                             "text": match id {
@@ -194,7 +208,7 @@ async fn fixture(
                     trace.record("panel-scripts");
                     json!([])
                 } else if path.ends_with("/instance/api/session") {
-                    let rows = ["ses-a", "ses-b", "ses-slow", "ses-next", "ses-live"].map(session);
+                    let rows = ["ses-a", "ses-b", "ses-empty", "ses-rich", "ses-slow", "ses-next", "ses-live"].map(session);
                     json!({"data":rows,"cursor":{}})
                 } else if path.ends_with("/api/mcp") {
                     json!({"location":{"directory":"/private"},"data":(0..48)
@@ -472,7 +486,7 @@ fn fixture_state(backend: &Backend, observe: bool) -> (State, Backend) {
     let launcher = state.screen.launcher_mut().unwrap();
     launcher.connection = Some(backend.clone());
     launcher.project = Some(project.clone());
-    launcher.sessions = ["ses-a", "ses-b", "ses-slow", "ses-next", "ses-live"]
+    launcher.sessions = ["ses-a", "ses-b", "ses-empty", "ses-rich", "ses-slow", "ses-next", "ses-live"]
         .into_iter()
         .map(|id| Session {
             id: id.into(),
@@ -759,5 +773,121 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
             );
             streaming.abort();
         }
+    });
+}
+
+#[test]
+fn cold_empty_session_paints_empty_state_while_stream_is_still_opening() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (_hold, gate) = bounded(1);
+        let (backend, _server, _frames) = fixture(trace.clone(), Some(gate)).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, _) = fixture_state(&backend, false);
+        state.messages.push(
+            crate::history::decode_message(&json!({
+                "id": "departing-row",
+                "type": "user",
+                "text": "Departing session prose should never leak"
+            }))
+            .unwrap()
+            .into(),
+        );
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let start = Instant::now();
+        rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
+        // Switching away must never paint raw stripped text from the departing session.
+        rt.frame(1.0 / 60.0);
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("Departing session prose should never leak")
+        );
+        while !rt
+            .state
+            .reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::has_empty_preview)
+        {
+            rt.update(|s, tx| {
+                super::poll(s, tx);
+                crate::chat::events::poll_chat(s, 64);
+            });
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "placement-checked empty HTTP window never settled"
+            );
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        assert!(trace.time("sse-open").is_none());
+        assert_eq!(trace.count_after("window", start), 1);
+        assert!(rt.state.reader.as_ref().unwrap().provisional());
+        rt.frame(1.0 / 60.0);
+        assert!(!crate::shell::panel_reads_deferred(&rt.state));
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains(crate::strings::t("messageSection.empty.title"))
+        );
+    });
+}
+
+#[test]
+fn warm_rich_session_restores_hydrated_parts_before_window_response() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, _frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        for id in ["ses-rich", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        let (release, window_gate) = bounded(1);
+        *trace.1.lock().unwrap() = Some(window_gate);
+        let switched = Instant::now();
+        rt.update(|s, tx| super::choose(s, "ses-rich".into(), tx));
+        let deadline = switched + Duration::from_secs(5);
+        while crate::workspace::active_session(&rt.state) != Some("ses-rich")
+            || rt.state.messages.len() < 2
+        {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            assert!(Instant::now() < deadline, "could not restore ses-rich");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert!(rt.state.reader.as_ref().unwrap().provisional());
+        let assistant = rt
+            .state
+            .messages
+            .iter()
+            .find(|row| row.id == "rich-asst")
+            .expect("restored assistant row");
+        assert!(
+            !assistant.parts.is_empty(),
+            "hydrated warm restore must preserve message parts before the window response arrives"
+        );
+        release.close();
     });
 }

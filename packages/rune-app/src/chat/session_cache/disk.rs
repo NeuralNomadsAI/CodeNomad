@@ -29,26 +29,43 @@ impl Disk {
     }
 }
 
-fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
+pub(super) fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     let rows: Vec<_> = entries
         .iter()
-        .map(|entry| {
+        .filter_map(|entry| {
             let scope = &entry.scope;
-            let messages: Vec<_> = entry
-                .snapshot
-                .messages
-                .iter()
+            let mut kept = Vec::new();
+            let mut bytes = 0usize;
+            for row in entry.snapshot.messages.iter().rev() {
+                if row.body.is_empty() {
+                    continue;
+                }
+                let row_bytes = weight(row);
+                if kept.len() == MAX_ROWS || bytes + row_bytes > MAX_BYTES_PER_SESSION {
+                    break;
+                }
+                kept.push(row);
+                bytes += row_bytes;
+            }
+            if kept.is_empty() {
+                return None;
+            }
+            kept.reverse();
+            let can_older =
+                entry.snapshot.can_older || kept.len() < entry.snapshot.messages.len();
+            let messages: Vec<_> = kept
+                .into_iter()
                 .map(|row| json!([row.id, row.role, row.body]))
                 .collect();
-            json!([
+            Some(json!([
                 scope.server,
                 scope.root,
                 scope.session,
                 scope.placement,
-                entry.snapshot.can_older,
+                can_older,
                 messages,
                 entry.snapshot.avail_tokens
-            ])
+            ]))
         })
         .collect();
     for start in 0..rows.len() {
@@ -61,7 +78,7 @@ fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
     b"[]".to_vec()
 }
 
-fn decode(bytes: &[u8]) -> Vec<Entry> {
+pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
     if bytes.len() > FILE_BYTES {
         return Vec::new();
     }
@@ -121,6 +138,7 @@ fn decode(bytes: &[u8]) -> Vec<Entry> {
                     messages,
                     can_older,
                     avail_tokens: value[6].as_u64(),
+                    hydrated: false,
                 },
                 bytes,
             })

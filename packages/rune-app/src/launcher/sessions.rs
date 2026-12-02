@@ -1354,15 +1354,28 @@ fn bind_at(
         if may_restore
             && let Some(scope) = &cache_scope
             && let Some(snapshot) = s.session_snapshots.get(scope)
-            && reader.mark_cached_preview(cold.fence.clone())
         {
-            let skip = snapshot
-                .messages
-                .len()
-                .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS);
-            s.messages = snapshot.messages.into_iter().skip(skip).collect();
-            s.can_older = snapshot.can_older || skip > 0;
-            reader.cached_context_avail = snapshot.avail_tokens;
+            if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
+                if reader.mark_cached_empty_preview(cold.fence.clone()) {
+                    s.messages.clear();
+                    s.can_older = false;
+                    reader.cached_context_avail = snapshot.avail_tokens;
+                }
+            } else if !snapshot.messages.is_empty()
+                && reader.mark_cached_preview(cold.fence.clone())
+            {
+                let skip = if snapshot.hydrated {
+                    0
+                } else {
+                    snapshot
+                        .messages
+                        .len()
+                        .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS)
+                };
+                s.messages = snapshot.messages.into_iter().skip(skip).collect();
+                s.can_older = snapshot.can_older || skip > 0;
+                reader.cached_context_avail = snapshot.avail_tokens;
+            }
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
     }
