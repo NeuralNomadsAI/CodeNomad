@@ -48,11 +48,12 @@ keep their text.
 3. Recheck identity and claim. Reject unknown schema/query failures, attachments,
    remote event ownership, retained event rows for the aggregate, any trigger whose
    definition is not one audited in `derived-triggers.ts` (OpenCode's `session_search` index
-   triggers, the Missions journal-head triggers), any object named like one of their tables
-   or the source view (in any case) with another definition, and any foreign key that
-   cascades from them or the FTS5 shadow tables. Definitions compare after collapsing
-   SQLite's ASCII token separators outside quotes. Commit only when the receipt insert wrote
-   one row.
+   triggers in either of OpenCode's layouts, `compact` or `text`, the Missions journal-head
+   triggers), any object named like one of their tables or the source view (in any case)
+   with another definition or from the other layout, any added index on them or the FTS5
+   shadow tables, and any foreign key that cascades from them. Definitions compare after
+   collapsing SQLite's ASCII token separators outside quotes; SQL with a comment never
+   matches. Commit only when the receipt insert wrote one row.
    Never rewrite/replay events to repair them or mutate V1 tables.
 4. Bound/read the row, check assistant completion, completed/error tool state,
    known content kinds, selected technical indices and canonical SHA-256 revision.

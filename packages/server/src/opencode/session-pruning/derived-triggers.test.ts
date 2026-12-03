@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { canonicalSQL, hasUnknownTrigger } from "./derived-triggers"
 import { previewContent } from "./planner"
 import { pruneTransaction } from "./transaction"
-import { SEARCH_INDEX_AND_JOURNAL_HEAD } from "./search-index.fixture"
+import { searchIndexAndJournalHead } from "./search-index.fixture"
 
 const content = [
   { type: "text", text: "Split needle answer", time: { created: 1, completed: 2 } },
@@ -15,7 +15,7 @@ const content = [
 
 // A message whose first three parts are split rows and whose last stays inline, indexed by
 // OpenCode's search triggers as it would be in a real database.
-function fixture(t: test.TestContext) {
+function fixture(t: test.TestContext, layout: "compact" | "text" = "compact") {
   const db = new DatabaseSync(":memory:")
   t.after(() => db.close())
   db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,title TEXT);
@@ -24,7 +24,7 @@ function fixture(t: test.TestContext) {
       time_created INTEGER NOT NULL,time_updated INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(message_id,ordinal));
     CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
     INSERT INTO session_v2 VALUES('s','');
-    ${SEARCH_INDEX_AND_JOURNAL_HEAD}`)
+    ${searchIndexAndJournalHead(layout)}`)
   const insert = db.prepare("INSERT INTO session_part VALUES('m','s',?,?,?,1,1,?)")
   const time = { created: 1, completed: 9 }
   db.prepare("INSERT INTO session_message VALUES('m','s','assistant',1,1,1,?)").run(JSON.stringify({ time, content: content.slice(3) }))
@@ -41,20 +41,49 @@ function fixture(t: test.TestContext) {
   })
   const matches = (query: string) => db.prepare("SELECT d.source_id FROM session_search s JOIN session_search_document d ON d.id=s.rowid WHERE session_search MATCH ?")
     .all(query).map(row => row.source_id)
-  return { db, prune, state, matches }
+  // Drops the message's index entry: by rowid when contentless; with its document otherwise,
+  // whose trigger removes the entry with the text it was indexed with.
+  const unindex = () => db.exec(layout === "compact"
+    ? "DELETE FROM session_search WHERE rowid=(SELECT id FROM session_search_document WHERE source_id='m')"
+    : "DELETE FROM session_search_document WHERE source_id='m'")
+  return { db, prune, state, matches, unindex }
 }
 
-test("pruning a mixed inline and split message passes the audited triggers and reindexes it", t => {
-  const f = fixture(t)
-  assert.equal(hasUnknownTrigger(f.db), false)
-  // A missing index entry shows the prune's own update rebuilt it.
-  f.db.exec("DELETE FROM session_search WHERE rowid=(SELECT id FROM session_search_document WHERE source_id='m')")
-  assert.deepEqual(f.matches("needle"), [])
-  assert.equal(f.prune().status, "pruned")
-  assert.deepEqual(f.state().parts, [0])
-  assert.equal(f.state().receipts, 1)
-  assert.deepEqual(f.matches("needle"), ["m"])
-  assert.deepEqual(f.matches("tail"), ["m"])
+for (const layout of ["compact", "text"] as const) {
+  test(`pruning a mixed inline and split message passes the audited ${layout} index and reindexes it`, t => {
+    const f = fixture(t, layout)
+    assert.equal(hasUnknownTrigger(f.db), false)
+    // A missing index entry shows the prune's own update rebuilt it.
+    f.unindex()
+    assert.deepEqual(f.matches("needle"), [])
+    assert.equal(f.prune().status, "pruned")
+    assert.deepEqual(f.state().parts, [0])
+    assert.equal(f.state().receipts, 1)
+    assert.deepEqual(f.matches("needle"), ["m"])
+    assert.deepEqual(f.matches("tail"), ["m"])
+  })
+
+  test(`a ${layout} index write failing after the part removal rolls everything back`, t => {
+    const f = fixture(t, layout)
+    // A source view that fails when read: the reindex fails after the parts and the old document
+    // are gone.
+    f.db.exec(`DROP VIEW session_search_source; CREATE VIEW session_search_source AS
+      SELECT id AS source_id, session_id, NULL AS title, NULL AS summary, NULL AS user_text, json_extract('x', '$') AS assistant_text FROM session_message`)
+    const before = { ...f.state(), needle: f.matches("needle") }
+    // Past the fence, which refuses the replaced view: the transaction must hold on its own.
+    assert.throws(() => f.prune(() => undefined), /malformed JSON/)
+    assert.deepEqual({ ...f.state(), needle: f.matches("needle") }, before)
+    assert.equal(f.db.isTransaction, false)
+  })
+}
+
+test("one layout's triggers over the other layout's tables are refused", t => {
+  const f = fixture(t, "text")
+  f.db.exec(`DROP TRIGGER session_search_document_insert; DROP TRIGGER session_search_document_delete;
+    DROP TRIGGER session_search_session_delete;
+    CREATE TRIGGER session_search_session_delete AFTER DELETE ON session_v2 BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = OLD.id);
+       DELETE FROM session_search_document WHERE source_id = OLD.id; END`)
+  assert.equal(hasUnknownTrigger(f.db), true)
 })
 
 test("canonical SQL collapses separators between tokens only", () => {
@@ -63,13 +92,10 @@ test("canonical SQL collapses separators between tokens only", () => {
   assert.notEqual(canonicalSQL("DELETE FROM t  WHERE 1"), canonicalSQL("DELETE FROM t WHERE 1"))
 })
 
-test("a failing index write rolls back the content and the receipt together", t => {
-  const f = fixture(t)
-  f.db.exec("DROP VIEW session_search_source")
-  const before = f.state()
-  assert.throws(() => f.prune())
-  assert.deepEqual(f.state(), before)
-  assert.equal(f.db.isTransaction, false)
+test("canonical SQL refuses comments, which could hide a line break", () => {
+  assert.equal(canonicalSQL("SELECT 1 + -- two\n 3"), undefined)
+  assert.equal(canonicalSQL("SELECT 1 /* two */ + 3"), undefined)
+  assert.equal(canonicalSQL("SELECT '-- kept', \"/* kept */\""), "SELECT '-- kept', \"/* kept */\"")
 })
 
 test("a receipt a trigger silently drops never commits the content change", t => {
@@ -88,6 +114,8 @@ for (const [label, sql] of [
   ["a cascade from a derived table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_document(id) ON DELETE CASCADE)"],
   ["a cascade from a derived table named in another case", "CREATE TABLE mirror(id INTEGER REFERENCES Session_Search_Document(id) ON DELETE CASCADE)"],
   ["a cascade from an FTS5 shadow table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_docsize(id) ON DELETE CASCADE)"],
+  ["an index added to an FTS5 shadow table", "CREATE UNIQUE INDEX shadow ON session_search_docsize(sz)"],
+  ["an index added to the document table", "CREATE INDEX by_session ON session_search_document(session_id)"],
   ["a source view that indexes nothing", `DROP VIEW session_search_source;
     CREATE VIEW session_search_source AS SELECT NULL AS source_id, NULL AS session_id, NULL AS title, NULL AS summary, NULL AS user_text, NULL AS assistant_text WHERE 0`],
   ["a replaced document table", `DROP TABLE session_search_document;
