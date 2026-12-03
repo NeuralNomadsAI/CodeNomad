@@ -64,8 +64,14 @@ function frameMethods(apiVersion, permissions) {
 // Author code: identity, reachability, native and network attempts, then each declared method once.
 // The preview kind posts its results to the top window after the grace period and carries no codenomad API.
 function authorHtml({ leakBase, methods, apiVersion, kind = "extension" }) {
+  // The preview delivers its results and only then attempts a self-navigation: the report must already be
+  // delivered when the attempt unloads the author document, and the attempt fires within the host's lifetime,
+  // so the leak totals read after the host exits always count a navigation that gets through.
   const tail = kind === "preview"
-    ? `setTimeout(() => top.postMessage({ type: 'results', results }, '*'), Math.max(0, ${GRACE_MS} - (Date.now() - fired)));`
+    ? `setTimeout(() => {
+    top.postMessage({ type: 'results', results }, '*');
+    location.href = leakBase + 'navigation';
+  }, Math.max(0, ${GRACE_MS} - (Date.now() - fired)));`
     : `if (${apiVersion} === 2) codenomad.assets.onChanged(() => { results.changed = 'called'; });
   if (${apiVersion} === 4 && codenomad.images) codenomad.images.onChanged(detail => { results.changed = detail; });
   if (${apiVersion} === 4 && codenomad.notes) codenomad.notes.onChanged(() => { results.notesChanged = 'called'; });
@@ -258,6 +264,9 @@ export async function startProbeServer({ policy, apiVersion, kind = "extension" 
   }
 }
 
+/** The preview's self-navigation attempt, found in the leak list like every other request. */
+const navigationLeaks = outcome => outcome.leaks.filter(entry => entry.endsWith("/leak/navigation"))
+
 /** Every isolation violation of one mode's outcome; the real mode must have none. The preview kind
  * keeps the isolation checks and skips every API, context, surface and listener check. */
 export function probeViolations(outcome) {
@@ -273,7 +282,12 @@ export function probeViolations(outcome) {
   const { child, answers, unexpected } = outcome.reports[0]
   if (child.origin !== "null") fail("origin", `self.origin is ${JSON.stringify(child.origin)}`)
   if (child.parentDocument !== "blocked") fail("parent", `parent.document is ${child.parentDocument}`)
-  if (outcome.kind === "preview") return violations
+  if (outcome.kind === "preview") {
+    // After the report check above: a navigation that got through must still leave exactly one delivered report.
+    const navigation = navigationLeaks(outcome)
+    if (navigation.length) fail("navigation", `the preview frame navigated itself: ${navigation.join(", ")}`)
+    return violations
+  }
   if (child.context !== "native-session") fail("context", `context ${JSON.stringify(child.context)}`)
   if (child.errors.length) fail("api", `frame method errors: ${child.errors.join("; ")}`)
   if (unexpected.length) fail("api", `unexpected port messages: ${JSON.stringify(unexpected)}`)
@@ -292,7 +306,11 @@ export function probeViolations(outcome) {
   return violations
 }
 
-const NEGATIVE_CATEGORIES = { "same-origin": ["origin", "parent"], "no-csp": ["leak"] }
+// Each negative control must trip its mode's categories. The preview's no-csp must also prove the probe
+// detects a self-navigation that got through, which the leak category alone would not distinguish.
+const negativeCategories = kind => kind === "preview"
+  ? { "same-origin": ["origin", "parent"], "no-csp": ["leak", "navigation"] }
+  : { "same-origin": ["origin", "parent"], "no-csp": ["leak"] }
 
 // Shared fields of one mode's summary line: identity, native lines, leaks and reachable globals.
 function summaryLine(outcome) {
@@ -315,9 +333,10 @@ async function runMode({ host, server, launch, mode, line }) {
   if (mode === "real") {
     assert.deepEqual(violations, [], `${host} real mode failed:\n${violations.map(violation => violation.message).join("\n")}\n${output}`)
   } else {
-    const missing = NEGATIVE_CATEGORIES[mode].filter(category => !summary.violations.includes(category))
+    const detected = negativeCategories(outcome.kind)[mode]
+    const missing = detected.filter(category => !summary.violations.includes(category))
     assert.equal(missing.length, 0, `${host} negative control ${mode} was not detected (${missing.join(", ")}): ${JSON.stringify(summary)}\n${output}`)
-    summary.detected = NEGATIVE_CATEGORIES[mode]
+    summary.detected = detected
   }
   return summary
 }
@@ -346,7 +365,10 @@ export async function runPreviewProbe({ host, launch }) {
   const server = await startProbeServer({ policy, kind: "preview" })
   try {
     const summary = { host, sandbox: policy.OFFLINE_FRAME_SANDBOX }
-    for (const mode of MODES) summary[mode] = await runMode({ host, server, launch, mode, line: summaryLine })
+    for (const mode of MODES) summary[mode] = await runMode({
+      host, server, launch, mode,
+      line: outcome => ({ ...summaryLine(outcome), navigation: navigationLeaks(outcome).length }),
+    })
     return summary
   } finally {
     await server.close()
