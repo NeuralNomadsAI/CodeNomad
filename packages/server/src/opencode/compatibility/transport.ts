@@ -12,15 +12,17 @@ export type RuntimeFetchDispatchHooks = {
 type RuntimeFetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1],
   mediaResponseProcessor?: SessionMediaResponseProcessor, dispatchHooks?: RuntimeFetchDispatchHooks) => Promise<Response>
 
-const dispatchHookAwareFetches = new WeakSet<Function>()
+// A registered symbol on the function itself, so every copy of this module recognises the mark
+// (native fixtures load server modules through separate module graphs).
+const DISPATCH_HOOK_AWARE = Symbol.for("codenomad.runtime-fetch.dispatch-hooks")
 
 export function markDispatchHookAwareFetch<T extends Function>(fn: T): T {
-  dispatchHookAwareFetches.add(fn)
+  Object.defineProperty(fn, DISPATCH_HOOK_AWARE, { value: true })
   return fn
 }
 
 export function supportsDispatchHooks(fn: unknown): boolean {
-  return typeof fn === "function" && dispatchHookAwareFetches.has(fn)
+  return typeof fn === "function" && (fn as unknown as Record<symbol, unknown>)[DISPATCH_HOOK_AWARE] === true
 }
 
 function object(value: unknown): value is Record<string, unknown> {
