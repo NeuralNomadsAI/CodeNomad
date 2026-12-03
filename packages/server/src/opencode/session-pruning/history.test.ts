@@ -209,3 +209,15 @@ test("plan skips incomplete/malformed/oversized messages explicitly and never re
     assert(!JSON.stringify(pages).includes("historical needle"))
   } finally { db.close() }
 })
+
+test("search excludes messages at or after a staged revert boundary in session order", async () => {
+  const db = fixture(0)
+  try {
+    db.prepare("INSERT INTO session_message VALUES ('msg_z', 's', 'user', 1, ?)").run(JSON.stringify({ text: "revertneedle kept" }))
+    db.prepare("INSERT INTO session_message VALUES ('msg_b', 's', 'user', 2, ?)").run(JSON.stringify({ text: "revertneedle boundary" }))
+    db.prepare("INSERT INTO session_message VALUES ('msg_a', 's', 'assistant', 3, ?)").run(JSON.stringify({ content: [{ type: "text", text: "revertneedle hidden" }] }))
+    db.prepare("UPDATE session_v2 SET revert=? WHERE id='s'").run(JSON.stringify({ messageID: "msg_b" }))
+    const hits = (await all(db, scope, { purpose: "search", query: "revertneedle" })).flatMap(p => p.hits)
+    assert.deepEqual(hits.map(hit => hit.messageID), ["msg_z"])
+  } finally { db.close() }
+})

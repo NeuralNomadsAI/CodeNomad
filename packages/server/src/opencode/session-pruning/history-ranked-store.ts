@@ -10,6 +10,7 @@ import { mayContainHistoryTerms } from "./history-ranked-prefilter"
 import type { HistoryRankedInput, HistoryRankedPage } from "./history-ranked-contract"
 import { rankedDirectoryOwnership, type CheckRankedDirectory } from "./history-ranked-ownership"
 import { messageStorage } from "./message-storage"
+import { BEFORE_SESSION_REVERT, hasRevertSeq } from "./navigation-scope"
 
 export const RANKED_LIMITS = { chunk: 128, messages: 16_384, candidates: 30_000, sessions: 600, judged: 600, prefilterBytes: 64 * 1024, scanMs: 1500, totalMs: 2000 } as const
 interface Candidate { position: number; messageID: string; sessionID: string; createdAt: number; flags?: boolean[]; score: number }
@@ -47,7 +48,8 @@ export async function queryRankedHistory(db: DatabaseSync, scope: HistoryScope, 
   }
   const { where, params } = historyScopeSQL(scope)
   const { low, high } = dateBounds(input.since, input.until)
-  const dates = `${low === undefined ? "" : " AND m.time_created >= ?"}${high === undefined ? "" : " AND m.time_created < ?"}`
+  const visible = hasRevertSeq(db) ? BEFORE_SESSION_REVERT : ""
+  const dates = `${low === undefined ? "" : " AND m.time_created >= ?"}${high === undefined ? "" : " AND m.time_created < ?"}${visible}`
   const scoped = [...params, ...(low === undefined ? [] : [low]), ...(high === undefined ? [] : [high])]
   // Pin the newest row's identity as well as its position: deletion can let
   // SQLite reuse older rowids. A changed sentinel requires an explicit restart.
