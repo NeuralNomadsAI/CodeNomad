@@ -109,48 +109,69 @@ export function canonicalSQL(sql: string) {
       if ("'\"`[".includes(char)) quote = char === "[" ? "]" : char
     }
   }
-  return out.trim()
+  // Only the separators collapsed above: a Unicode space at either end is part of a name.
+  return out.replace(/^ | $/g, "")
 }
 
-const canonicalSet = (sqls: string[]) => new Set(sqls.map(sql => canonicalSQL(sql)!))
 const triggerSQL = (triggers: Record<string, string>) => Object.entries(triggers).map(([name, body]) => `CREATE TRIGGER ${name} ${body}`)
-const AUDIT = Object.fromEntries((Object.keys(LAYOUTS) as Layout[]).map(layout => {
-  const { triggers, ...tables } = LAYOUTS[layout]
-  return [layout, {
-    objects: new Map(Object.entries({ ...tables, ...MISSION_HEAD.objects }).map(([name, sql]) => [name, canonicalSQL(sql)!])),
-    triggers: canonicalSet([...triggerSQL({ ...triggers, ...sourceTriggers(layout) }), ...MISSION_HEAD.triggers]),
-  }]
-})) as Record<Layout, { objects: Map<string, string>; triggers: Set<string> }>
-const NO_INDEX = {
-  objects: new Map(Object.entries(MISSION_HEAD.objects).map(([name, sql]) => [name, canonicalSQL(sql)!])),
-  triggers: canonicalSet(MISSION_HEAD.triggers),
-}
-const DERIVED_NAMES = ["session_search", "session_search_document", SOURCE_VIEW, ...Object.keys(MISSION_HEAD.objects)]
+const canonicalSet = (sqls: string[]) => new Set(sqls.map(sql => canonicalSQL(sql)!))
+const LAYOUT_NAMES = Object.keys(LAYOUTS) as Layout[]
+const SEARCH_TRIGGERS = Object.fromEntries(LAYOUT_NAMES.map(layout =>
+  [layout, canonicalSet(triggerSQL({ ...LAYOUTS[layout].triggers, ...sourceTriggers(layout) }))])) as Record<Layout, Set<string>>
+const HEAD_TRIGGERS = canonicalSet(MISSION_HEAD.triggers)
+const HEAD_TABLE = "codenomad_mission_head_v1"
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+const derived = (column: string) =>
+  `(${column} LIKE 'session\\_search%' ESCAPE '\\' OR ${column} LIKE 'codenomad\\_mission\\_head\\_v1' ESCAPE '\\')`
+
+/** The tables and indexes, implicit ones included, behind the derived names (in any case). */
+function derivedSchema(db: DatabaseSync) {
+  return db.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('table','index') AND ${derived("tbl_name")}`).all()
+    .map(({ type, name, tbl_name, sql }) => `${type} ${name} ${tbl_name} ${typeof sql === "string" ? canonicalSQL(sql) ?? "-" : ""}`)
+    .sort()
+}
+
+// What this SQLite library builds from the audited definitions: FTS5 shadow tables, their keys
+// and the document table's implicit index, whose exact DDL depends on the SQLite version.
+const references = new Map<string, string[]>()
+function reference(db: DatabaseSync, layout: Layout | undefined, head: boolean) {
+  const key = `${layout}/${head}`
+  const known = references.get(key)
+  if (known) return known
+  const scratch = new (db.constructor as typeof DatabaseSync)(":memory:")
+  try {
+    if (layout) scratch.exec(`${LAYOUTS[layout].session_search_document}; ${LAYOUTS[layout].session_search}`)
+    if (head) scratch.exec(MISSION_HEAD.objects[HEAD_TABLE])
+    const schema = derivedSchema(scratch)
+    references.set(key, schema)
+    return schema
+  } finally { scratch.close() }
+}
 
 /**
- * Whether pruning could fire a trigger, write through a replaced derived object, hit an added
- * index or cascade a foreign key beyond the audited derived tables. A database without them passes.
+ * Whether pruning could fire a trigger, write through a replaced or constrained derived table,
+ * miss a trigger the search index needs, or cascade a foreign key beyond the audited derived
+ * tables. A database without them passes.
  */
 export function hasUnknownTrigger(db: DatabaseSync) {
-  // SQLite resolves names without regard to case.
-  const objects = db.prepare(`SELECT name, sql FROM sqlite_schema WHERE type IN ('table','view')
-    AND name COLLATE NOCASE IN (${DERIVED_NAMES.map(() => "?").join(",")})`).all(...DERIVED_NAMES)
-    .map(({ name, sql }) => ({ name: String(name), sql: typeof sql === "string" ? canonicalSQL(sql) : undefined }))
-  const index = objects.find(object => object.name === "session_search")
-  const layout = index && (Object.keys(LAYOUTS) as Layout[]).find(layout => AUDIT[layout].objects.get("session_search") === index.sql)
+  const index = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='session_search'").get()
+  const indexSQL = typeof index?.sql === "string" ? canonicalSQL(index.sql) : undefined
+  const layout = LAYOUT_NAMES.find(layout => canonicalSQL(LAYOUTS[layout].session_search) === indexSQL)
   if (index && !layout) return true
-  const audit = layout ? AUDIT[layout] : NO_INDEX
-  if (objects.some(({ name, sql }) => sql === undefined || (name === SOURCE_VIEW
-    ? !layout || sha256(sql) !== SOURCE_VIEW_SHA256
-    : audit.objects.get(name) !== sql))) return true
+  // The index's triggers read the source view; it exists exactly when the index does.
+  const view = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='view' AND name COLLATE NOCASE = ?").get(SOURCE_VIEW)
+  if (view ? !layout || view.name !== SOURCE_VIEW || typeof view.sql !== "string"
+    || sha256(canonicalSQL(view.sql) ?? "") !== SOURCE_VIEW_SHA256 : layout) return true
+  const head = Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(HEAD_TABLE))
+  const schema = derivedSchema(db), expected = reference(db, layout, head)
+  if (schema.length !== expected.length || schema.some((line, i) => line !== expected[i])) return true
   const triggers = db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger'").all()
-  if (triggers.some(({ sql }) => typeof sql !== "string" || !audit.triggers.has(canonicalSQL(sql) ?? ""))) return true
-  // FTS5 and the head table keep their own rows: an added index could make them replace or refuse
-  // another document's row, and a foreign key could cascade a removal into another table.
-  const derived = (column: string) =>
-    `(${column} LIKE 'session\\_search%' ESCAPE '\\' OR ${column} LIKE 'codenomad\\_mission\\_head\\_v1' ESCAPE '\\')`
-  return Boolean(db.prepare(`SELECT 1 FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL AND ${derived("tbl_name")}
-    UNION ALL SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f
-      WHERE s.type='table' AND ${derived('f."table"')} LIMIT 1`).get())
+    .map(({ sql }) => typeof sql === "string" ? canonicalSQL(sql) : undefined)
+  const search = layout ? SEARCH_TRIGGERS[layout] : new Set<string>()
+  if (triggers.some(sql => sql === undefined || !(search.has(sql) || HEAD_TRIGGERS.has(sql)))) return true
+  // Without one of them, removed text would stay searchable or kept text would drop out.
+  if ([...search].some(sql => !triggers.includes(sql))) return true
+  // A row the audited triggers delete, FTS5 shadow rows included, must not cascade elsewhere.
+  return Boolean(db.prepare(`SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f
+    WHERE s.type='table' AND ${derived('f."table"')} LIMIT 1`).get())
 }

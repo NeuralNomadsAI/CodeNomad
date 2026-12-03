@@ -77,6 +77,17 @@ for (const layout of ["compact", "text"] as const) {
   })
 }
 
+for (const [label, sql] of [
+  ["a missing trigger the text index needs", "DROP TRIGGER session_search_document_insert"],
+  ["a missing reindex trigger", "DROP TRIGGER session_search_message_update"],
+  ["a constraint added to an FTS5 shadow table", `DROP TABLE session_search_docsize;
+    CREATE TABLE session_search_docsize(id INTEGER PRIMARY KEY, sz BLOB UNIQUE)`],
+] as const) test(`refuses ${label}`, t => {
+  const f = fixture(t, "text")
+  f.db.exec(sql)
+  assert.equal(hasUnknownTrigger(f.db), true)
+})
+
 test("one layout's triggers over the other layout's tables are refused", t => {
   const f = fixture(t, "text")
   f.db.exec(`DROP TRIGGER session_search_document_insert; DROP TRIGGER session_search_document_delete;
