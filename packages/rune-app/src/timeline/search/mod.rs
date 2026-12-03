@@ -791,6 +791,8 @@ fn open_result(s: &mut State, _: &mut Tx) {
         return;
     }
     crate::shell::blank_cleanup::abort_for_session(s, &hit.session);
+    // A navigation of its own: a result dispatched earlier must not open after it settles.
+    s.notifications.supersede_navigation();
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let (signal, cancelled) = bounded(1);

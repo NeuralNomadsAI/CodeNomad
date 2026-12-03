@@ -690,7 +690,8 @@ pub fn choose(s: &mut State, id: String, tx: &mut Tx) {
 }
 
 /// Opens a conversation an earlier action produced, unless another navigation began after
-/// `ticket` was read. The selection keeps that ticket, so one starting later still wins.
+/// `ticket` was read. It does not supersede navigation itself, so a click landing meanwhile
+/// still proceeds after it.
 pub(crate) fn choose_after(s: &mut State, id: String, ticket: u64, tx: &mut Tx) {
     if ticket != s.notifications.navigation_ticket()
         || s.screen
@@ -700,7 +701,7 @@ pub(crate) fn choose_after(s: &mut State, id: String, ticket: u64, tx: &mut Tx) 
     {
         return;
     }
-    choose_destination(s, id, Some(ticket), tx);
+    choose_destination(s, id, None, tx);
 }
 
 pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
