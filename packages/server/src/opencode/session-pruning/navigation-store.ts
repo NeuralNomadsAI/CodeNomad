@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import { projectStoredMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
 import type { HistoryScope } from "./history-store"
@@ -257,7 +257,7 @@ export async function readNavigationWindow(
   db.exec("BEGIN")
   try {
     const boundary = ownedSession(db, scope)
-    const where = "session_id=?" + (boundary ? " AND id < ?" : "")
+    const where = "session_id=?" + (boundary ? BEFORE_REVERT : "")
     const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
     let sequence: number | undefined
     if ("messageID" in target) {

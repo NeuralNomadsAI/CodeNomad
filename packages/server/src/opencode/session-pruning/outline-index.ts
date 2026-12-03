@@ -4,7 +4,7 @@ import { setImmediate as yieldTurn } from "node:timers/promises"
 import type { HistoryScope } from "./history-store"
 import type { OutlineCheckpoint, OutlineEntry, OutlineResult } from "./navigation-contract"
 import { displayLayout } from "./outline-layout"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import { messageStorage } from "./message-storage"
 
 function boundedToolName(value: unknown): string {
@@ -71,7 +71,7 @@ export async function readSessionOutline(db: DatabaseSync, scope: HistoryScope,
   db.exec("BEGIN")
   try {
     const boundary = ownedSession(db, scope)
-    const where = "session_id=?" + (boundary ? " AND id < ?" : "")
+    const where = "session_id=?" + (boundary ? BEFORE_REVERT : "")
     const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
     const maximum = Number(db.prepare(`SELECT coalesce(max(seq),0) AS value FROM session_message WHERE ${where}`).get(...params)?.value)
     const through = cursor?.through ?? Math.max(maximum, known.at(-1)?.through ?? 0)

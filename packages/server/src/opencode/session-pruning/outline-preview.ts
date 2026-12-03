@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
 import type { HistoryScope } from "./history-store"
 import type { OutlinePreviewResult } from "./navigation-contract"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import { messageStorage } from "./message-storage"
 
 /** Demand-only excerpts, independent of index geometry and transcript windows. */
@@ -12,7 +12,7 @@ export async function readOutlinePreviews(db: DatabaseSync, scope: HistoryScope,
   const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
   const storage = messageStorage(db)
   const read = db.prepare(`SELECT id, CASE WHEN ${storage.bytes()}<=16777216 THEN data END AS data
-    FROM ${storage.table} WHERE session_id=? ${boundary ? "AND id < ?" : ""} AND id=?`)
+    FROM ${storage.table} WHERE session_id=?${boundary ? BEFORE_REVERT : ""} AND id=?`)
   const entries: Array<{ id: string; text: string; tools: string }> = []
   for (const id of [...new Set(ids)].slice(0, 12)) {
     signal.throwIfAborted()

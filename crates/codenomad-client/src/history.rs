@@ -11,6 +11,17 @@ pub const WINDOW_BYTES: usize = 24 * 1024 * 1024;
 pub(crate) const MAX_TOOL_TEXT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SHELL_BODY_BYTES: usize = 32 * 1024;
 
+/// How many leading messages (session order) a staged undo at `boundary` leaves visible: those
+/// before the boundary message when it is loaded, whatever their IDs (earlier prompts may carry
+/// random IDs), else those before the first message whose ID sorts at or after it.
+pub fn before_revert<T>(messages: &[T], boundary: &str, id: impl Fn(&T) -> &str) -> usize {
+    messages
+        .iter()
+        .position(|message| id(message) == boundary)
+        .or_else(|| messages.iter().position(|message| id(message) >= boundary))
+        .unwrap_or(messages.len())
+}
+
 #[derive(Clone, Debug)]
 pub struct Page {
     pub rows: Vec<Row>,

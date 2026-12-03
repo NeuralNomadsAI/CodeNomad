@@ -1107,10 +1107,14 @@ impl PrefetchedTailPage {
         revert_boundary: Option<&str>,
     ) -> Option<(Vec<history::Row>, bool)> {
         if let Some(boundary) = revert_boundary {
-            self.rows.retain(|row| row.id.as_str() < boundary);
+            let hidden: std::collections::HashSet<_> = self
+                .rows
+                .drain(history::before_revert(&self.rows, boundary, |row| &row.id)..)
+                .map(|row| row.id.clone())
+                .collect();
             self.metadata
                 .messages
-                .retain(|entry| entry.id.as_str() < boundary);
+                .retain(|entry| !hidden.contains(&entry.id) && entry.id != boundary);
         }
         if self.rows.is_empty() {
             return None;

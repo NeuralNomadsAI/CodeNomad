@@ -248,12 +248,11 @@ impl Actions {
     }
 
     pub(super) fn visible<'a>(&self, rows: &'a [crate::history::Row]) -> &'a [crate::history::Row] {
-        if let Some(boundary) = &self.boundary
-            && let Some(first_hidden) = rows.iter().position(|row| row.id >= *boundary)
-        {
-            &rows[..first_hidden]
-        } else {
-            rows
+        match &self.boundary {
+            Some(boundary) => {
+                &rows[..codenomad_client::history::before_revert(rows, boundary, |row| &row.id)]
+            }
+            None => rows,
         }
     }
 

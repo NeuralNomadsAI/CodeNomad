@@ -93,6 +93,22 @@ test("navigation enforces ownership, message membership and staged undo visibili
     if (outline.status === "outline") assert.equal(outline.total, 300)
   } finally { db.close() }
 })
+test("a staged undo hides by session order, whatever the message IDs", async () => {
+  // Earlier prompts with random IDs sort above the boundary; the native reply after it sorts below.
+  const db = fixture(0)
+  try {
+    const insert = db.prepare("INSERT INTO session_message(id,session_id,type,seq,data) VALUES (?,'s','user',?,?)")
+    const rows = ["msg_23a0", "msg_f000", "msg_23b0", "msg_e000", "msg_23c0"]
+    rows.forEach((row, n) => insert.run(row, n, JSON.stringify({ text: row, time: { created: n + 1 } })))
+    db.prepare("UPDATE session_v2 SET revert=?").run(JSON.stringify({ messageID: "msg_e000" }))
+    const latest = await readNavigationWindow(db, scope, { kind: "latest" }, signal())
+    if (latest.status !== "window") assert.fail("Expected a window")
+    assert.deepEqual(latest.messages.map(message => message.id), ["msg_23a0", "msg_f000", "msg_23b0"])
+    const outline = await readSessionOutline(db, scope, undefined, signal())
+    if (outline.status !== "outline") assert.fail("Expected an outline")
+    assert.deepEqual(outline.entries.map(entry => entry.id), ["msg_23a0", "msg_f000", "msg_23b0"])
+  } finally { db.close() }
+})
 test("oversized windows fail explicitly and cancelled reads release their transaction", async () => {
   const db = fixture(1)
   try {

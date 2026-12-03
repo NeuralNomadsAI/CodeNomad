@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
 import { z } from "zod"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import type { HistoryScope } from "./history-store"
 import { ASSET_URI_LIMIT, isEmbeddedAsset, type AssetTarget, type AssetsResult, type AssetReadResult } from "./assets-contract"
 import { mediaBlobBase64, mediaBlobSizes, mediaDataUri, mediaDataUriLength, toolMediaHash } from "./media-blob"
@@ -50,7 +50,7 @@ export async function listSessionAssets(db: DatabaseSync, scope: HistoryScope, c
     const binding = hash(JSON.stringify([scope, boundary]))
     const previous = cursor ? cursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString())) : undefined
     if (previous && previous.binding !== binding) return { status: "blocked", reason: "conflict" }
-    const where = "session_id=? AND type='assistant'" + (boundary ? " AND id < ?" : "")
+    const where = "session_id=? AND type='assistant'" + (boundary ? BEFORE_REVERT : "")
     const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
     const maximum = Number(db.prepare(`SELECT coalesce(max(seq),0) AS value FROM session_message WHERE ${where}`).get(...params)?.value)
     const through = previous?.through ?? maximum
@@ -101,7 +101,7 @@ export async function readSessionAsset(db: DatabaseSync, scope: HistoryScope, ta
 export function storedAsset(db: DatabaseSync, sessionID: string, boundary: string | undefined, target: AssetTarget) {
   const storage = messageStorage(db)
   const row = db.prepare(`SELECT seq,${storage.bytes()} AS bytes,CASE WHEN ${storage.bytes()}<=? THEN data END AS data FROM ${storage.table}
-    WHERE session_id=? AND type='assistant' AND id=? ${boundary ? "AND id < ?" : ""}`).get(MESSAGE_LIMIT, sessionID, target.messageID, ...(boundary ? [boundary] : []))
+    WHERE session_id=? AND type='assistant' AND id=?${boundary ? BEFORE_REVERT : ""}`).get(MESSAGE_LIMIT, sessionID, target.messageID, ...(boundary ? [boundary] : []))
   if (!row) return { status: "missing" } as const
   if (typeof row.data !== "string") return { status: Number(row.bytes) > MESSAGE_LIMIT ? "limit" : "missing" } as const
   const data = JSON.parse(row.data), tool = data.content?.[target.part]
