@@ -419,3 +419,87 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         }
     });
 }
+
+#[test]
+fn session_receipt_banner_mutation_preserves_reading_anchor() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+    for i in 0..50usize {
+        s.messages.push(
+            crate::history::decode_message(&json!({
+                "id": format!("message-{i:05}"),
+                "type": "user",
+                "text": format!("Line {i}\nParagraph body for reading anchor preservation test."),
+            }))
+            .unwrap()
+            .into(),
+        );
+    }
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (1100.0, 920.0),
+        Env::new(false, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_key_to("message-00023", -37.0));
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    let find_y = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.rect[1])
+            .expect("anchored message must be mounted")
+    };
+    let before_y = find_y(&rt, "message-00023");
+
+    // Simulate an async session-level (`None`) permission receipt fetch failing (e.g. 503),
+    // which mounts the session-level receipt error banner above `rows`.
+    let (cancel, _cancelled) = bounded(1);
+    let (out, result) = bounded(1);
+    out.try_send(None).unwrap();
+    rt.update(|s, _| {
+        let backend =
+            crate::platform::block_on(Backend::connect("http://127.0.0.1:1", "")).unwrap();
+        let mut backend = backend;
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        s.transcript_display.receipts.bind(backend);
+        s.transcript_display.receipts.entries.insert(
+            None,
+            Entry {
+                on_screen: true,
+                dirty: false,
+                job: Some(Job {
+                    _cancel: cancel,
+                    result,
+                    more: false,
+                }),
+                ..Entry::default()
+            },
+        );
+    });
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state
+            .transcript_display
+            .receipts
+            .entries
+            .get(&None)
+            .is_some_and(|entry| entry.failed),
+        "session-level receipt entry must settle as failed and mount the banner"
+    );
+    let after_y = find_y(&rt, "message-00023");
+    assert!(
+        (after_y - before_y).abs() <= 2.0,
+        "session receipt banner appearing above rows must preserve reading anchor: before={before_y}, after={after_y}"
+    );
+}

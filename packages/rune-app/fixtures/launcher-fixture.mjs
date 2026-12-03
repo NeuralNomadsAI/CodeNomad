@@ -248,10 +248,10 @@ const upstream=createServer(async(req,res)=>{
     let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
     const json=data=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(data))}
     if(useTs&&url.pathname==='/api/info')return json({version:'2.3.2',pid:process.pid})
+    if(url.pathname==='/api/config')return json([{type:'directory',path:project}])
     if(web){
       assert(!(url.pathname.endsWith('/interrupt')||url.pathname.endsWith('/prompt')&&!webAndroid&&!webMoreActions)&&
         !(url.pathname==='/api/session'&&req.method==='POST'),'Web fixture admits prompts only in the Android and mobile menu scenes')
-      if(url.pathname==='/api/config')return json([{type:'directory',path:project}])
       if(url.pathname==='/api/model')return json({location:{directory:url.searchParams.get('location[directory]')??project},data:compare?[fixtureModel]:webKeyboard?[{...fixtureModel,enabled:true}]:[]})
       if(url.pathname==='/api/command'&&webSearch)return json({location:{directory:project},data:[]})
       if(webKeyboard){

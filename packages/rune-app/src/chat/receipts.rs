@@ -225,6 +225,7 @@ impl Receipts {
                     .is_none_or(|lease| lease.strong_count() != 0)
         });
         let mut changed = false;
+        let mut session_changed = false;
         let mut load = Vec::new();
         for (key, entry) in &mut receipts.entries {
             if let Some((more, result)) = entry
@@ -234,6 +235,8 @@ impl Receipts {
             {
                 entry.job = None;
                 if !entry.dirty {
+                    let had_banner =
+                        !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
                     if let Some((page, pages)) = result {
                         if !more {
                             entry.receipt.clear();
@@ -253,6 +256,11 @@ impl Receipts {
                     } else {
                         entry.failed = true;
                     }
+                    let has_banner =
+                        !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
+                    if key.is_none() && (had_banner || has_banner) {
+                        session_changed = true;
+                    }
                     changed = true;
                 }
             }
@@ -262,6 +270,9 @@ impl Receipts {
         }
         for key in load {
             receipts.start(&key, false, &s.reads, &s.wake);
+        }
+        if session_changed {
+            super::reader::preserve_anchor_in_place(s);
         }
         changed
     }

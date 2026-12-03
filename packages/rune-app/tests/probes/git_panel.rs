@@ -544,7 +544,7 @@ pub(super) fn run() {
         wait(&mut rt, "linked Workspace row", |rt| {
             rt.find(&eye).is_some() && rt.state.messages.len() == 50
         });
-        rt.update(|_, tx| tx.scroll_to_instant("history", 0.0, 1600.0));
+        rt.update(|_, tx| tx.scroll_key_to("message-00023", -37.0));
         for _ in 0..12 {
             rt.frame(1.0 / 60.0);
         }

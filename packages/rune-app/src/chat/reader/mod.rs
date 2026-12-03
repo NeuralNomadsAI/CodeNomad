@@ -287,9 +287,9 @@ pub(crate) use preview::placement_pending;
 #[cfg(test)]
 pub(crate) use reconcile::reconcile_bookmark;
 pub(crate) use reconcile::{
-    Reconcile, preserve_anchor_on_displacement, preserve_anchor_on_inbox_change,
-    reconcile_bookmark_for_sync, reconcile_queued_bookmark, renderer_ready, settle_bookmark,
-    take_manual_probe_wait,
+    Reconcile, preserve_anchor_in_place, preserve_anchor_on_displacement,
+    preserve_anchor_on_inbox_change, reconcile_bookmark_for_sync, reconcile_queued_bookmark,
+    renderer_ready, settle_bookmark, take_manual_probe_wait,
 };
 pub(crate) use sync::{expire_sync_undo, settle_discarded_inbox, undo_sync_for_manual_scroll};
 

@@ -421,6 +421,34 @@ pub(crate) fn preserve_anchor_on_inbox_change(
     }
 }
 
+pub(crate) fn preserve_anchor_in_place(s: &mut State) {
+    if s.reader
+        .as_ref()
+        .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
+    {
+        return;
+    }
+    let history_bounds = s.tool_diff_preferences.history_bounds.get();
+    let cached_gap = s.history_detached || s.reader.as_ref().is_some_and(|reader| reader.gap);
+    let Bookmark::Message { id, offset } = s
+        .transcript_display
+        .reading()
+        .live_bookmark(history_bounds, cached_gap)
+    else {
+        return;
+    };
+    let present = s.messages.iter().any(|row| row.id == id)
+        || (!s.history_detached
+            && s.transcript_display
+                .queue
+                .items()
+                .iter()
+                .any(|item| item.id == id));
+    if present && let Some(reader) = &mut s.reader {
+        reader.anchor_in_place(Bookmark::Message { id, offset });
+    }
+}
+
 pub(crate) fn reconcile_queued_bookmark(
     s: &mut State,
     items: &[codenomad_client::inbox::QueuedPrompt],
