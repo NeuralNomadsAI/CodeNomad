@@ -1210,7 +1210,9 @@ fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
 
         // A navigation since the ticket was read wins: nothing is selected.
         let stale = rt.state.notifications.navigation_ticket();
-        rt.update(|s, _| s.notifications.supersede_navigation());
+        rt.update(|s, _| {
+            s.notifications.supersede_navigation();
+        });
         rt.update(|s, tx| super::choose_after(s, "ses-warm".into(), stale, tx));
         assert!(rt.state.screen.launcher().unwrap().cold_selection.is_none());
 
