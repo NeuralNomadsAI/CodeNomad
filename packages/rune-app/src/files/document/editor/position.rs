@@ -31,6 +31,27 @@ impl SavedPosition {
         }
     }
 
+    pub(in crate::files::document) fn for_line_target(
+        target: rune_theme_codenomad::markdown::bare_paths::FileLineTarget,
+    ) -> Self {
+        let start_line = target.start_line.saturating_sub(1);
+        let start_col = target.start_col.map_or(0, |c| c.saturating_sub(1));
+        let selection = if let Some(end_line) = target.end_line {
+            [(start_line, 0), (end_line.saturating_sub(1), usize::MAX)]
+        } else {
+            [(start_line, start_col), (start_line, start_col)]
+        };
+        let scroll_line = start_line.saturating_sub(2);
+        Self {
+            selection,
+            scroll: ScrollPosition {
+                offset: [0.0, 0.0],
+                layout: None,
+                anchor: Some(LineAnchor::new(scroll_line, 0)),
+            },
+        }
+    }
+
     pub(super) fn restore_selection(self, edit: &mut TextEdit) {
         let boundary = |(line, column)| {
             let mut offset = 0;

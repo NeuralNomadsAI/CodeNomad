@@ -56,7 +56,6 @@ impl Ui {
         &self.backend.workspace
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) fn is_online(&self) -> bool {
         self.online
     }
@@ -453,20 +452,35 @@ impl Ui {
         }
     }
     pub fn open(&mut self, path: String) {
-        self.open_at(self.tree.directory().into(), path, false);
+        self.open_at(self.tree.directory().into(), path, false, None);
     }
 
-    pub(super) fn open_session_path(&mut self, directory: String, path: String) -> bool {
-        self.open_at(directory, path, true)
+    pub(super) fn open_session_path_at(
+        &mut self,
+        directory: String,
+        path: String,
+        line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) -> bool {
+        self.open_at(directory, path, true, line_target)
     }
 
-    fn open_at(&mut self, directory: String, path: String, session_preview: bool) -> bool {
+    fn open_at(
+        &mut self,
+        directory: String,
+        path: String,
+        session_preview: bool,
+        line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) -> bool {
         if !self.stopped {
             self.session_preview = session_preview;
             self.pictures.suspend();
             self.reader_close = Default::default();
             self.presentation.reset();
-            self.document.open(directory.clone(), path.clone());
+            if line_target.is_some() {
+                self.presentation.source = true;
+            }
+            self.document
+                .open_at(directory.clone(), path.clone(), line_target);
             self.reader.open(directory, path);
             return true;
         }

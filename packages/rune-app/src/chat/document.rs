@@ -299,6 +299,7 @@ fn prose_for(
             .transcript_display
             .diagram_search_overrides(search_id, &group);
         let local_stamp = (local.sentinel_ready, std::mem::take(&mut local.stamp));
+        let bare = links::bare_paths::prepare(s, &group, shown, streaming);
         let link_stamp = links::help_stamp(s);
         let throttled_stream = streaming && units > TOOL_LIMIT;
         let highlight_code = units
@@ -317,6 +318,7 @@ fn prose_for(
                 std::rc::Rc::as_ptr(&scope) as usize,
                 active_locale,
                 &link_stamp,
+                bare.stamp,
             ),
             (
                 &unwrapped,
@@ -341,7 +343,10 @@ fn prose_for(
             let image_search_terms = prose_query.map(|q| (q.terms.to_vec(), q.ranked));
             let (fallback_fn, image_search_fn, image_lookup, image_frame) =
                 local.into_render(image_scope, image_search_terms);
-            markdown::prose_with_images(
+            let bare_resolve = |href: &str, inline: bool| bare.resolve(href, inline);
+            let bare_resolver: Option<&dyn Fn(&str, bool) -> Option<String>> =
+                bare.has_links().then_some(&bare_resolve);
+            markdown::prose_with_images_and_bare_paths(
                 shown,
                 streaming,
                 truncated,
@@ -450,6 +455,7 @@ fn prose_for(
                 &image_search_fn,
                 image_lookup,
                 image_frame,
+                bare_resolver,
             )
         };
         markdown::hold_frame(memo_key, stamp, build)

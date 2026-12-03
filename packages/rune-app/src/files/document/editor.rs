@@ -78,6 +78,7 @@ pub struct Editor {
     revision: u64,
     edit: TextEdit,
     position: Position,
+    pending_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
     folding: RefCell<Folding>,
     remembered_folds: RefCell<VecDeque<RememberedFolds>>,
     rejected: TextEdit,
@@ -109,6 +110,7 @@ impl Editor {
             revision: 0,
             edit: TextEdit::new(""),
             position: Position::default(),
+            pending_target: None,
             folding: RefCell::default(),
             remembered_folds: RefCell::default(),
             rejected: TextEdit::new(""),
@@ -472,8 +474,14 @@ impl Editor {
             &mut self.edit
         }
     }
-    pub fn open(&mut self, directory: String, path: String) {
+    pub fn open_at(
+        &mut self,
+        directory: String,
+        path: String,
+        target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) {
         self.close();
+        self.pending_target = target;
         self.native_project = None;
         self.project_read = None;
         self.project_error = false;
@@ -511,7 +519,11 @@ impl Editor {
         }
         self.edit = TextEdit::new(&lock(&draft).text);
         self.revision = lock(&draft).revision;
-        self.position = Position::new(self.store.source_position(&key));
+        let saved = self
+            .pending_target
+            .map(SavedPosition::for_line_target)
+            .or_else(|| self.store.source_position(&key));
+        self.position = Position::new(saved);
         self.draft = Some(draft);
         self.key = Some(key);
         self.saved_key = saved_key;
@@ -565,6 +577,7 @@ impl Editor {
         self.scope = self.store.next();
         self.edit = TextEdit::new("");
         self.position = Position::default();
+        self.pending_target = None;
     }
     pub fn activate(&mut self, active: bool) {
         if active {
@@ -691,7 +704,9 @@ impl Editor {
             if let Ok(project) = result {
                 self.native_project = Some(project);
                 if let Some(key) = self.key.clone() {
+                    let pending_target = self.pending_target;
                     self.close();
+                    self.pending_target = pending_target;
                     self.attach(key.directory, key.path);
                 }
             }
@@ -730,7 +745,12 @@ impl Editor {
         let draft = lock(&shared);
         changed |= self.sync_edit_from_draft(&draft);
         if draft.original.is_some() || draft.recovered {
-            changed |= self.position.restore_selection(&mut self.edit);
+            if self.position.restore_selection(&mut self.edit) {
+                if self.project.is_none() || self.native_project.is_some() {
+                    self.pending_target = None;
+                }
+                changed = true;
+            }
         }
         let observed = (draft.dirty(), draft.pending.is_some(), draft.error.clone());
         changed |= self.observed.as_ref() != Some(&observed);

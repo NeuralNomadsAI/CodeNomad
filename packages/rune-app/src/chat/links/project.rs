@@ -3,6 +3,7 @@ use crate::{
     platform::workspace_open::{self, LocalPathKeep},
     shell::workspace_open::LocalPathFallback,
 };
+use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
 use std::borrow::Cow;
 
 pub(super) fn can_open_local_paths(s: &State) -> bool {
@@ -34,6 +35,7 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
             host.to_owned(),
         )
     });
+    let (_, line_target) = split_line_anchor(href.trim());
     let worktree_path = scope
         .as_ref()
         .and_then(|(_, native, host)| path_in_scope(native, host, href));
@@ -52,7 +54,7 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
         let (Some((backend, _, host)), Some(path)) = (scope, worktree_path) else {
             return false;
         };
-        return files::open_session_path(s, &backend, host, path);
+        return files::open_session_path_at(s, &backend, host, path, line_target);
     };
     let is_file_url = local_file_url_path(href).is_some();
     let fallback = (!external && !is_file_url)
@@ -64,6 +66,7 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
                 backend,
                 directory: host,
                 path,
+                line_target,
             })
         })
         .flatten();
@@ -106,7 +109,9 @@ fn is_preview_image(path: &str) -> bool {
 }
 
 fn literal(path: &str) -> String {
-    path.replace('%', "%25").replace('#', "%23")
+    path.replace('%', "%25")
+        .replace('#', "%23")
+        .replace(':', "%3A")
 }
 
 fn open_resolved(s: &mut State, href: &str) -> bool {
@@ -148,6 +153,7 @@ pub(super) fn project_link_path(href: &str) -> Option<String> {
         return None;
     }
     let href = trimmed.split('#').next()?;
+    let (href, _) = split_line_anchor(href);
     if href.is_empty() {
         return None;
     }
@@ -255,6 +261,7 @@ fn resolve(href: &str, base: &str) -> Option<String> {
         local_file_url_path(trimmed)?
     } else {
         let href = trimmed.split('#').next()?;
+        let (href, _) = split_line_anchor(href);
         if href.is_empty() {
             return None;
         }

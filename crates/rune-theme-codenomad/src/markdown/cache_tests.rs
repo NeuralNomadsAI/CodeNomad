@@ -600,3 +600,45 @@ fn streaming_trailing_whitespace_display_math_matches_uncached() {
         );
     }
 }
+
+#[test]
+fn streaming_bare_path_rewriting_preserves_prefix_cache_locality_and_equivalence() {
+    clear_prefix_cache();
+    let doc = concat!(
+        "Opened src/app.ts:10:5 and `docs/算法.md#L10-L20` first.\n\n",
+        "```rust\nlet keep = \"src/app.ts\";\n```\n\n",
+        "Then check README.md#L12 and 看看src/my_file.rs吧."
+    );
+    let resolve = |href: &str, _: bool| {
+        let (base, _) = super::bare_paths::split_line_anchor(href);
+        matches!(
+            base,
+            "src/app.ts" | "docs/算法.md" | "README.md" | "src/my_file.rs"
+        )
+        .then(|| href.to_owned())
+    };
+    let mut prev_hits = 0usize;
+    for (idx, ch) in doc.char_indices() {
+        let end = idx + ch.len_utf8();
+        let prefix = &doc[..end];
+        let cached_norm = literal_breaks(prefix);
+        let uncached_norm = literal_breaks_with_images_uncached(prefix, false, &|_, _| None);
+        assert_eq!(
+            cached_norm.as_ref(),
+            uncached_norm.as_ref(),
+            "prefix cache diverged at byte {end}"
+        );
+        let cached_rewritten = super::bare_paths::rewrite_markdown(&cached_norm, &resolve);
+        let uncached_rewritten = super::bare_paths::rewrite_markdown(&uncached_norm, &resolve);
+        assert_eq!(
+            cached_rewritten.as_ref(),
+            uncached_rewritten.as_ref(),
+            "bare-path rewrite diverged at byte {end}"
+        );
+        prev_hits = prefix_cache_stats().prefix_hits;
+    }
+    assert!(
+        prev_hits > 0,
+        "streaming with bare paths must still hit the streaming prefix cache"
+    );
+}

@@ -18,6 +18,14 @@ pub struct LineAnchor {
 }
 
 impl LineAnchor {
+    pub fn new(line: usize, column: usize) -> Self {
+        Self {
+            line,
+            column,
+            subline: 0.0,
+        }
+    }
+
     pub fn line(self) -> usize {
         self.line
     }

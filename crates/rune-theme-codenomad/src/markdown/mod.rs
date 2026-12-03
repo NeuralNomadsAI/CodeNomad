@@ -3,6 +3,7 @@ use rune::El;
 pub use rune_kit::markdown::ImageFrame;
 use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle};
 
+pub mod bare_paths;
 #[cfg(test)]
 mod cache_tests;
 mod highlight_cache;
@@ -357,10 +358,53 @@ pub fn prose_with_images<S: 'static>(
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
     image_frame: impl Fn(El, &ImageFrame<'_>, Option<&str>) -> El + 'static,
 ) -> El {
+    prose_with_images_and_bare_paths(
+        source,
+        streaming,
+        truncated,
+        highlight,
+        query,
+        link,
+        secondary,
+        help,
+        wrapped,
+        frame,
+        diff_frame,
+        fallback_label,
+        image_search_text,
+        image,
+        image_frame,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prose_with_images_and_bare_paths<S: 'static>(
+    source: &str,
+    streaming: bool,
+    truncated: bool,
+    highlight: bool,
+    query: Option<crate::timeline::search::Query<'_>>,
+    link: impl Fn(&mut S, &str, &mut rune::Tx) + 'static,
+    secondary: impl Fn(&mut S, &str, (f32, f32), &mut rune::Tx) + 'static,
+    help: impl Fn(&str) -> Option<String> + 'static,
+    wrapped: impl Fn(usize, &str) -> bool + 'static,
+    frame: impl Fn(El, &CodeFrame<'_>) -> El + 'static,
+    diff_frame: impl Fn(El, &DiffFrame<'_>) -> El + 'static,
+    fallback_label: &dyn Fn(&str, bool) -> Option<String>,
+    image_search_text: &dyn Fn(&str) -> ImageSearch,
+    image: impl Fn(&str) -> Option<rune::Image> + 'static,
+    image_frame: impl Fn(El, &ImageFrame<'_>, Option<&str>) -> El + 'static,
+    bare_path_link: Option<&dyn Fn(&str, bool) -> Option<String>>,
+) -> El {
     let dark = dark();
     let kit = &*kit(dark);
     let style = prose_style(kit, dark, highlight);
-    let source = literal_breaks_with_images(source, truncated, fallback_label).into_owned();
+    let normalized = literal_breaks_with_images(source, truncated, fallback_label);
+    let source = match bare_path_link {
+        Some(resolve) => bare_paths::rewrite_markdown(&normalized, resolve).into_owned(),
+        None => normalized.into_owned(),
+    };
     let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
     let Some((segments, ref_defs)) = split_deep_headings(&source, dark, 0.0) else {
         let md = prose_markdown_base(source, style, matches, streaming);
