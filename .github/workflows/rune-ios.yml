@@ -10,6 +10,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "packages/rune-app/**"
+      - "scripts/rune/bundle-ios.sh"
       - "crates/**"
   workflow_dispatch:
 
@@ -52,35 +53,9 @@ jobs:
         run: |
           set -euo pipefail
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="codenomad-rune-app"))')
-          bundle() { # $1 app dir, $2 executable, $3 platform
-            mkdir -p "$1"
-            cp "$2" "$1/CodeNomad"
-            cat > "$1/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>CodeNomad</string>
-            <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-            <key>CFBundleName</key><string>CodeNomad</string>
-            <key>CFBundleDisplayName</key><string>CodeNomad</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleVersion</key><string>$GITHUB_RUN_NUMBER</string>
-            <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
-            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>MinimumOSVersion</key><string>$IPHONEOS_DEPLOYMENT_TARGET</string>
-            <key>LSRequiresIPhoneOS</key><true/>
-            <key>CFBundleSupportedPlatforms</key><array><string>$3</string></array>
-            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
-            <key>UILaunchScreen</key><dict/>
-            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
-            <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
-          </dict></plist>
-          PLIST
-            plutil -lint "$1/Info.plist"
-          }
-          bundle sim/CodeNomad.app target/aarch64-apple-ios-sim/debug/codenomad-rune iPhoneSimulator
+          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios-sim/debug/codenomad-rune iPhoneSimulator sim/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
           codesign --force --sign - sim/CodeNomad.app
-          bundle Payload/CodeNomad.app target/aarch64-apple-ios/release/codenomad-rune iPhoneOS
+          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/release/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
           mkdir -p dist
           zip -qry "dist/CodeNomad-Rune-ios-unsigned-$version.ipa" Payload
           ls -la dist
