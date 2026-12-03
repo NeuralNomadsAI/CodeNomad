@@ -318,7 +318,7 @@ impl Launcher {
         if self.qr_scan_enabled_for_test {
             return true;
         }
-        cfg!(mobile)
+        cfg!(target_os = "android")
     }
 }
 

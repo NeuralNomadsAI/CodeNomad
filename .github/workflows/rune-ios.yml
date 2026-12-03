@@ -4,7 +4,13 @@ name: Rune iOS
 # and dark screenshots, and packs an unsigned .ipa (sideloading signs it with the user's account).
 on:
   push:
-    branches: ["rune/ios-**"]
+    branches: ["rust", "rune/ios-**"]
+    paths:
+      - ".github/workflows/rune-ios.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packages/rune-app/**"
+      - "crates/**"
   workflow_dispatch:
 
 permissions:
@@ -67,6 +73,7 @@ jobs:
             <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
             <key>UILaunchScreen</key><dict/>
             <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+            <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
           </dict></plist>
           PLIST
             plutil -lint "$1/Info.plist"

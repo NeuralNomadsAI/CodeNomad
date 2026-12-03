@@ -159,7 +159,7 @@ pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::Path
     #[cfg(mobile)]
     {
         let _ = backend_base;
-        crate::platform::paired_device::android_app_data_dir().map(|dir| dir.join("state"))
+        crate::platform::paired_device::mobile_app_data_dir().map(|dir| dir.join("state"))
     }
     #[cfg(not(mobile))]
     {

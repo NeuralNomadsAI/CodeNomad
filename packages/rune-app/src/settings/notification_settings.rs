@@ -190,7 +190,7 @@ pub(super) fn view<S: 'static>(
                 ))
                 .children(match permission {
                     Permission::Unsupported => Some(
-                        text(t(if cfg!(mobile) {
+                        text(t(if cfg!(target_os = "android") {
                             "settings.notifications.android.unavailable"
                         } else {
                             "settings.notifications.unsupportedNote"

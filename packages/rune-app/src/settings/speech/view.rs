@@ -67,7 +67,11 @@ impl Speech {
 
     fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
         if cfg!(mobile) {
-            return t("settings.voice.android.unavailable");
+            return t(if cfg!(target_os = "android") {
+                "settings.voice.android.unavailable"
+            } else {
+                "settings.voice.unavailable"
+            });
         }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
@@ -119,7 +123,11 @@ impl Speech {
         server_failed: bool,
     ) -> &'static str {
         if cfg!(mobile) {
-            return t("settings.voice.android.unavailable");
+            return t(if cfg!(target_os = "android") {
+                "settings.voice.android.unavailable"
+            } else {
+                "settings.voice.unavailable"
+            });
         }
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");

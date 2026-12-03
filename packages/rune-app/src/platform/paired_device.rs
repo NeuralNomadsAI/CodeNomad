@@ -79,7 +79,7 @@ fn plain(path: &Path, directory: bool) -> io::Result<()> {
     }
 }
 
-#[cfg(any(mobile, test))]
+#[cfg(any(target_os = "android", test))]
 fn parse_android_package(cmdline: &[u8]) -> Option<String> {
     let first = cmdline.split(|b| *b == 0).next()?;
     let text = std::str::from_utf8(first).ok()?.trim();
@@ -96,7 +96,7 @@ fn parse_android_package(cmdline: &[u8]) -> Option<String> {
     Some(text.to_owned())
 }
 
-#[cfg(any(mobile, test))]
+#[cfg(any(target_os = "android", test))]
 fn parse_android_user_id(status: &str) -> Option<u32> {
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("Uid:") {
@@ -107,12 +107,25 @@ fn parse_android_user_id(status: &str) -> Option<u32> {
     None
 }
 
+/// The app's private data directory on a phone.
 #[cfg(mobile)]
-pub(crate) fn android_app_data_dir() -> Option<PathBuf> {
+pub(crate) fn mobile_app_data_dir() -> Option<PathBuf> {
     default_store_dir()
 }
 
-#[cfg(mobile)]
+/// `Library/Application Support` of the app container (its `HOME`): private, backed up and kept
+/// across updates.
+#[cfg(target_os = "ios")]
+fn default_store_dir() -> Option<PathBuf> {
+    let library = PathBuf::from(std::env::var_os("HOME")?).join("Library");
+    plain(&library, true).ok()?;
+    let support = library.join("Application Support");
+    fs::create_dir_all(&support).ok()?;
+    plain(&support, true).ok()?;
+    Some(support.join("codenomad-rune"))
+}
+
+#[cfg(target_os = "android")]
 fn default_store_dir() -> Option<PathBuf> {
     let cmdline = fs::read("/proc/self/cmdline").ok()?;
     let package = parse_android_package(&cmdline)?;

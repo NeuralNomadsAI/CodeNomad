@@ -119,7 +119,7 @@ impl Files {
             return Err("absolute state directory required".into());
         }
         #[cfg(mobile)]
-        if let Some(app_dir) = crate::platform::paired_device::android_app_data_dir()
+        if let Some(app_dir) = crate::platform::paired_device::mobile_app_data_dir()
             && (directory == app_dir || directory.parent() == Some(app_dir.as_path()))
             && let Some(files_dir) = app_dir.parent()
             && let Some(pkg_root) = files_dir.parent()
@@ -488,7 +488,7 @@ mod android_unconfirmed {
         }
         #[cfg(all(mobile, not(test)))]
         {
-            crate::platform::paired_device::android_app_data_dir()
+            crate::platform::paired_device::mobile_app_data_dir()
                 .ok_or_else(|| "state store unavailable".into())
         }
     }

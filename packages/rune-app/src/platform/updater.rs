@@ -438,7 +438,12 @@ async fn run_check(
     let Ok(_lease) = acquire_update_lease() else {
         return CheckResult::Busy;
     };
-    let result = if cfg!(mobile) {
+    // Shortcut: iOS installs come from outside the app (Sideloadly, later the App Store), so it
+    // checks no feed; an iOS check comes with a signed distribution channel.
+    if cfg!(target_os = "ios") {
+        return CheckResult::UpToDate;
+    }
+    let result = if cfg!(target_os = "android") {
         codenomad_desktop_updater::fetch_android_release_candidate(
             api_base,
             repo,
@@ -466,7 +471,7 @@ async fn run_check(
         .filter(|key| parse_public_key(key).is_ok())
         .and_then(|key| UpdaterConfig::new(current_version, &discovered.manifest_url, key).ok());
     let Some(cfg) = config else {
-        return if cfg!(mobile) {
+        return if cfg!(target_os = "android") {
             CheckResult::Failed("Android update verification unavailable".into())
         } else {
             CheckResult::Available(offer)
@@ -476,7 +481,7 @@ async fn run_check(
 
     match check_for_update(&cfg).await {
         Ok(UpdateCheckOutcome::Available(info)) => {
-            if cfg!(mobile) {
+            if cfg!(target_os = "android") {
                 match discovered.candidate.android_apk_url(repo) {
                     Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url.clone()),
                     _ => {
@@ -495,7 +500,7 @@ async fn run_check(
             CheckResult::Available(offer)
         }
         Ok(UpdateCheckOutcome::UpToDate { .. }) => CheckResult::UpToDate,
-        Err(UpdateError::TargetUnavailable { .. }) if !cfg!(mobile) => {
+        Err(UpdateError::TargetUnavailable { .. }) if !cfg!(target_os = "android") => {
             CheckResult::Available(offer)
         }
         Err(err) => CheckResult::Failed(err.to_string()),
