@@ -17,10 +17,26 @@ export interface StorageIdentity {
   workspaceID?: string
 }
 
+// Tables that only mirror others: OpenCode's session search index and the Missions journal
+// head. A trigger that writes nothing else keeps them in step with a pruned row.
+const DERIVED_TABLES = new Set(["session_search", "session_search_document", "codenomad_mission_head_v1"])
+// Each statement target a trigger body writes; `DO UPDATE SET` is an upsert clause, not one.
+const WRITE_TARGET = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|DELETE\s+FROM|(?<!\bDO\s+)UPDATE(?:\s+OR\s+\w+)?)\s+["`[]?(\w+)/gi
+
+/** Whether a trigger could do more than maintain a derived table when pruning writes. */
+export function hasUnknownTrigger(db: DatabaseSync) {
+  return db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger'").all().some(({ sql }) => {
+    if (typeof sql !== "string") return true
+    const body = sql.slice(sql.search(/\bBEGIN\b/i))
+    const targets = [...body.matchAll(WRITE_TARGET)].map(match => match[1]!.toLowerCase())
+    return !targets.length || targets.some(table => !DERIVED_TABLES.has(table))
+  })
+}
+
 export function validateClaimFence(db: DatabaseSync, sessionID: string, identity: StorageIdentity) {
   if (!db.isTransaction) throw new Error("Claim fence requires an acquired write transaction")
   if (db.prepare("PRAGMA database_list").all().length !== 1) return "unsupported_storage" as const
-  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' LIMIT 1").get()) return "unsupported_storage" as const
+  if (hasUnknownTrigger(db)) return "unsupported_storage" as const
   const marker = db.prepare("SELECT value FROM kv WHERE key=?").get(identity.key)
   if (marker?.value !== JSON.stringify(identity.nonce)) return "unsupported_storage" as const
   const session = db.prepare("SELECT directory,project_id,workspace_id,time_suspended,time_compacting,revert FROM session_v2 WHERE id=?").get(sessionID)
