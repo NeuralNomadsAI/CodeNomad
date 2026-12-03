@@ -160,7 +160,7 @@ async fn http_admission_distinguishes_remote_invalid_unavailable_and_capacity() 
 }
 
 #[tokio::test]
-async fn a_failed_attachment_lookup_is_retried_without_a_diagnostic() {
+async fn a_failed_attachment_lookup_misses_without_a_diagnostic() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = crate::shared::test_dir("browser-lookup-quiet");
@@ -173,6 +173,8 @@ async fn a_failed_attachment_lookup_is_retried_without_a_diagnostic() {
     assert_eq!(capture.scope(attachment::directory(&app, &source, "ses_broken")).await, None);
     assert_eq!(capture.take(), Vec::<String>::new());
     daemon.abort();
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
