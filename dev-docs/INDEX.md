@@ -27,6 +27,7 @@
 
 - [Rune application](RUNE.md): code style, UI rules, crate ownership, module contracts and platform qualification for `codenomad-rune`.
 - [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
+- [Rune switchover and rollback](RUNE_SWITCHOVER.md): branch topology (`main`, `dev`, `legacy`), pre-cutover gates, coexistence and final cutover steps, and rollback procedure.
 - [UI conventions](UI_CONVENTIONS.md): dialogs, utility windows, icon toggles, surfaces and scrollbars.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
 - [Composer](COMPOSER.md): context selectors, height, focus, delivery, attachments and mentions.
