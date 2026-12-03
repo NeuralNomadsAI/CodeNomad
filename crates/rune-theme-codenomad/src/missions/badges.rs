@@ -122,11 +122,14 @@ pub fn unseen_task_mark<S: 'static>(
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+        .hover(crate::kit(dark()).c.hover)
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
         .child(
             icon(&CHECK, TASK_STATUS_ICON_SIZE)
                 .color(t.color("session-status-idle-fg"))
+                // Under its own hover fill, which can stack on the row's, at full strength.
+                .group_color(t.color("text-primary"))
                 .a11y_hidden(),
         )
 }

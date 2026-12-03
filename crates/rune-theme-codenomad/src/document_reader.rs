@@ -144,6 +144,7 @@ pub fn eye<S: 'static>(
     let mut built = rune_kit::IconButton::new(k.glyph.eye)
         .label(label)
         .help(label)
+        .pressed(active)
         .disabled(disabled)
         .variant(rune_kit::IconButtonVariant::Ghost)
         .state(if disabled {
@@ -152,8 +153,7 @@ pub fn eye<S: 'static>(
             rune_kit::State::Rest
         })
         .on_press_tx(press)
-        .build(k)
-        .checked(active);
+        .build(k);
     if let Some(fill) = active_fill {
         built = built.fill(fill);
     }
