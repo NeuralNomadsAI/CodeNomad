@@ -52,9 +52,14 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
             let root =
                 rune_theme_codenomad::layout::web_root(body, web::view(s, &prefs, more, cx), 0.0);
             let auth = crate::chat::authentication::dialog(s).into_iter().collect();
-            rune_theme_codenomad::layout::safe_area(
-                cx,
-                rune_theme_codenomad::layout::with_overlays(root, auth),
+            let mut menu = Vec::new();
+            crate::shell::render::popup_fallback(s, cx, &mut menu);
+            rune_theme_codenomad::layout::with_overlays(
+                rune_theme_codenomad::layout::safe_area(
+                    cx,
+                    rune_theme_codenomad::layout::with_overlays(root, auth),
+                ),
+                menu,
             )
         }
         #[cfg(not(any(target_arch = "wasm32", mobile)))]

@@ -116,6 +116,8 @@ struct State {
     history_error: bool,
     history_detached: bool,
     stream_offline: bool,
+    /// A pop-up or text-field menu this platform cannot open natively, drawn in the window.
+    popup_fallback: Option<rune_theme_codenomad::shell::PopupMenuRequest>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -216,6 +218,7 @@ fn init() -> State {
         history_error: false,
         history_detached: false,
         stream_offline: false,
+        popup_fallback: None,
     }
 }
 #[cfg(feature = "test-support")]

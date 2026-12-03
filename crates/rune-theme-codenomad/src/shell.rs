@@ -6,6 +6,7 @@ mod header_tabs;
 pub mod icons;
 mod menu_bar;
 pub mod notices;
+mod popup_fallback;
 pub mod tab_rename;
 pub mod temporary_close;
 mod titlebar_menu;
@@ -20,6 +21,7 @@ pub use header_tabs::{
     ContextMeterDensity, connection_indicator, context_meter, panel_tabs, panel_tabs_in_direction,
     right_panel_header,
 };
+pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar,
