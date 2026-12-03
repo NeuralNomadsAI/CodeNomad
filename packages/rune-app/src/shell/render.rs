@@ -78,7 +78,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     settings::transcript_filters::dismiss_on_escape(s, cx, shell)
 }
 
-/// Adds the open in-window menu to `layer`; its request is in window points.
+/// Adds the open in-window menu to `layer`; its request is in view points from the window's origin.
 pub(crate) fn popup_fallback(s: &State, cx: &Cx<State>, layer: &mut Vec<El>) {
     rune_theme_codenomad::shell::popup_fallback(
         cx.popup_menu_fallback_open(),
