@@ -79,9 +79,12 @@ const TOKEN_TTL: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Principal(pub CancellationToken);
 
-/// Marked only on the local HTTP listener after provenance checks.
+/// Who may take a browser hold: a local view after the local listener's provenance checks, or
+/// a paired server, whose relayed Rune window serves the hold itself.
 #[derive(Clone, Copy)]
-pub(crate) struct LocalBrowserHold;
+pub(crate) struct BrowserHoldCaller {
+    pub(crate) local: bool,
+}
 impl Principal {
     /// Refuses once the session that admitted the request has ended.
     pub fn live(&self) -> Result<(), Error> {
@@ -461,7 +464,7 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
         {
             return Err(error(Status::FORBIDDEN, "Local views only"));
         }
-        req.extensions_mut().insert(LocalBrowserHold);
+        req.extensions_mut().insert(BrowserHoldCaller { local: true });
     }
     let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
     let selected = [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)];

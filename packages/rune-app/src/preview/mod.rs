@@ -1127,6 +1127,8 @@ pub(crate) fn sync(s: &mut State) {
                 entry.native_restore = Some(entry.history.clone());
             }
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        let site = s.preview.sessions.get(&id).and_then(SessionPreview::site);
         s.preview.platform.ensure(
             s.preview.window.as_ref(),
             (kind, id),
@@ -1135,6 +1137,10 @@ pub(crate) fn sync(s: &mut State) {
             auth_ref,
             s.wake.clone(),
         );
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        s.preview
+            .platform
+            .set_site(site.filter(|_| kind == ViewKind::WebPreview));
     }
 
     let bounds = s.preview.viewport_bounds;
@@ -1240,6 +1246,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 } else if s.preview.platform.active_key()
                     == Some(&(ViewKind::WebPreview, session_id.clone()))
                 {
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    {
+                        let site = s.preview.sessions[&session_id].site();
+                        s.preview.platform.set_site(site);
+                    }
                     let _ = s.preview.platform.navigate(&resolved);
                 } else {
                     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1247,6 +1258,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         && detached.platform.active_key()
                             == Some(&(ViewKind::WebPreview, session_id.clone()))
                     {
+                        detached
+                            .platform
+                            .set_site(s.preview.sessions[&session_id].site());
                         let _ = detached.platform.navigate(&resolved);
                     }
                 }

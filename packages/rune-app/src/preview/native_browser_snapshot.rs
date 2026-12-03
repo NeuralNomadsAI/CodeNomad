@@ -65,7 +65,7 @@ fn receive_at(
     if raw.len() > TREE_BYTES {
         return Err("The native preview accessibility tree is too large".into());
     }
-    let tree: Value = serde_json::from_str(raw).map_err(|_| unavailable())?;
+    let tree: Value = serde_json::from_str(&document.text(raw)).map_err(|_| unavailable())?;
     if !cdp {
         let token = tree["document"]
             .as_str()

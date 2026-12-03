@@ -234,7 +234,6 @@ impl PlatformWebView {
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
             if state.disposed
-                || state.restricted
                 || state.kind != ViewKind::WebPreview
                 || (!op.is_cleanup() && state.last_visible != Some(true))
             {
@@ -255,7 +254,6 @@ impl PlatformWebView {
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
             if state.disposed
-                || state.restricted
                 || state.kind != ViewKind::WebPreview
                 || state.last_visible != Some(true)
                 || state.webview.is_none()
@@ -289,7 +287,6 @@ impl PlatformWebView {
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
             if state.disposed
-                || state.restricted
                 || state.last_visible != Some(true)
                 || state.kind != ViewKind::WebPreview
             {
@@ -650,7 +647,7 @@ fn on_controller_created(
     configure_settings(&webview, kind, restricted);
     seed_initial_cookies(&webview, &cookies);
     install_handlers(inner, &webview);
-    if kind == ViewKind::WebPreview && !restricted {
+    if kind == ViewKind::WebPreview {
         diagnostics::install(&webview, &diag_buffer);
     }
 

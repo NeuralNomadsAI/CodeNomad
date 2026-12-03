@@ -158,6 +158,11 @@ impl PlatformHost {
         &mut self.document
     }
 
+    /// Names the site the view's proxied preview stands for.
+    pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
+        self.document.site = site;
+    }
+
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
         self.view.as_ref()
     }

@@ -292,6 +292,9 @@ pub(super) fn sync(s: &mut State) {
         .platform
         .ensure(Some(&detached.window), key, &url, restricted, None, wake);
     let entry = s.preview.sessions.get(&detached.session_id);
+    detached
+        .platform
+        .set_site(entry.and_then(super::SessionPreview::site));
     let error = entry.is_some_and(|entry| entry.error.is_some());
     let preset = entry.map(|entry| entry.viewport).unwrap_or_default();
     let visible = shown && !error && detached.bounds.is_some();

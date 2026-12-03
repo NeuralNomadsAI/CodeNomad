@@ -125,6 +125,53 @@ pub(super) fn logical_path(resolved: &str, observed: &str, token: &str) -> Optio
     path.starts_with('/').then(|| path.to_owned())
 }
 
+/// A proxied preview's content address and the site it stands for, both without a trailing slash.
+#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Site {
+    content: String,
+    origin: String,
+}
+
+#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+impl Site {
+    pub(super) fn new(resolved: &str, target: &str, token: &str) -> Option<Self> {
+        let resolved = Url::parse(resolved).ok()?;
+        let target = Url::parse(target).ok()?;
+        Some(Self {
+            content: format!("{}/previews/{token}", &resolved[..Position::BeforePath]),
+            origin: target[..Position::BeforePath].to_owned(),
+        })
+    }
+
+    /// The address the page has for its reader. `None` withholds the content address of
+    /// another preview, which only its own view may name.
+    pub(super) fn logical(&self, observed: &str) -> Option<String> {
+        if let Some(rest) = observed.strip_prefix(&self.content)
+            && (rest.is_empty() || rest.starts_with(['/', '?', '#']))
+        {
+            let slash = if rest.starts_with('/') { "" } else { "/" };
+            return Some(format!("{}{slash}{rest}", self.origin));
+        }
+        let content = Url::parse(&self.content).ok()?;
+        let observed_url = Url::parse(observed).ok()?;
+        let private = observed_url[..Position::BeforePath] == content[..Position::BeforePath]
+            || observed_url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".preview.localhost"));
+        (!private).then(|| observed.to_owned())
+    }
+
+    /// Page output with every content address rewritten to the site's.
+    pub(super) fn text<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
+        if raw.contains(&self.content) {
+            raw.replace(&self.content, &self.origin).into()
+        } else {
+            raw.into()
+        }
+    }
+}
+
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(super) fn route(
     same_window: bool,
@@ -377,6 +424,41 @@ mod tests {
         assert!(document.admit("first", &selection));
         assert!(document.admit("second", &load("/b")));
         assert!(!document.admit("first", &selection));
+    }
+
+    #[test]
+    fn a_proxied_page_reports_its_site_and_withholds_other_content_addresses() {
+        let content = "http://cap.preview.localhost:4999/previews/tok";
+        let site = Site::new(
+            &format!("{content}/start"),
+            "http://localhost:3000/start",
+            "tok",
+        )
+        .unwrap();
+        assert_eq!(
+            site.logical(&format!("{content}/a?b=1#c")).as_deref(),
+            Some("http://localhost:3000/a?b=1#c")
+        );
+        assert_eq!(
+            site.logical(content).as_deref(),
+            Some("http://localhost:3000/")
+        );
+        // Where the page went on its own is its reader's business.
+        assert_eq!(
+            site.logical("https://accounts.example/login").as_deref(),
+            Some("https://accounts.example/login")
+        );
+        for withheld in [
+            "http://cap.preview.localhost:4999/previews/token/a",
+            "http://cap.preview.localhost:4999/elsewhere",
+            "http://old.preview.localhost:4999/previews/old/",
+        ] {
+            assert_eq!(site.logical(withheld), None, "{withheld}");
+        }
+        assert_eq!(
+            site.text(&format!(r#"{{"url":"{content}/a","name":"{content}/b"}}"#)),
+            r#"{"url":"http://localhost:3000/a","name":"http://localhost:3000/b"}"#
+        );
     }
 
     #[test]

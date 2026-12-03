@@ -373,6 +373,10 @@ fn platform_mut(s: &mut State, view: View) -> Option<&mut PlatformHost> {
     }
 }
 
+fn doc_text<'a>(s: &State, view: View, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    platform(s, view).map_or(raw.into(), |platform| platform.document().text(raw))
+}
+
 fn is_target(s: &State, view: View, session: &str) -> bool {
     platform(s, view).is_some_and(|platform| {
         platform.active_key() == Some(&(ViewKind::WebPreview, session.to_owned()))
@@ -428,9 +432,16 @@ pub(super) struct Document {
     pub(super) success: bool,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
+    /// Set while the view shows a proxied preview: the agent reads the site's own addresses.
+    pub(super) site: Option<super::bridge::Site>,
 }
 
 impl Document {
+    /// Page output as the agent may read it.
+    pub(super) fn text<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
+        self.site.as_ref().map_or(raw.into(), |site| site.text(raw))
+    }
+
     pub(super) fn new() -> Self {
         Self {
             registration: random_uuid_v4().unwrap_or_default(),
@@ -455,10 +466,17 @@ impl Document {
                 self.success = false;
             }
             WebViewEvent::SourceChanged(url) => {
-                if self.url != *url {
+                let url = match &self.site {
+                    Some(site) => match site.logical(url) {
+                        Some(url) => url,
+                        None => return,
+                    },
+                    None => url.clone(),
+                };
+                if self.url != url {
                     self.revision += 1;
                 }
-                self.url.clone_from(url);
+                self.url = url;
             }
             WebViewEvent::NavigationCompleted {
                 success,
@@ -619,7 +637,7 @@ fn finish_inflight(s: &mut State, view: View, kind: InFlightKind, raw: &str) -> 
             Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
         }
         InFlightKind::Op { .. } => {
-            let parsed: Value = serde_json::from_str(raw)
+            let parsed: Value = serde_json::from_str(&doc_text(s, view, raw))
                 .map_err(|_| "Invalid browser page response".to_string())?;
             if cfg!(target_os = "windows") {
                 return Ok(parsed);
@@ -768,7 +786,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
             }
             let result = match platform(s, lease.view).and_then(PlatformHost::webview) {
                 Some(webview) => match webview.read_diagnostics(after) {
-                    Ok(raw) => serde_json::from_str(&raw)
+                    Ok(raw) => serde_json::from_str(&doc_text(s, lease.view, &raw))
                         .map_err(|_| "Browser diagnostics are unavailable".to_string()),
                     Err(WebViewError::UnsupportedPlatform) => {
                         Err("Browser diagnostics are unavailable in WebKit previews".into())
@@ -907,7 +925,18 @@ fn allows_workspace(params: &Value, workspace: &str) -> bool {
     })
 }
 
-fn confirm(s: &State, flight: Navigation) -> Option<Navigation> {
+/// A proxied page is hidden until its content address is issued.
+fn awaits_content(s: &State, session: &str) -> bool {
+    s.preview
+        .sessions
+        .get(session)
+        .is_some_and(|entry| entry.loading)
+}
+
+fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
+    if awaits_content(s, &flight.session) && flight.request.live() {
+        return Some(flight);
+    }
     let current = route(s, &flight.request.params);
     let Some(platform) = platform(s, flight.view) else {
         flight
@@ -916,6 +945,9 @@ fn confirm(s: &State, flight: Navigation) -> Option<Navigation> {
         return None;
     };
     let doc = platform.document();
+    if flight.registration.is_empty() && is_target(s, flight.view, &flight.session) {
+        flight.registration.clone_from(&doc.registration);
+    }
     if !flight.request.live()
         || !current.is_some_and(|(backend, view)| {
             view == flight.view
@@ -1094,14 +1126,21 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
         }
         View::Floating => super::detached::navigate(s, &url, tx),
     }
+    // The view of a proxied page is created once its content address is issued: `confirm`
+    // adopts its registration then.
     let registration = platform(s, view)
+        .filter(|_| is_target(s, view, &backend.session))
         .map(|platform| platform.document().registration.clone())
         .unwrap_or_default();
-    if registration.is_empty() || !is_target(s, view, &backend.session) {
+    if registration.is_empty() && !awaits_content(s, &backend.session) {
         request.answer(Err("Browser preview is unavailable".into()));
         return true;
     }
-    let first_navigation = if registration == old.0 { old.1 + 1 } else { 1 };
+    let first_navigation = if registration.is_empty() || registration != old.0 {
+        1
+    } else {
+        old.1 + 1
+    };
     tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
     bridge.flight = Some(Navigation {
         request,
@@ -1140,5 +1179,27 @@ mod tests {
         assert!(!preview.loading);
         assert_eq!(preview.witness(), current);
         assert_ne!(Document::new().witness(), current);
+    }
+
+    #[test]
+    fn a_proxied_document_tells_the_agent_its_site_address() {
+        let content = "http://cap.preview.localhost:4999/previews/tok";
+        let mut preview = Document::new();
+        preview.site = super::super::bridge::Site::new(content, "http://localhost:3000/", "tok");
+        preview.observe(&WebViewEvent::SourceChanged(format!("{content}/a")));
+        assert_eq!(preview.url, "http://localhost:3000/a");
+        // The page it replaced can no longer name itself.
+        let current = preview.witness();
+        preview.observe(&WebViewEvent::SourceChanged(
+            "http://old.preview.localhost:4999/previews/old/".into(),
+        ));
+        assert_eq!(
+            (preview.url.as_str(), preview.witness()),
+            ("http://localhost:3000/a", current)
+        );
+        assert_eq!(
+            preview.text(&format!(r#"{{"href":"{content}/b"}}"#)),
+            r#"{"href":"http://localhost:3000/b"}"#
+        );
     }
 }

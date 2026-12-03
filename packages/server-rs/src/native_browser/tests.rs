@@ -120,7 +120,7 @@ async fn http_admission_distinguishes_remote_invalid_unavailable_and_capacity() 
                     .json(&valid)
             )
             .await,
-            Status::FORBIDDEN
+            Status::UNAUTHORIZED
         );
     }
     for header in ["forwarded", "x-forwarded-for", "via", "x-codenomad-server-request"] {
