@@ -17,6 +17,26 @@
 
 三种桌面构建提供相同的工作区，并在 Windows、macOS 和 Linux 上支持代理原生浏览器自动化。Rune 是新的原生 Rust 应用（内置无需 Node.js 运行时的 `codenomad-rs` 后端，并提供 Linux arm64 和远程 Android APK）；Rune 和 Tauri 可在应用内安装更新，Electron 通过下载新版本更新。macOS/Linux 上的 Rune 和 Tauri 使用原生 WebKit 预览，其像素密度和输入受引擎原生限制。[比较构建](install.md#desktop-downloads)。
 
+## 独立 Rust 服务器 {#standalone-server}
+
+使用内置网页界面和插件的原生 `codenomad-rs` 归档包，无需 Node.js 即可运行 CodeNomad 独立服务器：
+
+| 平台 | 独立 Rust 服务器（`codenomad-rs`） |
+| --- | --- |
+| Windows 10 或更高版本 | [ZIP，x64](release:server-windows-x64) |
+| macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
+| Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
+
+使用单行命令安装（按 `latest-rune.json` 校验 SHA-256），之后可通过 `codenomad-rs --upgrade` 原地更新：
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## 软件包管理器 {#package-managers}
 
 在 Windows 上，winget 可安装 Rune 构建或 Tauri 构建：

@@ -17,6 +17,26 @@ Free and open-source (MIT) desktop app for Windows, macOS and Linux, plus a remo
 
 All three desktop builds provide the same workspace and native agent browser automation on Windows, macOS and Linux. Rune is the new native Rust app (bundling the `codenomad-rs` backend without a Node.js runtime, plus Linux arm64 and an Android remote APK); Rune and Tauri can install updates from within the app, while Electron is updated by downloading a new release. Rune and Tauri on macOS/Linux use native WebKit previews with engine-specific density and input limits. [Compare the builds](install.md#desktop-downloads).
 
+## Standalone Rust server {#standalone-server}
+
+Run CodeNomad headless without Node.js using the native `codenomad-rs` archive (bundled with the web interface and plugins):
+
+| Platform | Standalone Rust server (`codenomad-rs`) |
+| --- | --- |
+| Windows 10 or later | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+
+Install with one command (verifies SHA-256 against `latest-rune.json`) and update in place later with `codenomad-rs --upgrade`:
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## Package managers {#package-managers}
 
 On Windows, winget installs either the Rune build or the Tauri build:

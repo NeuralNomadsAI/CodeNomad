@@ -83,8 +83,9 @@ export function selectRelease(releases, downloads) {
   const tags = candidates.map((release) => release.tag_name)
   const duplicate = tags.find((tag, index) => tags.indexOf(tag) !== index)
   if (duplicate) throw new Error(`GitHub releases: ${duplicate} is listed twice`)
-  const classicDownloads = downloads.filter((entry) => entry.host !== "rune")
-  const runeDownloads = downloads.filter((entry) => entry.host === "rune")
+  const isRuneStream = (entry) => entry.host === "rune" || entry.host === "server"
+  const classicDownloads = downloads.filter((entry) => !isRuneStream(entry))
+  const runeDownloads = downloads.filter(isRuneStream)
   const classic = selectStream(candidates.filter(isClassicCandidate), CLASSIC_TAG, classicDownloads)
   if (!classic.release) {
     throw new Error(`GitHub releases: no stable release has every downloads.json asset${classic.skipped.length ? ` (incomplete: ${classic.skipped.map((item) => item.tag).join(", ")})` : ""}`)
@@ -150,7 +151,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const downloads = await readDownloads()
   const { release, skipped } = selectRelease(await fetchReleases({ fetch, token: env.GH_TOKEN }), downloads)
   for (const { tag, missing } of skipped) {
-    const isRuneSkip = STANDALONE_RUNE_TAG.test(tag) || missing.every((name) => name.startsWith("CodeNomad-Rune-"))
+    const isRuneSkip = STANDALONE_RUNE_TAG.test(tag) || missing.every((name) => name.startsWith("CodeNomad-Rune-") || name.startsWith("CodeNomad-Server-"))
     const target = isRuneSkip ? (release.rune?.tag ?? "Tauri fallback") : release.tag
     log(`::notice title=Help release::${commandData(`Download links use ${target}: newer stable release ${tag} is missing ${missing.join(", ")}`)}`)
   }

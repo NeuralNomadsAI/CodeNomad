@@ -17,6 +17,26 @@ Windows, macOS ve Linux için ücretsiz ve açık kaynaklı (MIT) masaüstü uyg
 
 Her üç masaüstü sürümü de aynı çalışma alanını ve Windows, macOS ve Linux'ta ajanlar için yerel tarayıcı otomasyonunu sunar. Rune, yeni yerel Rust uygulamasıdır (Node.js çalışma zamanı olmadan `codenomad-rs` arka ucunu, ayrıca Linux arm64 ve uzak Android APK'sını içerir); Rune ve Tauri güncellemeleri uygulamanın içinden yükleyebilir, Electron ise yeni bir sürüm indirilerek güncellenir. macOS/Linux'ta Rune ve Tauri, motora özgü yoğunluk ve girdi sınırları olan yerel WebKit önizlemelerini kullanır. [Sürümleri karşılaştırın](install.md#desktop-downloads).
 
+## Bağımsız Rust sunucusu {#standalone-server}
+
+Web arayüzü ve eklentilerle birlikte gelen yerel `codenomad-rs` arşiviyle CodeNomad'i Node.js olmadan çalıştırın:
+
+| Platform | Bağımsız Rust sunucusu (`codenomad-rs`) |
+| --- | --- |
+| Windows 10 veya sonrası | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
+| Linux | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
+
+Tek komutla kurun (`latest-rune.json` üzerinden SHA-256 doğrular) ve daha sonra `codenomad-rs --upgrade` ile yerinde güncelleyin:
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## Paket yöneticileri {#package-managers}
 
 Windows'ta winget, Rune sürümünü veya Tauri sürümünü yükler:

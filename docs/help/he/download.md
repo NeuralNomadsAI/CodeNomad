@@ -17,6 +17,26 @@
 
 שלוש גרסאות שולחן העבודה מספקות את אותה סביבת עבודה ואוטומציית דפדפן מקורית באמצעות סוכנים ב־Windows, ב־macOS וב־Linux. ‏Rune הוא היישום המקורי החדש ב־Rust (כולל שרת `codenomad-rs` ללא צורך ב־Node.js, וכן Linux arm64 ו־APK מרוחק ל־Android); ‏Rune ו־Tauri מתקינים עדכונים מתוך היישום, ואילו Electron מתעדכן בהורדת גרסה חדשה. ב־macOS וב־Linux, ‏Rune ו־Tauri משתמשים בתצוגות WebKit מקוריות עם מגבלות צפיפות וקלט התלויות במנוע. [השוואת הגרסאות](install.md#desktop-downloads).
 
+## שרת Rust עצמאי {#standalone-server}
+
+הריצו את CodeNomad ללא Node.js באמצעות הארכיון המקורי של `codenomad-rs` (כולל ממשק הדפדפן והתוספים):
+
+| פלטפורמה | שרת Rust עצמאי (`codenomad-rs`) |
+| --- | --- |
+| Windows 10 ואילך | [ZIP, x64](release:server-windows-x64) |
+| macOS 14 ואילך | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
+| Linux | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
+
+התקינו בפקודה אחת (מאמתת SHA-256 מול `latest-rune.json`) ועדכנו בהמשך במקום באמצעות `codenomad-rs --upgrade`:
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## מנהלי חבילות {#package-managers}
 
 ב־Windows, ‏winget מתקין את גרסת Rune או את גרסת Tauri:

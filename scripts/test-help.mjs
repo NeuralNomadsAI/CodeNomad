@@ -472,7 +472,7 @@ test("release links use resolved asset URLs with localized sizes, and fall back 
   for (const locale of LOCALES) {
     const html = await readFile(join(output, locale, "install.html"), "utf8")
     for (const entry of downloads) {
-      if (entry.host === "rune") assert.ok(html.includes(`<a href="${RELEASES_PAGE}">${entry.id}</a>`), `${locale}: ${entry.id} falls back to releases page`)
+      if (entry.host === "rune" || entry.host === "server") assert.ok(html.includes(`<a href="${RELEASES_PAGE}">${entry.id}</a>`), `${locale}: ${entry.id} falls back to releases page`)
       else {
         const asset = classicOnlyFixture.assets[entry.id]
         assert.ok(html.includes(`<a href="${asset.url}">${entry.id}</a> <span class="download-size">${escapeHtml(megabytes(locale, asset.size))}</span>`), `${locale}: ${entry.id}`)
@@ -487,7 +487,7 @@ test("release links use resolved asset URLs with localized sizes, and fall back 
   for (const locale of LOCALES) {
     const html = await readFile(join(output, locale, "install.html"), "utf8")
     for (const entry of downloads) {
-      const expectedHref = entry.host === "rune" ? RELEASES_PAGE : LATEST_RELEASE
+      const expectedHref = entry.host === "rune" || entry.host === "server" ? RELEASES_PAGE : LATEST_RELEASE
       assert.ok(html.includes(`<a href="${expectedHref}">${entry.id}</a>`), `${locale}: ${entry.id}`)
     }
     assert.ok(!html.includes("download-size") && !html.includes("/releases/download/"), "no asset URL or size without release data")
@@ -584,7 +584,7 @@ test("release data is revalidated: exact repository download URLs, positive size
 })
 
 test("downloads.json lists the stable assets in display order and rejects unsafe templates", async (ctx) => {
-  assert.deepEqual(downloads.map((entry) => entry.id), ["tauri-windows-x64", "tauri-macos-arm64", "tauri-macos-x64", "tauri-linux-x64", "electron-windows-x64", "electron-macos-arm64", "electron-macos-x64", "electron-linux-x64", "rune-windows-x64", "rune-macos-arm64", "rune-macos-x64", "rune-linux-x64", "rune-linux-arm64", "rune-android-arm64"], "Tauri, Electron and Rune assets are listed in display order")
+  assert.deepEqual(downloads.map((entry) => entry.id), ["tauri-windows-x64", "tauri-macos-arm64", "tauri-macos-x64", "tauri-linux-x64", "electron-windows-x64", "electron-macos-arm64", "electron-macos-x64", "electron-linux-x64", "rune-windows-x64", "rune-macos-arm64", "rune-macos-x64", "rune-linux-x64", "rune-linux-arm64", "rune-android-arm64", "server-windows-x64", "server-macos-arm64", "server-macos-x64", "server-linux-x64", "server-linux-arm64"], "Tauri, Electron, Rune and standalone server assets are listed in display order")
   const directory = await temporary(ctx)
   const entry = downloads[0]
   for (const manifest of [
@@ -964,10 +964,11 @@ test("the help workflow republishes after successful releases and keeps pull req
   assert.match(workflow.concurrency.group, /'help-pages-production'/)
   assert.equal(workflow.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
   assert.equal(deploy.concurrency, undefined, "the workflow-level group already serializes deployment")
+  assert.deepEqual(workflow.on.push.branches, ["main"])
   assert.deepEqual(deploy.permissions, { "pages": "write", "id-token": "write" })
-  assert.equal(deploy.if, "github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'")
+  assert.equal(deploy.if, "(github.ref == 'refs/heads/main' || github.event_name == 'workflow_run') && github.event_name != 'pull_request'")
   const checkout = build.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
-  assert.equal(checkout.with.ref, "${{ github.event_name == 'workflow_run' && 'dev' || '' }}")
+  assert.equal(checkout.with.ref, "${{ github.event_name == 'workflow_run' && 'main' || '' }}")
   assert.equal(checkout.with["persist-credentials"], false)
   const text = JSON.stringify(workflow)
   assert.ok(!/head_sha|download-artifact|workflow_run\.id/.test(text), "release events never use the upstream commit or artifacts")

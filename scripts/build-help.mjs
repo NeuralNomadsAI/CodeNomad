@@ -114,7 +114,7 @@ export async function readDownloads(directory = chrome) {
   for (const entry of downloads) {
     if (!exactKeys(entry, "arch,host,id,platform,template")) throw new Error("downloads.json: each entry needs exactly id, platform, host, arch and template")
     if (!ID_PATTERN.test(entry.id) || ids.has(entry.id)) throw new Error(`downloads.json: invalid or duplicate id ${entry.id}`)
-    if (!["windows", "macos", "linux", "android"].includes(entry.platform) || !["tauri", "electron", "rune"].includes(entry.host) || !["x64", "arm64"].includes(entry.arch)) throw new Error(`downloads.json: unsupported platform, host or arch for ${entry.id}`)
+    if (!["windows", "macos", "linux", "android"].includes(entry.platform) || !["tauri", "electron", "rune", "server"].includes(entry.host) || !["x64", "arm64"].includes(entry.arch)) throw new Error(`downloads.json: unsupported platform, host or arch for ${entry.id}`)
     if (typeof entry.template !== "string" || entry.template.split("{version}").length !== 2 || !ASSET_NAME.test(entry.template.replace("{version}", "0")) || templates.has(entry.template)) throw new Error(`downloads.json: ${entry.id} needs a unique asset name with one {version}`)
     ids.add(entry.id)
     templates.add(entry.template)
@@ -168,8 +168,9 @@ export function validateRelease(release, downloads) {
     }
     return { tag: data.tag, version, published, assets }
   }
-  const classicDownloads = downloads.filter((entry) => entry.host !== "rune")
-  const runeDownloads = downloads.filter((entry) => entry.host === "rune")
+  const isRuneStream = (entry) => entry.host === "rune" || entry.host === "server"
+  const classicDownloads = downloads.filter((entry) => !isRuneStream(entry))
+  const runeDownloads = downloads.filter(isRuneStream)
   const primary = validateStream(release, RELEASE_TAG, classicDownloads, "", true)
   const assets = new Map(primary.assets)
   let rune = null
@@ -231,7 +232,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
         const entry = downloadsById.get(id)
         const asset = release?.assets.get(id)
         if (!entry) report("unknown-release-asset", `${href} is not listed in docs/help/downloads.json`)
-        target = asset?.url ?? (entry?.host === "rune" ? RELEASES_PAGE : LATEST_RELEASE)
+        target = asset?.url ?? (entry?.host === "rune" || entry?.host === "server" ? RELEASES_PAGE : LATEST_RELEASE)
         if (asset) suffix = ` <span class="download-size">${escape(formatSize(locale, asset.size))}</span>`
       } else if (!SCHEME.test(href) && !href.startsWith("//")) {
         const [path, fragment] = href.split("#", 2)

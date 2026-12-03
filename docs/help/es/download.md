@@ -17,6 +17,26 @@ Aplicación de escritorio gratuita y de código abierto (MIT) para Windows, macO
 
 Las tres compilaciones de escritorio ofrecen el mismo espacio de trabajo y automatización nativa del navegador por agentes en Windows, macOS y Linux. Rune es la nueva aplicación nativa en Rust (incluye el backend `codenomad-rs` sin entorno Node.js, además de Linux arm64 y un APK remoto para Android); Rune y Tauri pueden instalar actualizaciones desde la propia aplicación, mientras que Electron se actualiza descargando una nueva versión. Rune y Tauri en macOS/Linux usan vistas previas nativas de WebKit con límites de densidad y entrada propios del motor. [Compara las compilaciones](install.md#desktop-downloads).
 
+## Servidor Rust independiente {#standalone-server}
+
+Ejecuta CodeNomad sin Node.js mediante el archivo nativo `codenomad-rs` (con la interfaz web y los complementos incluidos):
+
+| Plataforma | Servidor Rust independiente (`codenomad-rs`) |
+| --- | --- |
+| Windows 10 o posterior | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Archivo, Apple Silicon](release:server-macos-arm64) · [Archivo, Intel](release:server-macos-x64) |
+| Linux | [Archivo, x64](release:server-linux-x64) · [Archivo, arm64](release:server-linux-arm64) |
+
+Instala con un solo comando (verifica SHA-256 frente a `latest-rune.json`) y actualiza después en el sitio con `codenomad-rs --upgrade`:
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## Gestores de paquetes {#package-managers}
 
 En Windows, winget instala la compilación Rune o la compilación Tauri:
