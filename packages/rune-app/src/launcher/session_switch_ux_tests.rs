@@ -487,6 +487,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
                 .reader
                 .as_ref()
                 .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            || rt.find("history").is_none()
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-warm");
@@ -807,6 +808,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
                 .reader
                 .as_ref()
                 .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            || rt.find("history").is_none()
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
@@ -927,6 +929,7 @@ fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
                     .reader
                     .as_ref()
                     .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+                || rt.find("history").is_none()
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not settle {id}");
@@ -1125,6 +1128,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
                 .reader
                 .as_ref()
                 .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            || rt.find("history").is_none()
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-warm");
@@ -1278,6 +1282,7 @@ fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_p
                     .reader
                     .as_ref()
                     .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+                || rt.find("history").is_none()
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not settle {id}");
