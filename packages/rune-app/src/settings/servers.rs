@@ -88,7 +88,7 @@ pub(super) struct Servers {
 }
 
 impl Servers {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.busy || self.unconfirmed
     }
@@ -292,7 +292,7 @@ impl Servers {
         changed
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) fn take_opened(&mut self) -> bool {
         std::mem::take(&mut self.opened)
     }
@@ -422,7 +422,7 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
@@ -441,7 +441,7 @@ impl Servers {
                         };
                     }
                 };
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
                     .is_err()
@@ -668,7 +668,7 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let result = async {
@@ -686,7 +686,7 @@ impl Servers {
                 } else {
                     base_url
                 };
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
                     .is_err()
@@ -809,11 +809,11 @@ impl Servers {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let (outcome, uncertain) = async {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
                     .is_err()

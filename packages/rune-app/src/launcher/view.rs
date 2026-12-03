@@ -182,7 +182,7 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         l.authentication_required,
         l.password_required,
         l.is_paired_session(),
-        cfg!(any(target_os = "android", target_os = "ios")),
+        cfg!(any(mobile, target_os = "ios")),
     );
     let address_disabled = l.authentication_required && !l.is_paired_session();
     let address_label = t("folderSelection.browseMenu.addField");
@@ -357,7 +357,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 &[("version", offer.version.as_str())],
             );
             #[cfg(not(target_arch = "wasm32"))]
-            let action_label = if cfg!(target_os = "android") {
+            let action_label = if cfg!(mobile) {
                 t("settings.info.updates.downloadApk")
             } else if crate::platform::updater::in_place_ready()
                 && s.desktop_updates
@@ -372,7 +372,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let action_label = t("releases.devUpdateAvailable.action");
             let on_open = screen::action_tx(&scope, move |s: &mut State, tx| {
                 #[cfg(not(target_arch = "wasm32"))]
-                if cfg!(target_os = "android") {
+                if cfg!(mobile) {
                     crate::launcher::desktop_updates::open_apk(s, &offer.version, tx);
                     return;
                 }

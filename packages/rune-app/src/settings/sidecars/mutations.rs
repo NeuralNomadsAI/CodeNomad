@@ -80,7 +80,7 @@ impl SideCarsSection {
                             draft_rev: flight.draft_rev,
                             expected_op: flight.expected_op,
                             reconcile: ReconcileState::PendingStart,
-                            #[cfg(any(target_os = "android", test))]
+                            #[cfg(any(mobile, test))]
                             close_warning_acknowledged: false,
                         });
                         self.record_mutation_error(is_form, message, active);
@@ -93,7 +93,7 @@ impl SideCarsSection {
                             draft_rev: flight.draft_rev,
                             expected_op: flight.expected_op,
                             reconcile: ReconcileState::PendingStart,
-                            #[cfg(any(target_os = "android", test))]
+                            #[cfg(any(mobile, test))]
                             close_warning_acknowledged: false,
                         });
                         self.record_mutation_error(
@@ -113,7 +113,7 @@ impl SideCarsSection {
                     draft_rev: flight.draft_rev,
                     expected_op: flight.expected_op,
                     reconcile: ReconcileState::PendingStart,
-                    #[cfg(any(target_os = "android", test))]
+                    #[cfg(any(mobile, test))]
                     close_warning_acknowledged: false,
                 });
                 self.record_mutation_error(
@@ -356,7 +356,7 @@ impl SideCarsSection {
             .clone()
             .or_else(|| prefs.main_wake.clone());
         let connect_error = t("rune.connect_error").to_owned();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_authorized = || {
@@ -368,7 +368,7 @@ impl SideCarsSection {
                         .as_deref()
                         .is_none_or(|id| backend.client.server_identity() == Some(id))
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok = if still_authorized() {
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
@@ -376,7 +376,7 @@ impl SideCarsSection {
             } else {
                 false
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             let verified = if !marker_ok || !still_authorized() {
                 false
@@ -457,7 +457,7 @@ impl SideCarsSection {
             .clone()
             .or_else(|| prefs.main_wake.clone());
         let connect_error = t("rune.connect_error").to_owned();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_authorized = || {
@@ -469,7 +469,7 @@ impl SideCarsSection {
                         .as_deref()
                         .is_none_or(|id| backend.client.server_identity() == Some(id))
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok = if still_authorized() {
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
@@ -477,7 +477,7 @@ impl SideCarsSection {
             } else {
                 false
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             let verified = if !marker_ok || !still_authorized() {
                 false

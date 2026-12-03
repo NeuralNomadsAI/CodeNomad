@@ -67,7 +67,7 @@ impl Setting {
         self.review.bind_seen(store);
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub fn has_seen_store(&self) -> bool {
         self.review.has_seen_store()
     }
@@ -166,7 +166,7 @@ impl Setting {
         self.pending.is_some() || matches!(self.flight, Some((_, Some(_), _)))
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn has_pending_entry_write(&self) -> bool {
         self.review.writing()
     }
@@ -183,7 +183,7 @@ impl Setting {
             || self.has_unconfirmed_entry_write()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub fn acknowledge_write_failure(&mut self) {
         if self.current.is_some() {
             self.unconfirmed_desired = None;
@@ -379,7 +379,7 @@ impl Setting {
         let (backend, main, window) = (backend.clone(), main.clone(), window.clone());
         let auth = prefs_authority.clone();
         let prepared_gen = backend.client.drop_generation();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_ok = |expected_auth: u64| {
@@ -388,7 +388,7 @@ impl Setting {
                     && super::ServerOwner::backend_verified(&backend)
             };
             let result = if let Some((desired, admitted_gen)) = desired {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_ok = if still_ok(admitted_gen) {
                     crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                         .await
@@ -396,7 +396,7 @@ impl Setting {
                 } else {
                     false
                 };
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let marker_ok = true;
                 let attested = marker_ok
                     && still_ok(admitted_gen)

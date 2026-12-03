@@ -245,7 +245,7 @@ fn local_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_
         "remote non-loopback backend must not enable local desktop actions"
     );
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile, target_os = "ios")))]
     {
         let mut local_state = crate::init();
         crate::gallery::shell::fixture(&mut local_state);

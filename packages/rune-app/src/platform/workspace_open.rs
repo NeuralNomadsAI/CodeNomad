@@ -73,18 +73,18 @@ pub const AVAILABLE: bool = super::Desktop::CURRENT.is_some();
 /// True on desktop when the app owns the local server or connects to a local loopback server.
 /// Remote URLs and web/mobile builds always return `false`.
 pub fn is_local_desktop(owned_local: bool, base: &str) -> bool {
-    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_arch = "wasm32", mobile, target_os = "ios"))]
     {
         let _ = (owned_local, base);
         false
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile, target_os = "ios")))]
     {
         owned_local || is_loopback_url(base)
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", mobile, target_os = "ios")))]
 fn is_loopback_url(base: &str) -> bool {
     // Reuse codenomad_client's credential-free loopback check while excluding 0.0.0.0.
     // Loopback-forwarded remote servers (e.g. SSH/WSL2) remain gated by `/api/workspaces/owned`
@@ -272,10 +272,7 @@ pub async fn open_local_path(
     Err("Native workspace actions are unavailable".into())
 }
 
-#[cfg(all(
-    test,
-    not(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))
-))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile, target_os = "ios"))))]
 mod tests {
     use super::is_local_desktop;
 

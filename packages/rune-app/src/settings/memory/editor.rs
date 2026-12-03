@@ -47,12 +47,12 @@ impl Editor {
         self.edit.as_ref().is_some_and(|edit| self.dirty(edit))
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn busy(&self) -> bool {
         self.submitted
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn close(&mut self) {
         *self = Self::default();
     }

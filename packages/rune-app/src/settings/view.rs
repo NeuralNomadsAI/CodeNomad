@@ -1083,7 +1083,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let frame = with_native_caption(frame, cx, &prefs);
         // On Android this window is a page of the phone's one window: clear of its bars and
         // keyboard, as the shell is.
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let frame = layout::safe_area(cx, frame);
         frame.on_window_focus(|s: &mut Window, focused, _| {
             if !focused {

@@ -68,7 +68,7 @@ impl Section {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn pane_key(self) -> &'static str {
         match self {
             Self::General => "general",
@@ -145,7 +145,7 @@ impl NarrowState {
         self.touch || chrome::is_narrow(self.width)
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) fn width(self) -> f32 {
         if self.width > 0.0 {
             self.width
@@ -154,7 +154,7 @@ impl NarrowState {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn effective_width(self, fallback_width: f32) -> f32 {
         if self.width > 0.0 {
             self.width
@@ -163,14 +163,14 @@ impl NarrowState {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn seed_width(&mut self, width: f32) {
         if width > 0.0 {
             self.width = width;
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn seed_touch(&mut self, touch: bool) {
         self.touch = touch;
         if !self.is_narrow() {
@@ -180,7 +180,7 @@ impl NarrowState {
 
     #[cfg(all(
         any(test, feature = "test-support"),
-        not(any(target_arch = "wasm32", target_os = "android"))
+        not(any(target_arch = "wasm32", mobile))
     ))]
     pub(super) fn open_picker_for_gallery(&mut self) {
         self.width = 411.0;
@@ -216,7 +216,7 @@ impl NarrowState {
 
     /// Updates the measured viewport width. Vertical-only IME resizes leave width unchanged and
     /// preserve the picker state; widening past the breakpoint closes the compact picker.
-    #[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub(super) fn measure(&mut self, width: f32, tx: &mut rune::Tx) {
         self.measure_with_touch(width, self.touch, tx);
     }

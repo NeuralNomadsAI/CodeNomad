@@ -5,7 +5,7 @@ pub(in crate::settings) struct NativePermission {
     pub(in crate::settings) value: Permission,
     #[cfg(target_os = "macos")]
     query: Option<Query>,
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
     observer: Option<tokio::sync::watch::Receiver<Permission>>,
 }
 
@@ -21,16 +21,13 @@ impl NativePermission {
                 },
             };
         }
-        #[cfg(any(
-            target_os = "macos",
-            all(unix, not(target_os = "macos"), not(target_os = "android"))
-        ))]
+        #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
         if _state.notifications.native.is_some() {
             return Self {
                 value: Permission::Checking,
                 #[cfg(target_os = "macos")]
                 query: Some(Query::default()),
-                #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+                #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
                 observer: None,
             };
         }
@@ -57,7 +54,7 @@ impl NativePermission {
             }
             return value.is_some_and(|value| std::mem::replace(&mut self.value, value) != value);
         }
-        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+        #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
         if self.value != Permission::Unsupported || self.observer.is_some() {
             if !_visible {
                 self.observer = None;
@@ -90,7 +87,7 @@ impl NativePermission {
         if let Some(query) = &mut self.query {
             query.checked = false;
         }
-        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+        #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
         if self.observer.take().is_some() {
             self.value = Permission::Checking;
         }

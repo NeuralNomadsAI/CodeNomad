@@ -1,5 +1,5 @@
 //! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 mod android;
 #[cfg(any(
     test,
@@ -38,7 +38,7 @@ pub(crate) mod state;
         target_os = "windows",
         target_os = "macos",
         target_os = "linux",
-        target_os = "android"
+        mobile
     )),
     not(target_arch = "wasm32")
 ))]
@@ -52,13 +52,13 @@ pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 use android::{PlatformHost, event_init_error_key};
 #[cfg(any(
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    mobile
 ))]
 use codenomad_desktop_webview::{ViewKind, WebViewEvent};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -68,7 +68,7 @@ use native::{PlatformHost, event_init_error_key};
         target_os = "windows",
         target_os = "macos",
         target_os = "linux",
-        target_os = "android"
+        mobile
     )),
     not(target_arch = "wasm32")
 ))]
@@ -1100,7 +1100,7 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         (viewport_picker::Preset::default(), false)
     };
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let _ = preset;
     let session_error = kind == ViewKind::WebPreview
         && s.preview

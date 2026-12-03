@@ -75,11 +75,7 @@ impl Client {
         return Self {
             os: format!("{} {}", local_os_display_name(), native_arch_label()),
             runtime: RUNTIME,
-            platform: if cfg!(target_os = "android") {
-                "mobile"
-            } else {
-                "desktop"
-            },
+            platform: if cfg!(mobile) { "mobile" } else { "desktop" },
             context: "preferences",
             browser: None,
         };

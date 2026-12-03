@@ -661,7 +661,7 @@ fn unbacked_native_window_surfaces_save_warning_and_refuses_silent_flush() {
     {
         let launcher = state.screen.launcher_mut().unwrap();
         launcher.connection = Some(backend);
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
     }
     state.workspace = Some(crate::workspace::Ui::new());

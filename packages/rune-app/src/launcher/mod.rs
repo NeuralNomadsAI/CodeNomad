@@ -12,7 +12,7 @@ mod session_switch_ux_tests;
 pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use desktop_updates::start_install as start_desktop_update_install_for_version;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use desktop_updates::trigger_check as trigger_desktop_update_check;
 pub(crate) mod disconnected;
 mod folders;
@@ -318,7 +318,7 @@ impl Launcher {
         if self.qr_scan_enabled_for_test {
             return true;
         }
-        cfg!(target_os = "android")
+        cfg!(mobile)
     }
 }
 

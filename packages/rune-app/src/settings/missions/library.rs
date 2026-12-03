@@ -439,15 +439,15 @@ impl State {
                 let wake = wake.clone();
                 self.flight = Some(inbox);
                 self.in_flight_expected = Some(ReconcileExpectation::Removed(id));
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     let marker_ok =
                         crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                             .await
                             .is_ok();
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     let marker_ok = true;
                     let (outcome, pre_send_aborted) =
                         if !marker_ok || !send_authority.authorize_send(&backend).await {
@@ -496,15 +496,15 @@ impl State {
                 let wake = wake.clone();
                 self.flight = Some(inbox);
                 self.in_flight_expected = Some(ReconcileExpectation::Reset);
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     let marker_ok =
                         crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                             .await
                             .is_ok();
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     let marker_ok = true;
                     let (outcome, pre_send_aborted) =
                         if !marker_ok || !send_authority.authorize_send(&backend).await {

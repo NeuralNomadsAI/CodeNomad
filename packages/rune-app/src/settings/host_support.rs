@@ -142,17 +142,17 @@ impl HostSupport {
             })
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn local(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && self.capabilities.local
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn local_unsupported(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && !self.capabilities.local
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn local_failed(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.failed
     }

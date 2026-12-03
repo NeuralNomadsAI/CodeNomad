@@ -1,4 +1,4 @@
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 mod native;
 
 use super::{
@@ -19,7 +19,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_millis(250);
 const POLL_MS: i32 = 20;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 const WORKER_FLAG: &str = "--rune-microphone-worker";
 const NO_LIBRARIES: i32 = 5;
 const START_TIMED_OUT: i32 = 6;
@@ -44,11 +44,11 @@ pub(super) fn available() -> bool {
 }
 
 fn native_supported() -> bool {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     {
         native::supported()
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         false
     }
@@ -65,7 +65,7 @@ pub(super) fn start(
         if control() != Mode::Record || pcm.full() {
             return Err(CaptureError::Empty);
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         {
             // pa_simple_read has no cancellation or timeout. The helper owns every native
             // handle, and its process is the last-resort cancellation boundary.
@@ -346,7 +346,7 @@ fn readable(fd: libc::c_int, timeout: libc::c_int) -> io::Result<bool> {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn dispatch_worker() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_none_or(|arg| arg != WORKER_FLAG) {

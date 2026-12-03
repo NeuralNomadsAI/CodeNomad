@@ -127,7 +127,7 @@ struct UncertainSideCarWrite {
     draft_rev: Option<u64>,
     expected_op: ExpectedSideCarOp,
     reconcile: ReconcileState,
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     close_warning_acknowledged: bool,
 }
 
@@ -154,7 +154,7 @@ pub(super) struct SideCarsSection {
     direct_https_help_open: bool,
     form_error: Option<String>,
     action_error: Option<String>,
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pending_hidden_failure: Option<String>,
     busy_id: Option<String>,
     submitting: bool,
@@ -177,7 +177,7 @@ impl Default for SideCarsSection {
             direct_https_help_open: false,
             form_error: None,
             action_error: None,
-            #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+            #[cfg(any(target_arch = "wasm32", mobile, test))]
             pending_hidden_failure: None,
             busy_id: None,
             submitting: false,
@@ -191,7 +191,7 @@ impl SideCarsSection {
         self.submitting || self.flight.is_some()
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn take_hidden_failure(&mut self) -> Option<String> {
         self.pending_hidden_failure.take()
     }
@@ -314,11 +314,11 @@ impl SideCarsSection {
     }
 
     fn record_mutation_error(&mut self, is_form: bool, message: String, active: bool) {
-        #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+        #[cfg(any(target_arch = "wasm32", mobile, test))]
         if !active {
             self.pending_hidden_failure = Some(message.clone());
         }
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+        #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
         let _ = active;
         if is_form {
             self.form_error = Some(message);

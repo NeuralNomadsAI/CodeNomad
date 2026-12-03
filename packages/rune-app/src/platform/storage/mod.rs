@@ -144,7 +144,7 @@ pub(crate) fn suppress_unbacked_warning() -> bool {
         .then(|| crate::platform::setting("CODENOMAD_PROFILE"))
         .flatten();
     suppress_unbacked_warning_for(
-        cfg!(target_os = "android"),
+        cfg!(mobile),
         rune_theme_codenomad::shell::is_headless(),
         &args,
         profile.as_deref(),
@@ -156,12 +156,12 @@ pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::Path
     if cfg!(any(test, feature = "test-support")) {
         return None;
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = backend_base;
         crate::platform::paired_device::android_app_data_dir().map(|dir| dir.join("state"))
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     {
         if suppress_unbacked_warning() {
             return None;
@@ -174,15 +174,15 @@ pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::Path
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Store;
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(crate) use native::android_startup_generation;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::draft_payloads;
 #[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) use native::reset_android_unconfirmed_dir_for_test;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use native::windows;
-#[cfg(all(not(target_arch = "wasm32"), any(target_os = "android", test)))]
+#[cfg(all(not(target_arch = "wasm32"), any(mobile, test)))]
 pub(crate) use native::{
     acknowledge_startup_unconfirmed_warning, begin_android_startup_check,
     clear_unconfirmed_preference_writes, peek_unconfirmed_preference_writes_async,

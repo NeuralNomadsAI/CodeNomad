@@ -10,7 +10,7 @@ mod persistence;
 mod save_snapshot;
 mod snapshot_budget;
 mod state;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod tauri_import;
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use persistence::finish;
@@ -34,7 +34,7 @@ pub(crate) use state::has_wake_lock_eligible_work;
 pub(crate) use state::native_window_store;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::poll_cached_notifications;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use state::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::revoke_cached_sessions;

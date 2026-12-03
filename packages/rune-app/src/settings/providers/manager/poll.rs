@@ -202,7 +202,7 @@ impl Manager {
                 .find(|p| p.is_configurable())
                 .map(|p| p.id.clone());
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if self.auth_flight.is_none() && self.account_flight.is_none() {
             self.unconfirmed_write = false;
         }

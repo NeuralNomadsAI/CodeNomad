@@ -79,7 +79,7 @@ fn plain(path: &Path, directory: bool) -> io::Result<()> {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 fn parse_android_package(cmdline: &[u8]) -> Option<String> {
     let first = cmdline.split(|b| *b == 0).next()?;
     let text = std::str::from_utf8(first).ok()?.trim();
@@ -96,7 +96,7 @@ fn parse_android_package(cmdline: &[u8]) -> Option<String> {
     Some(text.to_owned())
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 fn parse_android_user_id(status: &str) -> Option<u32> {
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("Uid:") {
@@ -107,12 +107,12 @@ fn parse_android_user_id(status: &str) -> Option<u32> {
     None
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(crate) fn android_app_data_dir() -> Option<PathBuf> {
     default_store_dir()
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn default_store_dir() -> Option<PathBuf> {
     let cmdline = fs::read("/proc/self/cmdline").ok()?;
     let package = parse_android_package(&cmdline)?;
@@ -136,7 +136,7 @@ fn default_store_dir() -> Option<PathBuf> {
     Some(root.join("files").join("codenomad-rune"))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn is_qualification_process() -> bool {
     cfg!(test)
         || std::env::args().any(|arg| {
@@ -152,7 +152,7 @@ fn is_qualification_process() -> bool {
         })
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn default_store_dir() -> Option<PathBuf> {
     if is_qualification_process() {
         return None;

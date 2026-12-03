@@ -1,6 +1,6 @@
 //! Desktop data-profile discovery, next-launch selection and safe cleanup
 //! mirroring `dev-docs/DESKTOP_DATA_PROFILES.md`.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) mod presence;
 mod selection;
 mod transition;
@@ -28,7 +28,7 @@ const LOCK_FILES: [&str; 4] = [
     "SingletonLock",
 ];
 const MARKER_PREFIXES: [&str; 2] = [".codenomad.running.", "client-state.running."];
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) const AUTOMATION_PROFILE: &str = "RUNE_AUTOMATION_PROFILE";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub(crate) struct ActiveProfile {
     roots: Roots,
     pub(crate) home: PathBuf,
     pub(crate) config_file: PathBuf,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     local_data: PathBuf,
 }
 
@@ -122,7 +122,7 @@ impl ActiveProfile {
         self.selection.scope_dir(&self.key)
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn automation_key(&self) -> Option<&str> {
         (!self.pinned).then_some(&self.key)
     }
@@ -138,7 +138,7 @@ impl ActiveProfile {
         )
     }
 
-    #[cfg(all(not(test), not(target_os = "android")))]
+    #[cfg(all(not(test), not(mobile)))]
     pub(crate) fn tauri_client_state_sources(&self) -> Vec<PathBuf> {
         if self.key.starts_with("trial-") || self.key.starts_with("compare-") {
             return Vec::new();
@@ -175,7 +175,7 @@ impl ActiveProfile {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn storage(
         &self,
         kind: codenomad_desktop_webview::ViewKind,
@@ -221,7 +221,7 @@ fn resolve_active() -> Result<ActiveProfile, &'static str> {
         electron_base.clone(),
         &tauri_data_parent,
     );
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let restart_key = super::automation::has_valid_relaunch_handoff()
         .then(|| super::setting(AUTOMATION_PROFILE))
         .flatten()
@@ -232,7 +232,7 @@ fn resolve_active() -> Result<ActiveProfile, &'static str> {
                 .then(|| super::setting("RUNE_RESTORE_PROFILE"))
                 .flatten()
         });
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let restart_key: Option<String> = None;
     let (key, pinned) = if let Some(key) = restart_key {
         (parse_profile_name(&key)?, false)
@@ -255,7 +255,7 @@ fn resolve_active() -> Result<ActiveProfile, &'static str> {
         roots,
         home,
         config_file,
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         local_data,
     })
 }
@@ -466,7 +466,7 @@ fn dir_in_use(dir: &Path) -> ProfileStatus {
                     };
                     let name = entry.file_name();
                     let name_str = name.to_string_lossy();
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     if presence::rune_witness(&name_str) {
                         continue;
                     }
@@ -537,7 +537,7 @@ fn tauri_scope_lock_dir(roots: &Roots, dir_name: &str) -> Option<PathBuf> {
 }
 
 fn rune_scope_status(roots: &Roots, name: &str) -> ProfileStatus {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     {
         let base = roots.rune_state_root();
         combine_status(
@@ -549,7 +549,7 @@ fn rune_scope_status(roots: &Roots, name: &str) -> ProfileStatus {
             )),
         )
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = (roots, name);
         ProfileStatus::Available
@@ -863,14 +863,14 @@ struct Relaunch {
 
 static RELAUNCH: Mutex<Option<Relaunch>> = Mutex::new(None);
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(super) fn cancel_relaunch() {
     if let Ok(mut pending) = RELAUNCH.lock() {
         pending.take();
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn relaunch(expected: &str) -> bool {
     let Ok(profile) = active() else {
         return false;

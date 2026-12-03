@@ -48,7 +48,7 @@ pub(super) struct Status {
     extras: Option<SetupExtras>,
     flight: Option<(bool, Sender<()>, Receiver<StatusReply>)>,
     service_flight: Option<ServiceFlight>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     service_unconfirmed: bool,
     queued_action: Option<ServiceAction>,
     confirm: Option<ConfirmState>,
@@ -66,7 +66,7 @@ pub(super) struct Status {
 }
 
 impl Status {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_writes(&self) -> bool {
         self.login_start.has_unresolved_write()
             || self.remote.has_unresolved_write()
@@ -74,16 +74,16 @@ impl Status {
             || self.service_unconfirmed
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn suspend(&mut self) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let login_unconfirmed = self.login_start.has_unresolved_write();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let remote_unconfirmed = self.remote.has_unresolved_write();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
         *self = Self::default();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             self.login_start.set_unconfirmed(login_unconfirmed);
             self.remote.set_unconfirmed(remote_unconfirmed);
@@ -91,7 +91,7 @@ impl Status {
         }
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) fn close(&mut self) {
         *self = Self::default();
     }
@@ -104,7 +104,7 @@ impl Status {
         self.remote.ready()
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn dismiss_logs(&mut self) -> bool {
         self.logs.dismiss()
     }
@@ -114,9 +114,9 @@ impl Status {
     }
 
     fn reset_runtime(&mut self, authority: Option<String>) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let login_unconfirmed = self.login_start.has_unresolved_write();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
         self.value = None;
         self.extras = None;
@@ -138,7 +138,7 @@ impl Status {
         } else {
             self.logs.close();
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             self.service_unconfirmed = service_unconfirmed;
             self.login_start.set_unconfirmed(login_unconfirmed);
@@ -369,7 +369,7 @@ impl Status {
                     return true;
                 }
                 Err(None) => {
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     {
                         self.service_unconfirmed = true;
                     }
@@ -386,7 +386,7 @@ impl Status {
     fn set_legacy_status(&mut self, reply: Option<OpenCodeStatus>) {
         self.failed = reply.is_none();
         if let Some(reply) = reply {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             {
                 self.service_unconfirmed = false;
             }
@@ -398,7 +398,7 @@ impl Status {
     fn set_parsed_status(&mut self, reply: Option<ParsedStatus>, explicit_recheck: bool) {
         self.failed = reply.is_none();
         if let Some(parsed) = reply {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             {
                 self.service_unconfirmed = false;
             }
@@ -485,10 +485,10 @@ impl Status {
         let backend = backend.clone();
         let relayed = backend.client.relayed();
         let wake = wake.clone();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                 .await
                 .is_err()

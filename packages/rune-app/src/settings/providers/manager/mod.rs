@@ -252,7 +252,7 @@ pub(super) struct Manager {
     copy_flight: Option<(u64, Receiver<bool>)>,
     pending_account: Option<AccountAction>,
     account_flight: Option<AccountFlight>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     unconfirmed_write: bool,
     pub account_errors: BTreeMap<String, ErrorCopy>,
     renames: BTreeMap<(String, String), RenameDraft>,
@@ -290,7 +290,7 @@ impl Default for Manager {
             copy_flight: None,
             pending_account: None,
             account_flight: None,
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             unconfirmed_write: false,
             account_errors: BTreeMap::new(),
             renames: BTreeMap::new(),
@@ -306,13 +306,13 @@ impl Default for Manager {
 }
 
 impl Manager {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.auth_flight.is_some() || self.account_flight.is_some() || self.unconfirmed_write
     }
 
     pub(super) fn toggle(&mut self) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let unconfirmed_write =
             self.unconfirmed_write || self.auth_flight.is_some() || self.account_flight.is_some();
         self.cancel_remote_attempt();
@@ -320,14 +320,14 @@ impl Manager {
         let next = !self.expanded;
         *self = Self {
             expanded: next,
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             unconfirmed_write,
             ..Self::default()
         };
     }
 
     pub(super) fn suspend(&mut self) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let unconfirmed_write =
             self.unconfirmed_write || self.auth_flight.is_some() || self.account_flight.is_some();
         self.cancel_remote_attempt();
@@ -335,7 +335,7 @@ impl Manager {
         let expanded = self.expanded;
         *self = Self {
             expanded,
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             unconfirmed_write,
             ..Self::default()
         };
@@ -354,7 +354,7 @@ impl Manager {
         if !had_active {
             return false;
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if self.auth_flight.is_some() || self.account_flight.is_some() {
             self.unconfirmed_write = true;
         }

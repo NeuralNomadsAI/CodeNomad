@@ -270,7 +270,7 @@ impl Manager {
                 let (backend_cl, ws_cl, wake_cl) =
                     (backend.clone(), workspace.to_owned(), wake.clone());
                 self.auth_flight = Some((seq, cancel_tx, handover));
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
                     if cancelled.is_closed()
@@ -278,7 +278,7 @@ impl Manager {
                     {
                         return;
                     }
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                         .await
                         .is_err()
@@ -429,13 +429,13 @@ impl Manager {
                 let (backend_cl, ws_cl, wake_cl) =
                     (backend.clone(), workspace.to_owned(), wake.clone());
                 self.auth_flight = Some((seq, cancel_tx, handover));
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_gen = crate::platform::storage::android_startup_generation();
                 platform::spawn(async move {
                     if matches!(*handover_cl.lock().unwrap(), AuthHandover::Cancelled) {
                         return;
                     }
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                         .await
                         .is_err()

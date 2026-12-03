@@ -50,7 +50,7 @@ pub(crate) fn choose_zip(s: &mut State, tx: &mut Tx) {
         // Android's picker accepts MIME types; the other hosts accept extensions.
         filters: vec![(
             title.into(),
-            vec![if cfg!(target_os = "android") {
+            vec![if cfg!(mobile) {
                 "application/zip".into()
             } else {
                 "zip".into()

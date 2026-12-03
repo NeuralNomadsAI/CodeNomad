@@ -46,12 +46,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::new_instance_launcher::append_overlay(s, &mut layer);
         shell::directory_browser::append_overlay(s, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         layer.extend(chat::authentication::dialog(s));
         let body = layout::with_overlays(base, layer);
         // Android draws the window under its system bars and keyboard: settings::render wraps the
         // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let body = body.on_layout_tx(measure);
         #[cfg(target_arch = "wasm32")]
         {
@@ -70,7 +70,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         tx.live_only();
     });
     // Elsewhere the shell fills the window.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);
     settings::transcript_filters::dismiss_on_escape(s, cx, shell)
 }
