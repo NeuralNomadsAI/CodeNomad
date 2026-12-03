@@ -11,6 +11,17 @@ import { WorktreeDeletionFence } from "../../workspaces/worktree-session-evacuat
 import { markDispatchHookAwareFetch } from "../../opencode/compatibility/transport"
 import { fixtureCatalogue } from "../../workspaces/__tests__/native-worktree-fixture"
 
+function cascadeMove(sessions: Map<string, { id: string; parentID?: string; location: { directory: string } }>, sessionID: string, directory: string) {
+  const current = sessions.get(sessionID)!
+  const previous = current.location.directory
+  current.location = { directory }
+  for (const child of sessions.values()) {
+    if (child.parentID === sessionID && child.location.directory === previous) {
+      cascadeMove(sessions, child.id, directory)
+    }
+  }
+}
+
 test("a family move for an expected branch is refused once the target checks out another one", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "codenomad-move-branch-")), repo = path.join(root, "main"), child = path.join(root, "child")
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim()
@@ -67,7 +78,7 @@ test("a worktree family move blocks concurrent prompts targeting a sibling child
           moveEntered()
           await moveGate
         }
-        sessions.get(sessionID)!.location = { directory }
+        cascadeMove(sessions, sessionID, directory)
       },
     },
   }
@@ -185,7 +196,7 @@ test("a family move fails fast while a session mutation is active, widens for a 
           moveEntered()
           await moveGate
         }
-        sessions.get(sessionID)!.location = { directory }
+        cascadeMove(sessions, sessionID, directory)
       },
     },
   }
