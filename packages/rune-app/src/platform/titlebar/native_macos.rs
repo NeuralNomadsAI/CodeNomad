@@ -15,13 +15,12 @@ const MENUS: [(Menu, &str); 4] = [
     (Menu::Window, "Window"),
     (Menu::Help, "Help"),
 ];
-/// Entries AppKit's Window menu already offers, aimed at the key window; the app's own close
-/// entries always aim at the main window.
-const SYSTEM: [&str; 4] = [
+/// Entries AppKit's Window menu already offers. File keeps Close Window: AppKit's Close sends
+/// Cmd+W, which closes the project tab.
+const SYSTEM: [&str; 3] = [
     "titlebar-menu-minimize",
     "titlebar-menu-maximize",
     "titlebar-menu-window-close",
-    "titlebar-menu-close",
 ];
 
 #[derive(Default)]
@@ -46,11 +45,12 @@ pub(super) fn attach(s: &mut State, bar: MenuBar<State>) {
     }
 }
 
-/// Hands the current entries to the menu bar when a label or state changed.
-pub(super) fn sync(s: &State) {
+/// Hands the current entries to the menu bar when a label or state changed. True when the menu
+/// bar gave them back to the window, which must draw them again.
+pub(super) fn sync(s: &State) -> bool {
     let native = &s.titlebar_menu.native;
     if !native.attached() {
-        return;
+        return false;
     }
     // Menu titles go through the label translator, which must speak the entries' language.
     let locale = locale();
@@ -76,16 +76,15 @@ pub(super) fn sync(s: &State) {
     if refused {
         // The window draws its menus again.
         native.bar.borrow_mut().take();
-        (s.wake)();
     }
     *native.shown.borrow_mut() = seen;
+    refused
 }
 
 /// The entries of `menu` the menu bar shows: AppKit's own left out, separators only between two
 /// entries.
 fn shown_entries(s: &State, menu: Menu) -> Vec<TitlebarMenuEntry<State>> {
-    // A modal covers the window's menus; the menu bar's then wait too.
-    let blocked = crate::shell::shortcut_blocked_for_menu(s);
+    let blocked = blocked(s);
     let mut shown = Vec::new();
     let mut pending_separator = false;
     for mut entry in entries(s, menu, Desktop::Mac) {
@@ -105,6 +104,12 @@ fn shown_entries(s: &State, menu: Menu) -> Vec<TitlebarMenuEntry<State>> {
         }
     }
     shown
+}
+
+/// The entries act on the main window: they wait while a modal covers it or another window
+/// (Preferences) has focus, since the menu bar stays the main window's.
+fn blocked(s: &State) -> bool {
+    crate::shell::shortcut_blocked_for_menu(s) || !s.notifications.main_window_focused()
 }
 
 fn disable(entry: &mut TitlebarMenuEntry<State>) {
@@ -155,8 +160,8 @@ fn pick(s: &mut State, index: usize, id: &'static str, tx: &mut Tx) {
     let Some((menu, _)) = MENUS.get(index) else {
         return;
     };
-    // A pick racing a modal that just opened waits like the window's menus.
-    if crate::shell::shortcut_blocked_for_menu(s) {
+    // A pick racing a modal or another window's focus waits like the window's menus.
+    if blocked(s) {
         return;
     }
     if let Some(TitlebarMenuEntry::Item {

@@ -279,12 +279,14 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
 
 pub fn poll(s: &State) -> bool {
     #[cfg(target_os = "macos")]
-    native_macos::sync(s);
+    let detached = native_macos::sync(s);
+    #[cfg(not(target_os = "macos"))]
+    let detached = false;
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    return s.titlebar_menu.native_locale_repaint.replace(false);
+    return s.titlebar_menu.native_locale_repaint.replace(false) | detached;
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
-        let _ = s;
+        let _ = (s, detached);
         false
     }
 }
