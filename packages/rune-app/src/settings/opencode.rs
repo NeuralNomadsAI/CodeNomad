@@ -4,9 +4,21 @@ pub(super) mod install;
 pub(super) mod logging;
 mod login_start;
 mod logs;
+mod remote;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod remote_recovery_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod remote_tests;
 mod service;
-use crate::{platform, strings::t};
-use codenomad_client::{Receiver, Sender, bounded, settings::OpenCodeStatus};
+use crate::{backend::Backend, platform, strings::t};
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    settings::{
+        OpenCodeStatus,
+        servers::{RemoteAdmissionError, relay_error},
+    },
+};
+pub(super) use remote::ServersSupport;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -16,22 +28,25 @@ use rune_theme_codenomad::{
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
 use std::{cell::RefCell, rc::Rc};
 
+type StatusReply = std::result::Result<ParsedStatus, Option<RemoteAdmissionError>>;
+
 struct ConfirmState {
     kind: ConfirmKind,
+    expected_authority: Option<String>,
     expected_binary: Option<String>,
 }
 
 struct ServiceFlight {
     action: ServiceAction,
     _cancel: Sender<()>,
-    reply: Receiver<Option<ParsedStatus>>,
+    reply: Receiver<StatusReply>,
 }
 
 #[derive(Default)]
 pub(super) struct Status {
     value: Option<OpenCodeStatus>,
     extras: Option<SetupExtras>,
-    flight: Option<(bool, Sender<()>, Receiver<Option<ParsedStatus>>)>,
+    flight: Option<(bool, Sender<()>, Receiver<StatusReply>)>,
     service_flight: Option<ServiceFlight>,
     #[cfg(target_os = "android")]
     service_unconfirmed: bool,
@@ -47,12 +62,14 @@ pub(super) struct Status {
     executable: executable::State,
     login_start: login_start::State,
     logs: logs::State,
+    remote: remote::State,
 }
 
 impl Status {
     #[cfg(target_os = "android")]
     pub(super) fn has_unresolved_writes(&self) -> bool {
         self.login_start.has_unresolved_write()
+            || self.remote.has_unresolved_write()
             || self.service_flight.is_some()
             || self.service_unconfirmed
     }
@@ -62,17 +79,168 @@ impl Status {
         #[cfg(target_os = "android")]
         let login_unconfirmed = self.login_start.has_unresolved_write();
         #[cfg(target_os = "android")]
+        let remote_unconfirmed = self.remote.has_unresolved_write();
+        #[cfg(target_os = "android")]
         let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
         *self = Self::default();
         #[cfg(target_os = "android")]
         {
             self.login_start.set_unconfirmed(login_unconfirmed);
+            self.remote.set_unconfirmed(remote_unconfirmed);
             self.service_unconfirmed = service_unconfirmed;
         }
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(super) fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn is_local(&self) -> bool {
+        self.remote.is_local()
+    }
+
+    pub(super) fn remote_ready(&self) -> bool {
+        self.remote.ready()
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
     pub(super) fn dismiss_logs(&mut self) -> bool {
         self.logs.dismiss()
+    }
+
+    pub(super) fn dismiss_overlays(&mut self) -> bool {
+        self.remote.dismiss_picker() || self.logs.dismiss()
+    }
+
+    fn reset_runtime(&mut self, authority: Option<String>) {
+        #[cfg(target_os = "android")]
+        let login_unconfirmed = self.login_start.has_unresolved_write();
+        #[cfg(target_os = "android")]
+        let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
+        self.value = None;
+        self.extras = None;
+        self.flight = None;
+        self.service_flight = None;
+        self.queued_action = None;
+        self.confirm = None;
+        self.action_error = false;
+        self.feedback = None;
+        self.authority = authority;
+        self.trailing = None;
+        self.failed = false;
+        self.details_open = false;
+        self.troubleshooting_open = false;
+        self.login_start = login_start::State::default();
+        if self.is_local() {
+            self.executable = executable::State::default();
+            self.logs = logs::State::default();
+        } else {
+            self.logs.close();
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.service_unconfirmed = service_unconfirmed;
+            self.login_start.set_unconfirmed(login_unconfirmed);
+        }
+    }
+
+    fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        if self.is_local() {
+            prefs.backend.as_ref().filter(|_| prefs.can_retry())
+        } else {
+            self.remote
+                .backend()
+                .filter(|_| prefs.can_retry() && !prefs.is_transport_lost())
+        }
+    }
+
+    fn active_transport_generation(&self, prefs: &Preferences) -> Option<(String, u64)> {
+        if self.is_local() {
+            prefs.opencode_transport_generation()
+        } else {
+            self.remote
+                .backend()
+                .filter(|_| prefs.can_retry() && !prefs.is_transport_lost())
+                .map(|backend| (backend.client_id.clone(), self.remote.generation()))
+        }
+    }
+
+    fn active_install<'a>(&'a self, prefs: &'a Preferences) -> &'a install::Install {
+        if self.is_local() {
+            &prefs.opencode_install
+        } else {
+            self.remote.install()
+        }
+    }
+
+    fn expected_binary(&self, prefs: &Preferences) -> Option<String> {
+        if self.is_local() {
+            prefs.opencode_binary()
+        } else {
+            self.value
+                .as_ref()
+                .and_then(|status| status.binary_path.clone())
+        }
+    }
+
+    fn select_target(&mut self, prefs: &mut Preferences, target: remote::Target) {
+        if self.remote.select(target) {
+            if !self.is_local() {
+                prefs.opencode_install.cancel_check();
+            }
+            self.reset_runtime(None);
+        }
+    }
+
+    fn note_remote_failure(&mut self, error: RemoteAdmissionError) {
+        if self.remote.note_failure(error) {
+            self.reset_runtime(None);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn suspend_in_flight(&mut self, prefs: &mut Preferences) -> bool {
+        let mut changed = false;
+        prefs.opencode_install.cancel_check();
+        if self.flight.take().is_some() {
+            changed = true;
+        }
+        if self.login_start.cancel_read() {
+            changed = true;
+        }
+        if self.remote.cancel_in_flight(prefs.is_transport_lost()) {
+            if !self.is_local() && !self.remote.ready() {
+                self.reset_runtime(None);
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn retry_remote(&mut self) {
+        if self.remote.retry() {
+            self.reset_runtime(None);
+        }
+    }
+
+    fn toggle_login_start(
+        &mut self,
+        prefs: &Preferences,
+        wake: Option<rune::Waker>,
+        enabled: bool,
+    ) {
+        let backend = self.active_backend(prefs).cloned();
+        let online = self.active_transport_generation(prefs).is_some();
+        self.login_start
+            .toggle_target(backend.as_ref(), online, wake, enabled);
+    }
+
+    fn reload_login_start(&mut self, prefs: &Preferences, wake: Option<&rune::Waker>) {
+        let backend = self.active_backend(prefs).cloned();
+        let online = self.active_transport_generation(prefs).is_some();
+        self.login_start
+            .reload_target(backend.as_ref(), online, wake);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -109,22 +277,11 @@ impl Status {
         wake: Option<&rune::Waker>,
         refresh: Option<bool>,
     ) -> bool {
-        let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
-        let authority = backend.map(|backend| backend.client_id.as_str());
+        let backend = self.active_backend(prefs).cloned();
+        let authority = backend.as_ref().map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
-            #[cfg(target_os = "android")]
-            let login_unconfirmed = self.login_start.has_unresolved_write();
-            #[cfg(target_os = "android")]
-            let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
-            *self = Self {
-                authority: authority.map(str::to_owned),
-                #[cfg(target_os = "android")]
-                service_unconfirmed,
-                ..Self::default()
-            };
-            #[cfg(target_os = "android")]
-            self.login_start.set_unconfirmed(login_unconfirmed);
+            self.reset_runtime(authority.map(str::to_owned));
         }
         if let Some(recheck) = refresh {
             if recheck {
@@ -132,16 +289,22 @@ impl Status {
             }
             self.trailing = Some(self.trailing == Some(true) || recheck);
         }
-        if prefs.opencode_install.busy() || self.service_flight.is_some() {
+        let install_busy = self.active_install(prefs).busy();
+        if install_busy || self.service_flight.is_some() {
             return changed;
         }
-        if let Some(install::Diagnostic(status)) = prefs.opencode_install.take_status(backend) {
+        let taken = if self.is_local() {
+            prefs.opencode_install.take_status(backend.as_ref())
+        } else {
+            self.remote.install_mut().take_status(backend.as_ref())
+        };
+        if let Some(install::Diagnostic(status)) = taken {
             self.flight = None;
             self.trailing = Some(false);
             self.set_legacy_status(status);
             changed = true;
         }
-        let (Some(backend), Some(wake)) = (backend.cloned(), wake.cloned()) else {
+        let (Some(backend), Some(wake)) = (backend, wake.cloned()) else {
             return changed;
         };
         if self.flight.is_some() {
@@ -155,13 +318,16 @@ impl Status {
         let (sender, receiver) = bounded(1);
         let (cancel, cancelled) = bounded(1);
         self.flight = Some((recheck, cancel, receiver));
+        let relayed = backend.client.relayed();
         platform::spawn(async move {
             if let Some(result) =
                 platform::reads::cancellable(&cancelled, service::fetch_status(&backend, recheck))
                     .await
-                && sender.send(result.ok()).await.is_ok()
             {
-                wake();
+                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+                if sender.send(mapped).await.is_ok() {
+                    wake();
+                }
             }
         });
         true
@@ -174,7 +340,14 @@ impl Status {
         {
             let recheck = *recheck;
             self.flight = None;
-            self.set_parsed_status(result, recheck);
+            match result {
+                Ok(parsed) => self.set_parsed_status(Some(parsed), recheck),
+                Err(Some(admission)) => {
+                    self.note_remote_failure(admission);
+                    return true;
+                }
+                Err(None) => self.set_parsed_status(None, recheck),
+            }
             changed = true;
         }
         if let Some(flight) = &self.service_flight
@@ -183,7 +356,7 @@ impl Status {
             let action = flight.action;
             self.service_flight = None;
             match result {
-                Some(parsed) => {
+                Ok(parsed) => {
                     self.action_error = false;
                     let reloaded = action == ServiceAction::Reload && parsed.extras.is_connected();
                     self.set_parsed_status(Some(parsed), false);
@@ -191,7 +364,11 @@ impl Status {
                         self.feedback = Some(Feedback::Reloaded);
                     }
                 }
-                None => {
+                Err(Some(admission)) => {
+                    self.note_remote_failure(admission);
+                    return true;
+                }
+                Err(None) => {
                     #[cfg(target_os = "android")]
                     {
                         self.service_unconfirmed = true;
@@ -259,10 +436,11 @@ impl Status {
             }
         };
         let still_valid = !self.failed
-            && prefs.can_retry()
-            && !prefs.opencode_install.busy()
+            && self.active_backend(prefs).is_some()
+            && !self.active_install(prefs).busy()
             && self.service_flight.is_none()
-            && confirm.expected_binary == prefs.opencode_binary()
+            && confirm.expected_authority == self.authority
+            && confirm.expected_binary == self.expected_binary(prefs)
             && kind_valid;
         if !still_valid {
             self.confirm = None;
@@ -275,14 +453,10 @@ impl Status {
         let Some(action) = self.queued_action.take() else {
             return false;
         };
-        if self.service_flight.is_some()
-            || prefs.opencode_install.busy()
-            || !prefs.can_retry()
-            || self.failed
-        {
+        if self.service_flight.is_some() || self.active_install(prefs).busy() || self.failed {
             return false;
         }
-        let Some(backend) = prefs.backend.as_ref() else {
+        let Some(backend) = self.active_backend(prefs).cloned() else {
             return false;
         };
         if self.authority.as_deref() != Some(backend.client_id.as_str()) {
@@ -309,6 +483,7 @@ impl Status {
             reply: receiver,
         });
         let backend = backend.clone();
+        let relayed = backend.client.relayed();
         let wake = wake.clone();
         #[cfg(target_os = "android")]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -318,7 +493,7 @@ impl Status {
                 .await
                 .is_err()
             {
-                if sender.send(None).await.is_ok() {
+                if sender.send(Err(None)).await.is_ok() {
                     wake();
                 }
                 return;
@@ -328,42 +503,60 @@ impl Status {
                 service::run_service_action(&backend, action),
             )
             .await
-                && sender.send(result.ok()).await.is_ok()
             {
-                wake();
+                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+                if sender.send(mapped).await.is_ok() {
+                    wake();
+                }
             }
         });
         true
     }
 
+    #[cfg(test)]
     pub fn step(&mut self, prefs: &mut Preferences, wake: &rune::Waker) -> bool {
-        let allowed = prefs.can_retry();
-        let authority = prefs
-            .backend
+        self.step_with_servers(prefs, ServersSupport::Unsupported, wake)
+    }
+
+    pub fn step_with_servers(
+        &mut self,
+        prefs: &mut Preferences,
+        servers_support: ServersSupport,
+        wake: &rune::Waker,
+    ) -> bool {
+        let remote_synced = self.remote.sync(prefs, servers_support, wake);
+        let remote_install_polled = self.remote.install_mut().poll();
+        let active_backend = self.active_backend(prefs).cloned();
+        let authority = active_backend
             .as_ref()
-            .filter(|_| allowed)
             .map(|backend| backend.client_id.as_str());
-        let mut changed = authority != self.authority.as_deref();
-        if changed {
-            #[cfg(target_os = "android")]
-            let login_unconfirmed = self.login_start.has_unresolved_write();
-            #[cfg(target_os = "android")]
-            let service_unconfirmed = self.service_flight.is_some() || self.service_unconfirmed;
-            *self = Self {
-                authority: authority.map(str::to_owned),
-                #[cfg(target_os = "android")]
-                service_unconfirmed,
-                ..Self::default()
-            };
-            #[cfg(target_os = "android")]
-            self.login_start.set_unconfirmed(login_unconfirmed);
+        let mut changed = remote_synced | remote_install_polled;
+        if authority != self.authority.as_deref() {
+            self.reset_runtime(authority.map(str::to_owned));
+            changed = true;
         }
-        let admitted = prefs.opencode_install.admit(
-            prefs.backend.as_ref().filter(|_| allowed),
-            prefs.main_wake.clone(),
-            wake.clone(),
-        );
-        if self.executable.binary_will_change(prefs) {
+        let admitted = if self.is_local() {
+            prefs.opencode_install.admit(
+                active_backend.as_ref(),
+                prefs.main_wake.clone(),
+                wake.clone(),
+            )
+        } else {
+            prefs.opencode_install.cancel_check();
+            self.remote
+                .install_mut()
+                .admit(active_backend.as_ref(), None, wake.clone())
+        };
+        if !self.is_local()
+            && let Some(admission) = self
+                .remote
+                .install_mut()
+                .take_relay_failure(active_backend.as_ref())
+        {
+            self.note_remote_failure(admission);
+            return true;
+        }
+        if self.is_local() && self.executable.binary_will_change(prefs) {
             let cleared_service = self.service_flight.take().is_some();
             let cleared_queued = self.queued_action.take().is_some();
             let cleared_flight = self.flight.take().is_some();
@@ -376,14 +569,32 @@ impl Status {
                 | cleared_feedback;
         }
         changed |= self.poll();
+        if !self.is_local() && !self.remote.ready() {
+            return changed | admitted;
+        }
         let confirm_fenced = self.fence_confirm(prefs);
         let action_started = self.dispatch_queued_action(prefs, wake);
-        let busy_changed = self
-            .executable
-            .set_service_busy(self.service_flight.is_some());
-        let (exec_changed, binary_changed) = self.executable.poll(prefs, wake, self.value.as_ref());
-        let login_changed = self.login_start.poll(prefs, wake);
-        let logs_changed = self.logs.poll(prefs, wake);
+        let (busy_changed, exec_changed, binary_changed, logs_changed) = if self.is_local() {
+            let busy_changed = self
+                .executable
+                .set_service_busy(self.service_flight.is_some());
+            let (exec_changed, binary_changed) =
+                self.executable.poll(prefs, wake, self.value.as_ref());
+            let logs_changed = self.logs.poll(prefs, wake);
+            (busy_changed, exec_changed, binary_changed, logs_changed)
+        } else {
+            (false, false, false, false)
+        };
+        let transport = self.active_transport_generation(prefs);
+        let login_changed = self
+            .login_start
+            .poll_target(active_backend.as_ref(), transport, wake);
+        if !self.is_local()
+            && let Some(admission) = self.login_start.take_relay_failure()
+        {
+            self.note_remote_failure(admission);
+            return true;
+        }
         let refresh = binary_changed.then_some(false);
         let changed = changed
             | admitted
@@ -394,11 +605,12 @@ impl Status {
             | confirm_fenced
             | action_started
             | self.read(prefs, Some(wake), refresh);
-        if self.authority.as_deref()
-            == prefs
-                .backend
-                .as_ref()
-                .map(|backend| backend.client_id.as_str())
+        if self.is_local()
+            && self.authority.as_deref()
+                == prefs
+                    .backend
+                    .as_ref()
+                    .map(|backend| backend.client_id.as_str())
             && !self.failed
             && let Some(version) = self
                 .value
@@ -416,15 +628,21 @@ impl Status {
         changed
     }
 
-    pub fn start(&self, prefs: &mut Preferences, wake: Option<rune::Waker>) {
-        if let (Some(snapshot), Some(backend), Some(wake)) = (&self.value, &prefs.backend, wake)
+    pub fn start(&mut self, prefs: &mut Preferences, wake: Option<rune::Waker>) {
+        let Some(backend) = self.active_backend(prefs).cloned() else {
+            return;
+        };
+        if let (Some(snapshot), Some(wake)) = (&self.value, wake)
             && !self.failed
             && self.flight.is_none()
             && self.service_flight.is_none()
-            && prefs.can_retry()
-            && self.authority.as_deref() == Some(&backend.client_id)
+            && self.authority.as_deref() == Some(backend.client_id.as_str())
         {
-            prefs.opencode_install.start(backend, snapshot, wake);
+            if self.is_local() {
+                prefs.opencode_install.start(&backend, snapshot, wake);
+            } else {
+                self.remote.install_mut().start(&backend, snapshot, wake);
+            }
         }
     }
 }
@@ -438,7 +656,9 @@ pub(super) fn view<S: 'static>(
 ) -> El {
     let status_mut = Rc::new(status_mut);
     let start = Rc::new(start);
-    let install = &prefs.opencode_install;
+    let active_backend = status.active_backend(prefs);
+    let target_online = active_backend.is_some();
+    let install = status.active_install(prefs);
     let action_pending = install.busy() || status.service_flight.is_some();
     let checking = status.flight.is_some();
     let pending = action_pending || checking;
@@ -464,7 +684,7 @@ pub(super) fn view<S: 'static>(
             "settings.opencode.setup.serviceError",
         )));
     }
-    if let Some(error) = install.error(prefs.backend.as_ref()) {
+    if let Some(error) = install.error(active_backend) {
         card = card.child(chrome::palette::save_error(t(error)));
     } else if status.action_error {
         card = card.child(chrome::palette::save_error(t(
@@ -548,14 +768,16 @@ pub(super) fn view<S: 'static>(
                     &[("version", snapshot.latest.as_deref().unwrap_or(""))],
                 )
             };
-            let disabled = pending || !prefs.can_retry();
+            let disabled = pending || !target_online;
             if let Some(legacy) = snapshot.legacy_replacement.clone() {
                 let open_legacy_confirm = status_mut.clone();
-                let expected_binary = prefs.opencode_binary();
+                let expected_authority = status.authority.clone();
+                let expected_binary = status.expected_binary(prefs);
                 primary_actions.push(
                     chrome::primary_action(&label, disabled, move |s: &mut S| {
                         open_legacy_confirm(s).confirm = Some(ConfirmState {
                             kind: ConfirmKind::LegacyReplacement(legacy.clone()),
+                            expected_authority: expected_authority.clone(),
                             expected_binary: expected_binary.clone(),
                         });
                     })
@@ -577,13 +799,13 @@ pub(super) fn view<S: 'static>(
             let button = if primary_actions.is_empty() {
                 chrome::primary_action(
                     t("settings.opencode.setup.connect"),
-                    pending || !prefs.can_retry(),
+                    pending || !target_online,
                     on_connect,
                 )
             } else {
                 chrome::secondary_action(
                     t("settings.opencode.setup.connect"),
-                    pending || !prefs.can_retry(),
+                    pending || !target_online,
                     on_connect,
                 )
             };
@@ -594,7 +816,7 @@ pub(super) fn view<S: 'static>(
             primary_actions.push(
                 chrome::primary_action(
                     t("settings.opencode.setup.restart"),
-                    action_pending || !prefs.can_retry(),
+                    action_pending || !target_online,
                     move |s: &mut S| {
                         access(s).queued_action = Some(ServiceAction::Restart);
                     },
@@ -688,7 +910,7 @@ pub(super) fn view<S: 'static>(
                         .child(
                             chrome::primary_action(
                                 &action_label,
-                                pending || !prefs.can_retry(),
+                                pending || !target_online,
                                 move |s: &mut S| {
                                     let st = accept(s);
                                     let still_matches = st.confirm.as_ref().is_some_and(|c| {
@@ -710,11 +932,16 @@ pub(super) fn view<S: 'static>(
                 ),
         );
     }
-    card = card.child(layout::action_row().child(chrome::secondary_action(
-        t("settings.opencode.setup.check"),
-        pending || !prefs.can_retry(),
-        check,
-    )));
+    card = card.child(
+        layout::action_row().child(
+            chrome::secondary_action(
+                t("settings.opencode.setup.check"),
+                pending || !target_online,
+                check,
+            )
+            .key("opencode-check"),
+        ),
+    );
     if let Some(snapshot) = &status.value {
         let mut detail_rows = vec![version(
             "settings.opencode.setup.minimum",
@@ -744,16 +971,18 @@ pub(super) fn view<S: 'static>(
             },
         ));
 
-        let expected_binary = prefs.opencode_binary();
+        let expected_authority = status.authority.clone();
+        let expected_binary = status.expected_binary(prefs);
         let can_restart = !status.failed
             && !action_pending
-            && prefs.can_retry()
+            && target_online
             && extras.is_some_and(|e| e.can_restart);
         let can_reload = extras.is_some_and(|e| e.can_reload);
-        let reload_enabled = !status.failed && !pending && prefs.can_retry() && can_reload;
+        let reload_enabled = !status.failed && !pending && target_online && can_reload;
 
         let mut troubleshooting_body = col().full_width().separate(Space::Sm);
         let open_restart_confirm = status_mut.clone();
+        let restart_authority = expected_authority.clone();
         let restart_binary = expected_binary.clone();
         let mut troubleshooting_actions = layout::action_row().child(
             chrome::secondary_action(
@@ -762,6 +991,7 @@ pub(super) fn view<S: 'static>(
                 move |s: &mut S| {
                     open_restart_confirm(s).confirm = Some(ConfirmState {
                         kind: ConfirmKind::RestartTroubleshooting,
+                        expected_authority: restart_authority.clone(),
                         expected_binary: restart_binary.clone(),
                     });
                 },
@@ -770,6 +1000,7 @@ pub(super) fn view<S: 'static>(
         );
         if can_reload {
             let open_reload_confirm = status_mut.clone();
+            let reload_authority = expected_authority;
             let reload_binary = expected_binary;
             troubleshooting_actions = troubleshooting_actions.child(
                 chrome::secondary_action(
@@ -778,6 +1009,7 @@ pub(super) fn view<S: 'static>(
                     move |s: &mut S| {
                         open_reload_confirm(s).confirm = Some(ConfirmState {
                             kind: ConfirmKind::ReloadConfig,
+                            expected_authority: reload_authority.clone(),
                             expected_binary: reload_binary.clone(),
                         });
                     },
@@ -828,7 +1060,7 @@ pub(super) fn view<S: 'static>(
                             .child(
                                 chrome::primary_action(
                                     t(confirm_label_key),
-                                    action_pending || !prefs.can_retry(),
+                                    action_pending || !target_online,
                                     move |s: &mut S| {
                                         let st = accept(s);
                                         st.confirm = None;
@@ -881,6 +1113,27 @@ fn version(label: &str, value: Option<&str>) -> El {
     chrome::info_row_plain(t(label), value.unwrap_or("—"), value.is_none())
 }
 
+pub(super) fn server_selector_view<S: 'static>(
+    status: &Status,
+    prefs: &Preferences,
+    servers_support: ServersSupport,
+    shared: &Rc<RefCell<Preferences>>,
+    layers: &mut Vec<El>,
+    access: fn(&mut S) -> &mut Status,
+) -> Option<El> {
+    status
+        .remote
+        .selector_view(prefs, servers_support, shared, layers, access)
+}
+
+pub(super) fn remote_status_view<S: 'static>(
+    status: &Status,
+    prefs: &Preferences,
+    access: fn(&mut S) -> &mut Status,
+) -> El {
+    status.remote.status_card_view(prefs, access)
+}
+
 pub(super) fn executable_view<S: 'static>(
     status: &Status,
     prefs: &Preferences,
@@ -905,7 +1158,12 @@ pub(super) fn login_start_view<S: 'static>(
     wake: Option<rune::Waker>,
     access: fn(&mut S) -> &mut Status,
 ) -> El {
-    status.login_start.view(prefs, shared, wake, access)
+    status.login_start.view_target(
+        status.active_transport_generation(prefs).is_some(),
+        shared,
+        wake,
+        access,
+    )
 }
 
 pub(super) fn logs_action_view<S: 'static>(

@@ -1,6 +1,6 @@
 //! Saved remote CodeNomad server profiles (`Owner::State.remoteServers`) and relay operations.
 use crate::{
-    backend::{Backend, read_json},
+    backend::{Backend, read_json, read_json_limited},
     settings::{Owner, PatchOutcome},
 };
 use reqwest::Url;
@@ -103,6 +103,126 @@ pub fn same_destination(a: &RemoteServerProfile, b: &RemoteServerProfile) -> boo
         && a.base_url == b.base_url
         && a.skip_tls_verify == b.skip_tls_verify
         && a.ssh == b.ssh
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteAdmissionError {
+    Refused,
+    Unauthorized,
+    Unreachable,
+}
+
+impl std::fmt::Display for RemoteAdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused => f.write_str("remote backend refused"),
+            Self::Unauthorized => f.write_str("remote backend unauthorized"),
+            Self::Unreachable => f.write_str("remote backend unreachable"),
+        }
+    }
+}
+
+impl std::error::Error for RemoteAdmissionError {}
+
+fn valid_relay_proof(headers: &reqwest::header::HeaderMap) -> Option<reqwest::header::HeaderValue> {
+    let mut values = headers.get_all("x-codenomad-backend-authority").iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    (bytes.len() == 43
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+    .then(|| value.clone())
+}
+
+/// Admit a saved remote backend through the local host's `/api/backends/{id}/api/meta` bootstrap
+/// route without probing unless explicitly requested. Validates contract version 1, server
+/// identity and relay authority proof before constructing a relayed `Backend`.
+pub async fn admit_profile(
+    host: &Backend,
+    profile: &RemoteServerProfile,
+) -> std::result::Result<Backend, RemoteAdmissionError> {
+    if !id_ok(&profile.id) {
+        return Err(RemoteAdmissionError::Refused);
+    }
+    let mut request = with_local_origin(
+        host.client
+            .get(format!("{}api/backends/{}/api/meta", host.base, profile.id)),
+        host,
+    )
+    .header("x-codenomad-backend-authority", "bootstrap")
+    .header(reqwest::header::CACHE_CONTROL, "no-store");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        request = request.timeout(std::time::Duration::from_secs(46));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        request = request.fetch_cache_no_store();
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| RemoteAdmissionError::Unreachable)?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::UPGRADE_REQUIRED {
+        return Err(RemoteAdmissionError::Refused);
+    }
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(RemoteAdmissionError::Unauthorized);
+    }
+    if !status.is_success() {
+        return Err(RemoteAdmissionError::Unreachable);
+    }
+    let proof = valid_relay_proof(response.headers()).ok_or(RemoteAdmissionError::Refused)?;
+    let meta = crate::backend::read_json_limited(response, 65536)
+        .await
+        .map_err(|_| RemoteAdmissionError::Refused)?;
+    let server_id = meta["serverId"]
+        .as_str()
+        .filter(|id| {
+            meta["apiContract"].as_u64() == Some(1)
+                && !id.trim().is_empty()
+                && id.encode_utf16().count() <= 512
+                && !id.chars().any(char::is_control)
+        })
+        .map(str::to_owned)
+        .ok_or(RemoteAdmissionError::Refused)?;
+    let capabilities: Vec<String> = meta["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let base = format!("{}api/backends/{}/", host.base, profile.id);
+    let client = host.client.for_relay(base.clone(), proof);
+    client.require_attestation();
+    let (generation, seq, drop_epoch) = client.begin_meta_probe();
+    client.observe_capabilities_at(
+        generation,
+        seq,
+        capabilities.iter().any(|cap| cap == "service-usage"),
+        capabilities
+            .iter()
+            .any(|cap| cap == "settings-atomic-patches"),
+    );
+    if !client.verify_server_identity_at(&server_id, capabilities, generation, seq) {
+        return Err(RemoteAdmissionError::Refused);
+    }
+    client.mark_drop_epoch_attested(drop_epoch);
+    Ok(Backend {
+        client,
+        base,
+        workspace: String::new(),
+        session: String::new(),
+        session_directory: None,
+        client_id: crate::http::client_id().map_err(|_| RemoteAdmissionError::Unreachable)?,
+        fresh_mode: false,
+    })
 }
 
 pub async fn open_profile(
@@ -221,29 +341,101 @@ pub fn id_ok(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn loopback_origin(base: &str) -> Option<String> {
-    let url = Url::parse(base).ok()?;
-    let host = url.host_str()?;
-    let is_loopback = host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_matches(|c| c == '[' || c == ']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    is_loopback.then(|| url.origin().ascii_serialization())
-}
-
 fn with_local_origin(
     builder: reqwest::RequestBuilder,
     backend: &Backend,
 ) -> reqwest::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(origin) = loopback_origin(&backend.base) {
+    if let Some(origin) = crate::http::strict_loopback_origin(&backend.base) {
         return builder.header(reqwest::header::ORIGIN, origin);
     }
     #[cfg(target_arch = "wasm32")]
     let _ = backend;
     builder
+}
+
+/// Classify a post-admission HTTP status and optional JSON error body from a host-relayed
+/// remote request.
+///
+/// Real host relays (`backend-relay.ts` / `browse-manager.ts` / `server-rs`) return HTTP `502`
+/// with a relay error code (`"unreachable"`, `"tls_error"`, `"ssh_unavailable"`, `"ssh_host_key"`,
+/// `"ssh_auth"`) when a relay proof is revoked or the remote host cannot be reached, whereas
+/// OpenCode endpoints (`opencode-update.ts`) also emit HTTP `502` with OpenCode-specific error
+/// codes such as `"service_activation_failed"` or `"upgrade_failed"` while the remote backend
+/// itself remains healthy.
+pub fn relay_response_failure(
+    status: reqwest::StatusCode,
+    body: Option<&Value>,
+    treat_any_502_as_unreachable: bool,
+) -> Option<RemoteAdmissionError> {
+    match status {
+        reqwest::StatusCode::UNAUTHORIZED => Some(RemoteAdmissionError::Unauthorized),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::UPGRADE_REQUIRED => {
+            Some(RemoteAdmissionError::Refused)
+        }
+        reqwest::StatusCode::FORBIDDEN => Some(RemoteAdmissionError::Unreachable),
+        reqwest::StatusCode::BAD_GATEWAY => {
+            let is_relay_error = body
+                .and_then(|value| value.get("error"))
+                .and_then(Value::as_str)
+                .is_some_and(|code| {
+                    matches!(
+                        code,
+                        "unreachable"
+                            | "tls_error"
+                            | "ssh_unavailable"
+                            | "ssh_host_key"
+                            | "ssh_auth"
+                    )
+                });
+            (is_relay_error || treat_any_502_as_unreachable)
+                .then_some(RemoteAdmissionError::Unreachable)
+        }
+        _ => None,
+    }
+}
+
+/// Classify a post-admission HTTP status without a parsed JSON body.
+pub fn relay_status_failure(status: reqwest::StatusCode) -> Option<RemoteAdmissionError> {
+    relay_response_failure(status, None, false)
+}
+
+/// Validate an HTTP response, classifying non-2xx relayed responses (including `502` relay
+/// proof/transport error bodies) as `RemoteAdmissionError` before falling back to
+/// `Response::error_for_status`.
+pub async fn check_relayed_response(
+    backend: &Backend,
+    response: reqwest::Response,
+    treat_any_502_as_unreachable: bool,
+) -> crate::history::Result<reqwest::Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    if backend.client.relayed() {
+        if status == reqwest::StatusCode::BAD_GATEWAY && !treat_any_502_as_unreachable {
+            let body = read_json_limited(response, 4096).await.ok();
+            if let Some(err) = relay_response_failure(status, body.as_ref(), false) {
+                return Err(Box::new(err));
+            }
+            return Err(format!("HTTP {status}").into());
+        }
+        if let Some(err) = relay_response_failure(status, None, treat_any_502_as_unreachable) {
+            return Err(Box::new(err));
+        }
+    }
+    Ok(response.error_for_status()?)
+}
+
+/// Extract a post-admission relay failure from a client error returned by a relayed backend.
+pub fn relay_error(error: &crate::history::Error) -> Option<RemoteAdmissionError> {
+    if let Some(admission) = error.downcast_ref::<RemoteAdmissionError>() {
+        return Some(*admission);
+    }
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .and_then(relay_status_failure)
 }
 
 pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
@@ -607,5 +799,278 @@ mod tests {
             Some(&json!("2026-11-29T03:00:00.000Z"))
         );
         assert_eq!(profiles[1].ssh.as_ref().unwrap().host, "studio");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn admit_profile_validates_contract_proof_and_attaches_relay_headers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof = "a".repeat(43);
+            let proof_srv = proof.clone();
+            let expected_origin = format!("http://{addr}");
+            let expected_origin_srv = expected_origin.clone();
+
+            let server = tokio::spawn(async move {
+                let mut seen_headers = Vec::new();
+                let cases: Vec<(&str, Option<String>, &str)> = vec![
+                    (
+                        "200 OK",
+                        Some(proof_srv.clone()),
+                        r#"{"serverId":"server-a","apiContract":1,"capabilities":["opencode-admin"]}"#,
+                    ),
+                    // Follow-up relayed GET to verify pinned proof + loopback Origin
+                    (
+                        "200 OK",
+                        None,
+                        r#"{"state":"ready","serviceState":"ready","currentVersion":"2.4.2"}"#,
+                    ),
+                    ("401 Unauthorized", None, r#"{"error":"auth"}"#),
+                    ("404 Not Found", None, r#"{"error":"unknown_server"}"#),
+                    ("426 Upgrade Required", None, r#"{"error":"refused"}"#),
+                    (
+                        "200 OK",
+                        None,
+                        r#"{"serverId":"server-a","apiContract":1}"#,
+                    ),
+                    (
+                        "200 OK",
+                        Some(proof_srv),
+                        r#"{"serverId":"server-a","apiContract":2}"#,
+                    ),
+                    ("503 Service Unavailable", None, r#"{"error":"unreachable"}"#),
+                ];
+                for (status, reply_proof, body) in cases {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    seen_headers.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                    let extra = reply_proof.map_or_else(String::new, |p| {
+                        format!("X-CodeNomad-Backend-Authority: {p}\r\n")
+                    });
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(reply.as_bytes()).await.unwrap();
+                }
+                assert!(
+                    seen_headers[0].starts_with("GET /api/backends/a/api/meta HTTP/1.1")
+                        && seen_headers[0]
+                            .to_ascii_lowercase()
+                            .contains("x-codenomad-backend-authority: bootstrap")
+                        && seen_headers[0]
+                            .to_ascii_lowercase()
+                            .contains(&format!("origin: {}", expected_origin_srv.to_ascii_lowercase())),
+                    "bootstrap admission request must carry bootstrap proof and loopback Origin: {}",
+                    seen_headers[0]
+                );
+                assert!(
+                    seen_headers[1].starts_with("GET /api/backends/a/api/opencode/update HTTP/1.1")
+                        && seen_headers[1]
+                            .to_ascii_lowercase()
+                            .contains(&format!("x-codenomad-backend-authority: {}", "a".repeat(43)))
+                        && seen_headers[1]
+                            .to_ascii_lowercase()
+                            .contains(&format!("origin: {}", expected_origin_srv.to_ascii_lowercase())),
+                    "relayed follow-up request must carry pinned proof and loopback Origin: {}",
+                    seen_headers[1]
+                );
+            });
+
+            let host = Backend::connect(&format!("http://{addr}"), "").await.unwrap();
+            let profile = RemoteServerProfile {
+                id: "a".into(),
+                name: "Buildbox".into(),
+                base_url: "http://buildbox.test".into(),
+                skip_tls_verify: false,
+                ssh: None,
+                extra: Default::default(),
+            };
+
+            let remote = admit_profile(&host, &profile).await.unwrap();
+            assert!(remote.client.relayed());
+            assert_eq!(remote.client.server_identity(), Some("server-a"));
+            assert!(remote.client.supports("opencode-admin"));
+            let status = crate::settings::opencode_status(&remote, false).await.unwrap();
+            assert_eq!(status.current.as_deref(), Some("2.4.2"));
+
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Unauthorized
+            );
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Refused
+            );
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Refused
+            );
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Refused
+            );
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Refused
+            );
+            assert_eq!(
+                admit_profile(&host, &profile).await.unwrap_err(),
+                RemoteAdmissionError::Unreachable
+            );
+
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn relay_status_failure_and_strict_loopback_origin_classify_accurately() {
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::UNAUTHORIZED),
+            Some(RemoteAdmissionError::Unauthorized)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::NOT_FOUND),
+            Some(RemoteAdmissionError::Refused)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::UPGRADE_REQUIRED),
+            Some(RemoteAdmissionError::Refused)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::FORBIDDEN),
+            Some(RemoteAdmissionError::Unreachable)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+            None
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::SERVICE_UNAVAILABLE),
+            None
+        );
+        for code in [
+            "unreachable",
+            "tls_error",
+            "ssh_unavailable",
+            "ssh_host_key",
+            "ssh_auth",
+        ] {
+            assert_eq!(
+                relay_response_failure(
+                    reqwest::StatusCode::BAD_GATEWAY,
+                    Some(&json!({"error": code})),
+                    false,
+                ),
+                Some(RemoteAdmissionError::Unreachable),
+                "502 {code} must map to Unreachable"
+            );
+        }
+        assert_eq!(
+            relay_response_failure(
+                reqwest::StatusCode::BAD_GATEWAY,
+                Some(&json!({"error": "service_activation_failed"})),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            relay_response_failure(
+                reqwest::StatusCode::BAD_GATEWAY,
+                Some(&json!({"success": false, "error": "upgrade_failed"})),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            relay_response_failure(reqwest::StatusCode::BAD_GATEWAY, None, true),
+            Some(RemoteAdmissionError::Unreachable)
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://127.0.0.1:9899/api/backends/a/"),
+                Some("http://127.0.0.1:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://localhost:9899/"),
+                Some("http://localhost:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://[::1]:9899/"),
+                Some("http://[::1]:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://0.0.0.0:9899/"),
+                None
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("https://remote.example.com:9899/"),
+                None
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn relayed_attest_server_handles_302_redirect_without_panicking() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof = "a".repeat(43);
+
+            let server = tokio::spawn(async move {
+                let meta = r#"{"serverId":"server-a","apiContract":1}"#;
+                let responses = [
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-CodeNomad-Backend-Authority: {proof}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{meta}",
+                        meta.len()
+                    ),
+                    "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned(),
+                ];
+                for reply in responses {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await.unwrap();
+                    stream.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+
+            let host = Backend::connect(&format!("http://{addr}"), "")
+                .await
+                .unwrap();
+            let profile = RemoteServerProfile {
+                id: "a".into(),
+                name: "Buildbox".into(),
+                base_url: "http://buildbox.test".into(),
+                skip_tls_verify: false,
+                ssh: None,
+                extra: Default::default(),
+            };
+            let remote = admit_profile(&host, &profile).await.unwrap();
+            let err = remote
+                .attest_server()
+                .await
+                .expect_err("302 redirect on /api/meta must return Err without panicking");
+            assert_eq!(relay_error(&err), None);
+            server.await.unwrap();
+        });
     }
 }

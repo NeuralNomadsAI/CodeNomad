@@ -4,7 +4,10 @@ use crate::backend::Backend;
 use codenomad_client::{
     backend::read_json,
     history::Result,
-    settings::{LegacyReplacement, OpenCodeStatus, parse_legacy_replacement},
+    settings::{
+        LegacyReplacement, OpenCodeStatus, parse_legacy_replacement,
+        servers::check_relayed_response,
+    },
 };
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
@@ -189,7 +192,7 @@ pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<Par
     if recheck {
         request = request.query(&[("recheck", "1")]);
     }
-    let response = request.send().await?.error_for_status()?;
+    let response = check_relayed_response(backend, request.send().await?, false).await?;
     parse_status(read_json(response).await?)
 }
 
@@ -203,7 +206,7 @@ pub(super) async fn run_service_action(
         .json(&action.payload());
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(120));
-    let response = request.send().await?.error_for_status()?;
+    let response = check_relayed_response(backend, request.send().await?, false).await?;
     parse_status(read_json(response).await?)
 }
 

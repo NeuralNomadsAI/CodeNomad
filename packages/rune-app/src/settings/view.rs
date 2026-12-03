@@ -381,15 +381,25 @@ impl Window {
         }
     }
 
-    fn servers_usable(&self, prefs: &Preferences) -> bool {
+    fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
         if !prefs.multi_backend() {
-            return false;
+            return opencode::ServersSupport::Unsupported;
         }
         #[cfg(any(test, feature = "test-support"))]
         if self.servers.fixture_enabled() {
-            return true;
+            return opencode::ServersSupport::Usable;
         }
-        self.host_support.servers_usable(prefs)
+        if self.host_support.servers_usable(prefs) {
+            opencode::ServersSupport::Usable
+        } else if self.host_support.servers_unsupported(prefs) {
+            opencode::ServersSupport::Unsupported
+        } else {
+            opencode::ServersSupport::Pending
+        }
+    }
+
+    fn servers_usable(&self, prefs: &Preferences) -> bool {
+        self.servers_support(prefs) == opencode::ServersSupport::Usable
     }
 
     fn can_open_section(&self, prefs: &Preferences, section: Section) -> bool {
@@ -441,6 +451,7 @@ impl Window {
             self.confirm_close = Some(CloseConfirm::Memory);
         } else {
             self.closing = true;
+            self.opencode.close();
             use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
             close_secondary(SETTINGS_WINDOW_ID);
             tx.close_window();
@@ -656,18 +667,26 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::OpenCode => {
                     let wake = prefs.window_wake.clone();
-                    let logs_action = opencode::logs_action_view(
+                    let servers_support = s.servers_support(&prefs);
+                    let selector = opencode::server_selector_view(
                         &s.opencode,
                         &prefs,
+                        servers_support,
                         &s.shared,
-                        wake.clone(),
                         &mut layers,
                         |s: &mut Window| &mut *s.opencode,
                     );
-                    (
-                        "opencode",
-                        col()
-                            .full_width()
+                    let mut body = col().full_width().children(selector);
+                    if s.opencode.is_local() {
+                        let logs_action = opencode::logs_action_view(
+                            &s.opencode,
+                            &prefs,
+                            &s.shared,
+                            wake.clone(),
+                            &mut layers,
+                            |s: &mut Window| &mut *s.opencode,
+                        );
+                        body = body
                             .child(opencode::view(
                                 &s.opencode,
                                 &prefs,
@@ -694,8 +713,31 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &mut layers,
                                 logs_action,
                                 |s: &mut Window| &mut *s.logging,
-                            )),
-                    )
+                            ));
+                    } else if s.opencode.remote_ready() {
+                        body = body
+                            .child(opencode::view(
+                                &s.opencode,
+                                &prefs,
+                                Window::start_opencode_install,
+                                |s: &mut Window| s.check_opencode(Some(true)),
+                                |s| &mut *s.opencode,
+                            ))
+                            .child(opencode::login_start_view(
+                                &s.opencode,
+                                &prefs,
+                                &s.shared,
+                                wake,
+                                |s: &mut Window| &mut *s.opencode,
+                            ));
+                    } else {
+                        body = body.child(opencode::remote_status_view(
+                            &s.opencode,
+                            &prefs,
+                            |s: &mut Window| &mut *s.opencode,
+                        ));
+                    }
+                    ("opencode", body)
                 }
                 Section::Conversation => {
                     if !prefs.transcript_ready() {

@@ -185,6 +185,12 @@ impl Backend {
                 {
                     self.client.revoke_server_attestation_at(generation, seq);
                 }
+                if self.client.relayed()
+                    && let Some(relay) =
+                        crate::settings::servers::relay_response_failure(status, None, true)
+                {
+                    return Err(Box::new(relay));
+                }
                 return Err(err.into());
             }
         };

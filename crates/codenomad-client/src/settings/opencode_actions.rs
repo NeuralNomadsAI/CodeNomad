@@ -12,6 +12,15 @@ pub async fn local_opencode_offer(
     super::opencode_status(backend, false).await
 }
 
+pub async fn opencode_offer(backend: &Backend) -> crate::history::Result<super::OpenCodeStatus> {
+    if backend.client.relayed() {
+        backend.attest_server().await?;
+        super::opencode_status(backend, false).await
+    } else {
+        local_opencode_offer(backend).await
+    }
+}
+
 pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
     let request = backend.client.get(format!("{}api/meta", backend.base));
     #[cfg(target_arch = "wasm32")]
@@ -40,10 +49,16 @@ fn install_error_key(code: Option<&str>) -> &'static str {
     }
 }
 
-pub async fn install_opencode(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallError {
+    Message(&'static str),
+    Relay(super::servers::RemoteAdmissionError),
+}
+
+pub async fn install_opencode_checked(
     backend: &Backend,
     replace_legacy: Option<&super::LegacyReplacement>,
-) -> Result<(), &'static str> {
+) -> Result<(), InstallError> {
     let body = match replace_legacy {
         Some(legacy) => serde_json::json!({
             "replaceLegacy": {
@@ -60,12 +75,17 @@ pub async fn install_opencode(
         .json(&body)
         .send()
         .await
-        .map_err(|_| FAILED)?;
-    let success = response.status().is_success();
-    let value = read_json_limited(response, 4096)
-        .await
-        .map_err(|_| FAILED)?;
-    if success
+        .map_err(|_| InstallError::Message(FAILED))?;
+    let status = response.status();
+    let value = read_json_limited(response, 4096).await.ok();
+    if !status.is_success()
+        && backend.client.relayed()
+        && let Some(err) = super::servers::relay_response_failure(status, value.as_ref(), false)
+    {
+        return Err(InstallError::Relay(err));
+    }
+    let value = value.ok_or(InstallError::Message(FAILED))?;
+    if status.is_success()
         && value["success"] == true
         && value["version"]
             .as_str()
@@ -73,7 +93,21 @@ pub async fn install_opencode(
     {
         return Ok(());
     }
-    Err(install_error_key(value["error"].as_str()))
+    Err(InstallError::Message(install_error_key(
+        value["error"].as_str(),
+    )))
+}
+
+pub async fn install_opencode(
+    backend: &Backend,
+    replace_legacy: Option<&super::LegacyReplacement>,
+) -> Result<(), &'static str> {
+    install_opencode_checked(backend, replace_legacy)
+        .await
+        .map_err(|err| match err {
+            InstallError::Message(key) => key,
+            InstallError::Relay(_) => FAILED,
+        })
 }
 
 const MAX_VALIDATION_BYTES: usize = 16 * 1024;
@@ -100,6 +134,7 @@ pub enum LoginStartState {
 pub enum LoginStartError {
     UnsupportedBinary,
     Failed,
+    Relay(super::servers::RemoteAdmissionError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,7 +235,8 @@ pub async fn opencode_login_start(backend: &Backend) -> crate::history::Result<L
     let request = request.fetch_cache_no_store();
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(15));
-    let response = request.send().await?.error_for_status()?;
+    let response =
+        super::servers::check_relayed_response(backend, request.send().await?, true).await?;
     parse_login_start(read_json_limited(response, MAX_LOGIN_START_BYTES).await?)
 }
 
@@ -230,11 +266,22 @@ pub async fn set_opencode_login_start(
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(30));
     let response = request.send().await.map_err(|_| LoginStartError::Failed)?;
-    let success = response.status().is_success();
+    let status = response.status();
     let value = read_json_limited(response, MAX_LOGIN_START_BYTES)
         .await
-        .map_err(|_| LoginStartError::Failed)?;
-    if success {
+        .ok();
+    if !status.is_success() && backend.client.relayed() {
+        let human_required = status == reqwest::StatusCode::UNAUTHORIZED
+            && value.as_ref().and_then(|v| v["error"].as_str())
+                == Some("login-start-human-required");
+        if !human_required
+            && let Some(err) = super::servers::relay_response_failure(status, value.as_ref(), true)
+        {
+            return Err(LoginStartError::Relay(err));
+        }
+    }
+    let value = value.ok_or(LoginStartError::Failed)?;
+    if status.is_success() {
         return parse_login_start_mutation(value, enabled);
     }
     Err(match value["error"].as_str() {

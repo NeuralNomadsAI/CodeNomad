@@ -282,6 +282,10 @@ impl Panel {
         if !paired {
             self.general.close();
             self.behavior.close();
+            if self.section == Section::OpenCode {
+                prefs.hide_opencode();
+                self.opencode.suspend();
+            }
             picker_closed = self.transcript_picker.take().is_some();
         } else if !prefs.transcript_ready() {
             picker_closed = self.transcript_picker.take().is_some();
@@ -291,12 +295,23 @@ impl Panel {
             prefs,
             self.shown && paired && self.section == Section::Advanced,
         );
-        let opencode = if self.shown
-            && paired
-            && self.section == Section::OpenCode
-            && self.opencode_ready(prefs)
-        {
-            prefs.show_opencode() | self.opencode.step(prefs, wake)
+        let opencode = if self.shown && paired && self.section == Section::OpenCode {
+            if self.opencode_ready(prefs) {
+                let servers_support = self.servers_support(prefs);
+                prefs.show_opencode()
+                    | self
+                        .opencode
+                        .step_with_servers(prefs, servers_support, wake)
+            } else {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.opencode.suspend_in_flight(prefs)
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    false
+                }
+            }
         } else {
             false
         };
@@ -457,6 +472,18 @@ impl Panel {
 
     fn local(&self, prefs: &Preferences) -> bool {
         self.scope.local(prefs)
+    }
+
+    fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
+        if !prefs.multi_backend() {
+            opencode::ServersSupport::Unsupported
+        } else if self.scope.servers_usable(prefs) {
+            opencode::ServersSupport::Usable
+        } else if self.scope.servers_unsupported(prefs) {
+            opencode::ServersSupport::Unsupported
+        } else {
+            opencode::ServersSupport::Pending
+        }
     }
 
     fn opencode_ready(&self, prefs: &Preferences) -> bool {
@@ -1086,6 +1113,15 @@ pub(super) fn view(
                     .as_ref()
                     .is_some_and(|b| !super::ServerOwner::backend_verified(b));
             let wake = Some(s.wake.clone());
+            let servers_support = panel.servers_support(prefs);
+            let selector = opencode::server_selector_view(
+                &panel.opencode,
+                prefs,
+                servers_support,
+                &s.settings.shared,
+                &mut layers,
+                |s: &mut State| &mut s.settings.web.opencode,
+            );
             let mut body = col()
                 .full_width()
                 .children(
@@ -1105,11 +1141,13 @@ pub(super) fn view(
                         },
                     ),
                 )
-                .child(opencode::view(
+                .children(selector);
+            if panel.opencode.is_local() || panel.opencode.remote_ready() {
+                body = body.child(opencode::view(
                     &panel.opencode,
                     prefs,
                     |s: &mut State| {
-                        let panel = &s.settings.web;
+                        let panel = &mut s.settings.web;
                         let mut prefs = s.settings.shared.borrow_mut();
                         if panel.shown
                             && panel.section == Section::OpenCode
@@ -1130,7 +1168,14 @@ pub(super) fn view(
                     },
                     |s| &mut s.settings.web.opencode,
                 ));
-            if opencode_ready {
+            } else {
+                body = body.child(opencode::remote_status_view(
+                    &panel.opencode,
+                    prefs,
+                    |s: &mut State| &mut s.settings.web.opencode,
+                ));
+            }
+            if opencode_ready && panel.opencode.is_local() {
                 let logs_action = if local {
                     opencode::logs_action_view(
                         &panel.opencode,
@@ -1164,6 +1209,14 @@ pub(super) fn view(
                         logs_action,
                         |s: &mut State| &mut s.settings.web.logging,
                     ));
+            } else if opencode_ready && panel.opencode.remote_ready() {
+                body = body.child(opencode::login_start_view(
+                    &panel.opencode,
+                    prefs,
+                    &s.settings.shared,
+                    wake,
+                    |s: &mut State| &mut s.settings.web.opencode,
+                ));
             }
             body
         }
@@ -1598,7 +1651,7 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
         return true;
     }
-    if panel.section == Section::OpenCode && panel.opencode.dismiss_logs() {
+    if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {
         return true;
     }
     if let Some(tx) = tx

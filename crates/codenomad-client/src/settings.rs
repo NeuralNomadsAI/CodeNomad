@@ -21,9 +21,10 @@ use crate::{
     runtime, stream,
 };
 pub use opencode_actions::{
-    BinaryValidation, LoginStartError, LoginStartState, OpenCodeLogs, install_opencode,
-    local_opencode_offer, opencode_local, opencode_login_start, opencode_logs,
-    set_opencode_login_start, validate_opencode_binary,
+    BinaryValidation, InstallError, LoginStartError, LoginStartState, OpenCodeLogs,
+    install_opencode, install_opencode_checked, local_opencode_offer, opencode_local,
+    opencode_login_start, opencode_logs, opencode_offer, set_opencode_login_start,
+    validate_opencode_binary,
 };
 pub use providers::{Provider, providers};
 pub(crate) use providers::{mission_catalog_change, provider_change};
@@ -196,7 +197,10 @@ pub async fn opencode_status(backend: &Backend, recheck: bool) -> Result<OpenCod
     if recheck {
         request = request.query(&[("recheck", "1")]);
     }
-    open_code_status(read_json(request.send().await?.error_for_status()?).await?)
+    let response =
+        crate::settings::servers::check_relayed_response(backend, request.send().await?, false)
+            .await?;
+    open_code_status(read_json(response).await?)
 }
 
 fn open_code_status(data: Value) -> Result<OpenCodeStatus> {

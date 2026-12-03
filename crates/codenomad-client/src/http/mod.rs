@@ -22,6 +22,8 @@ pub(crate) use session_cache::PendingScanState;
 pub use session_cache::{ChildSession, MessageAgentMeta, SessionArchiveRead, SessionMeta};
 #[cfg(target_arch = "wasm32")]
 pub use url::pairing_required;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use url::strict_loopback_origin;
 pub use url::{
     authentication_expired, client_id, endpoint, external_http_url, file_url_parts,
     is_loopback_http_url, is_unauthorized, random_uuid_v4,
@@ -88,6 +90,8 @@ pub struct Http(
 struct RelayAuthority {
     base: String,
     proof: reqwest::header::HeaderValue,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_origin: Option<reqwest::header::HeaderValue>,
 }
 struct Identity {
     server: String,
@@ -103,7 +107,15 @@ impl Http {
             #[cfg(not(target_arch = "wasm32"))]
             self.6.cookies.clone(),
         );
-        relay.8 = Some(Arc::new(RelayAuthority { base, proof }));
+        #[cfg(not(target_arch = "wasm32"))]
+        let local_origin = strict_loopback_origin(&base)
+            .and_then(|origin| reqwest::header::HeaderValue::from_str(&origin).ok());
+        relay.8 = Some(Arc::new(RelayAuthority {
+            base,
+            proof,
+            #[cfg(not(target_arch = "wasm32"))]
+            local_origin,
+        }));
         relay
     }
 
@@ -141,9 +153,16 @@ impl Http {
             return client.request(method, "about:blank");
         };
         if url.as_str().starts_with(&relay.base) {
-            client
+            let request = client
                 .request(method, url)
-                .header("x-codenomad-backend-authority", relay.proof.clone())
+                .header("x-codenomad-backend-authority", relay.proof.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            let request = if let Some(origin) = &relay.local_origin {
+                request.header(reqwest::header::ORIGIN, origin.clone())
+            } else {
+                request
+            };
+            request
         } else {
             client.request(method, url)
         }
