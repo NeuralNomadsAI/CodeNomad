@@ -405,3 +405,189 @@ fn lru_eviction_and_flight_deadline_stay_bounded_and_fail_closed() {
         assert!(entry.entries.is_empty());
     });
 }
+
+#[test]
+fn working_set_cap_prevents_eviction_thrashing_across_over_512_distinct_directories() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/repo".into());
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.files = Some(http.ui(Default::default(), "cap").with_shell(false));
+        crate::git::connected_placed(&mut s, &bound, "root");
+        let mut tx = rune::Tx::default();
+
+        // 1. A single block with >512 distinct directories is capped at MAX_PARENTS_PER_BLOCK.
+        let giant_block: String = (0..600).map(|i| format!("- g{i:03}/f.ts\n")).collect();
+        let _ = prepare(&s, "giant", &giant_block, false);
+        assert!(!poll(&mut s, 1.0, &mut tx));
+        let mut giant_reqs = 0usize;
+        while giant_reqs < MAX_PARENTS_PER_BLOCK {
+            let req = http.accept().await;
+            let parent = query_param(&req.header, "path").expect("parent query");
+            req.reply(200, json!([entry_json(&parent, "f.ts", "file")]))
+                .await;
+            giant_reqs += 1;
+            let _ = poll(&mut s, 1.1, &mut tx);
+        }
+        wait(async {
+            loop {
+                let _ = poll(&mut s, 1.2, &mut tx);
+                let idle = s
+                    .transcript_display
+                    .bare_paths
+                    .borrow()
+                    .dirs
+                    .values()
+                    .all(|d| d.flight.is_none() && d.fetched_at.is_some());
+                if idle {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        http.quiet().await;
+        assert_eq!(
+            s.transcript_display.bare_paths.borrow().cached_dir_count(),
+            MAX_PARENTS_PER_BLOCK
+        );
+
+        // Repeat render + poll on the same giant block must trigger zero extra HTTP requests.
+        let rev_after_giant = s.revision;
+        let plan = prepare(&s, "giant", &giant_block, false);
+        assert_eq!(
+            plan.resolve("g000/f.ts", false).as_deref(),
+            Some("g000/f.ts")
+        );
+        assert_eq!(
+            plan.resolve("g063/f.ts", false).as_deref(),
+            Some("g063/f.ts")
+        );
+        assert_eq!(plan.resolve("g064/f.ts", false), None);
+        assert!(!poll(&mut s, 1.3, &mut tx));
+        assert_eq!(s.revision, rev_after_giant);
+        http.quiet().await;
+
+        // 2. Across 10 visible blocks (640 distinct directories > MAX_CACHE_ENTRIES = 512),
+        //    total active parent lookups per render pass stay capped at MAX_PARENTS_PER_PASS (256),
+        //    so the viewport never evicts and refetches its own active working set.
+        s.transcript_display.bare_paths.borrow_mut().clear();
+        let blocks: Vec<(String, String)> = (0..10)
+            .map(|b| {
+                let text: String = (0..MAX_PARENTS_PER_BLOCK)
+                    .map(|i| format!("- b{b}_d{i:02}/f.ts\n"))
+                    .collect();
+                (format!("blk-{b}"), text)
+            })
+            .collect();
+
+        for (key, text) in &blocks {
+            let _ = prepare(&s, key, text, false);
+        }
+        assert!(!poll(&mut s, 2.0, &mut tx));
+
+        let mut pass_reqs = 0usize;
+        while pass_reqs < MAX_PARENTS_PER_PASS {
+            let req = http.accept().await;
+            let parent = query_param(&req.header, "path").expect("parent query");
+            req.reply(200, json!([entry_json(&parent, "f.ts", "file")]))
+                .await;
+            pass_reqs += 1;
+            let _ = poll(&mut s, 2.1, &mut tx);
+        }
+        wait(async {
+            loop {
+                let _ = poll(&mut s, 2.2, &mut tx);
+                let idle = s
+                    .transcript_display
+                    .bare_paths
+                    .borrow()
+                    .dirs
+                    .values()
+                    .all(|d| d.flight.is_none() && d.fetched_at.is_some());
+                if idle {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        http.quiet().await;
+        assert_eq!(
+            s.transcript_display.bare_paths.borrow().cached_dir_count(),
+            MAX_PARENTS_PER_PASS
+        );
+        assert!(MAX_PARENTS_PER_PASS < MAX_CACHE_ENTRIES);
+
+        // Multiple subsequent full-viewport passes must stay 100% quiet with zero revision churn.
+        let stable_rev = s.revision;
+        for step in 0..4 {
+            let mut linked_blocks = 0usize;
+            for (key, text) in &blocks {
+                let plan = prepare(&s, key, text, false);
+                if plan.has_links() {
+                    linked_blocks += 1;
+                }
+            }
+            assert_eq!(linked_blocks, MAX_PARENTS_PER_PASS / MAX_PARENTS_PER_BLOCK);
+            assert!(!poll(&mut s, 3.0 + step as f64, &mut tx));
+        }
+        assert_eq!(s.revision, stable_rev);
+        assert_eq!(
+            s.transcript_display.bare_paths.borrow().cached_dir_count(),
+            MAX_PARENTS_PER_PASS
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn fresh_or_rebound_cache_debounces_streaming_demands_before_first_poll() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/repo".into());
+        let mut s = crate::init();
+        s.phase = crate::Phase::Streaming;
+        s.files = Some(http.ui(Default::default(), "cold").with_shell(false));
+        crate::git::connected_placed(&mut s, &bound, "root");
+        let mut tx = rune::Tx::default();
+
+        // Queue a streaming demand on a brand-new Cache before any poll() has initialized `now`.
+        let _ = prepare(&s, "m-cold", "Check src/app.ts ", true);
+        // First poll arrives with an already-advanced monotonic clock (600.0 s): must NOT dispatch.
+        assert!(!poll(&mut s, 600.0, &mut tx));
+        http.quiet().await;
+        assert!(!poll(&mut s, 600.24, &mut tx));
+        http.quiet().await;
+
+        // Dispatch occurs only once the full 250 ms debounce window elapses (`600.25`).
+        assert!(!poll(&mut s, 600.25, &mut tx));
+        let req = http.accept().await;
+        assert_eq!(query_param(&req.header, "path").as_deref(), Some("src"));
+        req.reply(200, json!([entry_json("src", "app.ts", "file")]))
+            .await;
+        wait(async {
+            loop {
+                if poll(&mut s, 600.3, &mut tx) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+
+        // Clearing (workspace switch / rebind) resets the clock so the next streaming pass also debounces.
+        s.transcript_display.bare_paths.borrow_mut().clear();
+        let _ = prepare(&s, "m-rebound", "Check src/app.ts ", true);
+        assert!(!poll(&mut s, 900.0, &mut tx));
+        http.quiet().await;
+        assert!(!poll(&mut s, 900.25, &mut tx));
+        let req = http.accept().await;
+        assert_eq!(query_param(&req.header, "path").as_deref(), Some("src"));
+        req.reply(200, json!([entry_json("src", "app.ts", "file")]))
+            .await;
+    });
+}

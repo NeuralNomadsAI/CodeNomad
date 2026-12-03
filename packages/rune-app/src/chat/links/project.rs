@@ -109,7 +109,9 @@ fn is_preview_image(path: &str) -> bool {
 }
 
 fn literal(path: &str) -> String {
-    path.replace('%', "%25").replace('#', "%23")
+    path.replace('%', "%25")
+        .replace('#', "%23")
+        .replace(':', "%3A")
 }
 
 fn open_resolved(s: &mut State, href: &str) -> bool {

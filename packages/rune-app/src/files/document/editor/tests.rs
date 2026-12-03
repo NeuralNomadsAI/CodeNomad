@@ -700,3 +700,82 @@ fn trailing_read_is_fenced_at_write_admission_before_the_next_frame() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn line_target_survives_when_preview_resolves_before_project_read() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use rune_theme_codenomad::markdown::bare_paths::FileLineTarget;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut ui = http
+            .ui(Store::default(), "tab-line-race")
+            .with_draft_project(Project {
+                id: "owned".into(),
+                path: "/private".into(),
+                temporary: false,
+            });
+        let file_text = "line1\nline2\nabcdefgh\nline4\nline5\n";
+        let target = FileLineTarget {
+            start_line: 2,
+            start_col: None,
+            end_line: Some(4),
+        };
+        assert!(ui.open_session_path_at("/private".into(), "src/app.ts".into(), Some(target)));
+        assert!(!ui.document.editable());
+        ui.poll(20.0);
+
+        let mut preview_req = None;
+        let mut location_req = None;
+        for _ in 0..2 {
+            let req = http.accept().await;
+            if req.header.contains("/instance/api/location") {
+                location_req = Some(req);
+            } else {
+                assert!(req.header.contains("/files/preview"), "{}", req.header);
+                preview_req = Some(req);
+            }
+        }
+        let preview_req = preview_req.expect("preview request");
+        let location_req = location_req.expect("location request");
+
+        // Resolve `/files/preview` BEFORE `project_read` settles on the placeholder draft.
+        preview_req
+            .preview("src/app.ts", &STANDARD.encode(file_text), Some("v1"))
+            .await;
+        poll(&mut ui, |ui| {
+            !ui.reader.busy() && ui.document.edit().text == file_text
+        })
+        .await;
+        assert!(!ui.document.editable());
+        assert_eq!(ui.document.pending_target, Some(target));
+
+        // Now resolve `project_read`; the real attached draft must still jump to lines 2..=4.
+        location_req
+            .reply(
+                200,
+                serde_json::json!({
+                    "data": {
+                        "directory": "/private",
+                        "project": {"id": "initialized"}
+                    }
+                }),
+            )
+            .await;
+        poll(&mut ui, |ui| {
+            ui.document.editable() && ui.document.edit().text == file_text
+        })
+        .await;
+        assert_eq!(
+            ui.document.key().unwrap().native_project.as_deref(),
+            Some("initialized")
+        );
+        assert_eq!(ui.document.edit().anchor, "line1\n".len());
+        assert_eq!(
+            ui.document.edit().focus,
+            "line1\nline2\nabcdefgh\nline4".len()
+        );
+        assert_eq!(ui.document.pending_target, None);
+        http.quiet().await;
+    });
+}

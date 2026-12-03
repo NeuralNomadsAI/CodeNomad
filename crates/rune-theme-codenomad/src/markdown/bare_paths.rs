@@ -278,7 +278,10 @@ fn anchor_boundary_ok(after: &str, allow_colon: bool) -> bool {
             .is_some_and(|c| c.is_ascii_alphanumeric());
     }
     if !allow_colon && next == ':' {
-        return false;
+        return !after[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
     }
     !(next.is_ascii_alphanumeric() || matches!(next, '_' | '/' | '\\'))
 }
@@ -1223,6 +1226,40 @@ mod tests {
             cjk_anchor[1].integral.as_ref().map(|p| p.path.as_str()),
             Some("docs/算法.md")
         );
+
+        let sentence_colon =
+            bare_path_candidates("In src/app.ts:12: the bug, and src/app.ts:12:5: here.");
+        let sentence_pieces: Vec<_> = sentence_colon.into_iter().flat_map(|c| c.pieces).collect();
+        assert_eq!(
+            sentence_pieces
+                .iter()
+                .map(|p| (p.href.as_str(), p.anchor))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    "src/app.ts:12",
+                    Some(FileLineTarget {
+                        start_line: 12,
+                        start_col: None,
+                        end_line: None,
+                    }),
+                ),
+                (
+                    "src/app.ts:12:5",
+                    Some(FileLineTarget {
+                        start_line: 12,
+                        start_col: Some(5),
+                        end_line: None,
+                    }),
+                ),
+            ]
+        );
+        for invalid_colon in ["src/app.ts:12:0", "src/app.ts:12:abc", "src/app.ts:12::foo"] {
+            let found = bare_path_candidates(invalid_colon);
+            let piece = &found[0].pieces[0];
+            assert_eq!(piece.href, "src/app.ts", "{invalid_colon}");
+            assert_eq!(piece.anchor, None, "{invalid_colon}");
+        }
 
         for (raw, path, anchor) in [
             (

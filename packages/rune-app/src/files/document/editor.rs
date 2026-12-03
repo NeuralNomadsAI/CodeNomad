@@ -746,7 +746,9 @@ impl Editor {
         changed |= self.sync_edit_from_draft(&draft);
         if draft.original.is_some() || draft.recovered {
             if self.position.restore_selection(&mut self.edit) {
-                self.pending_target = None;
+                if self.project.is_none() || self.native_project.is_some() {
+                    self.pending_target = None;
+                }
                 changed = true;
             }
         }

@@ -749,6 +749,18 @@ fn colon_and_hash_line_anchors_resolve_to_clean_file_paths_and_tooltips() {
     );
     assert_eq!(resolve("javascript:1", "/fixture-root"), None);
     assert_eq!(resolve("http:80", "/fixture-root"), None);
+    assert_eq!(
+        resolve(&literal("logs/run:12"), "/fixture-root").as_deref(),
+        Some("logs/run:12")
+    );
+    assert_eq!(
+        resolve(&literal("/fixture-root/logs/run:12"), "/fixture-root").as_deref(),
+        Some("logs/run:12")
+    );
+    assert_eq!(
+        resolve(&literal(r"C:\work\linked\src\app.ts"), r"C:\work\linked").as_deref(),
+        Some("src/app.ts")
+    );
     crate::strings::with_locale("en", || {
         let help = help_for_scope("src/app.ts:10:5", true, scope).expect("desktop tooltip");
         assert!(help.starts_with("/fixture-root/src/app.ts\n"), "{help}");

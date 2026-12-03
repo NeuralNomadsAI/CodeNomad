@@ -18,6 +18,8 @@ use std::{
 };
 
 pub(crate) const MAX_CACHE_ENTRIES: usize = 512;
+pub(crate) const MAX_PARENTS_PER_BLOCK: usize = 64;
+pub(crate) const MAX_PARENTS_PER_PASS: usize = 256;
 pub(crate) const TTL_SECS: f64 = 30.0;
 pub(crate) const LISTING_DEADLINE_SECS: f64 = 15.0;
 pub(crate) const STREAMING_DEBOUNCE_SECS: f64 = 0.25;
@@ -61,7 +63,7 @@ struct CachedDir {
 
 struct StreamingDemand {
     source_hash: u64,
-    due: f64,
+    due: Option<f64>,
     keys: Vec<DirKey>,
 }
 
@@ -72,10 +74,12 @@ struct ListingOutcome {
 }
 
 pub(in crate::chat) struct Cache {
-    now: f64,
+    now: Option<f64>,
     tick: u64,
     next_flight_id: u64,
     active_scope: Option<ScopeKey>,
+    pass_revision: u64,
+    pass_parents: HashSet<DirKey>,
     dirs: HashMap<DirKey, CachedDir>,
     immediate: HashSet<DirKey>,
     streaming_blocks: HashMap<String, StreamingDemand>,
@@ -87,10 +91,12 @@ impl Default for Cache {
     fn default() -> Self {
         let (out, incoming) = bounded(128);
         Self {
-            now: 0.0,
+            now: None,
             tick: 0,
             next_flight_id: 0,
             active_scope: None,
+            pass_revision: 0,
+            pass_parents: HashSet::new(),
             dirs: HashMap::new(),
             immediate: HashSet::new(),
             streaming_blocks: HashMap::new(),
@@ -116,7 +122,10 @@ impl Cache {
 
     pub(in crate::chat) fn clear(&mut self) {
         self.cancel_all_flights();
+        self.now = None;
         self.active_scope = None;
+        self.pass_revision = 0;
+        self.pass_parents.clear();
         self.dirs.clear();
         self.immediate.clear();
         self.streaming_blocks.clear();
@@ -137,7 +146,10 @@ impl Cache {
         }
     }
 
-    fn is_fresh(entry: &CachedDir, now: f64) -> bool {
+    fn is_fresh(entry: &CachedDir, now: Option<f64>) -> bool {
+        let Some(now) = now else {
+            return false;
+        };
         entry
             .fetched_at
             .is_some_and(|at| now >= at && now - at < TTL_SECS)
@@ -253,10 +265,15 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
     let mut inline = HashMap::new();
     let mut needed_keys: Vec<DirKey> = Vec::new();
     let mut seen_needed: HashSet<String> = HashSet::new();
+    let mut block_parents: HashSet<String> = HashSet::new();
     let mut should_wake = false;
 
     {
         let mut cache = s.transcript_display.bare_paths.borrow_mut();
+        if cache.pass_revision != s.revision {
+            cache.pass_parents.clear();
+            cache.pass_revision = s.revision;
+        }
         let now = cache.now;
         for candidate in candidates {
             let Some(resolved) = project::path_in_scope(native, host, &candidate.path) else {
@@ -272,6 +289,18 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                 directory: host.to_owned(),
                 parent: parent.to_owned(),
             };
+            if !block_parents.contains(parent) {
+                if block_parents.len() >= MAX_PARENTS_PER_BLOCK {
+                    continue;
+                }
+                if !cache.pass_parents.contains(&key)
+                    && cache.pass_parents.len() >= MAX_PARENTS_PER_PASS
+                {
+                    continue;
+                }
+                block_parents.insert(parent.to_owned());
+                cache.pass_parents.insert(key.clone());
+            }
             let tick = cache.next_tick();
             let mut needs_fetch = true;
             if let Some(entry) = cache.dirs.get_mut(&key) {
@@ -320,7 +349,7 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                 }
                 Some(existing) => {
                     existing.source_hash = source_hash;
-                    existing.due = now + STREAMING_DEBOUNCE_SECS;
+                    existing.due = now.map(|t| t + STREAMING_DEBOUNCE_SECS);
                     existing.keys = needed_keys;
                     should_wake = true;
                 }
@@ -329,7 +358,11 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                         && let Some(oldest) = cache
                             .streaming_blocks
                             .iter()
-                            .min_by(|(_, a), (_, b)| a.due.total_cmp(&b.due))
+                            .min_by(|(_, a), (_, b)| {
+                                a.due
+                                    .unwrap_or(f64::INFINITY)
+                                    .total_cmp(&b.due.unwrap_or(f64::INFINITY))
+                            })
                             .map(|(k, _)| k.clone())
                     {
                         cache.streaming_blocks.remove(&oldest);
@@ -338,7 +371,7 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                         block_key.to_owned(),
                         StreamingDemand {
                             source_hash,
-                            due: now + STREAMING_DEBOUNCE_SECS,
+                            due: now.map(|t| t + STREAMING_DEBOUNCE_SECS),
                             keys: needed_keys,
                         },
                     );
@@ -380,7 +413,7 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
 
     {
         let mut cache = s.transcript_display.bare_paths.borrow_mut();
-        cache.now = now;
+        cache.now = Some(now);
 
         while let Ok(outcome) = cache.incoming.try_recv() {
             let Some(entry) = cache.dirs.get_mut(&outcome.key) else {
@@ -445,11 +478,12 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
         if let (Some((backend, _)), Some(active_scope)) = (scope, next_scope) {
             let mut to_dispatch: Vec<DirKey> = cache.immediate.drain().collect();
             let mut ready_blocks = Vec::new();
-            for (block, demand) in &cache.streaming_blocks {
-                if now >= demand.due {
+            for (block, demand) in &mut cache.streaming_blocks {
+                let due = *demand.due.get_or_insert(now + STREAMING_DEBOUNCE_SECS);
+                if now >= due {
                     ready_blocks.push(block.clone());
                 } else {
-                    note_wake(demand.due);
+                    note_wake(due);
                 }
             }
             for block in ready_blocks {
@@ -469,7 +503,7 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
                 let tick = cache.next_tick();
                 let skip = cache.dirs.get_mut(&key).is_some_and(|entry| {
                     entry.last_used = tick;
-                    entry.flight.is_some() || Cache::is_fresh(entry, now)
+                    entry.flight.is_some() || Cache::is_fresh(entry, Some(now))
                 });
                 if skip {
                     continue;
@@ -519,6 +553,7 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
                 cache.evict_oldest_idle();
             }
         }
+        cache.pass_parents.clear();
     }
 
     if let Some(at) = earliest_wake {
