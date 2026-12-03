@@ -80,6 +80,8 @@ struct Job {
     pruning_turns: Vec<String>,
     pruning_parts: Vec<PrunePartTarget>,
     return_focus: Option<ReturnFocus>,
+    /// The navigation ticket at dispatch: a fork opens only if nothing navigated since.
+    navigation: u64,
 }
 
 enum Intent {
@@ -277,6 +279,7 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
+            navigation: 0,
         });
     }
 
@@ -345,6 +348,7 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
+            navigation: 0,
         });
     }
 
@@ -592,6 +596,7 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
         pruning_turns,
         pruning_parts,
         return_focus,
+        navigation: s.notifications.navigation_ticket(),
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -649,6 +654,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let error = job.error;
             let reread = job.reread;
             let return_focus = job.return_focus.clone();
+            let navigated = job.navigation != s.notifications.navigation_ticket();
             owner.job = None;
             if reread {
                 owner.invalidate_boundary();
@@ -674,7 +680,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.transcript_display.messages.boundary = None;
                         s.revision += 1;
                     }
-                    Ok(Outcome::Fork(id)) => crate::launcher::choose(s, id, tx),
+                    // A newer navigation wins; the fork stays in the session list.
+                    Ok(Outcome::Fork(id)) if !navigated => crate::launcher::choose(s, id, tx),
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),

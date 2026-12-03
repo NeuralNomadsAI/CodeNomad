@@ -158,6 +158,15 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
 
 #[test]
 fn while_the_session_runs_only_fork_stays_enabled() {
+    fork_while_streaming(false);
+}
+
+#[test]
+fn a_fork_receipt_after_newer_navigation_does_not_open_the_fork() {
+    fork_while_streaming(true);
+}
+
+fn fork_while_streaming(late: bool) {
     platform::block_on(async {
         let http = Http::new().await;
         let mut s = state(&http.backend);
@@ -208,6 +217,18 @@ fn while_the_session_runs_only_fork_stays_enabled() {
         );
         assert_eq!(fork.body, json!({"before":"answer"}));
         assert!(rt.state.phase == Phase::Streaming);
+        // A notification opening another conversation meanwhile makes this receipt late.
+        if late {
+            rt.update(|s, _| s.notifications.supersede_navigation());
+        }
+        let ticket = rt.state.notifications.navigation_ticket();
+        fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
+        received(&mut rt, "fork receipt", |s| {
+            !s.transcript_display.messages.pending()
+        })
+        .await;
+        // Opening the fork supersedes navigation; a late receipt leaves the newer one alone.
+        assert_eq!(rt.state.notifications.navigation_ticket() != ticket, !late);
     });
 }
 
