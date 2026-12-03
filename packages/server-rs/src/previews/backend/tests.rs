@@ -111,6 +111,15 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     assert_eq!(bound.status(), Status::OK);
     assert_eq!(bound.headers()["x-codenomad-history-placement"], "fixture");
     assert_eq!(bound.json::<Value>().await.unwrap()["data"]["id"], "ses_1");
+    // A Rune window holds a saved server's session and names its own channel through the relay.
+    let hold = client
+        .get(format!("{relay}/native-browser/holds/{}/channel", uuid::Uuid::new_v4()))
+        .header(PROOF, proof.clone())
+        .header("x-codenomad-preview-channel", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hold.text().await.unwrap(), "held");
     let refused_admin = client.get(format!("{relay}/opencode/logs")).header(PROOF, proof.clone()).send().await.unwrap();
     assert_eq!(refused_admin.status(), Status::NOT_FOUND);
     forward.until.cancel();

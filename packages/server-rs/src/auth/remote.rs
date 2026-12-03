@@ -14,7 +14,8 @@ use serde_json::json;
 use std::sync::LazyLock;
 
 // Intersection of the reviewed TS server-device catalog (`SERVER_DEVICE_ROUTES`)
-// and Rust's implemented endpoints. Enforced for server-device requests; paired
+// and Rust's implemented endpoints, with the browser hold routes a relayed Rune window
+// serves. Enforced for server-device requests; paired
 // browsers are filtered by `is_host_only_path` to match `gate.ts`.
 static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
@@ -70,6 +71,8 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("DELETE",r"^/api/previews/[^/]+$"),
     ("GET",r"^/api/usage/[^/]+$"),
     ("PUT DELETE",r"^/api/sidecars/[^/]+$"),
+    ("PUT DELETE",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}$"),
+    ("GET POST",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}/channel$"),
     ("GET",r"^/api/workspaces/[^/]+/service-usage(?:/(?:owner|cache))?$"),
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
@@ -275,9 +278,6 @@ async fn admit_inner(
     }
     let supplied = h.get(header::ORIGIN).cloned();
     let origin_ok = supplied.as_ref().is_some_and(|v| v == channel.origin.as_str());
-    if path.starts_with(crate::native_browser::PREFIX) {
-        return cors(reply(Status::FORBIDDEN, "Local views only"), supplied.filter(|_| origin_ok));
-    }
     let server = h.get("x-codenomad-server-request").is_some_and(|v| v == "1");
     let direct = channel.ingress || devices::direct_origin(&channel.origin);
     let server_pair = path == "/api/remote-control/server-pair";
@@ -480,6 +480,10 @@ async fn admit_inner(
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
+    // A paired server relays the Rune window that serves the hold.
+    if paired_server && path.starts_with(crate::native_browser::PREFIX) {
+        req.extensions_mut().insert(super::BrowserHoldCaller { local: false });
+    }
     if !server && !paired_server {
         req.extensions_mut().insert(BrowserDevice(id));
     }

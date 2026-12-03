@@ -112,8 +112,13 @@ fn openssh_fixture_child() {
             mode != "legacy" || request.windows(session.len()).any(|part| part.eq_ignore_ascii_case(session));
         let refused_login = mode == "legacy" && request.starts_with(b"POST /api/auth/login ");
         let refused = refused_login || request.starts_with(b"GET /api/meta ") && !authenticated;
+        let channel = b"x-codenomad-preview-channel: 1";
+        let held = request.starts_with(b"GET /api/native-browser/holds/")
+            && request.windows(channel.len()).any(|part| part.eq_ignore_ascii_case(channel));
         let body = if placed {
             r#"{"data":{"id":"ses_1"},"placement":{"directory":"/fixture"}}"#
+        } else if held {
+            "held"
         } else if request.starts_with(b"GET /api/auth/status ") {
             if authenticated { r#"{"authenticated":true}"# } else { r#"{"authenticated":false}"# }
         } else if refused {

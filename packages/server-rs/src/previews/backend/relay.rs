@@ -119,6 +119,7 @@ pub(super) async fn business(
             "x-codenomad-window-filter",
             "x-codenomad-pending-reconciliation",
             "x-codenomad-human-answer",
+            "x-codenomad-preview-channel",
             "x-opencode-directory",
             "x-opencode-workspace",
         ] {

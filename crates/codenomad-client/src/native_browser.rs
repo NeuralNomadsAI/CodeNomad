@@ -7,11 +7,12 @@ use crate::{backend::Backend, history::Result};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The hold's address on the local server, or behind its relay for a saved server.
 fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
     let url = reqwest::Url::parse(&backend.base)?;
     if url.scheme() != "http"
         || !matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
-        || url.path() != "/"
+        || !(url.path() == "/" || backend.client.relayed() && url.path().ends_with('/'))
         || url.query().is_some()
         || url.fragment().is_some()
         || !url.username().is_empty()
@@ -28,7 +29,7 @@ fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
         return Err("Invalid browser hold ID".into());
     }
     Ok(url
-        .join(&format!("/api/native-browser/holds/{hold_id}"))?
+        .join(&format!("api/native-browser/holds/{hold_id}"))?
         .into())
 }
 
@@ -179,5 +180,22 @@ mod tests {
                 );
             });
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_saved_server_is_held_behind_the_local_relay() {
+        let host = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let base = format!("{}api/backends/a/", host.base);
+        let proof = reqwest::header::HeaderValue::from_str(&"a".repeat(43)).unwrap();
+        let relayed = Backend {
+            client: host.client.for_relay(base.clone(), proof),
+            base: base.clone(),
+            ..host
+        };
+        let id = crate::http::random_uuid_v4().unwrap();
+        assert_eq!(
+            endpoint(&relayed, &id).unwrap(),
+            format!("{base}api/native-browser/holds/{id}")
+        );
     }
 }

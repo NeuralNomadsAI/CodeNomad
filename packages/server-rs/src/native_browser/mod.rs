@@ -22,7 +22,7 @@ use tokio::{sync::watch, task::JoinSet, time::Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
-use crate::{Error, Shared, error, host::native_parent, opencode::Endpoint};
+use crate::{Error, Shared, auth::BrowserHoldCaller, error, host::native_parent, opencode::Endpoint};
 
 pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
 const HOLD: Duration = Duration::from_secs(45);
@@ -236,12 +236,17 @@ pub(crate) fn routes() -> Router<Shared> {
 
 async fn acquire(
     State(app): State<Shared>,
-    local: Option<Extension<crate::auth::LocalBrowserHold>>,
+    caller: Option<Extension<BrowserHoldCaller>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<Target>, JsonRejection>,
 ) -> Result<Status, Error> {
-    check_local(local)?;
+    let caller = admitted(caller)?;
+    let rune = headers.get(channel::HEADER).is_some_and(|header| header == "1");
+    // Without a window of its own, a hold is served by this host's: a local view's privilege.
+    if !caller.local && !rune {
+        return Err(local_only());
+    }
     let id = hold_id(&id)?;
     let Json(body) = payload
         .ok()
@@ -249,29 +254,32 @@ async fn acquire(
             [&body.workspace_id, &body.session_id].into_iter().all(|id| (1..=256).contains(&id.encode_utf16().count()))
         })
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid browser hold"))?;
-    let available = native_parent::available() && !crate::config::native_browser_automation_unavailable();
+    let available = rune || native_parent::available() && !crate::config::native_browser_automation_unavailable();
     #[cfg(test)]
     let available = available || app.native_browser.fixture_host.load(std::sync::atomic::Ordering::Relaxed);
     if !available {
         return Err(error(Status::CONFLICT, UNAVAILABLE));
     }
-    let rune = headers.get(channel::HEADER).is_some_and(|header| header == "1");
     app.native_browser.acquire(&app, id, body, rune).map_err(|why| error(Status::CONFLICT, why))?;
     Ok(Status::NO_CONTENT)
 }
 
 async fn release(
     State(app): State<Shared>,
-    local: Option<Extension<crate::auth::LocalBrowserHold>>,
+    caller: Option<Extension<BrowserHoldCaller>>,
     Path(id): Path<String>,
 ) -> Result<Status, Error> {
-    check_local(local)?;
+    admitted(caller)?;
     app.native_browser.release(hold_id(&id)?);
     Ok(Status::NO_CONTENT)
 }
 
-fn check_local(local: Option<Extension<crate::auth::LocalBrowserHold>>) -> Result<(), Error> {
-    local.map(|_| ()).ok_or_else(|| error(Status::FORBIDDEN, "Local views only"))
+fn local_only() -> Error {
+    error(Status::FORBIDDEN, "Local views only")
+}
+
+fn admitted(caller: Option<Extension<BrowserHoldCaller>>) -> Result<BrowserHoldCaller, Error> {
+    caller.map(|Extension(caller)| caller).ok_or_else(local_only)
 }
 
 #[cfg(test)]

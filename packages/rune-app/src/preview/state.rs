@@ -61,6 +61,13 @@ impl SessionPreview {
         }
     }
 
+    /// The site a proxied preview's content address stands for.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn site(&self) -> Option<super::bridge::Site> {
+        let token = self.proxy_token.as_deref().filter(|_| self.restricted)?;
+        super::bridge::Site::new(&self.resolved_url, &self.target_url, token)
+    }
+
     pub(super) fn record_location(&mut self, url: String) {
         self.set_location(&url);
         self.visit(url);

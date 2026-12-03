@@ -16,8 +16,8 @@ use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::{check_local, hold_id};
-use crate::{Error, Shared, app::error, auth::LocalBrowserHold};
+use super::{admitted, hold_id};
+use crate::{Error, Shared, app::error, auth::BrowserHoldCaller};
 use axum::http::StatusCode as Status;
 
 pub(super) const HEADER: &str = "x-codenomad-preview-channel";
@@ -124,17 +124,17 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new().route("/api/native-browser/holds/{hold_id}/channel", get(next).post(answer))
 }
 
-fn window(app: &Shared, local: Option<Extension<LocalBrowserHold>>, id: &str) -> Result<Arc<Window>, Error> {
-    check_local(local)?;
+fn window(app: &Shared, caller: Option<Extension<BrowserHoldCaller>>, id: &str) -> Result<Arc<Window>, Error> {
+    admitted(caller)?;
     app.native_browser.channel(hold_id(id)?).ok_or_else(|| error(Status::NOT_FOUND, "Browser hold is no longer active"))
 }
 
 async fn next(
     State(app): State<Shared>,
-    local: Option<Extension<LocalBrowserHold>>,
+    caller: Option<Extension<BrowserHoldCaller>>,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
-    let window = window(&app, local, &id)?;
+    let window = window(&app, caller, &id)?;
     Ok(window.next().await.map_or_else(|| Status::NO_CONTENT.into_response(), |command| Json(command).into_response()))
 }
 
@@ -146,10 +146,10 @@ struct Delivery {
 
 async fn answer(
     State(app): State<Shared>,
-    local: Option<Extension<LocalBrowserHold>>,
+    caller: Option<Extension<BrowserHoldCaller>>,
     Path(id): Path<String>,
     Json(delivery): Json<Delivery>,
 ) -> Result<Status, Error> {
-    let window = window(&app, local, &id)?;
+    let window = window(&app, caller, &id)?;
     if window.answer(delivery.id, delivery.reply) { Ok(Status::NO_CONTENT) } else { Ok(Status::NOT_FOUND) }
 }

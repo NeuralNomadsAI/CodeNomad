@@ -157,9 +157,10 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
         .as_ref()
         .filter(|id| !id.is_empty())?;
     let bound = s.composer.picker.backend()?;
-    if !launcher.local_connection()
+    // A local project, or a saved server's reached through the local host's relay.
+    let local = launcher.local_connection() && saved.backend_id.is_none();
+    if !(local || backend.client.relayed())
         || launcher.authentication_required
-        || saved.backend_id.is_some()
         || !is_loopback_http_url(&backend.base)
         || !bound.client.same_connection(&backend.client)
         || bound.base != backend.base
@@ -283,6 +284,63 @@ mod tests {
             assert!(request(&listener).await.0.starts_with("DELETE "));
             s.screen.show_launcher();
             assert!(target(&s).is_none());
+        });
+    }
+
+    #[test]
+    fn a_saved_server_project_is_held_behind_the_local_relay() {
+        use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+        platform::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let host_base = format!("http://{}/", listener.local_addr().unwrap());
+            let profile = RemoteServerProfile {
+                id: "a".into(),
+                name: "Buildbox".into(),
+                base_url: "https://buildbox.test".into(),
+                skip_tls_verify: false,
+                ssh: None,
+                extra: Default::default(),
+            };
+            let host = Backend::unauthenticated(&host_base).unwrap();
+            let admitted = profile.clone();
+            let admission =
+                tokio::spawn(async move { admit_profile(&host, &admitted).await.unwrap() });
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = [0u8; 2048];
+            let _ = socket.read(&mut head).await.unwrap();
+            let meta = r#"{"serverId":"server-a","apiContract":1}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-CodeNomad-Backend-Authority: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{meta}",
+                "a".repeat(43),
+                meta.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            let mut relayed = admission.await.unwrap();
+
+            let mut s = shown(&host_base);
+            let project = s.screen.launcher().unwrap().project.clone().unwrap();
+            let launcher = s.screen.launcher_mut().unwrap();
+            launcher.saved_server =
+                Some(crate::launcher::saved_server::Selection::fixture_connected(
+                    profile,
+                    relayed.clone(),
+                    "server-a".into(),
+                ));
+            launcher.connection = Some(relayed.clone());
+            crate::workspace::opened(&mut s, &project);
+            relayed.workspace = project.id;
+            relayed.session = "ses_remote".into();
+            crate::workspace::bound(&mut s, &relayed);
+            s.composer.picker.bind(relayed);
+
+            let mut hold = ViewHold::default();
+            hold.sync(target(&s));
+            let (put, body) = request(&listener).await;
+            assert!(
+                put.starts_with("PUT /api/backends/a/api/native-browser/holds/"),
+                "{put}"
+            );
+            assert_eq!(body["sessionId"], "ses_remote");
         });
     }
 
