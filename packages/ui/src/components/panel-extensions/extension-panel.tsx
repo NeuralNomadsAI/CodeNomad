@@ -3,7 +3,7 @@ import type { PanelExtensionContext, PanelExtensionSummary } from "../../../../s
 import { panelExtensionsApi } from "../../lib/panel-extensions-api"
 import { useI18n } from "../../lib/i18n"
 import { captureBackendOperation } from "../../lib/backend-operation"
-import { PANEL_EXTENSION_SANDBOX, panelExtensionDocument } from "./frame-document"
+import { PANEL_EXTENSION_PERMISSIONS, PANEL_EXTENSION_SANDBOX, panelExtensionDocument } from "./frame-document"
 import { useAssetsChannel } from "./assets-channel"
 import { useWorkItemsChannel } from "./work-items-channel"
 import { useApi4Channel, type Api4Host } from "./api4-channel"
@@ -74,7 +74,7 @@ function PanelFrame(props: { entry: PanelExtensionSummary; instanceId: string; c
   return <div class="panel-extension-surface">
     <Show when={failed()}><p role="status">{t("panelExtensions.error")}</p></Show>
     <Show when={document()}>{source => <iframe ref={frame} title={props.entry.manifest.name} srcdoc={source()}
-      sandbox={PANEL_EXTENSION_SANDBOX} referrerpolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+      sandbox={PANEL_EXTENSION_SANDBOX} referrerpolicy="no-referrer" allow={PANEL_EXTENSION_PERMISSIONS}
       onLoad={loaded} />}</Show>
   </div>
 }

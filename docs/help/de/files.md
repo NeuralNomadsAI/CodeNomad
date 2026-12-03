@@ -21,6 +21,8 @@ Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade �
 
 Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen** bearbeiten Sie den Text, mit **Diagramm anzeigen** sehen Sie den aktuellen Entwurf; Speichern bleibt ausdrücklich erforderlich. Es gelten dieselben [Mermaid-Formate und Grenzen](conversations.md#mermaid).
 
+Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. Mit **Quellcode anzeigen** bearbeiten Sie den Text, mit **HTML-Vorschau** sehen Sie den aktuellen Entwurf. Die Vorschau bleibt offline: Sie lädt keine externen oder benachbarten Dateien, und ihre Links verlassen die Seite nicht.
+
 ## Quelltext bearbeiten und sicher speichern {#edit-save}
 
 1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.
@@ -45,6 +47,7 @@ Das Ersetzen und Schließen der Leseansicht betrifft nur den aktuellen Projekt-T
 | Inhalt | Verfügbares Verhalten |
 | --- | --- |
 | Arbeitsbereichstext einschließlich Markdown-Quelltext | Mit explizitem Speichern bearbeitbar |
+| Workspace-`.html` / `.htm` | Gerenderte Offline-Vorschau; **Quellcode anzeigen** zum Bearbeiten |
 | Arbeitsbereichsbild | Schreibgeschützte Bildvorschau |
 | Andere Binärinhalte | Schreibgeschützter Hinweis auf nicht verfügbare Vorschau |
 | Text-Diff aus Änderungen/Commits | Schreibgeschützter Vergleich, kein Editor für eine der Seiten |

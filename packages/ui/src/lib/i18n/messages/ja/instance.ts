@@ -344,6 +344,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "パスをコピーしました",
   "instanceShell.filesShell.toast.copyPathError": "パスをコピーできませんでした",
   "instanceShell.filesShell.previewMarkdown": "Markdown プレビュー",
+  "instanceShell.filesShell.previewHtml": "HTML プレビュー",
   "instanceShell.filesShell.showSource": "ソースを表示",
   "instanceShell.filesShell.enableWordWrap": "折り返しを有効化",
   "instanceShell.filesShell.disableWordWrap": "折り返しを無効化",

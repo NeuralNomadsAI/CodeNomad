@@ -311,6 +311,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "Yol kopyalandı",
   "instanceShell.filesShell.toast.copyPathError": "Yol kopyalanamadı",
   "instanceShell.filesShell.previewMarkdown": "Markdown'ı önizle",
+  "instanceShell.filesShell.previewHtml": "HTML'ı önizle",
   "instanceShell.filesShell.showSource": "Kaynağı göster",
   "instanceShell.filesShell.enableWordWrap": "Sözcük kaydırmayı etkinleştir",
   "instanceShell.filesShell.disableWordWrap": "Sözcük kaydırmayı devre dışı bırak",
