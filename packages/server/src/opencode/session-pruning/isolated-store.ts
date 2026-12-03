@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { type PruneRequest, type PruneResult } from "./contract"
 import { pruneTransaction } from "./transaction"
 import { storageDirectory } from "./storage-path"
-import { hasUnknownTrigger } from "./claim-fence"
+import { hasUnknownTrigger } from "./derived-triggers"
 
 // Intentionally memory-only in this draft. No filename discovery or live DB
 // connection exists. A SQLite lock alone does not fence Core execution/caches.

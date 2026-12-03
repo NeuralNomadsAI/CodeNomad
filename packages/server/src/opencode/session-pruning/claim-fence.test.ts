@@ -41,9 +41,6 @@ for (const [label, sql] of [
   ["retained event", "INSERT INTO event VALUES('s')"],
   ["remote aggregate owner", "UPDATE event_sequence SET owner_id='remote'"],
   ["unknown trigger", "CREATE TRIGGER writes AFTER UPDATE ON session_message BEGIN SELECT 1; END"],
-  ["trigger writing a source table", "CREATE TABLE mirror(id TEXT); CREATE TRIGGER copy AFTER UPDATE ON session_message BEGIN INSERT INTO mirror VALUES(NEW.id); END"],
-  ["trigger writing a derived and a source table", `CREATE TABLE session_search_document(source_id TEXT, session_id TEXT); CREATE TABLE mirror(id TEXT);
-    CREATE TRIGGER both AFTER UPDATE ON session_message BEGIN INSERT INTO session_search_document VALUES(NEW.id, NEW.session_id); DELETE FROM mirror; END`],
 ] as const) test(`rejects ${label} without a content write or receipt`, () => {
   const db = fixture()
   try {
@@ -53,26 +50,6 @@ for (const [label, sql] of [
     assert.equal(db.prepare("SELECT data FROM session_message").get()!.data, before)
     assert.equal(db.prepare("SELECT count(*) AS n FROM kv WHERE key LIKE 'receipt/%'").get()!.n, 0)
     assert.equal(db.isTransaction, false)
-  } finally { db.close() }
-})
-
-test("triggers that only maintain derived tables let pruning write, and keep them in step", () => {
-  const db = fixture()
-  try {
-    // OpenCode's session search index and the Missions journal head, in the shape they ship.
-    db.exec(`CREATE TABLE session_search_document(source_id TEXT, session_id TEXT);
-      CREATE TABLE session_search(rowid INTEGER PRIMARY KEY, assistant_text TEXT);
-      CREATE TABLE codenomad_mission_head_v1(range TEXT PRIMARY KEY, stamp INTEGER);
-      CREATE TRIGGER session_search_message_update AFTER UPDATE OF type, data ON session_message BEGIN
-        DELETE FROM session_search WHERE rowid = (SELECT rowid FROM session_search_document WHERE source_id = NEW.id);
-        DELETE FROM session_search_document WHERE source_id = NEW.id;
-        INSERT INTO session_search_document (source_id, session_id) VALUES (NEW.id, NEW.session_id); END;
-      CREATE TRIGGER codenomad_mission_head_v1_update AFTER UPDATE ON kv BEGIN
-        INSERT INTO codenomad_mission_head_v1(range, stamp) VALUES ('r', 1)
-        ON CONFLICT(range) DO UPDATE SET stamp = excluded.stamp + 1; END;`)
-    assert.equal(run(db).status, "pruned")
-    assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM session_message").get()!.data as string).content, [content[1]])
-    assert.deepEqual({ ...db.prepare("SELECT source_id, session_id FROM session_search_document").get() }, { source_id: "m", session_id: "s" })
   } finally { db.close() }
 })
 

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { storageDirectory } from "./storage-path"
+import { hasUnknownTrigger } from "./derived-triggers"
 
 // This is an internal storage contract, NOT a public OpenCode lock API.
 // Validate the actual storage/claim state; runtime version labels are not gates.
@@ -15,22 +16,6 @@ export interface StorageIdentity {
   directory: string
   projectID: string
   workspaceID?: string
-}
-
-// Tables that only mirror others: OpenCode's session search index and the Missions journal
-// head. A trigger that writes nothing else keeps them in step with a pruned row.
-const DERIVED_TABLES = new Set(["session_search", "session_search_document", "codenomad_mission_head_v1"])
-// Each statement target a trigger body writes; `DO UPDATE SET` is an upsert clause, not one.
-const WRITE_TARGET = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|DELETE\s+FROM|(?<!\bDO\s+)UPDATE(?:\s+OR\s+\w+)?)\s+["`[]?(\w+)/gi
-
-/** Whether a trigger could do more than maintain a derived table when pruning writes. */
-export function hasUnknownTrigger(db: DatabaseSync) {
-  return db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger'").all().some(({ sql }) => {
-    if (typeof sql !== "string") return true
-    const body = sql.slice(sql.search(/\bBEGIN\b/i))
-    const targets = [...body.matchAll(WRITE_TARGET)].map(match => match[1]!.toLowerCase())
-    return !targets.length || targets.some(table => !DERIVED_TABLES.has(table))
-  })
 }
 
 export function validateClaimFence(db: DatabaseSync, sessionID: string, identity: StorageIdentity) {

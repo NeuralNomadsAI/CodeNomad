@@ -46,9 +46,10 @@ keep their text.
    await anything while holding the write lock. This avoids blocking a native async
    transaction that needs the same JS event loop to complete.
 3. Recheck identity and claim. Reject unknown schema/query failures, attachments,
-   remote event ownership, retained event rows for the aggregate and any trigger that
-   writes a table other than a derived one (OpenCode's `session_search` index and its
-   documents, the Missions journal head `codenomad_mission_head_v1`) or writes nothing.
+   remote event ownership, retained event rows for the aggregate, any trigger whose
+   definition (whitespace aside) is not one audited in `derived-triggers.ts` (OpenCode's
+   `session_search` index triggers, the Missions journal-head triggers) and any foreign key
+   that cascades from those derived tables. Commit only when the receipt insert wrote one row.
    Never rewrite/replay events to repair them or mutate V1 tables.
 4. Bound/read the row, check assistant completion, completed/error tool state,
    known content kinds, selected technical indices and canonical SHA-256 revision.
