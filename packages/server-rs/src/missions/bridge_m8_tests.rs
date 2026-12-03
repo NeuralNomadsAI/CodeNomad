@@ -24,6 +24,8 @@ struct FakeState {
     panel_override: Option<Value>,
     extra_tasks: Vec<Value>,
     task_status: String,
+    /// Bytes added to the project snapshot, as a project with many Missions has.
+    snapshot_padding: usize,
 }
 
 async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::net::SocketAddr {
@@ -161,9 +163,9 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                         let input = body["input"].clone();
                         match method.as_str() {
                             "snapshot" => {
-                                let (status, extra) = {
+                                let (status, extra, padding) = {
                                     let g = st.lock().unwrap();
-                                    (g.task_status.clone(), g.extra_tasks.clone())
+                                    (g.task_status.clone(), g.extra_tasks.clone(), "x".repeat(g.snapshot_padding))
                                 };
                                 let mut tasks = vec![json!({
                                     "key": "task-a",
@@ -175,6 +177,7 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                                     "output": {
                                         "projectID": "prj_test",
                                         "discardedEvents": 0,
+                                        "padding": padding,
                                         "controlUnavailable": false,
                                         "missions": [{
                                             "id": "msn_test",
@@ -413,7 +416,9 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     assert_eq!(state.lock().unwrap().prompted.len(), 1);
     assert_eq!(state.lock().unwrap().prompted[0].1["delivery"], "steer");
 
-    // 7. interrupt: stops retired native task root; refuses active task
+    // 7. interrupt: stops retired native task root; refuses active task. The project snapshot
+    // it reads is larger than one Mission's bound, as a project with dozens of Missions is.
+    state.lock().unwrap().snapshot_padding = 5 * 1024 * 1024;
     let intr = bridge_call(
         &app,
         &secret,

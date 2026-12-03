@@ -60,8 +60,12 @@ pub(super) async fn session(app: &App, scope: &Scope, sid: &str) -> Result<Value
     Ok(row.clone())
 }
 
+/// The project snapshot holds every Mission's map, so it grows with the project
+/// (4.6 MiB for 26 Missions); the TypeScript reference reads it unbounded.
+const PROJECT_SNAPSHOT_MAX: usize = 64 * 1024 * 1024;
+
 pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
-    let (status, body) = scope.call(app, "snapshot", &json!({}), 10, 4 * 1024 * 1024).await?;
+    let (status, body) = scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await?;
     let s = &body["output"];
     if !status.is_success()
         || s["projectID"] != scope.project
