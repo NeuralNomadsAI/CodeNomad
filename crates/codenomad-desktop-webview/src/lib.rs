@@ -10,6 +10,8 @@ pub use page::{KeyboardEvent, PageArg, PageOp, PointerEvent, WheelEvent};
 
 #[cfg(target_os = "android")]
 mod android_impl;
+#[cfg(target_os = "android")]
+mod android_install_impl;
 #[cfg(target_os = "linux")]
 mod linux_impl;
 #[cfg(target_os = "macos")]
@@ -27,6 +29,12 @@ pub mod android_jni {
         LocalRef, jni_clear_exception, jni_method, new_jstring, read_jstring, with_jni_env,
     };
     pub use jni_sys;
+}
+
+/// In-place update of the Android app through the Kotlin `ApkInstaller`.
+#[cfg(target_os = "android")]
+pub mod android_install {
+    pub use crate::android_install_impl::{OnFailed, install, ready, staging_root};
 }
 
 pub use policy::{

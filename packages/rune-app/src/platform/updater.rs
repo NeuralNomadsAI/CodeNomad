@@ -171,7 +171,7 @@ pub fn default_config(
 pub fn supported_for_current_install() -> bool {
     // The activity attaches Android's installer after the app starts, so it is asked each time.
     #[cfg(target_os = "android")]
-    return super::android_install::ready();
+    return codenomad_desktop_webview::android_install::ready();
     #[cfg(not(target_os = "android"))]
     *IN_PLACE_SUPPORTED.get_or_init(|| in_place_update_supported(current_app_version()))
 }
@@ -586,7 +586,7 @@ pub fn install_and_restart_async(
 
         // Android's installer reads the APK from the app's own cache folder.
         #[cfg(target_os = "android")]
-        let Some(staging_root) = super::android_install::staging_root() else {
+        let Some(staging_root) = codenomad_desktop_webview::android_install::staging_root() else {
             let _ = tx
                 .send(InstallProgress::Failed {
                     reason: "Android installer unavailable".into(),
@@ -617,14 +617,21 @@ pub fn install_and_restart_async(
         {
             let _ = tx.send(InstallProgress::Restarting).await;
             wake();
-            let reason =
-                match super::android_install::install(&staged.artifact_path, &staged.sha256) {
-                    Ok(failed) => failed
-                        .recv()
-                        .await
-                        .unwrap_or_else(|_| "Android installer closed".into()),
-                    Err(reason) => reason,
-                };
+            let (failed, reason) = codenomad_client::bounded(1);
+            let on_failed = Box::new(move |reason: String| {
+                let _ = failed.try_send(reason);
+            });
+            let reason = match codenomad_desktop_webview::android_install::install(
+                &staged.artifact_path,
+                &staged.sha256,
+                on_failed,
+            ) {
+                Ok(()) => reason
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| "Android installer closed".into()),
+                Err(reason) => reason,
+            };
             let _ = cleanup_staged(&staged);
             let _ = tx
                 .send(InstallProgress::Failed {
