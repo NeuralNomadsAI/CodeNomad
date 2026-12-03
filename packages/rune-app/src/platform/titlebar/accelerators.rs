@@ -31,7 +31,7 @@ fn key_platform(desktop: Desktop) -> KeyPlatform {
 }
 
 impl Action {
-    fn chord(self, desktop: Desktop) -> Option<Chord> {
+    pub(super) fn chord(self, desktop: Desktop) -> Option<Chord> {
         use ChordMod::{Alt, Ctrl, Primary, Shift};
         let primary = |c| Chord::new(ChordKey::Char(c)).with(Primary);
         Some(match (desktop, self) {
