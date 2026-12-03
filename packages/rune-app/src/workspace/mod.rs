@@ -78,11 +78,11 @@ pub(crate) use state::{TabHoldState, inactive_tab_hold_state};
 pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};
 pub(crate) use state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, event_workspace_id,
-    has_detached_panels, has_unopened_detached_panels, mission_confirmation, mission_event,
-    mission_has_reader, mission_navigation_still_valid, mission_observation_project, mission_panel,
-    mission_reader, mission_supported, missions_composing, reconcile_detached_online,
-    restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
-    stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
+    has_detached_panels, has_unopened_detached_panels, mission_confirmation, mission_delete_open,
+    mission_event, mission_has_reader, mission_navigation_still_valid, mission_observation_project,
+    mission_panel, mission_reader, mission_supported, missions_composing,
+    reconcile_detached_online, restore_mission_reader_focus, right_panel_tab, set_detached_online,
+    set_right_panel_tab, stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
 pub(crate) use state::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
 

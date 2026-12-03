@@ -129,7 +129,8 @@ fn available_section_ids(s: &State) -> Vec<&'static str> {
     ids
 }
 
-pub(super) fn effective_active_tab(s: &State) -> RightPanelTab {
+/// The tab the right panel shows: the saved one, else the first visible one.
+pub(crate) fn effective_active_tab(s: &State) -> RightPanelTab {
     let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
     if workspace::mission_supported(s) {
         available_tabs.push(RightPanelTab::Missions);

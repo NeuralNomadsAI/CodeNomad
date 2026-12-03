@@ -205,8 +205,22 @@ fn on_mission_reader_open(s: &mut State, tx: &mut rune::Tx) {
     }
 }
 
+/// Whether a one-time Mission's delete confirmation shows in the visible Missions panel.
+pub(crate) fn mission_delete_open(s: &State) -> bool {
+    crate::shell::right_panel_visible(s)
+        && crate::shell::right_panel_shown_tab(s) == RightPanelTab::Missions
+        && s.workspace.as_ref().is_some_and(|ui| {
+            ui.entries[ui.active]
+                .missions
+                .as_ref()
+                .is_some_and(|panel| panel.deleting())
+        })
+}
+
 pub(crate) fn mission_confirmation(s: &State) -> Option<El> {
-    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
+    if !crate::shell::right_panel_visible(s)
+        || crate::shell::right_panel_shown_tab(s) != RightPanelTab::Missions
+    {
         return None;
     }
     let ui = s.workspace.as_ref()?;

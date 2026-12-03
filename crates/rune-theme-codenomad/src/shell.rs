@@ -4,10 +4,12 @@ pub mod command_palette;
 pub mod dialogs;
 mod header_tabs;
 pub mod icons;
+mod menu_bar;
 pub mod notices;
 pub mod tab_rename;
 pub mod temporary_close;
 mod titlebar_menu;
+pub use menu_bar::{MenuBar, MenuBarPick};
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
@@ -226,6 +228,12 @@ fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static
             Label::Minimize => "window.controls.minimize",
             Label::Maximize | Label::Restore => "window.controls.maximize",
             Label::Close => "window.controls.close",
+            // macOS menu bar titles, AppKit's own Edit and Window included.
+            Label::Menu("File") => "window.menu.file",
+            Label::Menu("Edit") => "window.menu.edit",
+            Label::Menu("View") => "window.menu.view",
+            Label::Menu("Window") => "window.menu.window",
+            Label::Menu("Help") => "window.menu.help",
             _ => return None,
         },
     )
@@ -259,6 +267,21 @@ fn caption_labels_match_solid_in_every_locale() {
         native_label("fr", Label::Maximize),
         Some("Agrandir ou restaurer la fenêtre")
     );
+    for locale in locales {
+        for (name, key) in [
+            ("File", "window.menu.file"),
+            ("Edit", "window.menu.edit"),
+            ("View", "window.menu.view"),
+            ("Window", "window.menu.window"),
+            ("Help", "window.menu.help"),
+        ] {
+            assert_eq!(
+                native_label(locale, Label::Menu(name)),
+                crate::catalogue::message(locale, key),
+                "{locale} {key}"
+            );
+        }
+    }
 }
 
 pub fn live_caption() -> bool {

@@ -16,11 +16,15 @@ use std::rc::Rc;
 mod accelerators;
 #[cfg(windows)]
 mod devtools;
+#[cfg(target_os = "macos")]
+mod native_macos;
 
 #[derive(Default)]
 pub(crate) struct MenuState {
     #[cfg(windows)]
     devtools: Option<devtools::Window>,
+    #[cfg(target_os = "macos")]
+    native: native_macos::NativeMenus,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     native_locale: std::cell::Cell<Option<&'static str>>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -58,6 +62,14 @@ impl MenuState {
         if let Some((window, _)) = self.devtools.take() {
             window.close();
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fn native_attached(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.native.attached();
+        #[cfg(not(target_os = "macos"))]
+        false
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -198,7 +210,11 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
     let app = {
         let handle = app.handle();
+        #[cfg(target_os = "macos")]
+        let menus = app.handle();
         app.on_ready(move |window| {
+            #[cfg(target_os = "macos")]
+            let bar = shell::MenuBar::new(menus.clone());
             crate::platform::automation::on_ready();
             #[cfg(not(mobile))]
             {
@@ -207,6 +223,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             }
             let window = window.clone();
             handle.update(move |s, _| {
+                #[cfg(target_os = "macos")]
+                native_macos::attach(s, bar);
                 #[cfg(not(mobile))]
                 crate::settings::register_opener(s, window.clone());
                 s.notifications.attach_window(window.clone());
@@ -260,11 +278,15 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
 }
 
 pub fn poll(s: &State) -> bool {
+    #[cfg(target_os = "macos")]
+    let moved = native_macos::sync(s);
+    #[cfg(not(target_os = "macos"))]
+    let moved = false;
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    return s.titlebar_menu.native_locale_repaint.replace(false);
+    return s.titlebar_menu.native_locale_repaint.replace(false) | moved;
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
-        let _ = s;
+        let _ = (s, moved);
         false
     }
 }
@@ -325,6 +347,10 @@ fn send_edit_key(s: &mut State, anchor: String, path: String, key: rune::KeyEven
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn menus(s: &State, skip_tab: bool) -> El {
+    // The menu bar holds them on macOS.
+    if cfg!(target_os = "macos") && s.titlebar_menu.native_attached() {
+        return row();
+    }
     let active = s.titlebar_menu.open;
     row()
         .role("navigation")

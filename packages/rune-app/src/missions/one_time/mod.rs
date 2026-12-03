@@ -125,6 +125,10 @@ impl OneTimeController {
         }
     }
 
+    pub(super) fn deleting(&self) -> bool {
+        matches!(self.mode, Some(Mode::Delete(_)))
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.mode.is_some()
     }

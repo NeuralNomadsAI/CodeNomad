@@ -43,6 +43,7 @@ pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
 }
 
 pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
+pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
     let backend = s

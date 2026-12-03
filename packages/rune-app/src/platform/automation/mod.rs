@@ -551,7 +551,11 @@ pub(crate) fn finish_pending_relaunch() {
 /// monitor refresh-rate queries (`EnumDisplaySettingsExW` on Windows) even while idle.
 pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     let bridge = global();
-    attach_compositor(app, &bridge).on_focus(|_s, focused, _tx| {
+    // The app hook runs as the window gains or loses focus, before the next frame, so a native
+    // menu pick that follows reads the window's focus as it is; the shell's own window-focus
+    // handler records the same state on the next frame.
+    attach_compositor(app, &bridge).on_focus(|s, focused, _tx| {
+        crate::shell::notifications::record_focus(s, focused);
         global().set_focused(focused);
         #[cfg(not(mobile))]
         super::window_restore::focus_changed(focused);

@@ -161,6 +161,11 @@ pub(crate) struct Panel {
 const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
+    /// Whether the one-time Mission delete confirmation covers the panel.
+    pub(crate) fn deleting(&self) -> bool {
+        self.one_time.deleting()
+    }
+
     pub(crate) fn is_composing(&self) -> bool {
         self.filter.is_composing() || self.calendars.is_composing() || self.one_time.is_composing()
     }
