@@ -206,7 +206,8 @@ pub unsafe fn jni_method(
 ///
 /// # Safety
 ///
-/// `env` is the current thread's `JNIEnv*`.
+/// `env` is the current thread's `JNIEnv*`; the returned reference is dropped before the current
+/// JNI local frame ends and before the thread detaches.
 pub unsafe fn new_jstring(env: *mut JNIEnv, text: &str) -> Option<LocalRef> {
     // Strip interior NULs defensively before converting to CString for `NewStringUTF`.
     let clean: String = text.chars().filter(|&c| c != '\0').collect();

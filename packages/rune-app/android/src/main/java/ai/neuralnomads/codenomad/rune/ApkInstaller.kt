@@ -32,6 +32,7 @@ object ApkInstaller {
     private class Waiting(val path: String, val sha256: String, var asked: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
+    private var app: Context? = null
     private var activity: WeakReference<Activity>? = null
     private var resumed = false
     private var attached = false
@@ -44,7 +45,12 @@ object ApkInstaller {
         this.activity = WeakReference(activity)
         if (!attached) {
             attached = true
-            nativeAttach(activity.applicationContext.cacheDir.absolutePath)
+            app = activity.applicationContext
+            val cache = activity.applicationContext.cacheDir
+            // An attempt this process did not start is over (Android may end the app when the user
+            // allows installs): its staged APK goes, and the update notice offers it again.
+            File(cache, STAGING).deleteRecursively()
+            nativeAttach(cache.absolutePath)
         }
     }
 
@@ -151,7 +157,7 @@ object ApkInstaller {
                 installer.openSession(id).use { session ->
                     val digest = MessageDigest.getInstance("SHA-256")
                     DigestInputStream(apk.inputStream(), digest).use { input ->
-                        session.openWrite("base.apk", 0, apk.length()).use { output ->
+                        session.openWrite("base.apk", 0, -1).use { output ->
                             input.copyTo(output)
                             session.fsync(output)
                         }
@@ -179,11 +185,19 @@ object ApkInstaller {
     }
 
     private fun fail(message: String) {
+        // A committed session may still wait for the user: it goes with the attempt.
+        if (session >= 0) {
+            val committed = session
+            runCatching { app?.packageManager?.packageInstaller?.abandonSession(committed) }
+        }
         session = -1
         waiting = null
         confirm = null
         if (attached) nativeOnFailed(attempt, message)
     }
+
+    /** The cache folder the native updater stages updates in. */
+    private const val STAGING = "codenomad-rune-updates"
 
     private external fun nativeAttach(cacheDir: String)
     private external fun nativeOnFailed(attempt: Long, message: String)

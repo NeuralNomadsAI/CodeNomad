@@ -40,7 +40,8 @@ pub fn ready() -> bool {
     HOST.lock().is_ok_and(|host| host.is_some())
 }
 
-/// The app's private cache folder, where an update is staged for the installer to read.
+/// The app's private cache folder, where an update is staged for the installer to read. Its name
+/// matches `ApkInstaller.STAGING`, which clears it when the process starts.
 pub fn staging_root() -> Option<PathBuf> {
     let host = HOST.lock().ok()?;
     Some(host.as_ref()?.cache.join("codenomad-rune-updates"))

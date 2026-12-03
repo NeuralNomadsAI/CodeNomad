@@ -112,10 +112,18 @@ impl Info {
         support_open.clear();
         let mut diagnostics = std::mem::take(&mut self.diagnostics);
         diagnostics.reset();
+        // An install under way keeps reporting here, so its outcome shows when Info reopens.
+        let updater_install = self.updater_install.take();
+        let updater_status = updater_install
+            .is_some()
+            .then(|| self.updater_status.take())
+            .flatten();
         *self = Self {
             release_open,
             support_open,
             diagnostics,
+            updater_install,
+            updater_status,
             ..Self::default()
         };
     }
