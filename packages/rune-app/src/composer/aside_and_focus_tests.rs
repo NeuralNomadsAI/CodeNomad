@@ -520,6 +520,84 @@ fn agent_selector_shows_subagent_badge_and_allows_selection_on_child_session() {
 }
 
 #[test]
+fn agent_selector_recovers_sessions_stuck_with_display_name() {
+    let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 800.0));
+    let (mut agent, jobs_rx, _confirm) = test_agent_ui();
+    agent.agents = vec![
+        Named {
+            id: "build".into(),
+            name: "Build".into(),
+            description: "Default builder".into(),
+            primary: true,
+            model: None,
+        },
+        Named {
+            id: "explore".into(),
+            name: "Explore".into(),
+            description: "Fast explorer".into(),
+            primary: false,
+            model: None,
+        },
+    ];
+    // Session previously saved with display name "Build" must still dispatch "build" when chosen.
+    agent.current_agent = Some("Build".into());
+    agent.directory = Some("/repo".into());
+    rt.update(|s, _| s.agent = Some(agent));
+    rt.frame(0.02);
+
+    click(&mut rt, "composer-agent-selector");
+    click(&mut rt, "agent-option-build");
+    let mut chosen = None;
+    while let Ok(job) = jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(agent_api::Action::Agent(id), _)
+        | crate::agent::Job::Act(agent_api::Action::AgentModel(id, _), _) = job
+        {
+            chosen = Some(id);
+        }
+    }
+    assert_eq!(
+        chosen.as_deref(),
+        Some("build"),
+        "re-selecting Build on a session saved as 'Build' must post the native 'build' id"
+    );
+
+    // Non-child session stuck with a subagent display name "Explore" keeps it selectable and repairable.
+    let (mut explore_agent, explore_jobs_rx, _explore_confirm) = test_agent_ui();
+    explore_agent.agents = vec![
+        Named {
+            id: "build".into(),
+            name: "Build".into(),
+            description: "Default builder".into(),
+            primary: true,
+            model: None,
+        },
+        Named {
+            id: "explore".into(),
+            name: "Explore".into(),
+            description: "Fast explorer".into(),
+            primary: false,
+            model: None,
+        },
+    ];
+    explore_agent.current_agent = Some("Explore".into());
+    explore_agent.directory = Some("/repo".into());
+    rt.update(|s, _| s.agent = Some(explore_agent));
+    rt.frame(0.02);
+    click(&mut rt, "composer-agent-selector");
+    assert!(rt.find("agent-option-explore").is_some());
+    click(&mut rt, "agent-option-explore");
+    let mut recovered = None;
+    while let Ok(job) = explore_jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(agent_api::Action::Agent(id), _)
+        | crate::agent::Job::Act(agent_api::Action::AgentModel(id, _), _) = job
+        {
+            recovered = Some(id);
+        }
+    }
+    assert_eq!(recovered.as_deref(), Some("explore"));
+}
+
+#[test]
 fn model_selector_shows_friendly_names_filters_provider_slash_id_and_disables_favorites_while_searching()
  {
     crate::strings::with_locale("en", || {

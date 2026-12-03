@@ -282,6 +282,106 @@ fn apply_agent_switches_and_confirms_session_agent() {
 }
 
 #[test]
+fn apply_agent_posts_native_ids_and_recovers_sessions_saved_with_display_names() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let current_agent = Arc::new(Mutex::new(String::from("Build")));
+    let posted_bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let current_srv = current_agent.clone();
+    let posted_srv = posted_bodies.clone();
+    let stop_srv = stop.clone();
+    let handle = std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let (first, body) = loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break (String::new(), String::new());
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..pos]).into_owned();
+                    let content_len = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= pos + 4 + content_len {
+                        let first = head.lines().next().unwrap_or("").to_owned();
+                        let body = String::from_utf8_lossy(&raw[pos + 4..pos + 4 + content_len])
+                            .into_owned();
+                        break (first, body);
+                    }
+                }
+            };
+            let reply = if first.contains("/api/agent") {
+                r#"{"location":{"directory":"/repo"},"data":[{"id":"build","name":"Build","mode":"primary"},{"id":"plan","name":"Plan","mode":"primary"},{"id":"my-Custom_Agent","name":"My Custom Agent","mode":"primary"},{"id":"explore","name":"Explore","mode":"subagent"}]}"#.to_string()
+            } else if first.starts_with("POST ") && first.contains("/session/ses_a/agent ") {
+                let payload: Value = serde_json::from_str(&body).unwrap();
+                posted_srv.lock().unwrap().push(payload.clone());
+                *current_srv.lock().unwrap() =
+                    payload["agent"].as_str().unwrap_or_default().to_owned();
+                r#"{"ok":true}"#.to_string()
+            } else {
+                let agent = current_srv.lock().unwrap().clone();
+                format!(
+                    r#"{{"data":{{"id":"ses_a","location":{{"directory":"/repo"}},"agent":"{agent}","model":{{"id":"m1","providerID":"p1"}},"time":{{"busy":0,"idle":1}}}}}}"#
+                )
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let backend = test_backend(addr, "ses_a");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Display name must never be accepted as an agent ID.
+    assert!(rt.block_on(backend.apply_agent("Plan")).is_err());
+
+    // Repair a session previously saved with display name "Build" -> "build".
+    let (snap, _) = rt.block_on(backend.apply_agent("build")).unwrap();
+    assert_eq!(snap.agent.as_deref(), Some("build"));
+
+    // Preserve exact case-sensitive custom agent IDs verbatim.
+    let (snap, _) = rt.block_on(backend.apply_agent("my-Custom_Agent")).unwrap();
+    assert_eq!(snap.agent.as_deref(), Some("my-Custom_Agent"));
+
+    // Repair a root session previously saved with a subagent display name "Explore" -> "explore".
+    *current_agent.lock().unwrap() = "Explore".into();
+    let (snap, _) = rt.block_on(backend.apply_agent("explore")).unwrap();
+    assert_eq!(snap.agent.as_deref(), Some("explore"));
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    handle.join().unwrap();
+
+    assert_eq!(
+        *posted_bodies.lock().unwrap(),
+        vec![
+            json!({"agent": "build"}),
+            json!({"agent": "my-Custom_Agent"}),
+            json!({"agent": "explore"}),
+        ]
+    );
+}
+
+#[test]
 fn interrupt_posts_resume_true() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
