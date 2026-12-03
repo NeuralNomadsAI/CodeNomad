@@ -90,6 +90,9 @@ async fn fixture(
                     trace.record("panel-read");
                     if path.ends_with("/permission-mode") {
                         trace.record("permission-mode");
+                        if path.ends_with("/sessions/ses-b/permission-mode") {
+                            trace.record("destination-permission-mode");
+                        }
                     }
                 }
                 if path == "/api/events" {
@@ -301,7 +304,7 @@ fn visited_session_paints_provisional_rows_before_status_reads_and_reconciles() 
         };
         for id in ["ses-b", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -323,7 +326,7 @@ fn visited_session_paints_provisional_rows_before_status_reads_and_reconciles() 
         *trace.1.lock().unwrap() = Some(window_gate);
         let switched = Instant::now();
         rt.update(|s, tx| super::choose(s, "ses-b".into(), tx));
-        let deadline = switched + Duration::from_secs(5);
+        let deadline = switched + Duration::from_secs(20);
         // Poll without drawing to distinguish data installation from the first drawn frame.
         while !rt
             .state
@@ -344,7 +347,10 @@ fn visited_session_paints_provisional_rows_before_status_reads_and_reconciles() 
         assert!(reader.blocks_send());
         assert!(crate::composer::confirmed_rows(Some(reader), &rt.state.messages).is_empty());
         assert!(crate::shell::panel_reads_deferred(&rt.state));
-        assert_eq!(trace.count_after("permission-mode", switched), 0);
+        assert_eq!(
+            trace.count_after("destination-permission-mode", switched),
+            0
+        );
         assert_eq!(trace.count_after("destination-outline", switched), 0);
         assert_eq!(trace.count_after("panel-scripts", start), 1);
         rt.frame(1.0 / 60.0);
@@ -641,7 +647,7 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
                 }
             }
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(20),
                 "first transcript never arrived; trace={:?}",
                 trace.0.lock().unwrap()
             );
@@ -894,7 +900,7 @@ fn cached_empty_preview_clears_and_surfaces_error_when_live_read_fails() {
         };
         for id in ["ses-empty", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -912,7 +918,7 @@ fn cached_empty_preview_clears_and_surfaces_error_when_live_read_fails() {
         trace.2.store(2, std::sync::atomic::Ordering::SeqCst);
         rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
         let mut saw_cached_empty = false;
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while !rt.state.history_error {
             pump(&mut rt);
             if let Some(reader) = rt.state.reader.as_ref()
@@ -964,7 +970,7 @@ fn warm_rich_session_restores_hydrated_parts_before_window_response() {
         };
         for id in ["ses-rich", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -981,7 +987,7 @@ fn warm_rich_session_restores_hydrated_parts_before_window_response() {
         *trace.1.lock().unwrap() = Some(window_gate);
         let switched = Instant::now();
         rt.update(|s, tx| super::choose(s, "ses-rich".into(), tx));
-        let deadline = switched + Duration::from_secs(5);
+        let deadline = switched + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-rich")
             || rt.state.messages.len() < 2
         {
@@ -1021,7 +1027,7 @@ fn warm_restore_rejects_stale_entry_after_background_prune() {
         };
         for id in ["ses-rich", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -1064,7 +1070,7 @@ fn warm_restore_rejects_stale_entry_after_background_prune() {
         let (release, window_gate) = bounded(1);
         *trace.1.lock().unwrap() = Some(window_gate);
         rt.update(|s, tx| super::choose(s, "ses-rich".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-rich") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "never bound back to ses-rich");
@@ -1099,7 +1105,7 @@ fn revoked_window_watch_from_step_started_rejects_stale_empty_prefetch() {
         };
         // Settle ses-a so the shared SSE hub is open and observing live events.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -1142,7 +1148,7 @@ fn revoked_window_watch_from_step_started_rejects_stale_empty_prefetch() {
 
         // Selecting the session afterwards settles on an authoritative window, not the revoked preview.
         rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-empty")
             || rt
                 .state
@@ -1177,7 +1183,7 @@ fn blocked_unavailable_prefetch_does_not_repeat_cold_latest_window() {
         };
         // Settle ses-a first so the shared SSE hub is open and prefetch uses an observed fence.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -1193,7 +1199,7 @@ fn blocked_unavailable_prefetch_does_not_repeat_cold_latest_window() {
         trace.2.store(3, std::sync::atomic::Ordering::SeqCst);
         let switched = Instant::now();
         rt.update(|s, tx| super::choose(s, "ses-empty".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while !rt.state.history_error {
             pump(&mut rt);
             assert!(

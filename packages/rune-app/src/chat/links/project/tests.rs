@@ -431,11 +431,13 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
             rt.frame(0.02);
         };
         let plain_click = |rt: &mut Runtime<crate::State>, href: &str| {
-            let (x, y) = link_center(rt, href);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(0.02);
-            poll_open(rt);
+            crate::strings::with_locale("en", || {
+                let (x, y) = link_center(rt, href);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.02);
+                poll_open(rt);
+            });
         };
 
         // Folders and non-text media files open with the system without opening the file reader.

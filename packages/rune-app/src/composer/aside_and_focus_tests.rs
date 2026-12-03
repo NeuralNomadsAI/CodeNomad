@@ -522,120 +522,122 @@ fn agent_selector_shows_subagent_badge_and_allows_selection_on_child_session() {
 #[test]
 fn model_selector_shows_friendly_names_filters_provider_slash_id_and_disables_favorites_while_searching()
  {
-    let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 800.0));
-    let (mut agent, _jobs_rx, _confirm) = test_agent_ui();
-    agent
-        .provider_names
-        .insert("anthropic".into(), "Anthropic".into());
-    agent
-        .provider_names
-        .insert("openai".into(), "OpenAI".into());
-    agent.models = vec![
-        agent_api::Model {
-            reference: json!({ "providerID": "anthropic", "id": "claude-sonnet" }),
-            label: "Anthropic · Claude Sonnet".into(),
-            included: false,
-            limit: None,
-        },
-        agent_api::Model {
-            reference: json!({ "providerID": "openai", "id": "gpt-5" }),
-            label: "OpenAI · GPT-5".into(),
-            included: false,
-            limit: None,
-        },
-    ];
-    agent.current = Some(json!({ "providerID": "anthropic", "id": "claude-sonnet" }));
+    crate::strings::with_locale("en", || {
+        let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 800.0));
+        let (mut agent, _jobs_rx, _confirm) = test_agent_ui();
+        agent
+            .provider_names
+            .insert("anthropic".into(), "Anthropic".into());
+        agent
+            .provider_names
+            .insert("openai".into(), "OpenAI".into());
+        agent.models = vec![
+            agent_api::Model {
+                reference: json!({ "providerID": "anthropic", "id": "claude-sonnet" }),
+                label: "Anthropic · Claude Sonnet".into(),
+                included: false,
+                limit: None,
+            },
+            agent_api::Model {
+                reference: json!({ "providerID": "openai", "id": "gpt-5" }),
+                label: "OpenAI · GPT-5".into(),
+                included: false,
+                limit: None,
+            },
+        ];
+        agent.current = Some(json!({ "providerID": "anthropic", "id": "claude-sonnet" }));
 
-    rt.update(|s, _| {
-        s.agent = Some(agent);
-        crate::settings::toggle_favorite_model(s, "anthropic", "claude-sonnet");
+        rt.update(|s, _| {
+            s.agent = Some(agent);
+            crate::settings::toggle_favorite_model(s, "anthropic", "claude-sonnet");
+        });
+        rt.frame(0.02);
+
+        // Friendly provider name and provider/id in aria-label and tooltip.
+        let expected_aria = catalogue::format(
+            "en",
+            "modelSelector.trigger.ariaLabel",
+            &[
+                ("model", "Claude Sonnet"),
+                ("provider", "Anthropic"),
+                ("id", "anthropic/claude-sonnet"),
+            ],
+        );
+        let tree = rt.accessibility_json();
+        let trigger = node(&tree, "composer-model-selector").expect("model trigger");
+        assert_eq!(trigger["name"], expected_aria);
+        let tip = help(&rt, "composer-model-selector").expect("model tooltip");
+        assert!(
+            tip.contains("Anthropic") && tip.contains("anthropic/claude-sonnet"),
+            "tooltip should include friendly provider name and full id: {tip}"
+        );
+
+        // Open picker, confirm provider_id/model_id search matches, and favorites toggle is disabled during search.
+        click(&mut rt, "composer-model-selector");
+        let before_search = rt.accessibility_json();
+        let fav_before = node(&before_search, "model-favorites-toggle").expect("favorites toggle");
+        assert!(
+            !has_state(fav_before, "disabled"),
+            "favorites toggle should be enabled when search is empty"
+        );
+
+        rt.update(|s, _| {
+            if let Some(a) = s.agent.as_mut() {
+                *a.search = TextEdit::new("openai/gpt-5");
+            }
+        });
+        rt.frame(0.02);
+
+        let during_search = rt.accessibility_json();
+        let fav_during = node(&during_search, "model-favorites-toggle").expect("favorites toggle");
+        assert!(
+            has_state(fav_during, "disabled"),
+            "favorites toggle must be disabled while searching"
+        );
+        assert!(
+            rt.find(&format!(
+                "model-{}",
+                json!({ "providerID": "openai", "id": "gpt-5" })
+            ))
+            .is_some(),
+            "searching by provider_id/model_id must match the model"
+        );
+        assert!(
+            rt.find(&format!(
+                "model-{}",
+                json!({ "providerID": "anthropic", "id": "claude-sonnet" })
+            ))
+            .is_none(),
+            "non-matching model should be filtered out"
+        );
+
+        // Unavailable current model shows modelSelector.unavailableModel and friendly provider name.
+        rt.update(|s, _| {
+            if let Some(a) = s.agent.as_mut() {
+                a.picker = false;
+                a.current = Some(json!({ "providerID": "openai", "id": "retired-1" }));
+            }
+        });
+        rt.frame(0.02);
+        let unavailable_name = catalogue::format(
+            "en",
+            "modelSelector.unavailableModel",
+            &[("model", "retired-1")],
+        );
+        let unavailable_aria = catalogue::format(
+            "en",
+            "modelSelector.trigger.ariaLabel",
+            &[
+                ("model", unavailable_name.as_str()),
+                ("provider", "OpenAI"),
+                ("id", "openai/retired-1"),
+            ],
+        );
+        assert_eq!(
+            node(&rt.accessibility_json(), "composer-model-selector").unwrap()["name"],
+            unavailable_aria
+        );
     });
-    rt.frame(0.02);
-
-    // Friendly provider name and provider/id in aria-label and tooltip.
-    let expected_aria = catalogue::format(
-        "en",
-        "modelSelector.trigger.ariaLabel",
-        &[
-            ("model", "Claude Sonnet"),
-            ("provider", "Anthropic"),
-            ("id", "anthropic/claude-sonnet"),
-        ],
-    );
-    let tree = rt.accessibility_json();
-    let trigger = node(&tree, "composer-model-selector").expect("model trigger");
-    assert_eq!(trigger["name"], expected_aria);
-    let tip = help(&rt, "composer-model-selector").expect("model tooltip");
-    assert!(
-        tip.contains("Anthropic") && tip.contains("anthropic/claude-sonnet"),
-        "tooltip should include friendly provider name and full id: {tip}"
-    );
-
-    // Open picker, confirm provider_id/model_id search matches, and favorites toggle is disabled during search.
-    click(&mut rt, "composer-model-selector");
-    let before_search = rt.accessibility_json();
-    let fav_before = node(&before_search, "model-favorites-toggle").expect("favorites toggle");
-    assert!(
-        !has_state(fav_before, "disabled"),
-        "favorites toggle should be enabled when search is empty"
-    );
-
-    rt.update(|s, _| {
-        if let Some(a) = s.agent.as_mut() {
-            *a.search = TextEdit::new("openai/gpt-5");
-        }
-    });
-    rt.frame(0.02);
-
-    let during_search = rt.accessibility_json();
-    let fav_during = node(&during_search, "model-favorites-toggle").expect("favorites toggle");
-    assert!(
-        has_state(fav_during, "disabled"),
-        "favorites toggle must be disabled while searching"
-    );
-    assert!(
-        rt.find(&format!(
-            "model-{}",
-            json!({ "providerID": "openai", "id": "gpt-5" })
-        ))
-        .is_some(),
-        "searching by provider_id/model_id must match the model"
-    );
-    assert!(
-        rt.find(&format!(
-            "model-{}",
-            json!({ "providerID": "anthropic", "id": "claude-sonnet" })
-        ))
-        .is_none(),
-        "non-matching model should be filtered out"
-    );
-
-    // Unavailable current model shows modelSelector.unavailableModel and friendly provider name.
-    rt.update(|s, _| {
-        if let Some(a) = s.agent.as_mut() {
-            a.picker = false;
-            a.current = Some(json!({ "providerID": "openai", "id": "retired-1" }));
-        }
-    });
-    rt.frame(0.02);
-    let unavailable_name = catalogue::format(
-        "en",
-        "modelSelector.unavailableModel",
-        &[("model", "retired-1")],
-    );
-    let unavailable_aria = catalogue::format(
-        "en",
-        "modelSelector.trigger.ariaLabel",
-        &[
-            ("model", unavailable_name.as_str()),
-            ("provider", "OpenAI"),
-            ("id", "openai/retired-1"),
-        ],
-    );
-    assert_eq!(
-        node(&rt.accessibility_json(), "composer-model-selector").unwrap()["name"],
-        unavailable_aria
-    );
 }
 
 #[test]

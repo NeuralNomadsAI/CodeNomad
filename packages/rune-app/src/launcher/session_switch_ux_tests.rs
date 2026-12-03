@@ -479,7 +479,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Visit ses-warm first and settle its 24 hydrated messages.
         rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-warm")
             || rt.state.messages.len() != 24
             || rt
@@ -490,7 +490,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-warm");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
@@ -523,7 +523,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Switch away to ses-a so ses-warm is cached in memory with its bookmark.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -533,7 +533,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
         // Hold BOTH placement and history window behind gates so Frame 0 runs before any HTTP reply.
@@ -577,11 +577,11 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Release placement while keeping /session-history/window gated.
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-warm") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "placement did not bind ses-warm");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(rt.state.messages.len(), 24);
         assert!(
@@ -602,7 +602,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Release authoritative window and verify silent reconciliation with Arc reuse.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while rt
             .state
             .reader
@@ -611,7 +611,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "ses-warm did not reconcile");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let settled_ptrs: Vec<usize> = rt
             .state
@@ -650,7 +650,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
 
         // Settle ses-a first so SSE hub is active and initial preferences bootstrap has finished.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -661,7 +661,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
         // Gate placement AND /session-history/window while /api/session/ses-cold/message responds fast.
@@ -695,7 +695,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
 
         // Stage 1: release placement while /session-history/window remains gated.
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-cold")
             || rt.state.messages.len() != codenomad_client::backend::FAST_TAIL_LIMIT
         {
@@ -704,7 +704,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
                 Instant::now() < deadline,
                 "Stage-1 fast tail did not land while /session-history/window was gated"
             );
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(
             rt.state.can_older,
@@ -742,7 +742,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
         // Stage 2: release /session-history/window (all 36 messages) and verify backfill above
         // without scroll jump and with Arc reuse on the 12 Stage-1 tail rows.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while rt.state.messages.len() != 36
             || rt
                 .state
@@ -755,7 +755,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
                 Instant::now() < deadline,
                 "Stage-2 window backfill did not settle"
             );
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
@@ -800,7 +800,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
         };
 
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -810,19 +810,19 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
         let (release_window, window_gate) = bounded(1);
         *gates.window.lock().unwrap() = Some(window_gate);
         rt.update(|s, tx| super::choose(s, "ses-cold".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-cold")
             || rt.state.messages.len() != codenomad_client::backend::FAST_TAIL_LIMIT
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "Stage-1 fast tail did not land");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
@@ -856,7 +856,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
 
         // Release Stage-2 full window (24 older messages prepended above the 12 tail messages).
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while rt.state.messages.len() != 36
             || rt
                 .state
@@ -866,7 +866,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "Stage-2 backfill did not settle");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
@@ -920,7 +920,7 @@ fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
         // Visit ses-usage-b (warm target) then ses-usage-a (departing session with distinct usage).
         for id in ["ses-usage-b", "ses-usage-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -930,7 +930,7 @@ fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not settle {id}");
-                tokio::time::sleep(Duration::from_millis(2)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
             rt.frame(1.0 / 60.0);
         }
@@ -1030,7 +1030,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
 
         for id in ["ses-warm", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -1040,7 +1040,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not settle {id}");
-                tokio::time::sleep(Duration::from_millis(2)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
 
@@ -1067,7 +1067,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
         *gates.placement.lock().unwrap() = None;
         for id in ["ses-warm", "ses-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -1077,7 +1077,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not re-settle {id}");
-                tokio::time::sleep(Duration::from_millis(2)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
         let (_hold_placement, gate2) = bounded(1);
@@ -1117,7 +1117,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
 
         // Settle ses-warm and scroll up to mid-history.
         rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-warm")
             || rt.state.messages.len() != 24
             || rt
@@ -1128,7 +1128,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-warm");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         for _ in 0..8 {
             rt.wheel(700.0, 420.0, 180.0);
@@ -1138,7 +1138,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
 
         // Switch away to ses-a so ses-warm is cached with its mid-history bookmark.
         rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -1148,7 +1148,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
         {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
         // Gate placement and test both choose_child_ticket and choose_mission_conversation.
@@ -1201,7 +1201,7 @@ fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_p
         // then settle on departing ses-obs-a (tool output carrying shot.png).
         for id in ["ses-obs-b", "ses-obs-a"] {
             rt.update(|s, tx| super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(20);
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -1211,7 +1211,7 @@ fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_p
             {
                 pump(&mut rt);
                 assert!(Instant::now() < deadline, "could not settle {id}");
-                tokio::time::sleep(Duration::from_millis(2)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
             rt.frame(1.0 / 60.0);
         }

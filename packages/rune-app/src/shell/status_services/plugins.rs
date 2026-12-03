@@ -1786,8 +1786,9 @@ mod tests {
             );
 
             // 4. Stale pre-PATCH GET now replies with REV_A / enabled -> must NOT overwrite REV_B / disabled.
-            stale_get
-                .reply(200, missions_snapshot_json("/repo", true, REV_A))
+            // The cancelled client socket may already be closed, so ignore write-side EOF/reset.
+            let _ = stale_get
+                .try_reply(200, missions_snapshot_json("/repo", true, REV_A))
                 .await;
             tokio::time::sleep(Duration::from_millis(20)).await;
             let _ = panel.poll(2.1, &reads, &wake, &mut tx);

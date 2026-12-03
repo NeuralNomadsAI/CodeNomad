@@ -179,7 +179,12 @@ fn task_card_surfaces_agent_and_model_metadata_chips() {
         msg_model_only.into(),
     ];
 
-    let mut rt = Runtime::new(state, crate::view, (960.0, 900.0), Env::new(false, 1.0));
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
     rt.frame(0.0);
     let tree = rt.accessibility_json().to_string();
     assert!(
@@ -198,50 +203,53 @@ fn task_card_surfaces_agent_and_model_metadata_chips() {
 
 #[test]
 fn header_meta_formats_all_agent_and_model_variants() {
-    use crate::{content::Part, history};
-    use serde_json::json;
+    crate::strings::with_locale("en", || {
+        use crate::{content::Part, history};
+        use serde_json::json;
 
-    let make = |input, metadata| {
-        let msg = history::decode_message(&json!({
-            "id": "m",
-            "type": "assistant",
-            "time": { "completed": 1 },
-            "content": [{
-                "type": "tool",
-                "id": "t",
-                "name": "task",
-                "state": {
-                    "status": "completed",
-                    "input": input,
-                    "metadata": metadata
-                }
-            }]
-        }))
-        .unwrap();
-        match &msg.parts[0] {
-            Part::Tool(tool) => std::sync::Arc::clone(tool),
-            _ => panic!("expected tool part"),
-        }
-    };
+        let make = |input, metadata| {
+            let msg = history::decode_message(&json!({
+                "id": "m",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{
+                    "type": "tool",
+                    "id": "t",
+                    "name": "task",
+                    "state": {
+                        "status": "completed",
+                        "input": input,
+                        "metadata": metadata
+                    }
+                }]
+            }))
+            .unwrap();
+            match &msg.parts[0] {
+                Part::Tool(tool) => std::sync::Arc::clone(tool),
+                _ => panic!("expected tool part"),
+            }
+        };
 
-    assert_eq!(super::header_meta(&make(json!({}), json!({}))), None);
-    assert_eq!(
-        super::header_meta(&make(
-            json!({ "agent": "general", "model": "google/gemini-2.5-pro" }),
-            json!({})
-        ))
-        .as_deref(),
-        Some("Agent: general • Model: google/gemini-2.5-pro")
-    );
-    assert_eq!(
-        super::header_meta(&make(json!({}), json!({ "model": { "modelID": "o3" } }))).as_deref(),
-        Some("Model: o3")
-    );
-    assert_eq!(
-        super::header_meta(&make(
-            json!({ "subagent_type": "   " }),
-            json!({ "model": { "providerID": "  ", "modelID": "" } })
-        )),
-        None
-    );
+        assert_eq!(super::header_meta(&make(json!({}), json!({}))), None);
+        assert_eq!(
+            super::header_meta(&make(
+                json!({ "agent": "general", "model": "google/gemini-2.5-pro" }),
+                json!({})
+            ))
+            .as_deref(),
+            Some("Agent: general • Model: google/gemini-2.5-pro")
+        );
+        assert_eq!(
+            super::header_meta(&make(json!({}), json!({ "model": { "modelID": "o3" } })))
+                .as_deref(),
+            Some("Model: o3")
+        );
+        assert_eq!(
+            super::header_meta(&make(
+                json!({ "subagent_type": "   " }),
+                json!({ "model": { "providerID": "  ", "modelID": "" } })
+            )),
+            None
+        );
+    });
 }
