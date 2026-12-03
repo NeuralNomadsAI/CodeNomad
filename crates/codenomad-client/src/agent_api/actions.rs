@@ -143,11 +143,13 @@ impl Backend {
             .as_str()
             .ok_or("agent catalogue changed")?;
         let is_child = !session["data"]["parentID"].is_null();
-        let current_agent = session["data"]["agent"].as_str();
         let rows = self
             .prompt_agent_catalog(directory)
             .await
             .ok_or("agent catalogue changed")?;
+        let current_agent = session["data"]["agent"]
+            .as_str()
+            .map(|value| crate::prompt_catalogue::resolve_agent_id(&rows, value));
         let allowed = rows.iter().any(|entry| {
             entry.id == agent
                 && (is_child || entry.primary || current_agent == Some(entry.id.as_str()))

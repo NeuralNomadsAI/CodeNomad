@@ -392,7 +392,10 @@ impl Ui {
         &self,
         is_child: bool,
     ) -> Vec<&codenomad_client::prompt_catalogue::Named> {
-        let current = self.current_agent.as_deref();
+        let current = self
+            .current_agent
+            .as_deref()
+            .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&self.agents, value));
         self.agents
             .iter()
             .filter(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
