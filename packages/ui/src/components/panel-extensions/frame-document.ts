@@ -1,8 +1,9 @@
-import { OFFLINE_FRAME_CSP, OFFLINE_FRAME_SANDBOX, offlineHtmlDocument } from "../../lib/offline-html-frame"
+import { OFFLINE_FRAME_CSP, OFFLINE_FRAME_PERMISSIONS, OFFLINE_FRAME_SANDBOX, offlineHtmlDocument } from "../../lib/offline-html-frame"
 
 // Put policy and bridge before all author bytes. Additional CSPs can only restrict it.
 export const PANEL_EXTENSION_SANDBOX = OFFLINE_FRAME_SANDBOX
 export const PANEL_EXTENSION_CSP = OFFLINE_FRAME_CSP
+export const PANEL_EXTENSION_PERMISSIONS = OFFLINE_FRAME_PERMISSIONS
 
 export type PanelExtensionApiVersion = 1 | 2 | 3 | 4
 
