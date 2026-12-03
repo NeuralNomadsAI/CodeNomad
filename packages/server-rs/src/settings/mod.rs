@@ -387,7 +387,7 @@ fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_o
         && name == "server"
         && let Some(map) = value.as_object()
     {
-        app.releases.set_feed(crate::meta::update_feed(map));
+        app.releases.record_feed(crate::meta::update_feed(map), &app.settings.location.config);
     }
     let (event_type, value) = match kind {
         Kind::Config => ("storage.configChanged", sanitized(name, value)),

@@ -1,8 +1,9 @@
 //! Background offer for the Preview feed, separate from the desktop installer.
 use std::{
     cmp::Ordering,
+    path::Path,
     sync::{LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use reqwest::{Client, Url};
@@ -10,17 +11,48 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    Shared,
-    config::VERSION,
-    settings::{Kind, Settings},
-};
+use crate::{Shared, config::VERSION, settings::Settings};
 
 const REPO: &str = "NeuralNomadsAI/CodeNomad";
 const INTERVAL: Duration = Duration::from_secs(15 * 60);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfigStamp {
+    Missing,
+    Present {
+        len: u64,
+        modified: SystemTime,
+        #[cfg(unix)]
+        dev: u64,
+        #[cfg(unix)]
+        ino: u64,
+    },
+}
+
+impl ConfigStamp {
+    fn read(path: &Path) -> Option<Self> {
+        match std::fs::metadata(path) {
+            Ok(meta) => {
+                let modified = meta.modified().ok()?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    Some(Self::Present { len: meta.len(), modified, dev: meta.dev(), ino: meta.ino() })
+                }
+                #[cfg(not(unix))]
+                {
+                    Some(Self::Present { len: meta.len(), modified })
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(Self::Missing),
+            Err(_) => None,
+        }
+    }
+}
+
 struct State {
     feed: &'static str,
+    config_stamp: Option<ConfigStamp>,
     update: Option<Value>,
     rune_update: Option<Value>,
     latest_stable: Option<(String, String)>,
@@ -57,10 +89,13 @@ impl Drop for InFlightGuard {
 
 impl Monitor {
     pub(crate) fn new(settings: &Settings) -> Self {
-        let feed = read_feed(settings);
+        let (feed, config_stamp) = settings.with_server_owner_locked(|server| {
+            (super::update_feed(server), ConfigStamp::read(&settings.location.config))
+        });
         Self {
             state: Mutex::new(State {
                 feed,
+                config_stamp,
                 update: (feed == "stable").then_some(Value::Null),
                 rune_update: None,
                 latest_stable: None,
@@ -82,32 +117,50 @@ impl Monitor {
     }
 
     pub(crate) fn update_feed(&self, settings: &Settings) {
+        if let Some(stamp) = ConfigStamp::read(&settings.location.config)
+            && self.state.lock().unwrap().config_stamp == Some(stamp)
+        {
+            return;
+        }
         settings.with_server_owner_locked(|server| {
-            self.set_feed(super::update_feed(server));
+            let stamp = ConfigStamp::read(&settings.location.config);
+            let feed = super::update_feed(server);
+            let mut state = self.state.lock().unwrap();
+            state.config_stamp = stamp;
+            apply_feed(&mut state, &self.changed, feed);
         });
     }
 
+    pub(crate) fn record_feed(&self, feed: &'static str, config_path: &Path) {
+        let stamp = ConfigStamp::read(config_path);
+        let mut state = self.state.lock().unwrap();
+        state.config_stamp = stamp;
+        apply_feed(&mut state, &self.changed, feed);
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_feed(&self, feed: &'static str) {
         let mut state = self.state.lock().unwrap();
-        if state.feed != feed {
-            state.feed = feed;
-            state.generation = state.generation.wrapping_add(1);
-            if feed == "stable" {
-                state.update = Some(Value::Null);
-                state.rune_update = state.latest_stable_rune.clone();
-                state.stable_due = !state.stable_checked && state.in_flight == 0;
-            } else {
-                state.update = None;
-                state.rune_update = None;
-                state.stable_due = false;
-            }
-            self.changed.notify_one();
-        }
+        state.config_stamp = None;
+        apply_feed(&mut state, &self.changed, feed);
     }
 }
 
-fn read_feed(settings: &Settings) -> &'static str {
-    super::update_feed(&settings.owner(Kind::Config, "server"))
+fn apply_feed(state: &mut State, changed: &Notify, feed: &'static str) {
+    if state.feed != feed {
+        state.feed = feed;
+        state.generation = state.generation.wrapping_add(1);
+        if feed == "stable" {
+            state.update = Some(Value::Null);
+            state.rune_update = state.latest_stable_rune.clone();
+            state.stable_due = !state.stable_checked && state.in_flight == 0;
+        } else {
+            state.update = None;
+            state.rune_update = None;
+            state.stable_due = false;
+        }
+        changed.notify_one();
+    }
 }
 
 pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
@@ -928,6 +981,58 @@ mod tests {
         assert_eq!(update, Some(Value::Null));
         assert_eq!(rune_update, Some(cached_offer));
         assert!(!monitor.state.lock().unwrap().stable_due);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn update_feed_caches_config_stamp_and_reloads_on_external_changes() {
+        let dir = crate::shared::test_dir("releases-config-stamp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.yaml");
+        let settings = Settings::new(crate::settings::document::Location::resolve(config_path.to_str().unwrap()));
+        let monitor = Monitor::new(&settings);
+        let default_feed = crate::meta::resolve_update_feed(None, VERSION);
+        assert_eq!(monitor.snapshot().0, default_feed);
+
+        // Unchanged missing config hits the stamp cache without acquiring settings.write.
+        {
+            let _guard = settings.lock_write_for_test();
+            monitor.update_feed(&settings);
+        }
+        assert_eq!(monitor.snapshot().0, default_feed);
+
+        // Creating config.yaml externally invalidates Missing -> Present and reloads the feed.
+        std::fs::write(&config_path, "server:\n  updateFeed: alpha\n").unwrap();
+        monitor.update_feed(&settings);
+        assert_eq!(monitor.snapshot().0, "alpha");
+        {
+            let _guard = settings.lock_write_for_test();
+            monitor.update_feed(&settings);
+        }
+
+        // External edit changes length/mtime and reloads immediately.
+        std::fs::write(&config_path, "server:\n  updateFeed: preview\n").unwrap();
+        monitor.update_feed(&settings);
+        assert_eq!(monitor.snapshot().0, "preview");
+
+        // Internal commit recorded via record_feed stays cached on the next /api/meta read.
+        std::fs::write(&config_path, "server:\n  updateFeed: stable\n").unwrap();
+        monitor.record_feed("stable", &config_path);
+        assert_eq!(monitor.snapshot().0, "stable");
+        {
+            let _guard = settings.lock_write_for_test();
+            monitor.update_feed(&settings);
+        }
+
+        // Deleting config.yaml externally reverts to the default feed and caches Missing.
+        std::fs::remove_file(&config_path).unwrap();
+        monitor.update_feed(&settings);
+        assert_eq!(monitor.snapshot().0, default_feed);
+        {
+            let _guard = settings.lock_write_for_test();
+            monitor.update_feed(&settings);
+        }
 
         let _ = std::fs::remove_dir_all(dir);
     }
