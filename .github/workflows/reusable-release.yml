@@ -103,29 +103,36 @@ jobs:
             echo "Release $TAG already exists (id=${EXISTING_ID})"
             echo "release_id=${EXISTING_ID}" >> "$GITHUB_OUTPUT"
           else
-            args=(--target "$TARGET" --title "$TAG" --generate-notes)
+            payload_args=(
+              -f tag_name="$TAG"
+              -f target_commitish="$TARGET"
+              -f name="$TAG"
+              -F generate_release_notes=true
+            )
 
             if [ -n "${RUNE_REF}" ]; then
-              args+=(--draft)
+              payload_args+=(-F draft=true)
+            else
+              payload_args+=(-F draft=false)
             fi
 
             if [ "${IS_PRERELEASE}" = "true" ]; then
-              args+=(--prerelease)
+              payload_args+=(-F prerelease=true)
             else
+              payload_args+=(-F prerelease=false)
               pr_body="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
                 | node .github/scripts/release-pr-notes.cjs "${GITHUB_SHA}")"
               if [ -n "$pr_body" ]; then
-                args+=(--notes "$pr_body")
+                payload_args+=(-f body="$pr_body")
               fi
             fi
 
-            gh release create "$TAG" "${args[@]}"
-            CREATED_ID=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              | jq -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0].id // empty')
+            CREATED_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" "${payload_args[@]}" --jq '.id')
             if ! [[ "$CREATED_ID" =~ ^[0-9]+$ ]]; then
               echo "Failed to resolve created GitHub release id for $TAG" >&2
               exit 1
             fi
+            echo "Created release $TAG (id=${CREATED_ID})"
             echo "release_id=${CREATED_ID}" >> "$GITHUB_OUTPUT"
           fi
 
