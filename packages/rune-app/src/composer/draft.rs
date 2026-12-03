@@ -61,10 +61,13 @@ impl Attachment {
 }
 
 fn token_ranges<'a>(text: &'a str, token: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    // `@` mentions need word boundaries; bracketed `[Image #N]` markers delimit themselves.
+    let bracketed = token.starts_with('[') && token.ends_with(']');
     text.match_indices(token).filter_map(move |(start, found)| {
         let end = start + found.len();
-        (mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace))
-            .then_some(start..end)
+        (bracketed
+            || mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace))
+        .then_some(start..end)
     })
 }
 

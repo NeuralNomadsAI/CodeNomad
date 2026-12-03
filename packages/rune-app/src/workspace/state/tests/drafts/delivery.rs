@@ -97,7 +97,10 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
     let attachments = &rt.state.composer.draft.attachments;
     assert_eq!(attachments.len(), 1, "{attachments:?}");
     let crate::composer::draft::Attachment::Device {
-        name, mime, bytes, ..
+        name,
+        mime,
+        bytes,
+        token,
     } = &attachments[0]
     else {
         panic!("{attachments:?}")
@@ -107,6 +110,58 @@ fn an_image_pasted_from_the_field_menu_is_attached() {
         ("clipboard.png", "image/png")
     );
     assert_eq!(&bytes[..], image.png());
+    assert_eq!(token.as_deref(), Some("[Image #1]"));
+    assert_eq!(rt.state.draft.text, "[Image #1]");
+}
+
+#[test]
+fn each_pasted_image_inserts_the_next_image_marker_at_the_caret() {
+    use rune::clipboard::{ClipboardContent, ClipboardImage};
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
+    ui.entries[0].binding = Some(backend("alpha"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Ready;
+    // A marker typed by hand still counts, as in Solid.
+    s.draft = TextEdit::new("see [image # 2] and ");
+    s.composer.picker.set_attachments_supported(true);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    let png = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(
+        ClipboardContent::default().with_image(ClipboardImage::from_png(png.as_slice()).unwrap()),
+    );
+    rt.use_clipboard(&clipboard);
+    for expected in [
+        "see [image # 2] and [Image #3]",
+        "see [image # 2] and [Image #3][Image #4]",
+    ] {
+        rt.update(|s, tx| {
+            let end = s.draft.text.len();
+            s.draft.set_selection(end, end);
+            tx.request_paste();
+        });
+        for _ in 0..200 {
+            rt.frame(0.0);
+            rt.update(|s, tx| {
+                crate::composer::device::poll(s, tx);
+            });
+            if !rt.state.composer.device.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(rt.state.draft.text, expected);
+    }
+    // Removing an image's chip removes its marker.
+    rt.update(|s, _| s.composer.draft.remove(&mut s.draft, 0));
+    assert_eq!(rt.state.draft.text, "see [image # 2] and [Image #4]");
 }
 
 #[test]
