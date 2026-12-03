@@ -30,6 +30,14 @@ pub(crate) use binding::{
 pub(crate) use diff::DiffPreferences;
 pub(crate) use view::{panel, reader, session_worktree};
 
+/// Whether the Changes panel's discard confirmation covers the window.
+pub(crate) fn modal_open(s: &crate::State) -> bool {
+    s.git
+        .owner
+        .as_ref()
+        .is_some_and(|ui| ui.online && ui.mode == Mode::Changes && ui.pending_discard.is_some())
+}
+
 pub(crate) fn current_branch(s: &crate::State) -> Option<String> {
     let slug = placement(s)?;
     let inventory = s.git.owner.as_ref()?.inventory.as_ref()?;

@@ -431,6 +431,12 @@ pub(crate) fn set_focus_for_test(s: &mut State, focused: bool) {
     s.notifications.focused = focused;
 }
 
+/// Records the main window's focus alone, for the app's focus hook; `focus_changed` follows on the
+/// next frame with the side effects.
+pub(crate) fn record_focus(s: &mut State, focused: bool) {
+    s.notifications.focused = focused;
+}
+
 pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
     s.notifications.focused = focused;
     if !focused {

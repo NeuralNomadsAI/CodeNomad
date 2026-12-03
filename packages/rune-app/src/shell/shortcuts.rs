@@ -50,6 +50,7 @@ fn other_modal_open(s: &State) -> bool {
         || super::command_palette::is_open(s)
         || notifications::history_open(s)
         || crate::files::modal_open(s)
+        || crate::git::modal_open(s)
         || workspace::mission_confirmation(s).is_some()
         || s.status_services.confirm_open()
         || s.transcript_display
