@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { mergeUpdater, stageUpdater, targets, verifyArtifact } from "./updater-artifacts.mjs"
+import { fetchRelease, mergeUpdater, stageUpdater, targets, verifyArtifact } from "./updater-artifacts.mjs"
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519")
 const keyId = randomBytes(8)
@@ -97,4 +97,25 @@ test("unsigned builds record every platform but never publish a manifest or use 
     platform, version: "1.2.3", publicKey: "", bundleRoot: "does-not-exist", output: directory,
   }))
   assert.equal(mergeUpdater(fragments, [], release), null)
+})
+
+test("fetchRelease resolves draft or published releases by databaseId instead of /releases/tags/", () => {
+  const calls = []
+  const fakeExec = (cmd, args) => {
+    calls.push([cmd, ...args])
+    if (args[0] === "release") return JSON.stringify({ databaseId: 467877910 })
+    if (args[0] === "api") return JSON.stringify({ id: 467877910, draft: true, assets: [{ name: "a.exe", digest: "sha256:abc" }] })
+    throw new Error(`Unexpected command: ${args.join(" ")}`)
+  }
+  const result = fetchRelease("owner/project", "v1.3.0-dev-20261203-bc6f9f1c", fakeExec)
+  assert.equal(result.id, 467877910)
+  assert.equal(result.assets[0].digest, "sha256:abc")
+  assert.deepEqual(calls, [
+    ["gh", "release", "view", "v1.3.0-dev-20261203-bc6f9f1c", "--repo", "owner/project", "--json", "databaseId"],
+    ["gh", "api", "repos/owner/project/releases/467877910"],
+  ])
+  assert.throws(
+    () => fetchRelease("owner/project", "v1.3.0", () => JSON.stringify({ databaseId: 0 })),
+    /Invalid GitHub release id/,
+  )
 })
