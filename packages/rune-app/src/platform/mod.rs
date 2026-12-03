@@ -47,9 +47,6 @@ pub(crate) use web_attachment::download as download_file;
 pub(crate) mod web_form_cap;
 pub(crate) mod workspace_open;
 pub(crate) use connection::configured_target;
-#[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-mod android_install;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod host;
 #[cfg(not(target_arch = "wasm32"))]

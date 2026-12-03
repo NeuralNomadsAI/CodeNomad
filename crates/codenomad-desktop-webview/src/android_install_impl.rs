@@ -12,10 +12,13 @@ use std::{
     },
 };
 
-use codenomad_client::{Receiver, Sender, bounded};
-use codenomad_desktop_webview::android_jni::{
-    LocalRef, jni_clear_exception, jni_method, jni_sys::*, new_jstring, read_jstring, with_jni_env,
+use crate::android_impl::{
+    LocalRef, jni_clear_exception, jni_method, new_jstring, read_jstring, with_jni_env,
 };
+use jni_sys::{JNI_OK, JNIEnv, JavaVM, jlong, jmethodID, jobject, jstring, jvalue};
+
+/// Called once with the reason when an install attempt fails.
+pub type OnFailed = Box<dyn FnOnce(String) + Send>;
 
 /// The process-wide `ApkInstaller` object, attached once.
 struct Host {
@@ -32,7 +35,7 @@ unsafe impl Send for Host {}
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 static ATTEMPTS: AtomicU64 = AtomicU64::new(1);
 /// The attempt under way and where it reports a failure.
-static FAILED: Mutex<Option<(u64, Sender<String>)>> = Mutex::new(None);
+static FAILED: Mutex<Option<(u64, OnFailed)>> = Mutex::new(None);
 
 /// Whether the app's installer is attached, so an update can install in place.
 pub fn ready() -> bool {
@@ -47,13 +50,12 @@ pub fn staging_root() -> Option<PathBuf> {
     Some(host.as_ref()?.cache.join("codenomad-rune-updates"))
 }
 
-/// Hands `apk`, whose verified SHA-256 is `sha256`, to Android. The receiver yields the reason if
+/// Hands `apk`, whose verified SHA-256 is `sha256`, to Android. `failed` receives the reason if
 /// the install fails; the installer checks the bytes it commits against `sha256`.
-pub fn install(apk: &Path, sha256: &str) -> Result<Receiver<String>, String> {
+pub fn install(apk: &Path, sha256: &str, failed: OnFailed) -> Result<(), String> {
     let path = apk.to_str().ok_or("Update path is not UTF-8")?;
     let unavailable = || "Android installer unavailable".to_string();
     let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
-    let (failed, reason) = bounded(1);
     let guard = HOST.lock().map_err(|_| unavailable())?;
     let host = guard.as_ref().ok_or_else(unavailable)?;
     *FAILED.lock().map_err(|_| unavailable())? = Some((attempt, failed));
@@ -77,7 +79,7 @@ pub fn install(apk: &Path, sha256: &str) -> Result<Receiver<String>, String> {
     };
     // SAFETY: `host.vm` is the live `JavaVM*` `nativeAttach` stored.
     let called = unsafe { with_jni_env(host.vm, call) }.flatten();
-    called.map(|()| reason).ok_or_else(unavailable)
+    called.ok_or_else(unavailable)
 }
 
 fn keep_jni_symbols() {
@@ -139,6 +141,6 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_ApkInstaller_nativeOn
         .ok()
         .and_then(|mut slot| slot.take_if(|(current, _)| *current == attempt as u64));
     if let Some((_, failed)) = failed {
-        let _ = failed.try_send(reason);
+        failed(reason);
     }
 }
