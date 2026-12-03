@@ -145,6 +145,32 @@ fn compact(s: &mut State, text: &str) -> Compact {
     Compact::Attached
 }
 
+/// Replaces the chip's `[pasted #id]` marker with its text, kept literal like an inline paste.
+/// The chip leaves with its marker; undo brings both back.
+pub(super) fn expand_into_editor(s: &mut State, id: u64) -> bool {
+    let Some(text) = s
+        .composer
+        .draft
+        .attachments
+        .iter()
+        .find_map(|part| match part {
+            Attachment::Pasted {
+                id: candidate,
+                text,
+            } if *candidate == id => Some(text.clone()),
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    let Some((marker, _)) = active_tokens(&s.draft).find(|(_, token)| *token == id) else {
+        return false;
+    };
+    s.draft.set_selection(marker.start, marker.end);
+    super::literal::paste(&mut s.draft, &text);
+    true
+}
+
 pub(super) fn prompt_body_admissible(s: &State) -> bool {
     let text = &s.draft.text;
     if s.composer.shell_mode
@@ -335,6 +361,52 @@ mod tests {
                 .as_deref(),
             Some(long)
         );
+    }
+
+    #[test]
+    fn expanding_a_chip_restores_its_text_literally_and_undo_brings_the_chip_back() {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        let mut rt = Runtime::new(s, crate::view, (800.0, 650.0), Env::new(false, 1.0));
+        rt.update(|_, tx| tx.focus("composer", false));
+        let long = "line 1 @reviewer\nline 2 [pasted #1]\nline 3\nline 4";
+        rt.paste(long);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        // The pasted text names #1 itself, so its chip takes #2.
+        assert_eq!(rt.state.draft.text, "[pasted #2]");
+        let (x, y) = rt.find("expand-0").expect("pasted chips offer Expand");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, long);
+        assert!(rt.find("attachment-0").is_none());
+        // The expanded text stays literal: its marker and mention are not resolved again.
+        assert_eq!(
+            rt.state
+                .composer
+                .draft
+                .resolve_text(&rt.state.draft.text)
+                .as_deref(),
+            Some(long)
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|node| node.focused && node.path.contains("/composer/"))
+        );
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "[pasted #2]");
+        assert!(rt.find("attachment-0").is_some());
     }
 
     #[test]
