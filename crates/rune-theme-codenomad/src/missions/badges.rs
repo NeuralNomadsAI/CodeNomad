@@ -122,6 +122,7 @@ pub fn unseen_task_mark<S: 'static>(
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+        .hover(crate::kit(dark()).c.hover)
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
         .child(
