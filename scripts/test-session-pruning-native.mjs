@@ -397,11 +397,10 @@ try {
     const text = answer.content.find(part => part.type === "text")
     mixed = { sessionID: carry.id, messageID: answer.id, content: [...answer.content, { ...text, text: "MIXED_INLINE_TAIL_CANARY" }] }
   }
-  // OpenCode writes its FTS5 search index with a newer SQLite than node:sqlite, which can misread
-  // that index's structure; the index is OpenCode's own and checked by its runtime.
-  const problems = db.prepare("PRAGMA integrity_check").all().map(row => row.integrity_check)
-    .filter(line => !(searchIndex && /FTS5 table main\.session_search\b/.test(line)))
-  assert.deepEqual(problems.length ? problems : ["ok"], ["ok"])
+  // A fresh connection: this long-lived one caches FTS5 structure that OpenCode's search indexer
+  // has since rewritten, and would report the index as corrupt.
+  const checker = new DatabaseSync(env.OPENCODE_DB, { readOnly: true })
+  try { assert.equal(checker.prepare("PRAGMA integrity_check").get().integrity_check, "ok") } finally { checker.close() }
   const enqueued = first.filter(event => event.type === "session.inbox.enqueued")
   assert(enqueued.length > 0)
   for (const event of enqueued) assert.equal(typeof event.created, "number", "SSE timestamps are event metadata, not HTTP inbox fields")
