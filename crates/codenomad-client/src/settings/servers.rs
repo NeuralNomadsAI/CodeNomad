@@ -1019,4 +1019,58 @@ mod tests {
             );
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn relayed_attest_server_handles_302_redirect_without_panicking() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof = "a".repeat(43);
+
+            let server = tokio::spawn(async move {
+                let meta = r#"{"serverId":"server-a","apiContract":1}"#;
+                let responses = [
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-CodeNomad-Backend-Authority: {proof}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{meta}",
+                        meta.len()
+                    ),
+                    "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned(),
+                ];
+                for reply in responses {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).await.unwrap();
+                    stream.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+
+            let host = Backend::connect(&format!("http://{addr}"), "")
+                .await
+                .unwrap();
+            let profile = RemoteServerProfile {
+                id: "a".into(),
+                name: "Buildbox".into(),
+                base_url: "http://buildbox.test".into(),
+                skip_tls_verify: false,
+                ssh: None,
+                extra: Default::default(),
+            };
+            let remote = admit_profile(&host, &profile).await.unwrap();
+            let err = remote
+                .attest_server()
+                .await
+                .expect_err("302 redirect on /api/meta must return Err without panicking");
+            assert_eq!(relay_error(&err), None);
+            server.await.unwrap();
+        });
+    }
 }
