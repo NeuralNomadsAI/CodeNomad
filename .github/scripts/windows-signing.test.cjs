@@ -38,6 +38,19 @@ test("every SignPath submission is gated, verified and limited to the Windows jo
       assert.match(verify.run, /verify-authenticode\.ps1 .*-Policy \$env:POLICY/, `${id}: ${step.name}`)
     })
   }
+
+  const runeJobs = workflow("reusable-rune-release.yml").jobs
+  const runeSigning = Object.entries(runeJobs).filter(([, job]) => job.steps?.some((step) => step.uses === SIGN_ACTION))
+  assert.deepEqual(runeSigning.map(([id]) => id), ["sign-rune-windows"])
+  for (const [id, job] of runeSigning) {
+    job.steps.forEach((step, index) => {
+      if (step.uses !== SIGN_ACTION) return
+      assert.equal(step.if, "${{ inputs.windows_signing_policy != '' }}", `${id}: ${step.name}`)
+      const verify = job.steps[index + 1]
+      assert.equal(verify.if, step.if, `${id}: ${step.name} is followed by its verification`)
+      assert.match(verify.run, /verify-authenticode\.ps1 .*-ProductName "CodeNomad Rune" .*-Policy \$env:POLICY/, `${id}: ${step.name}`)
+    })
+  }
 })
 
 test("every signed binary of a build is restricted to the same product version", () => {
@@ -47,8 +60,9 @@ test("every signed binary of a build is restricted to the same product version",
     assert.deepEqual([...xml.matchAll(/<parameter name="([^"]+)"/g)].map((m) => m[1]), ["version"], file)
     const restrictions = [...xml.matchAll(/<pe-file [^>]*>/g)].map(([element]) => element)
     assert.ok(restrictions.length > 0, file)
+    const expectedProductName = file.startsWith("rune-") ? "CodeNomad Rune" : "CodeNomad"
     for (const element of restrictions) {
-      assert.match(element, /product-name="CodeNomad"/, file)
+      assert.match(element, new RegExp(`product-name="${expectedProductName}"`), file)
       assert.match(element, /product-version="\$\{version\}"/, file)
     }
   }
