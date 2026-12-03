@@ -177,7 +177,8 @@ export function hasUnknownTrigger(db: DatabaseSync) {
   if (!head && triggers.some(sql => HEAD_TRIGGERS.has(sql!))) return true
   // Without one of them, removed text would stay searchable or kept text would drop out.
   if ([...search].some(sql => !triggers.includes(sql))) return true
-  // A row the audited triggers delete, FTS5 shadow rows included, must not cascade elsewhere.
+  // A row pruning or the audited triggers delete (split parts, FTS5 shadow rows included) must
+  // not cascade elsewhere; OpenCode declares no foreign key to them.
   return Boolean(db.prepare(`SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f
-    WHERE s.type='table' AND ${derived('f."table"')} LIMIT 1`).get())
+    WHERE s.type='table' AND (${derived('f."table"')} OR lower(f."table") = 'session_part') LIMIT 1`).get())
 }

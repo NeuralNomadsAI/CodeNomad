@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { canonicalSQL, hasUnknownTrigger } from "./derived-triggers"
+import { validateClaimFence } from "./claim-fence"
 import { previewContent } from "./planner"
 import { pruneTransaction } from "./transaction"
 import { searchIndexAndJournalHead } from "./search-index.fixture"
@@ -18,12 +19,17 @@ const content = [
 function fixture(t: test.TestContext, layout: "compact" | "text" = "compact") {
   const db = new DatabaseSync(":memory:")
   t.after(() => db.close())
-  db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,title TEXT);
+  db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,title TEXT,directory TEXT,project_id TEXT,workspace_id TEXT,
+      time_suspended INTEGER,time_compacting INTEGER,revert TEXT);
+    CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY,owner_id TEXT);
+    CREATE TABLE event(aggregate_id TEXT);
+    INSERT INTO event_sequence VALUES('s',NULL);
     CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT);
     CREATE TABLE session_part(message_id TEXT NOT NULL,session_id TEXT NOT NULL,ordinal INTEGER NOT NULL,type TEXT NOT NULL,call_id TEXT,
       time_created INTEGER NOT NULL,time_updated INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(message_id,ordinal));
     CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
-    INSERT INTO session_v2 VALUES('s','');
+    INSERT INTO session_v2 VALUES('s','','/work','p',NULL,NULL,NULL,NULL);
+    INSERT INTO kv VALUES('binding','"fresh"',1,1);
     ${searchIndexAndJournalHead(layout)}`)
   const insert = db.prepare("INSERT INTO session_part VALUES('m','s',?,?,?,1,1,?)")
   const time = { created: 1, completed: 9 }
@@ -32,10 +38,10 @@ function fixture(t: test.TestContext, layout: "compact" | "text" = "compact") {
   const preview = previewContent({ time, content })
   assert.equal(preview.status, "preview")
   const request = { sessionID: "s", messageID: "m", revision: preview.status === "preview" ? preview.revision : "", indexes: [1, 2] }
-  const prune = (authorize = () => hasUnknownTrigger(db) ? "unsupported_storage" as const : undefined) =>
+  const prune = (authorize: Parameters<typeof pruneTransaction>[2] = () => hasUnknownTrigger(db) ? "unsupported_storage" : undefined) =>
     pruneTransaction(db, request, authorize, "receipt/")
   const state = () => ({
-    message: db.prepare("SELECT data FROM session_message").get()!.data,
+    message: db.prepare("SELECT data FROM session_message WHERE id='m'").get()!.data,
     parts: db.prepare("SELECT ordinal FROM session_part ORDER BY ordinal").all().map(row => row.ordinal),
     receipts: db.prepare("SELECT count(*) AS n FROM kv WHERE key LIKE 'receipt/%'").get()!.n,
   })
@@ -50,6 +56,19 @@ function fixture(t: test.TestContext, layout: "compact" | "text" = "compact") {
 }
 
 for (const layout of ["compact", "text"] as const) {
+  test(`the production claim fence prunes over the ${layout} index and keeps other messages searchable`, t => {
+    const f = fixture(t, layout)
+    f.db.prepare("INSERT INTO session_message VALUES('m2','s','assistant',2,1,1,?)")
+      .run(JSON.stringify({ time: { created: 2, completed: 3 }, content: [{ type: "text", text: "Another needle" }] }))
+    assert.deepEqual(f.matches("needle").sort(), ["m", "m2"])
+    const identity = { directory: "/work", projectID: "p", key: "binding", nonce: "fresh" }
+    assert.equal(f.prune(() => validateClaimFence(f.db, "s", identity)).status, "pruned")
+    assert.deepEqual(f.state().parts, [0])
+    assert.deepEqual(f.matches("needle").sort(), ["m", "m2"])
+    assert.deepEqual(f.matches("another"), ["m2"])
+    assert.deepEqual(f.matches("tail"), ["m"])
+  })
+
   test(`pruning a mixed inline and split message passes the audited ${layout} index and reindexes it`, t => {
     const f = fixture(t, layout)
     assert.equal(hasUnknownTrigger(f.db), false)
@@ -129,6 +148,7 @@ for (const [label, sql] of [
   ["a view under the Missions head table's name", `DROP TABLE codenomad_mission_head_v1;
     CREATE VIEW codenomad_mission_head_v1 AS SELECT 1 AS range`],
   ["Missions head triggers without their table", "DROP TABLE codenomad_mission_head_v1"],
+  ["a cascade from the split parts pruning deletes", "CREATE TABLE mirror(id TEXT REFERENCES session_part(message_id) ON DELETE CASCADE)"],
   ["a cascade from an FTS5 shadow table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_docsize(id) ON DELETE CASCADE)"],
   ["an index added to an FTS5 shadow table", "CREATE UNIQUE INDEX shadow ON session_search_docsize(sz)"],
   ["an index added to the document table", "CREATE INDEX by_session ON session_search_document(session_id)"],
