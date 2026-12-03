@@ -420,6 +420,8 @@ pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
     s.notifications.focused = focused;
     if !focused {
         s.transcript_display.reading_mut().end_wheel_gesture();
+        // Rune dismisses an in-window menu when the window loses focus.
+        s.popup_fallback = None;
     } else {
         codenomad_client::stream::probe_stale();
     }

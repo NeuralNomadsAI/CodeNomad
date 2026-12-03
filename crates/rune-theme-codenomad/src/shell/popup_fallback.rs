@@ -3,17 +3,19 @@
 pub use rune::PopupMenuRequest;
 use rune::{El, Tx};
 
-/// Draws `request` over `base` with the app's kit. A pick or dismissal runs `close`, then answers
-/// the runtime with the picked id or `None`.
+/// Adds `request` to `layer` with the app's kit, above raised surfaces, while Rune still waits for
+/// its answer (`open`, from `Cx::popup_menu_fallback_open`). A pick or dismissal runs `close`, then
+/// answers the runtime with the picked id or `None`.
 pub fn popup_fallback<S: 'static>(
-    base: El,
+    open: bool,
     request: Option<&PopupMenuRequest>,
     close: fn(&mut S),
-) -> El {
-    let Some(request) = request else {
-        return base;
+    layer: &mut Vec<El>,
+) {
+    let Some(request) = request.filter(|_| open) else {
+        return;
     };
-    let mut layer = Vec::new();
+    let mut menu = Vec::new();
     let _ = rune_kit::Menu::from_popup_menu(
         "popup-fallback",
         request,
@@ -22,6 +24,6 @@ pub fn popup_fallback<S: 'static>(
             tx.resolve_popup_menu(picked);
         },
     )
-    .build(&crate::kit(crate::layout::dark()), &mut layer);
-    crate::layout::with_overlays(base, layer)
+    .build(&crate::kit(crate::layout::dark()), &mut menu);
+    layer.extend(menu.into_iter().map(El::raise));
 }

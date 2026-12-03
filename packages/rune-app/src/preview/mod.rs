@@ -294,6 +294,7 @@ pub(crate) fn is_occluded(s: &State) -> bool {
         || s.shell.header_menu_open
         || crate::shell::notifications::has_visible_bubbles(s)
         || crate::settings::transcript_filters::is_open(s)
+        || s.popup_fallback.is_some()
         || window_minimized(s)
 }
 

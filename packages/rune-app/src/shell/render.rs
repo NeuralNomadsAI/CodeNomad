@@ -48,6 +48,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::status_services::integration_layers(s, &mut layer);
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
         layer.extend(chat::authentication::dialog(s));
+        rune_theme_codenomad::shell::popup_fallback(
+            cx.popup_menu_fallback_open(),
+            s.popup_fallback.as_ref(),
+            |s: &mut State| s.popup_fallback = None,
+            &mut layer,
+        );
         let body = layout::with_overlays(base, layer);
         // Android draws the window under its system bars and keyboard: settings::render wraps the
         // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
@@ -72,11 +78,6 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Elsewhere the shell fills the window.
     #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);
-    let shell = rune_theme_codenomad::shell::popup_fallback(
-        shell,
-        s.popup_fallback.as_ref(),
-        |s: &mut State| s.popup_fallback = None,
-    );
     settings::transcript_filters::dismiss_on_escape(s, cx, shell)
 }
 
