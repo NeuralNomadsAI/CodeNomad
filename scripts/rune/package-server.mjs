@@ -83,7 +83,11 @@ export function packageStandaloneServer({ serverExe, publicDir, pluginsDir, outP
         windowsHide: true,
       })
     } else {
-      execFileSync("tar", ["-czf", absOut, "-C", stage, binName, "public", "plugins"], { windowsHide: true })
+      // GNU tar reads a drive letter in the archive name as `host:file`: name it from its folder.
+      execFileSync("tar", ["-czf", path.basename(absOut), "-C", stage, binName, "public", "plugins"], {
+        cwd: path.dirname(absOut),
+        windowsHide: true,
+      })
     }
 
     const bytes = readFileSync(absOut)
