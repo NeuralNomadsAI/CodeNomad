@@ -449,11 +449,6 @@ pub(super) fn confirm_path(s: &mut State, path: String, tx: &mut Tx) {
 }
 
 pub(crate) fn open_workspace_folder(s: &mut State, path: &str, tx: &mut Tx) -> bool {
-    // Only a tab of the browsed server: another server may hold the same path.
-    if let Some(key) = workspace::open_project_tab(s, path) {
-        workspace::select(s, &key, tx);
-        return true;
-    }
     if s.screen.launcher().is_some_and(|l| l.pending) {
         return false;
     }

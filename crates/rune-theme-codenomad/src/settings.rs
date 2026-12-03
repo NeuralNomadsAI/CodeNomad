@@ -4,7 +4,7 @@ mod actions;
 pub mod caption;
 mod choices;
 mod disclosure;
-mod icons;
+pub(crate) mod icons;
 mod language_picker;
 mod navigation;
 pub mod palette;

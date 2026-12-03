@@ -632,7 +632,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .then(|| t("folderSelection.recent.openElsewhere"));
             let (trigger, _popover) = build_recent_menu(s, entry, l.pending || waiting);
             let open_path = entry.path.clone();
-            let open_tab = entry.open_tab_key.clone();
             list = list.child(theme::recent_row(
                 &primary_key,
                 &theme::FOLDER,
@@ -646,13 +645,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 &a11y_label,
                 l.pending || waiting,
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                    if let Some(tab_key) = open_tab.as_deref()
-                        && workspace::open_tab_for_folder(s, &open_path).as_deref() == Some(tab_key)
-                    {
-                        workspace::select(s, tab_key, tx);
-                    } else {
-                        launcher::choose_project(s, &open_path, tx);
-                    }
+                    launcher::choose_project(s, &open_path, tx);
                 }),
             ));
         }

@@ -1,23 +1,20 @@
 use super::{
-    BROWSE_BUTTON, DIALOG_KEY, LIST_KEY, SEARCH_FIELD, SIDECAR_BUTTON, TEMPORARY_BUTTON,
-    blocked_by_higher_modal, close_sidecar_picker, filtered_entries, handle_key, is_open, item_key,
-    open_browse, open_sidecar_picker, open_temporary, resolved_selection, select_entry,
-    select_sidecar,
+    DIALOG_KEY, LIST_KEY, NEW_TAB_KEY, RecentKind, SCRIM_KEY, SEARCH_FIELD, TEMPORARY_BUTTON,
+    blocked_by_higher_modal, dismiss_outside, explicit_selection, filtered_entries, handle_key,
+    is_open, item_key, join_open_tab, open_badge_key, open_temporary, resolved_selection,
+    select_entry,
 };
 use crate::{
     State,
-    components::button_tx,
-    screen, settings,
-    shell::{directory_browser, temporary},
+    launcher::recent,
+    screen,
+    shell::temporary,
     strings::{locale, t, with_locale},
-    workspace,
 };
-use rune::{El, col};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, field_kit, kit,
-    layout::{self, Layout},
-    shell::command_palette as list_theme,
-    web_preview as theme,
+    launcher as launcher_theme, layout,
+    shell::{command_palette, new_instance_launcher as popover_theme},
 };
 
 pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
@@ -29,15 +26,14 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     }
     let menu = &s.shell.new_instance_launcher;
     let scope = menu.scope.clone().unwrap_or_else(|| s.input_scope.clone());
-    if menu.sidecar_picker && settings::can_pick_sidecar(s) {
-        sidecar_picker(s, layer, &scope);
-        return;
-    }
     let render_locale = locale();
     let title = t("newInstanceLauncher.recentTitle");
+    let description = t("newInstanceLauncher.description");
     let (entries, has_any) = filtered_entries(s);
-    let selected = resolved_selection(&entries, menu.selected_path.as_deref());
-    let active_descendant = selected.map(item_key);
+    let highlighted = explicit_selection(&entries, menu.selected_key.as_deref());
+    let active_descendant =
+        resolved_selection(&entries, menu.selected_key.as_deref()).map(item_key);
+    let search_kit = command_palette::search_field_kit(layout::dark());
 
     let search_field =
         layout::hinted_field(&menu.query, t("newInstanceLauncher.searchPlaceholder"))
@@ -56,7 +52,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                 }
             })
             .on_change(screen::action_tx(&scope, |s, tx| {
-                s.shell.new_instance_launcher.selected_path = None;
+                s.shell.new_instance_launcher.selected_key = None;
                 s.shell.new_instance_launcher.ignore_pointer_hover = true;
                 tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
             }))
@@ -67,8 +63,13 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                         && with_locale(render_locale, || handle_key(s, event, tx))
                 }
             })
-            .build(&field_kit(layout::dark()))
+            .build(&search_kit)
             .key(SEARCH_FIELD);
+
+    let now_ms = recent::now_epoch_ms();
+    let source_prefix = format!("{} · ", t("folderSelection.browseMenu.thisComputer"));
+    let sidecar_subtitle = t("folderSelection.recent.sidecar");
+    let open_elsewhere_label = t("folderSelection.recent.openElsewhere");
 
     let mut rows = Vec::new();
     if entries.is_empty() {
@@ -77,196 +78,136 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         } else {
             t("newInstanceLauncher.empty")
         };
-        rows.push(list_theme::empty_state(message));
+        rows.push(popover_theme::empty_state(message));
     } else {
         for (index, entry) in entries.iter().enumerate() {
-            let badge = entry
-                .open_tab_index
-                .map(|_| t("folderSelection.recent.openBadge"));
-            let path = entry.path.clone();
-            let hover_path = path.clone();
-            let move_path = path.clone();
+            let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {
+                RecentKind::Local => (
+                    &popover_theme::FOLDER,
+                    Some(source_prefix.as_str()),
+                    entry.display_path.as_str(),
+                    true,
+                    format!(
+                        "{} · {} · {}",
+                        entry.label,
+                        t("folderSelection.browseMenu.thisComputer"),
+                        entry.path
+                    ),
+                ),
+                RecentKind::SideCar => (
+                    &popover_theme::SIDECAR,
+                    None,
+                    sidecar_subtitle,
+                    false,
+                    entry.label.clone(),
+                ),
+            };
+            let trailing = if let Some(tab_index) = entry.open_tab_index {
+                let badge_a11y = format!(
+                    "{} · {}",
+                    t("folderSelection.recent.switchToOpenProject"),
+                    a11y_label
+                );
+                let badge_scope = scope.clone();
+                Some(launcher_theme::open_badge_button(
+                    &open_badge_key(index),
+                    t("folderSelection.recent.openBadge"),
+                    &badge_a11y,
+                    t("folderSelection.recent.switchToOpenProject"),
+                    false,
+                    move |s: &mut State, tx: &mut Tx| {
+                        if s.current_scope(&badge_scope) {
+                            with_locale(render_locale, || join_open_tab(s, tab_index, tx));
+                        }
+                    },
+                ))
+            } else {
+                let rel = entry
+                    .last_accessed
+                    .map(|ts| recent::format_relative_time(ts, now_ms));
+                let elsewhere = entry.open_elsewhere.then_some(open_elsewhere_label);
+                popover_theme::trailing_meta(rel.as_deref(), elsewhere)
+            };
+            let help = if entry.open_elsewhere {
+                open_elsewhere_label
+            } else {
+                a11y_label.as_str()
+            };
+            let entry_key = entry.key.clone();
+            let hover_key = entry_key.clone();
+            let move_key = entry_key.clone();
             let hover_scope = scope.clone();
-            let press_scope = scope.clone();
             let move_scope = scope.clone();
-            let row_el = list_theme::command_row(
+            let select_scope = scope.clone();
+            rows.push(popover_theme::recent_row(
                 item_key(index),
+                glyph,
                 &entry.label,
-                Some(&entry.path),
-                badge,
-                selected == Some(index),
+                prefix,
+                subtitle,
+                literal_subtitle,
+                &a11y_label,
+                help,
+                highlighted == Some(index),
                 false,
+                trailing,
                 move |s: &mut State, hovered, _| {
                     if hovered
                         && s.current_scope(&hover_scope)
                         && !s.shell.new_instance_launcher.ignore_pointer_hover
                     {
-                        s.shell.new_instance_launcher.selected_path = Some(hover_path.clone());
+                        s.shell.new_instance_launcher.selected_key = Some(hover_key.clone());
                     }
                 },
-                move |s: &mut State, tx| {
-                    if s.current_scope(&press_scope) {
-                        with_locale(render_locale, || select_entry(s, &path, tx));
+                move |s: &mut State, pos| {
+                    if !s.current_scope(&move_scope) {
+                        return;
+                    }
+                    if s.shell.new_instance_launcher.last_pointer_pos != Some(pos) {
+                        s.shell.new_instance_launcher.last_pointer_pos = Some(pos);
+                        s.shell.new_instance_launcher.ignore_pointer_hover = false;
+                        s.shell.new_instance_launcher.selected_key = Some(move_key.clone());
                     }
                 },
-            )
-            .on_pointer_move(move |s: &mut State, p| {
-                if !s.current_scope(&move_scope) {
-                    return;
-                }
-                let pos = (p.x, p.y);
-                if s.shell.new_instance_launcher.last_pointer_pos != Some(pos) {
-                    s.shell.new_instance_launcher.last_pointer_pos = Some(pos);
-                    s.shell.new_instance_launcher.ignore_pointer_hover = false;
-                    s.shell.new_instance_launcher.selected_path = Some(move_path.clone());
-                }
-            });
-            rows.push(row_el);
+                move |s: &mut State, tx: &mut Tx| {
+                    if s.current_scope(&select_scope) {
+                        with_locale(render_locale, || select_entry(s, &entry_key, tx));
+                    }
+                },
+            ));
         }
     }
 
-    let list = list_theme::list(title, menu.viewport.1, rows).key(LIST_KEY);
-    let mut actions = layout::action_row().separate(Space::Sm).child(button_tx(
-        BROWSE_BUTTON,
-        t("folderSelection.browseMenu.title"),
-        !directory_browser::can_open(s),
-        screen::action_tx(&scope, move |s, tx| {
-            with_locale(render_locale, || open_browse(s, tx));
-        }),
-    ));
-    if temporary::host_supports_temporary(s) {
-        actions = actions.child(button_tx(
+    let header_action = temporary::can_create(s).then(|| {
+        popover_theme::temporary_button(
             TEMPORARY_BUTTON,
             t("folderSelection.temporary.button"),
-            !temporary::can_create(s),
-            screen::action_tx(&scope, move |s, tx| {
-                with_locale(render_locale, || open_temporary(s, tx));
-            }),
-        ));
-    }
-    if settings::can_pick_sidecar(s) {
-        actions = actions.child(button_tx(
-            SIDECAR_BUTTON,
-            t("sidecars.picker.title"),
             false,
-            screen::action_tx(&scope, open_sidecar_picker),
-        ));
-    }
+            screen::action_tx(&scope, open_temporary),
+        )
+    });
 
     let key_scope = scope.clone();
-    let body = col()
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Sm)
-        .on_key(move |s: &mut State, event, tx| {
-            s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
-        })
-        .child(search_field)
-        .child(list)
-        .child(actions);
-
-    let close_scope = scope.clone();
-    layout::dialog(DIALOG_KEY, title, t("directoryBrowser.close"))
-        .open(true)
-        .fit()
-        .width(480.0)
-        .click_outside(true)
-        .child(body)
-        .on_close(move |s: &mut State| {
-            if s.current_scope(&close_scope) {
-                s.shell.new_instance_launcher.dismiss_from_dialog();
-                (s.wake)();
-            }
-        })
-        .build(&kit(layout::dark()), layer);
-}
-
-fn sidecar_picker(s: &State, layer: &mut Vec<El>, scope: &std::rc::Rc<()>) {
-    let rows = if let Some((status, failed)) = settings::sidecar_picker_status(s) {
-        if failed {
-            vec![
-                layout::action_row()
-                    .child(theme::sidecar_error(t(status)).full_width())
-                    .child(layout::button_tx(
-                        t("sessionList.loadError.retry"),
-                        false,
-                        screen::action_tx(scope, |s, tx| {
-                            if settings::can_pick_sidecar(s) && settings::retry_sidecars(s) {
-                                tx.instant();
-                            }
-                        }),
-                    )),
-            ]
-        } else {
-            vec![list_theme::empty_state(t(status))]
-        }
-    } else {
-        settings::sidecars_snapshot(s)
-            .into_iter()
-            .map(|sidecar| {
-                let running = sidecar.status.is_running();
-                let status = t(if running {
-                    "sidecars.status.running"
-                } else {
-                    "sidecars.status.stopped"
-                });
-                let scheme = if sidecar.insecure { "http" } else { "https" };
-                let id = sidecar.id;
-                let open = layout::button_tx(
-                    t("sessionPreview.open.confirm"),
-                    !running || !workspace::can_new(s),
-                    {
-                        let id = id.clone();
-                        screen::action_tx(scope, move |s, tx| select_sidecar(s, &id, tx))
-                    },
-                )
-                .label(format!(
-                    "{}: {}",
-                    t("sessionPreview.open.confirm"),
-                    sidecar.name
-                ))
-                .key(format!("sidecar-picker-open-{id}"));
-                theme::sidecar_list_row(
-                    format!("sidecar-picker-row-{id}"),
-                    &sidecar.name,
-                    &format!("{scheme}://127.0.0.1:{}", sidecar.port),
-                    &format!("{}: /sidecars/{id}", t("sidecars.basePath")),
-                    status,
-                    running,
-                    vec![open],
-                )
-            })
-            .collect()
-    };
-    let body = theme::sidecar_picker_body(
+    let dismiss_scope = scope.clone();
+    popover_theme::popover(
+        DIALOG_KEY,
+        SCRIM_KEY,
+        NEW_TAB_KEY,
+        title,
+        description,
+        menu.viewport,
+        header_action,
+        search_field,
+        LIST_KEY,
         rows,
-        settings::can_register_sidecar(s).then(|| {
-            layout::action_row().child(button_tx(
-                "sidecar-picker-register",
-                t("sidecars.form.add"),
-                false,
-                screen::action_tx(scope, |s, _| {
-                    if settings::can_register_sidecar(s) {
-                        s.shell.new_instance_launcher.dismiss();
-                        settings::open_sidecars(s);
-                    }
-                }),
-            ))
-        }),
+        move |s: &mut State, event, tx| {
+            s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
+        },
+        move |s: &mut State, tx: &mut Tx| {
+            if s.current_scope(&dismiss_scope) {
+                with_locale(render_locale, || dismiss_outside(s, tx));
+            }
+        },
+        layer,
     );
-    let scope = scope.clone();
-    layout::dialog(
-        "sidecar-picker",
-        t("sidecars.picker.title"),
-        t("sidecars.picker.close"),
-    )
-    .open(true)
-    .fit()
-    .child(body)
-    .on_close(move |s: &mut State| {
-        if s.current_scope(&scope) && s.shell.new_instance_launcher.sidecar_picker {
-            close_sidecar_picker(s);
-        }
-    })
-    .build(&kit(layout::dark()), layer);
 }
