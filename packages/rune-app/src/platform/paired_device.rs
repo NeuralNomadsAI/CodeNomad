@@ -319,10 +319,28 @@ fn migrate_ios_credential(dir: &Path) {
     let Some(legacy) = default_store_dir() else {
         return;
     };
+    // An interrupted save there can leave a temporary copy holding the credential.
+    if let Ok(entries) = fs::read_dir(&legacy) {
+        let prefix = format!("{FILE_NAME}.tmp.");
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix))
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     let Some(saved) = load_in(&legacy) else {
         return;
     };
-    if load_in(dir).is_some() || save_in(dir, &saved).is_ok() {
+    let moved = match fs::symlink_metadata(dir.join(FILE_NAME)) {
+        Ok(_) => true,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => save_in(dir, &saved).is_ok(),
+        Err(_) => false,
+    };
+    if moved {
         let _ = clear_in(&legacy);
     }
 }
@@ -356,13 +374,14 @@ pub(crate) fn clear(override_dir: Option<&Path>) -> io::Result<()> {
     let Some(dir) = resolve_dir(override_dir) else {
         return Ok(());
     };
+    let cleared = clear_in(&dir);
     #[cfg(target_os = "ios")]
     if override_dir.is_none()
         && let Some(legacy) = default_store_dir()
     {
-        clear_in(&legacy)?;
+        return cleared.and(clear_in(&legacy));
     }
-    clear_in(&dir)
+    cleared
 }
 
 #[cfg(test)]
