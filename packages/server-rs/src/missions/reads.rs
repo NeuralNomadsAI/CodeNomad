@@ -387,7 +387,7 @@ pub async fn list(State(app): State<Shared>, Path(id): Path<String>, Query(q): Q
         }
         input["summariesVersion"] = json!(s);
     }
-    Ok(read(app, id, "list", input, 4 * 1024 * 1024).await)
+    Ok(read(app, id, "list", input, super::bridge::PROJECT_SNAPSHOT_MAX).await)
 }
 pub async fn mission(
     State(app): State<Shared>,
@@ -407,7 +407,8 @@ pub async fn admission(
     if !valid(mission, 100) {
         return Err(bad("Invalid mission read request"));
     }
-    Ok(read(app, id, "snapshot", json!({"missionID":mission}), 4 * 1024 * 1024).await)
+    // The plugin answers with the whole project; the response is narrowed to this Mission.
+    Ok(read(app, id, "snapshot", json!({"missionID":mission}), super::bridge::PROJECT_SNAPSHOT_MAX).await)
 }
 pub async fn content(
     State(app): State<Shared>,

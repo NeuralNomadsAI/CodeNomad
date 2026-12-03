@@ -60,8 +60,15 @@ pub(super) async fn session(app: &App, scope: &Scope, sid: &str) -> Result<Value
     Ok(row.clone())
 }
 
+/// Bound of the plugin reads that hold every Mission's map (`snapshot`, `list`): they grow
+/// with the number of Missions in the project; the TypeScript reference reads them unbounded.
+pub(super) const PROJECT_SNAPSHOT_MAX: usize = 64 * 1024 * 1024;
+
 pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
-    let (status, body) = scope.call(app, "snapshot", &json!({}), 10, 4 * 1024 * 1024).await?;
+    let (status, mut body) = scope.call(app, "snapshot", &json!({}), 10, PROJECT_SNAPSHOT_MAX).await.inspect_err(|_| {
+        // Every Mission bridge send waits on this read: name its failure.
+        crate::automation::diagnostics::error(503, "Mission project snapshot unreadable", std::panic::Location::caller());
+    })?;
     let s = &body["output"];
     if !status.is_success()
         || s["projectID"] != scope.project
@@ -71,7 +78,7 @@ pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
     {
         return Err(held());
     }
-    Ok(s.clone())
+    Ok(body["output"].take())
 }
 
 pub(super) fn running(m: &Value) -> bool {
