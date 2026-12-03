@@ -44,7 +44,7 @@ import { SideCarManager } from "./sidecars/manager"
 import { PreviewManager } from "./previews/manager"
 import { ClientConnectionManager } from "./clients/connection-manager"
 import { runCliUpgrade } from "./cli-upgrade"
-import { createServerShutdownHandler, installShutdownSignalHandlers, installShutdownStdinHandler, orchestrateServerShutdown } from "./shutdown"
+import { createServerShutdownHandler, guardIncompleteStartup, installShutdownSignalHandlers, installShutdownStdinHandler, orchestrateServerShutdown } from "./shutdown"
 import { PermissionReceipts } from "./permissions/receipts"
 import { PermissionReceiptStore } from "./permissions/receipt-store"
 import { SessionPermissionModes } from "./permissions/session-mode"
@@ -303,6 +303,9 @@ async function main() {
   const workspaceLogger = logger.child({ component: "workspace" })
   const configLogger = logger.child({ component: "config" })
   const eventLogger = logger.child({ component: "events" })
+  // The phase names the await a drained event loop interrupted.
+  let startupPhase = "preparing configuration"
+  const finishStartupGuard = guardIncompleteStartup(process, logger, () => startupPhase)
 
   const logOptions = {
     ...options,
@@ -461,6 +464,7 @@ async function main() {
 
   const autoUpdateEnabled = options.uiAutoUpdate && !options.uiNoUpdate
 
+  startupPhase = "resolving UI"
   const uiResolution = await resolveUi({
     serverVersion: packageJson.version,
     bundledUiDir: DEFAULT_UI_STATIC_DIR,
@@ -640,6 +644,7 @@ async function main() {
   remoteControlServesRemotePreview = routingServer.servesRemotePreview
   remoteControlVoiceUpgrade = routingServer.remoteVoiceUpgrade
 
+  startupPhase = "starting listeners"
   const [httpStart, httpsStart, bridgeStart] = await Promise.all([
     httpServer.start(),
     httpsServer ? httpsServer.start() : Promise.resolve(null),
@@ -694,6 +699,7 @@ async function main() {
     const automationUrl = resolveAutomationBridgeUrl(bridgeStart
       ? { protocol: "http", bindHost: "127.0.0.1", port: bridgeStart.port }
       : { protocol: "http", bindHost: httpBindHost, port: httpStart.port })
+    startupPhase = "publishing the automation bridge"
     removeAutomationBridge = await publishAutomationBridge({
       ...automationBridge,
       url: new URL(AUTOMATION_BRIDGE_PATH, automationUrl).href,
@@ -733,6 +739,7 @@ async function main() {
   void remoteControlManager.resume()
 
   if (options.launch) {
+    startupPhase = "opening the browser"
     await launchInBrowser(serverMeta.localUrl, logger.child({ component: "launcher" }))
   }
 
@@ -789,6 +796,7 @@ async function main() {
   installShutdownSignalHandlers(process, shutdown)
   installShutdownStdinHandler(process.stdin, shutdown, (line) => nativeParent.handleLine(line)
     || (!shuttingDown && nativeParent.available && handleManagedSessionControl(line, authManager, value => process.stdout.write(`${value}\n`))))
+  finishStartupGuard()
 }
 
 if (path.resolve(process.argv[1] ?? "") === __filename) {

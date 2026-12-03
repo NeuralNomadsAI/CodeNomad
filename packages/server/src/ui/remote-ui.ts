@@ -4,8 +4,10 @@ import { promises as fsp } from "fs"
 import os from "os"
 import path from "path"
 import { Readable } from "stream"
+import { promisify } from "util"
 import { fetch } from "undici"
 import yauzl from "yauzl"
+import { inflateRaw as inflateRawWithCallback } from "zlib"
 import type { Logger } from "../logger"
 
 export interface RemoteUiManifest {
@@ -39,6 +41,8 @@ export interface RemoteUiOptions {
   uiDevServerUrl?: string
   manifestUrl?: string
   configDir?: string
+  /** Progress-free time after which a download or extraction is abandoned. */
+  installIdleTimeoutMs?: number
   logger: Logger
 }
 
@@ -46,6 +50,9 @@ const DEFAULT_MANIFEST_URL = "https://ui.codenomad.neuralnomads.ai/version.json"
 
 const MANIFEST_TIMEOUT_MS = 5_000
 const ZIP_TIMEOUT_MS = 30_000
+/** Download and extraction report progress; this much silence abandons the install. */
+const INSTALL_IDLE_TIMEOUT_MS = 30_000
+const inflateRaw = promisify(inflateRawWithCallback)
 
 export async function resolveUi(options: RemoteUiOptions): Promise<UiResolution> {
   const manifestUrl = options.manifestUrl ?? DEFAULT_MANIFEST_URL
@@ -148,6 +155,7 @@ export async function resolveUi(options: RemoteUiOptions): Promise<UiResolution>
       currentDir,
       previousDir,
       userAgent,
+      idleTimeoutMs: options.installIdleTimeoutMs ?? INSTALL_IDLE_TIMEOUT_MS,
       logger: options.logger,
     })
   } catch (error) {
@@ -371,6 +379,7 @@ async function installRemoteUi(args: {
   currentDir: string
   previousDir: string
   userAgent: string
+  idleTimeoutMs: number
   logger: Logger
 }) {
   await fsp.mkdir(args.uiRoot, { recursive: true })
@@ -379,27 +388,46 @@ async function installRemoteUi(args: {
   const zipPath = path.join(args.uiRoot, `ui-${args.manifest.latestUIVersion}.zip`)
 
   try {
-    await downloadFile(args.manifest.uiPackageURL, zipPath, args.userAgent, args.logger)
-    const digest = await sha256File(zipPath)
-    if (digest.toLowerCase() !== args.manifest.sha256.toLowerCase()) {
-      throw new Error(`sha256 mismatch for UI zip (expected ${args.manifest.sha256}, got ${digest})`)
-    }
+    await withIdleTimeout(args.idleTimeoutMs, async (touch, signal) => {
+      await downloadFile(args.manifest.uiPackageURL, zipPath, args.userAgent, args.logger, touch, signal)
+      const digest = await sha256File(zipPath, touch)
+      if (digest.toLowerCase() !== args.manifest.sha256.toLowerCase()) {
+        throw new Error(`sha256 mismatch for UI zip (expected ${args.manifest.sha256}, got ${digest})`)
+      }
 
-    await extractZip(zipPath, tmpDir)
+      await extractZip(zipPath, tmpDir, touch, signal)
 
-    const indexPath = path.join(tmpDir, "index.html")
-    if (!fs.existsSync(indexPath)) {
-      throw new Error("Extracted UI missing index.html")
-    }
+      const indexPath = path.join(tmpDir, "index.html")
+      if (!fs.existsSync(indexPath)) {
+        throw new Error("Extracted UI missing index.html")
+      }
 
-    await rotateDirs({ currentDir: args.currentDir, previousDir: args.previousDir, logger: args.logger })
+      await rotateDirs({ currentDir: args.currentDir, previousDir: args.previousDir, logger: args.logger })
 
-    fs.rmSync(args.currentDir, { recursive: true, force: true })
-    fs.renameSync(tmpDir, args.currentDir)
+      fs.rmSync(args.currentDir, { recursive: true, force: true })
+      fs.renameSync(tmpDir, args.currentDir)
+    })
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
     fs.rmSync(zipPath, { force: true })
   }
+}
+
+/** Abandons `work` once `touch` stays silent for `idleMs`. The idle timer keeps the
+ * process alive until then: a step that lost its wake-up ends the process with
+ * status 0 while `work` is still pending. */
+function withIdleTimeout<T>(idleMs: number, work: (touch: () => void, signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  const stalled = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true })
+  })
+  let timer: NodeJS.Timeout | undefined
+  const touch = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(new Error(`UI install stalled: no progress for ${idleMs} ms`)), idleMs)
+  }
+  touch()
+  return Promise.race([work(touch, controller.signal), stalled]).finally(() => clearTimeout(timer))
 }
 
 async function rotateDirs(args: { currentDir: string; previousDir: string; logger: Logger }) {
@@ -415,12 +443,14 @@ async function rotateDirs(args: { currentDir: string; previousDir: string; logge
   }
 }
 
-async function downloadFile(url: string, targetPath: string, userAgent: string, logger: Logger) {
+async function downloadFile(
+  url: string, targetPath: string, userAgent: string, logger: Logger, touch: () => void, signal: AbortSignal,
+) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), ZIP_TIMEOUT_MS)
   try {
     const response = await fetch(url, {
-      signal: controller.signal,
+      signal: AbortSignal.any([signal, controller.signal]),
       headers: {
         Accept: "application/octet-stream",
         "User-Agent": userAgent,
@@ -439,6 +469,7 @@ async function downloadFile(url: string, targetPath: string, userAgent: string, 
     }
 
     const nodeStream = Readable.fromWeb(body as any)
+    nodeStream.on("data", touch)
 
     await new Promise<void>((resolve, reject) => {
       nodeStream.pipe(fileStream)
@@ -453,18 +484,51 @@ async function downloadFile(url: string, targetPath: string, userAgent: string, 
   }
 }
 
-async function sha256File(filePath: string): Promise<string> {
+async function sha256File(filePath: string, touch: () => void): Promise<string> {
   const hash = createHash("sha256")
   const stream = fs.createReadStream(filePath)
   await new Promise<void>((resolve, reject) => {
-    stream.on("data", (chunk) => hash.update(chunk))
+    stream.on("data", (chunk) => { hash.update(chunk); touch() })
     stream.on("error", reject)
     stream.on("end", () => resolve())
   })
   return hash.digest("hex")
 }
 
-async function extractZip(zipPath: string, targetDir: string): Promise<void> {
+/** Reads one entry in full through events: async iteration of yauzl's streams stalls on Node 26. */
+function readEntry(stream: Readable, touch: () => void): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    stream.on("data", (chunk: Buffer) => { chunks.push(chunk); touch() })
+    stream.on("end", () => resolve(Buffer.concat(chunks)))
+    stream.on("error", reject)
+  })
+}
+
+/** A deflated entry inflates in one step. Through yauzl's piped zlib stream an entry
+ * larger than two archive reads stalls on Node 26.1 and later, leaving the event loop
+ * empty (nodejs/node#67979). `maxOutputLength` holds the output to the size the
+ * archive declares. */
+async function writeEntry(zipfile: yauzl.ZipFile, entry: yauzl.Entry, destination: string, touch: () => void): Promise<void> {
+  const compressed = entry.isCompressed()
+  const source = await new Promise<Readable>((resolve, reject) => {
+    // `null` leaves each typed option at its default.
+    const options: yauzl.ZipFileOptions = { decompress: compressed ? false : null, decrypt: null, start: null, end: null }
+    zipfile.openReadStream(entry, options, (error, stream) => {
+      if (error || !stream) reject(error ?? new Error(`Unable to read zip entry ${entry.fileName}`))
+      else resolve(stream)
+    })
+  })
+  touch()
+  const bytes = await readEntry(source, touch)
+  const output = compressed ? await inflateRaw(bytes, { maxOutputLength: Math.max(1, entry.uncompressedSize) }) : bytes
+  if (output.length !== entry.uncompressedSize) {
+    throw new Error(`${entry.fileName}: expected ${entry.uncompressedSize} bytes, received ${output.length}`)
+  }
+  await fsp.writeFile(destination, output)
+}
+
+async function extractZip(zipPath: string, targetDir: string, touch: () => void, signal: AbortSignal): Promise<void> {
   await fsp.mkdir(targetDir, { recursive: true })
 
   await new Promise<void>((resolve, reject) => {
@@ -475,6 +539,7 @@ async function extractZip(zipPath: string, targetDir: string): Promise<void> {
       }
 
       const root = path.resolve(targetDir)
+      touch()
 
       const closeWithError = (error: unknown) => {
         try {
@@ -484,6 +549,7 @@ async function extractZip(zipPath: string, targetDir: string): Promise<void> {
         }
         reject(error)
       }
+      signal.addEventListener("abort", () => closeWithError(signal.reason), { once: true })
 
       zipfile.readEntry()
 
@@ -503,42 +569,12 @@ async function extractZip(zipPath: string, targetDir: string): Promise<void> {
           return
         }
 
+        touch()
         const isDirectory = entry.fileName.endsWith("/")
-
-        if (isDirectory) {
-          fsp
-            .mkdir(destination, { recursive: true })
-            .then(() => zipfile.readEntry())
-            .catch((error) => closeWithError(error))
-          return
-        }
-
-        fsp
-          .mkdir(path.dirname(destination), { recursive: true })
-          .then(() => {
-            zipfile.openReadStream(entry, (streamErr, readStream) => {
-              if (streamErr || !readStream) {
-                closeWithError(streamErr ?? new Error("Unable to read zip entry"))
-                return
-              }
-
-              const writeStream = fs.createWriteStream(destination)
-              const cleanup = (error?: unknown) => {
-                readStream.destroy()
-                writeStream.destroy()
-                if (error) {
-                  closeWithError(error)
-                }
-              }
-
-              readStream.on("error", cleanup)
-              writeStream.on("error", cleanup)
-              writeStream.on("finish", () => zipfile.readEntry())
-
-              readStream.pipe(writeStream)
-            })
-          })
-          .catch((error) => closeWithError(error))
+        const written = isDirectory
+          ? fsp.mkdir(destination, { recursive: true })
+          : fsp.mkdir(path.dirname(destination), { recursive: true }).then(() => writeEntry(zipfile, entry, destination, touch))
+        written.then(() => zipfile.readEntry(), closeWithError)
       })
 
       zipfile.on("end", () => {
