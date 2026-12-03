@@ -559,6 +559,7 @@ pub(crate) struct Host {
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
+    last_window_filter: Option<Option<String>>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
 }
@@ -602,6 +603,39 @@ pub(crate) fn transcript_visibility_mask(s: &State) -> u32 {
         }
     }
     mask
+}
+
+pub(crate) fn window_filter_header(s: &State) -> Option<String> {
+    let shared = s.settings.shared.borrow();
+    let mut hidden_tools = Vec::new();
+    for &tool in transcript_preset::TOOLS {
+        if shared.transcript_mode(TranscriptRow::Tool(tool), false) == "hidden" {
+            hidden_tools.push(tool);
+        }
+    }
+    let mut parts = Vec::with_capacity(3);
+    if hidden_tools.len() == transcript_preset::TOOLS.len() {
+        parts.push("tools=all".to_owned());
+    } else if !hidden_tools.is_empty() {
+        parts.push(format!("tools={}", hidden_tools.join(",")));
+    }
+    if shared.transcript_mode(TranscriptRow::Thinking, false) == "hidden" {
+        parts.push("reasoning=1".to_owned());
+    }
+    if shared.transcript_mode(TranscriptRow::System, false) == "hidden" {
+        parts.push("system=1".to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join(";"))
+}
+
+pub(crate) fn sync_window_filter(s: &State) {
+    let filter = window_filter_header(s);
+    if let Some(backend) = s.transcript_display.messages.backend() {
+        backend.set_window_filter(filter.clone());
+    }
+    if let Some(backend) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+        backend.set_window_filter(filter);
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1055,6 +1089,33 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.settings.last_transcript = transcript;
         s.revision += 1;
     }
+    let window_filter = {
+        let mut hidden_tools = Vec::new();
+        for &tool in transcript_preset::TOOLS {
+            if shared.transcript_mode(TranscriptRow::Tool(tool), false) == "hidden" {
+                hidden_tools.push(tool);
+            }
+        }
+        let mut parts = Vec::with_capacity(3);
+        if hidden_tools.len() == transcript_preset::TOOLS.len() {
+            parts.push("tools=all".to_owned());
+        } else if !hidden_tools.is_empty() {
+            parts.push(format!("tools={}", hidden_tools.join(",")));
+        }
+        if shared.transcript_mode(TranscriptRow::Thinking, false) == "hidden" {
+            parts.push("reasoning=1".to_owned());
+        }
+        if shared.transcript_mode(TranscriptRow::System, false) == "hidden" {
+            parts.push("system=1".to_owned());
+        }
+        (!parts.is_empty()).then(|| parts.join(";"))
+    };
+    let window_filter_changed = s
+        .settings
+        .last_window_filter
+        .as_ref()
+        .is_some_and(|prev| prev != &window_filter);
+    s.settings.last_window_filter = Some(window_filter);
     #[cfg(target_arch = "wasm32")]
     let contrast_changed = {
         let more = s
@@ -1085,6 +1146,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let startup_notice = shared.startup.take_notice();
     let sidecar_preview_events = shared.take_sidecar_preview_events();
     drop(shared);
+    sync_window_filter(s);
     if let Some(owner) = expired_sidecar_owner {
         crate::preview::close_sidecar_for_owner(s, &owner);
     }
@@ -1168,6 +1230,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(expired_backend) = home_auth_expired {
             crate::chat::authentication::expired_home_server(s, expired_backend);
+        }
+        if window_filter_changed {
+            crate::chat::reader::refresh_for_filter_change(s);
         }
         if keep_passage || diff_changed {
             crate::chat::reading::keep_passage(s, tx);

@@ -582,6 +582,84 @@ fn fully_filtered_assistant_message_renders_no_orphan_header() {
 }
 
 #[test]
+fn tail_window_and_filter_header_respect_nothing_preset() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "showThinkingBlocks": false,
+            "systemMessagesVisibility": "hidden",
+            "toolCallExpansionDefaults": { "preset": "nothing" }
+        }),
+    );
+    assert_eq!(
+        crate::settings::window_filter_header(&s).as_deref(),
+        Some("tools=all;reasoning=1;system=1")
+    );
+
+    // Build 150 raw rows where only 14 are visible (7 turns of user + 9 hidden tools + assistant text).
+    let mut rows = Vec::new();
+    for turn in 0..7usize {
+        rows.push(
+            crate::history::decode_message(&json!({
+                "id": format!("u-{turn:02}"),
+                "type": "user",
+                "text": format!("Turn {turn}")
+            }))
+            .unwrap()
+            .into(),
+        );
+        for step in 0..9usize {
+            rows.push(
+                crate::history::decode_message(&json!({
+                    "id": format!("t-{turn:02}-{step:02}"),
+                    "type": "assistant",
+                    "time": {"completed": 100},
+                    "content": [
+                        {"type": "reasoning", "text": "hidden thought"},
+                        {"type": "tool", "id": format!("c-{turn}-{step}"), "name": "read", "state": {"status": "completed"}}
+                    ]
+                }))
+                .unwrap()
+                .into(),
+            );
+        }
+        rows.push(
+            crate::history::decode_message(&json!({
+                "id": format!("a-{turn:02}"),
+                "type": "assistant",
+                "time": {"completed": 200},
+                "content": [{"type": "text", "text": format!("Reply {turn}")}]
+            }))
+            .unwrap()
+            .into(),
+        );
+    }
+    let start = tail_start_for_visible_rows(&s, &rows, crate::chat::reader::FIRST_DRAW_ROWS);
+    let kept = &rows[start..];
+    let kept_visible = kept
+        .iter()
+        .filter(|row| row_has_visible_content(&s, row))
+        .count();
+    assert_eq!(
+        kept_visible,
+        crate::chat::reader::FIRST_DRAW_ROWS,
+        "initial viewport slice must count filtered visible rows instead of raw hidden tool rows"
+    );
+
+    // Everything preset sends no window filter header.
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "showThinkingBlocks": true,
+            "systemMessagesVisibility": "expanded",
+            "toolCallExpansionDefaults": { "preset": "everything" }
+        }),
+    );
+    assert_eq!(crate::settings::window_filter_header(&s), None);
+}
+
+#[test]
 fn message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and_touch() {
     let build_state = || {
         let mut s = crate::init();

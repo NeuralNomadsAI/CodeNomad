@@ -255,6 +255,29 @@ pub(in crate::chat) fn refresh_after_message_action(s: &mut State) {
     }
 }
 
+pub(crate) fn refresh_for_filter_change(s: &mut State) {
+    if s.screen.is_launcher()
+        || s.transcript_display.messages.backend().is_none()
+        || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+    {
+        return;
+    }
+    let history_bounds = s.tool_diff_preferences.history_bounds.get();
+    let Some(reader) = &mut s.reader else {
+        return;
+    };
+    if reader.hidden || !reader.has_visible_window() {
+        return;
+    }
+    let bookmark = reader.bookmark_at(s.transcript_display.reading(), history_bounds);
+    cancel_page(s);
+    s.history_error = false;
+    if let Some(reader) = &mut s.reader {
+        reader.resume_watching(bookmark, s.transcript_display.reading());
+        s.paging = false;
+    }
+}
+
 pub(crate) fn suspend(s: &mut State) {
     let width = s.tool_diff_preferences.history_width();
     let history_bounds = s.tool_diff_preferences.history_bounds.get();

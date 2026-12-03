@@ -60,6 +60,64 @@ pub(super) fn paints_message(s: &State, row: &crate::Message) -> bool {
     !is_hidden_control_row(row) && super::anchors::context_visible(s, &row.role)
 }
 
+/// True when `row` paints at least one visible block under the active Message content filter.
+pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
+    if !paints_message(s, row) {
+        return false;
+    }
+    match row.role.as_str() {
+        "user" | "compaction" | "system" => true,
+        "shell" => {
+            row.parts.iter().any(|part| matches!(part, Part::Shell(_)))
+                || tools::shell_fallback(row).is_some()
+        }
+        _ => {
+            if row.parts.is_empty() {
+                return !row.body.trim().is_empty();
+            }
+            if row.parts.len() > PART_LIMIT {
+                return true;
+            }
+            let (head, tail) = part_window(row.parts.len(), super::anchors::steps(s, &row.id));
+            let show_reasoning = super::anchors::reasoning_visible(s);
+            row.parts.iter().enumerate().any(|(i, part)| {
+                if !(i < head || i >= tail) {
+                    return false;
+                }
+                match part {
+                    Part::Text(body) => !body.text.trim().is_empty(),
+                    Part::Skill(_) | Part::File(_) => true,
+                    Part::Tool(tool) => tools::visible(s, &row.id, tool),
+                    Part::Reasoning(fragment) => show_reasoning && fragment.visible(),
+                    Part::SubagentReport(_) | Part::System(_) | Part::Shell(_) => false,
+                }
+            })
+        }
+    }
+}
+
+/// Returns the start index in `rows` whose suffix contains at least `target_visible` rows that
+/// actually paint under the active Message content filter (or `0` if fewer exist).
+pub(crate) fn tail_start_for_visible_rows(
+    s: &State,
+    rows: &[crate::history::Row],
+    target_visible: usize,
+) -> usize {
+    if target_visible == 0 || rows.len() <= target_visible {
+        return 0;
+    }
+    let mut visible = 0usize;
+    for (index, row) in rows.iter().enumerate().rev() {
+        if row_has_visible_content(s, row) {
+            visible += 1;
+            if visible >= target_visible {
+                return index;
+            }
+        }
+    }
+    0
+}
+
 pub(super) fn paints_part(s: &State, row: usize, part: usize) -> bool {
     if !paints_row(s, row) {
         return false;

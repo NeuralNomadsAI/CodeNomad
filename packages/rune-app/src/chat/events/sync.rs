@@ -298,8 +298,11 @@ pub(super) fn initial_viewport(
         .is_some_and(|reader| reader.awaiting_first_draw().is_some())
         && rows.len() > first_rows
     {
-        rows = rows.split_off(rows.len() - first_rows);
-        return (rows, true);
+        let start = chat::transcript::tail_start_for_visible_rows(s, &rows, first_rows);
+        if start > 0 {
+            rows = rows.split_off(start);
+            return (rows, true);
+        }
     }
     (rows, can_older)
 }

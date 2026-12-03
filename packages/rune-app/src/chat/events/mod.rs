@@ -574,10 +574,17 @@ fn drain_chat(
     if visible
         && s.messages.is_empty()
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
-        && let Some((rows, has_older)) = s
-            .reader
-            .as_mut()
-            .and_then(|reader| reader.take_fast_tail(&backend))
+        && let Some((rows, has_older)) = {
+            let mut reader = s.reader.take();
+            let taken = reader.as_mut().and_then(|reader| {
+                reader.take_fast_tail(&backend, |rows| {
+                    rows.iter()
+                        .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
+                })
+            });
+            s.reader = reader;
+            taken
+        }
     {
         // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
         // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.

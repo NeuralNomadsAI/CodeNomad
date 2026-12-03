@@ -276,7 +276,9 @@ mod reconcile;
 mod sync;
 
 pub(super) use lifecycle::refresh_after_message_action;
-pub(crate) use lifecycle::{invalidate, latest, reconnecting, resume, retry, suspend};
+pub(crate) use lifecycle::{
+    invalidate, latest, reconnecting, refresh_for_filter_change, resume, retry, suspend,
+};
 pub(crate) use pages::install_page;
 pub(crate) use pages::{
     admit_page, announce_paging, await_pending_anchor, cancel_oldest_resume, cancel_page,

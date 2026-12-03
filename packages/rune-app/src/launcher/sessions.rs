@@ -897,10 +897,13 @@ fn choose_from_inner(
         .workspace
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
+    let filter_header = crate::settings::window_filter_header(s);
+    b.set_window_filter(filter_header.clone());
     let warm_preview = known
         .as_ref()
         .filter(|_| may_restore_warm)
         .and_then(|(candidate, row)| {
+            candidate.set_window_filter(filter_header.clone());
             let server = b.client.server_identity()?;
             s.session_snapshots
                 .peek_warm_session(candidate, server, &p.path, &row.id)
@@ -1444,6 +1447,8 @@ fn bind_at(
         let project = s.screen.launcher()?.project.as_ref()?;
         crate::chat::session_cache::Scope::new(&b, &project.path, cold.stamp.as_deref()?)
     });
+    let filter_header = crate::settings::window_filter_header(s);
+    b.set_window_filter(filter_header.clone());
     let bound_for_tail = b.clone();
     crate::transport::start_bound_at(s, b, anchor, same_checkout, fence, initial_window);
     let may_restore = s
@@ -1451,16 +1456,33 @@ fn bind_at(
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
     let mut restored_bookmark: Option<crate::chat::reading::Bookmark> = None;
+    let cached_snapshot = if may_restore
+        && cold.is_some()
+        && let Some(scope) = &cache_scope
+    {
+        s.session_snapshots
+            .get_for_filter(scope, filter_header.as_deref())
+    } else {
+        None
+    };
+    let disk_skip = cached_snapshot.as_ref().map_or(0, |snapshot| {
+        if snapshot.hydrated {
+            0
+        } else {
+            crate::chat::transcript::tail_start_for_visible_rows(
+                s,
+                &snapshot.messages,
+                crate::chat::reader::FIRST_DRAW_ROWS,
+            )
+        }
+    });
     if let Some(reader) = &mut s.reader
         && let Some(cold) = &mut cold
     {
         if cold.selection {
             reader.prioritize_first_draw();
         }
-        if may_restore
-            && let Some(scope) = &cache_scope
-            && let Some(snapshot) = s.session_snapshots.get(scope)
-        {
+        if let Some(snapshot) = cached_snapshot {
             if snapshot.hydrated && snapshot.messages.is_empty() && !snapshot.can_older {
                 if reader.mark_cached_empty_preview(cold.fence.clone()) {
                     s.messages.clear();
@@ -1472,14 +1494,7 @@ fn bind_at(
             {
                 let hydrated = snapshot.hydrated;
                 let bookmark = snapshot.bookmark;
-                let skip = if hydrated {
-                    0
-                } else {
-                    snapshot
-                        .messages
-                        .len()
-                        .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS)
-                };
+                let skip = disk_skip;
                 s.messages = snapshot.messages.into_iter().skip(skip).collect();
                 s.can_older = snapshot.can_older || skip > 0;
                 reader.cached_context_avail = snapshot.avail_tokens;
@@ -1493,25 +1508,36 @@ fn bind_at(
         }
         reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
     }
-    if let Some(cold) = cold
-        && let Some(reader) = &mut s.reader
-    {
-        if let (Some(stamp), Some(window)) = (cold.stamp, cold.window) {
-            reader.prefetch(stamp, window.display, window.fence);
-        }
-        if s.messages.is_empty()
-            && !reader.has_empty_preview()
-            && let Some(fast_tail) = cold.fast_tail
-        {
-            reader.prefetch_fast_tail(fast_tail.response, fast_tail.fence, cold.revert_boundary);
-            if let Some((rows, has_older)) = reader.take_fast_tail(&bound_for_tail) {
-                s.messages = rows;
-                s.can_older = has_older;
-                s.transcript_display
-                    .reading_mut()
-                    .note_content_layout_change();
+    if let Some(cold) = cold {
+        let mut reader = s.reader.take();
+        if let Some(reader_mut) = reader.as_mut() {
+            if let (Some(stamp), Some(window)) = (cold.stamp, cold.window) {
+                reader_mut.prefetch(stamp, window.display, window.fence);
+            }
+            if s.messages.is_empty()
+                && !reader_mut.has_empty_preview()
+                && let Some(fast_tail) = cold.fast_tail
+            {
+                reader_mut.prefetch_fast_tail(
+                    fast_tail.response,
+                    fast_tail.fence,
+                    cold.revert_boundary,
+                );
+                if let Some((rows, has_older)) =
+                    reader_mut.take_fast_tail(&bound_for_tail, |rows| {
+                        rows.iter()
+                            .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
+                    })
+                {
+                    s.messages = rows;
+                    s.can_older = has_older;
+                    s.transcript_display
+                        .reading_mut()
+                        .note_content_layout_change();
+                }
             }
         }
+        s.reader = reader;
     }
     if let Some(bookmark) = &restored_bookmark {
         if let Some(reader) = &mut s.reader {

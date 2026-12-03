@@ -325,3 +325,89 @@ test("changed checkpoints with deletion holes never exceed the RPC page limit", 
     assert.equal(count, 17999)
   } finally { db.close() }
 })
+
+test("filtered windows count visible messages, skip hidden tool payloads and preserve partIndex", async () => {
+  const { parseWindowFilterHeader } = await import("./navigation-contract")
+  assert.deepEqual(parseWindowFilterHeader("tools=all;reasoning=1;system=1"), {
+    hideAllTools: true, hideReasoning: true, hideSystem: true,
+  })
+  assert.deepEqual(parseWindowFilterHeader("tools=read,grep;reasoning=1"), {
+    hideTools: ["read", "grep"], hideReasoning: true,
+  })
+  assert.equal(parseWindowFilterHeader(""), undefined)
+  assert.equal(parseWindowFilterHeader("tools=unknown_tool"), undefined)
+  assert.equal(parseWindowFilterHeader("tools=read,read"), undefined)
+  assert.equal(parseWindowFilterHeader("reasoning=0"), undefined)
+  assert.equal(parseWindowFilterHeader("tools=all;tools=read"), undefined)
+
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT,time_updated INTEGER DEFAULT 0);
+      CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id,seq);
+      INSERT INTO session_v2 VALUES ('s','/repo','p',NULL,NULL);`)
+    const insert = db.prepare("INSERT INTO session_message(id,session_id,type,seq,data) VALUES (?,'s',?,?,?)")
+    const heavyOutput = "x".repeat(120 * 1024)
+    let seq = 1
+    // 25 conversation turns separated by 18 tool-only/reasoning-only assistant steps each (>450 raw rows, >50 MiB raw tool output).
+    for (let turn = 0; turn < 25; turn++) {
+      insert.run(`u-${String(turn).padStart(3, "0")}`, "user", seq++, JSON.stringify({
+        text: `Prompt ${turn}`, time: { created: seq },
+      }))
+      for (let step = 0; step < 18; step++) {
+        insert.run(`t-${String(turn).padStart(3, "0")}-${String(step).padStart(2, "0")}`, "assistant", seq++, JSON.stringify({
+          time: { created: seq, completed: seq + 1 },
+          content: [
+            { type: "reasoning", text: `Internal thought ${turn}:${step}` },
+            { type: "tool", id: `call-${turn}-${step}`, name: step % 2 === 0 ? "read" : "bash", state: { status: "completed", content: [{ type: "text", text: heavyOutput }] } },
+          ],
+        }))
+      }
+      insert.run(`a-${String(turn).padStart(3, "0")}`, "assistant", seq++, JSON.stringify({
+        time: { created: seq, completed: seq + 1 },
+        content: [
+          { type: "reasoning", text: `Final thought ${turn}` },
+          { type: "tool", id: `mixed-${turn}`, name: "grep", state: { status: "completed", content: [{ type: "text", text: heavyOutput }] } },
+          { type: "text", text: `Visible answer ${turn}` },
+        ],
+      }))
+    }
+    // Add an active in-flight tool row at the tail — must always stay visible even under "nothing".
+    insert.run("a-live-tool", "assistant", seq++, JSON.stringify({
+      time: { created: seq },
+      content: [{ type: "tool", id: "live-call", name: "bash", state: { status: "running" } }],
+    }))
+
+    const nothingFilter = { hideAllTools: true, hideReasoning: true, hideSystem: true }
+    const latest = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, nothingFilter)
+    assert.equal(latest.status, "window")
+    if (latest.status !== "window") return
+    // All 25 user + 25 assistant answers + 1 in-flight tool = 51 visible rows in one fast page!
+    assert.equal(latest.messages.length, 51)
+    assert.equal(latest.older, null)
+    assert.equal(latest.newer, null)
+    assert.equal(latest.latest, true)
+    assert.equal(latest.messages[0].id, "u-000")
+    assert.equal(latest.messages.at(-1)?.id, "a-live-tool")
+    const mixed = latest.messages.find(m => m.id === "a-024") as { content?: Array<{ type: string; partIndex?: number }> } | undefined
+    assert(mixed && Array.isArray(mixed.content))
+    assert.equal(mixed.content.length, 1, "hidden reasoning and tool parts must be stripped before transfer")
+    assert.equal(mixed.content[0].type, "text")
+    assert.equal(mixed.content[0].partIndex, 2, "native partIndex must be preserved after stripping preceding parts")
+
+    // Selective filter hiding only `read` and `grep` keeps `bash` tool rows and skips `read`-only rows.
+    const selective = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, {
+      hideTools: ["read", "grep"], hideReasoning: true, hideSystem: true,
+    })
+    assert.equal(selective.status, "window")
+    if (selective.status !== "window") return
+    assert(selective.messages.some(m => m.id === "t-024-01"), "visible bash step must be kept")
+    assert(!selective.messages.some(m => m.id === "t-024-00"), "hidden read-only step must be skipped")
+
+    // Filtered `around` and `before` preserve anchor and overlap continuity.
+    const around = await readNavigationWindow(db, scope, { kind: "around", messageID: "u-010" }, signal(), true, nothingFilter)
+    assert.equal(around.status, "window")
+    if (around.status !== "window") return
+    assert(around.messages.some(m => m.id === "u-010"))
+  } finally { db.close() }
+})

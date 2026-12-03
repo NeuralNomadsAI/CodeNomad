@@ -71,6 +71,7 @@ pub(crate) struct Snapshot {
     pub(crate) avail_tokens: Option<u64>,
     pub(crate) hydrated: bool,
     pub(crate) bookmark: crate::chat::reading::Bookmark,
+    pub(crate) filter_header: Option<String>,
 }
 
 #[derive(Clone)]
@@ -111,6 +112,8 @@ impl Cache {
         self.entries.push_back(entry);
     }
 
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn save(
         &mut self,
         scope: Scope,
@@ -120,6 +123,30 @@ impl Cache {
         can_older: bool,
         avail_tokens: Option<u64>,
         bookmark: crate::chat::reading::Bookmark,
+    ) {
+        self.save_filtered(
+            scope,
+            workspace,
+            fence,
+            rows,
+            can_older,
+            avail_tokens,
+            bookmark,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_filtered(
+        &mut self,
+        scope: Scope,
+        workspace: &str,
+        fence: Option<codenomad_client::backend::HistoryFence>,
+        rows: &[Row],
+        can_older: bool,
+        avail_tokens: Option<u64>,
+        bookmark: crate::chat::reading::Bookmark,
+        filter_header: Option<String>,
     ) {
         let mut warm_messages = Vec::new();
         let mut warm_bytes = 0;
@@ -160,6 +187,7 @@ impl Cache {
                 avail_tokens,
                 hydrated: true,
                 bookmark,
+                filter_header,
             }
         });
 
@@ -199,6 +227,7 @@ impl Cache {
                 avail_tokens,
                 hydrated: false,
                 bookmark: crate::chat::reading::Bookmark::Latest,
+                filter_header: None,
             }
         });
 
@@ -279,10 +308,23 @@ impl Cache {
         {
             return None;
         }
-        entry.warm.clone().filter(|snap| snap.hydrated)
+        let expected_filter = candidate.window_filter();
+        entry
+            .warm
+            .clone()
+            .filter(|snap| snap.hydrated && snap.filter_header == expected_filter)
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&mut self, scope: &Scope) -> Option<Snapshot> {
+        self.get_for_filter(scope, None)
+    }
+
+    pub(crate) fn get_for_filter(
+        &mut self,
+        scope: &Scope,
+        filter_header: Option<&str>,
+    ) -> Option<Snapshot> {
         let index = self.entries.iter().position(|entry| {
             scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
         })?;
@@ -296,7 +338,11 @@ impl Cache {
             self.disk.invalidated();
             return None;
         }
-        let snapshot = entry.warm.clone().or_else(|| entry.disk.clone());
+        let snapshot = entry
+            .warm
+            .clone()
+            .filter(|snap| snap.filter_header.as_deref() == filter_header)
+            .or_else(|| entry.disk.clone());
         self.entries.push_back(entry);
         snapshot
     }
@@ -367,7 +413,8 @@ pub(crate) fn remember(s: &mut State) {
         );
         let fence = fence.clone();
         let scope = scope.clone();
-        s.session_snapshots.save(
+        let filter_header = crate::settings::window_filter_header(s);
+        s.session_snapshots.save_filtered(
             scope,
             workspace,
             Some(fence),
@@ -375,6 +422,7 @@ pub(crate) fn remember(s: &mut State) {
             s.can_older,
             avail,
             bookmark,
+            filter_header,
         );
     }
 }
@@ -689,6 +737,51 @@ mod tests {
                 .peek_warm_session(&b1_other_base, "server", "/repo", "ses-1")
                 .is_none(),
             "different base URL must not hit warm peek"
+        );
+    }
+
+    #[test]
+    fn warm_cache_isolates_filtered_and_unfiltered_snapshots() {
+        let mut cache = Cache::default();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9100").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        let nothing = Some("tools=all;reasoning=1;system=1".to_owned());
+        backend.set_window_filter(nothing.clone());
+        cache.save_filtered(
+            scope("/repo", "ses-1"),
+            "ws-1",
+            Some(backend.history_fence()),
+            &[row("m1", "filtered body".into())],
+            false,
+            None,
+            crate::chat::reading::Bookmark::Latest,
+            nothing.clone(),
+        );
+        assert!(
+            cache
+                .peek_warm_session(&backend, "server", "/repo", "ses-1")
+                .is_some(),
+            "matching window filter must hit warm peek"
+        );
+        assert!(
+            cache
+                .get_for_filter(&scope("/repo", "ses-1"), nothing.as_deref())
+                .is_some_and(|snap| snap.hydrated),
+            "matching window filter must hit hydrated warm snapshot"
+        );
+        backend.set_window_filter(None);
+        assert!(
+            cache
+                .peek_warm_session(&backend, "server", "/repo", "ses-1")
+                .is_none(),
+            "switching from filtered to unfiltered preset must not reuse stripped warm snapshot"
+        );
+        assert!(
+            cache
+                .get_for_filter(&scope("/repo", "ses-1"), None)
+                .is_some_and(|snap| !snap.hydrated),
+            "mismatched warm filter falls back to prose-only disk stub instead of stripped warm snapshot"
         );
     }
 

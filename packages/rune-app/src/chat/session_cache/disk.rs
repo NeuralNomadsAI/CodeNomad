@@ -167,6 +167,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                     avail_tokens: value[6].as_u64(),
                     hydrated: false,
                     bookmark: crate::chat::reading::Bookmark::Latest,
+                    filter_header: None,
                 }),
                 warm_bytes: 0,
                 bytes,

@@ -39,6 +39,7 @@ impl Reader {
     pub(crate) fn take_fast_tail(
         &mut self,
         backend: &crate::backend::Backend,
+        has_visible: impl FnOnce(&[crate::history::Row]) -> bool,
     ) -> Option<(Vec<crate::history::Row>, bool)> {
         if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
             self.fast_tail = None;
@@ -60,6 +61,9 @@ impl Reader {
         let pending = self.fast_tail.take()?;
         let (rows, has_older) =
             tail.apply_revert_and_publish(backend, pending.revert_boundary.as_deref())?;
+        if has_older && !has_visible(&rows) {
+            return None;
+        }
         self.provisional = Some(pending.fence.boundary());
         self.provisional_window = Some(Box::new(pending.fence));
         self.cached_preview = false;

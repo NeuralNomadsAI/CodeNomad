@@ -114,6 +114,7 @@ pub(super) async fn business(
             "x-codenomad-session-placement",
             "x-codenomad-session-directory",
             "x-codenomad-user-files",
+            "x-codenomad-window-filter",
         ] {
             if let Some(value) = parts.headers.get(name) {
                 request = request.header(name, value);

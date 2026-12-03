@@ -68,6 +68,7 @@ struct CapabilityState {
     pending_scan_states: Mutex<std::collections::HashMap<String, PendingScanState>>,
     message_timestamps: Mutex<MessageTimestamps>,
     message_meta: Mutex<MessageMetaTable>,
+    window_filter: Arc<Mutex<Option<String>>>,
     paired_device: AtomicBool,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
@@ -106,6 +107,7 @@ impl Http {
             self.6.prompt.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.6.cookies.clone(),
+            self.6.window_filter.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]
         let local_origin = strict_loopback_origin(&base)
@@ -117,6 +119,22 @@ impl Http {
             local_origin,
         }));
         relay
+    }
+
+    pub fn set_window_filter(&self, filter: Option<String>) {
+        *self
+            .6
+            .window_filter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = filter;
+    }
+
+    pub fn window_filter(&self) -> Option<String> {
+        self.6
+            .window_filter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn relayed(&self) -> bool {

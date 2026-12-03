@@ -442,3 +442,26 @@ fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
             .is_none()
     );
 }
+
+#[test]
+fn decode_preserves_native_part_index_from_filtered_window_parts() {
+    let msg = history::decode_message(&json!({
+        "id": "m_filtered",
+        "type": "assistant",
+        "time": {"created": 10, "completed": 20},
+        "content": [
+            {"type": "text", "text": "Visible answer", "partIndex": 7},
+            {
+                "type": "tool",
+                "id": "call-live",
+                "name": "bash",
+                "partIndex": 12,
+                "state": {"status": "running", "input": {"command": "ls"}}
+            }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(msg.parts.len(), 2);
+    assert!(matches!(&msg.parts[0], crate::content::Part::Text(t) if t.part_index == Some(7)));
+    assert!(matches!(&msg.parts[1], crate::content::Part::Tool(t) if t.part_index == Some(12)));
+}

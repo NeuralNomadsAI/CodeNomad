@@ -695,6 +695,11 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
     let mut reasoning_ordinal = 0;
     let mut media_bytes = media::ROW_IMAGE_BYTES;
     for (index, part) in parts.iter().enumerate() {
+        let native_index = part
+            .get("partIndex")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(index);
         if part["type"] == "text" {
             if let Some(text) = part["text"].as_str() {
                 charge(&mut resident, text.len())?;
@@ -702,7 +707,7 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                     || !part["native"].is_null()
                     || !part["state"].is_null();
                 result.push(Part::Text(Text {
-                    part_index: Some(index),
+                    part_index: Some(native_index),
                     text: text.into(),
                     provenance: if closed {
                         TextProvenance::Closed
@@ -718,7 +723,7 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
             result.push(Part::Reasoning(reasoning::decode(
                 part,
                 reasoning_ordinal,
-                index,
+                native_index,
                 !v["time"]["completed"].is_null(),
             )));
             reasoning_ordinal += 1;
@@ -769,7 +774,7 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 return Err("resident tool text limit reached".into());
             }
             result.push(Part::Tool(Arc::new(Tool {
-                part_index: Some(index),
+                part_index: Some(native_index),
                 id: id.into(),
                 name: name.into(),
                 status: status.into(),
@@ -780,7 +785,7 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 pictures: media::tool_pictures(
                     state,
                     v["id"].as_str().unwrap_or_default(),
-                    index,
+                    native_index,
                     &mut media_bytes,
                 ),
                 started: part["time"]["ran"]
@@ -839,6 +844,11 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
     let mut media_bytes = media::ROW_IMAGE_BYTES;
     let null_node = size_of::<Value>();
     for (index, part) in parts.iter().enumerate() {
+        let native_index = part
+            .get("partIndex")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(index);
         if part["type"] == "text" {
             if let Some(text) = part["text"].as_str() {
                 let slot = size_of::<Part>();
@@ -853,7 +863,7 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                     || !part["native"].is_null()
                     || !part["state"].is_null();
                 result.push(Part::Text(Text {
-                    part_index: Some(index),
+                    part_index: Some(native_index),
                     text: kept.into(),
                     provenance: if closed {
                         TextProvenance::Closed
@@ -872,7 +882,7 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                 result.push(Part::Reasoning(reasoning::decode(
                     part,
                     reasoning_ordinal,
-                    index,
+                    native_index,
                     !v["time"]["completed"].is_null(),
                 )));
             }
@@ -939,7 +949,7 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
             resident = resident.saturating_add(size_of::<Part>() + bytes);
             tool_text = tool_text.saturating_add(output_bytes);
             result.push(Part::Tool(Arc::new(Tool {
-                part_index: Some(index),
+                part_index: Some(native_index),
                 id: id.into(),
                 name: name.into(),
                 status: status.into(),
@@ -950,7 +960,7 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                 pictures: media::tool_pictures(
                     state,
                     v["id"].as_str().unwrap_or_default(),
-                    index,
+                    native_index,
                     &mut media_bytes,
                 ),
                 started: part["time"]["ran"]

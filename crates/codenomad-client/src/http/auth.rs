@@ -85,6 +85,7 @@ impl Http {
         client: Client,
         #[cfg(not(target_arch = "wasm32"))] prompt: PromptTransport,
         #[cfg(not(target_arch = "wasm32"))] cookies: Arc<dyn reqwest::cookie::CookieStore>,
+        window_filter: Arc<Mutex<Option<String>>>,
     ) -> Self {
         Self(
             client,
@@ -110,6 +111,7 @@ impl Http {
                 pending_scan_states: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
                 message_meta: Mutex::new(MessageMetaTable::default()),
+                window_filter,
                 paired_device: AtomicBool::new(false),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
@@ -136,10 +138,10 @@ impl Http {
                 PROMPT_IDLE_TIMEOUT,
                 None,
             )?;
-            Ok(Self::from_parts(client, prompt, jar))
+            Ok(Self::from_parts(client, prompt, jar, Arc::default()))
         }
         #[cfg(target_arch = "wasm32")]
-        Ok(Self::from_parts(Client::new()))
+        Ok(Self::from_parts(Client::new(), Arc::default()))
     }
     /// Build an HTTP client scoped to a server root endpoint. Non-loopback endpoints bind their
     /// cookie jar to that origin and send a matching `Origin` header so direct-listener mutations
@@ -175,7 +177,7 @@ impl Http {
                 PROMPT_IDLE_TIMEOUT,
                 Some(headers),
             )?;
-            Ok(Self::from_parts(client, prompt, jar))
+            Ok(Self::from_parts(client, prompt, jar, Arc::default()))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -196,7 +198,7 @@ impl Http {
             .build()?;
         let prompt =
             Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None)?;
-        Ok(Self::from_parts(client, prompt, jar))
+        Ok(Self::from_parts(client, prompt, jar, Arc::default()))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
     #[cfg(not(target_arch = "wasm32"))]
@@ -226,7 +228,7 @@ impl Http {
             PROMPT_IDLE_TIMEOUT,
             None,
         )?;
-        Ok(Self::from_parts(client, prompt, jar))
+        Ok(Self::from_parts(client, prompt, jar, Arc::default()))
     }
 
     /// Extract a loopback session cookie value for local desktop second-window handoff.
@@ -323,7 +325,7 @@ impl Http {
             PROMPT_IDLE_TIMEOUT,
             Some(headers),
         )?;
-        let http = Self::from_parts(client, prompt, jar);
+        let http = Self::from_parts(client, prompt, jar, Arc::default());
         http.6.paired_device.store(true, Ordering::Relaxed);
         Ok(http)
     }

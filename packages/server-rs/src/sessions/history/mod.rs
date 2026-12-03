@@ -106,6 +106,95 @@ async fn history_disconnect_releases_a_running_projection_reservation() {
         .unwrap();
 }
 
+#[cfg(test)]
+#[test]
+fn parse_window_filter_header_accepts_valid_specs_and_rejects_malformed() {
+    use axum::http::{HeaderMap, HeaderValue};
+    let parse = |raw: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-codenomad-window-filter", HeaderValue::from_str(raw).unwrap());
+        parse_window_filter_header(&headers)
+    };
+    assert_eq!(
+        parse("tools=all;reasoning=1;system=1"),
+        Some(json!({"hideAllTools": true, "hideReasoning": true, "hideSystem": true}))
+    );
+    assert_eq!(
+        parse("tools=read,grep;reasoning=1"),
+        Some(json!({"hideTools": ["read", "grep"], "hideReasoning": true}))
+    );
+    assert_eq!(parse(""), None);
+    assert_eq!(parse("tools=read,read"), None);
+    assert_eq!(parse("tools=bogus"), None);
+    assert_eq!(parse("reasoning=0"), None);
+    assert_eq!(parse("tools=all;tools=read"), None);
+    assert_eq!(parse("tools=all; reasoning=1"), None);
+}
+
+const WINDOW_FILTER_TOOLS: [&str; 15] = [
+    "bash",
+    "read",
+    "write",
+    "edit",
+    "patch",
+    "webfetch",
+    "websearch",
+    "glob",
+    "grep",
+    "task",
+    "execute",
+    "skill",
+    "question",
+    "invalid",
+    "other",
+];
+
+fn parse_window_filter_header(headers: &axum::http::HeaderMap) -> Option<Value> {
+    let raw = headers.get("x-codenomad-window-filter")?.to_str().ok()?;
+    if raw.is_empty() || raw.len() > 256 || raw.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let mut seen_tools = false;
+    let mut seen_reasoning = false;
+    let mut seen_system = false;
+    let mut obj = serde_json::Map::new();
+    for part in raw.split(';') {
+        let (key, value) = part.split_once('=')?;
+        match key {
+            "tools" if !seen_tools => {
+                seen_tools = true;
+                if value == "all" {
+                    obj.insert("hideAllTools".into(), Value::Bool(true));
+                } else {
+                    let mut tools = Vec::new();
+                    for item in value.split(',') {
+                        if !WINDOW_FILTER_TOOLS.contains(&item)
+                            || tools.iter().any(|t: &Value| t.as_str() == Some(item))
+                        {
+                            return None;
+                        }
+                        tools.push(Value::String(item.to_owned()));
+                    }
+                    if tools.is_empty() || tools.len() > WINDOW_FILTER_TOOLS.len() {
+                        return None;
+                    }
+                    obj.insert("hideTools".into(), Value::Array(tools));
+                }
+            }
+            "reasoning" if !seen_reasoning && value == "1" => {
+                seen_reasoning = true;
+                obj.insert("hideReasoning".into(), Value::Bool(true));
+            }
+            "system" if !seen_system && value == "1" => {
+                seen_system = true;
+                obj.insert("hideSystem".into(), Value::Bool(true));
+            }
+            _ => return None,
+        }
+    }
+    (!obj.is_empty()).then_some(Value::Object(obj))
+}
+
 pub async fn handle(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -120,10 +209,12 @@ pub async fn handle(
     }
     let reference =
         action == "window" && req.headers().get("x-codenomad-user-files").is_some_and(|v| v == user_files::REFERENCE);
+    let window_filter = (action == "window").then(|| parse_window_filter_header(req.headers())).flatten();
+    let fallback_window_method = if reference { "windowUserFilesV1" } else { "window" };
     let (method, limit) = match action.as_str() {
         "outline" => ("outlineLayout", 96 * 1024),
         "outlinePreview" => ("outlinePreview", 8192),
-        "window" => (if reference { "windowUserFilesV1" } else { "window" }, 8192),
+        "window" => (if window_filter.is_some() { "windowFilteredV1" } else { fallback_window_method }, 8192),
         _ => return Ok(unavailable()),
     };
     let defer = action == "window" && media::wants_deferred(req.headers());
@@ -258,12 +349,32 @@ pub async fn handle(
             if rpc_timeout.is_zero() {
                 return blocked("unavailable");
             }
+            let filtered_input = window_filter.as_ref().map(|filter| {
+                let mut payload = input.clone();
+                if let Some(map) = payload.as_object_mut() {
+                    if reference {
+                        map.insert("referenceFiles".into(), Value::Bool(true));
+                    }
+                    map.insert("filter".into(), filter.clone());
+                }
+                payload
+            });
+            let rpc_input = filtered_input.as_ref().unwrap_or(&input);
             let Ok((mut status, mut body)) =
-                rpc_with_limit(&app, &placement.endpoint, directory, method, &input, rpc_timeout, rpc_limit).await
+                rpc_with_limit(&app, &placement.endpoint, directory, method, rpc_input, rpc_timeout, rpc_limit).await
             else {
                 return blocked("unavailable");
             };
-            if action == "outline" && status == Status::BAD_REQUEST {
+            let fallback_method = if action == "outline" {
+                Some("outline")
+            } else if window_filter.is_some() {
+                Some(fallback_window_method)
+            } else {
+                None
+            };
+            if let Some(fallback_method) = fallback_method
+                && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
+            {
                 let fallback = if body.len() > 32 * 1024 {
                     let Ok((found, returned_body, returned_mem)) = project(move |cancel| {
                         let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
@@ -285,7 +396,7 @@ pub async fn handle(
                 };
                 if fallback {
                     // Release the first RPC buffer before reading the fallback so two ~24 MiB
-                    // bodies never coexist under a single outline reservation.
+                    // bodies never coexist under a single reservation.
                     body.clear();
                     body.shrink_to_fit();
                     match placement.current(&app, &id, session).await {
@@ -298,10 +409,10 @@ pub async fn handle(
                         &app,
                         &placement.endpoint,
                         directory,
-                        "outline",
+                        fallback_method,
                         &input,
                         fallback_timeout,
-                        24 * 1024 * 1024,
+                        rpc_limit,
                     )
                     .await
                     else {

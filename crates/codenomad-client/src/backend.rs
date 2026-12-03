@@ -468,6 +468,14 @@ impl Backend {
             .filter(|ms| *ms > 0)
     }
 
+    pub fn set_window_filter(&self, filter: Option<String>) {
+        self.client.set_window_filter(filter);
+    }
+
+    pub fn window_filter(&self) -> Option<String> {
+        self.client.window_filter()
+    }
+
     async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
         let mut request = self
             .client
@@ -481,6 +489,9 @@ impl Backend {
             )
             .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
             .json(&json!({"sessionID":self.session,"target":target}));
+        if let Some(filter) = self.client.window_filter() {
+            request = request.header("x-codenomad-window-filter", filter);
+        }
         if prefetch {
             request = request.header(HISTORY_PLACEMENT_HEADER, "1");
         }
