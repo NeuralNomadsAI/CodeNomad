@@ -12,7 +12,7 @@ Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak
 
 ## iPhone ve iPad uygulaması {#ios-app}
 
-1. Bir CodeNomad sürümünden imzasız `CodeNomad-Rune-ios-<version>-unsigned.ipa` dosyasını indirin.
+1. Bir CodeNomad Rune sürümünden imzasız `CodeNomad-Rune-ios-<version>-unsigned.ipa` dosyasını indirin.
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
 3. **Sunucu adresi veya bağlantısı** alanına bir eşleştirme bağlantısı veya güvenilir HTTPS sunucu URL'si girerek bağlanın.
 

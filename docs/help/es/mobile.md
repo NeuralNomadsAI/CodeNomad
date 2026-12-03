@@ -12,7 +12,7 @@ Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico 
 
 ## Aplicación para iPhone y iPad {#ios-app}
 
-1. Desde una versión de CodeNomad, descarga el archivo sin firmar `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+1. Desde una versión de CodeNomad Rune, descarga el archivo sin firmar `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Instálalo con una herramienta de instalación externa como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, vuelve a firmarlo e instalarlo cada 7 días; instala las versiones nuevas de la misma forma. En iOS 16 y posteriores, activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) antes de abrirla por primera vez.
 3. Conéctate escribiendo un enlace de emparejamiento o una URL HTTPS de confianza en **Dirección o enlace del servidor**.
 
