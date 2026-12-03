@@ -754,7 +754,7 @@ pub fn view(
                             }
                         }),
                     );
-                    rune::row().center_y().child(expand).child(remove)
+                    theme_composer::chip_actions(expand, remove)
                 }
                 _ => remove,
             };
