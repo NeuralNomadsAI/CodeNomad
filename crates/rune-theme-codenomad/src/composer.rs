@@ -402,6 +402,11 @@ pub fn expand_icon_button<S: 'static>(
         .on_key(icon_action_key(action))
 }
 
+/// Vertically centered pair of inline icon actions inside an attachment chip.
+pub fn chip_actions(first: El, second: El) -> El {
+    row().center_y().child(first).child(second)
+}
+
 /// Compact stably keyed wrapper for inline notices and validation errors.
 pub fn notice_slot(key: &'static str, content: El) -> El {
     let t = tokens(layout::dark());
