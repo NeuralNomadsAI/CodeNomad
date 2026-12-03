@@ -11,14 +11,22 @@ const MAX_HISTORY_ENTRIES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewSession {
+    /// Names the content path: `/previews/<token>/…`.
     pub token: String,
     pub session_id: String,
     pub target_url: String,
     pub proxy_url: String,
     pub created_at: String,
+    /// The relay capability issued for a saved server's preview.
+    pub capability: Option<String>,
 }
 
 impl PreviewSession {
+    /// What `delete` takes to release this preview.
+    pub fn release_key(&self) -> &str {
+        self.capability.as_deref().unwrap_or(&self.token)
+    }
+
     pub fn resolved_proxy_url(&self, backend_base: &str) -> String {
         if self.proxy_url.starts_with("http://") || self.proxy_url.starts_with("https://") {
             return self.proxy_url.clone();
@@ -177,7 +185,7 @@ pub async fn create(
     let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
     let response = backend
         .client
-        .post(format!("{}api/previews", backend.base))
+        .post(format!("{}{}", backend.base, route(backend)))
         .json(&json!({
             "sessionId": session_id.trim(),
             "url": normalized,
@@ -204,20 +212,69 @@ pub async fn create(
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or(PreviewError::InvalidResponse)?;
+    let (token, proxy_url, capability) = if backend.client.relayed() {
+        let (token, content, capability) =
+            relay_content(&backend.base, &value, token).ok_or(PreviewError::InvalidResponse)?;
+        (token, content, Some(capability))
+    } else {
+        (token.to_owned(), proxy_url.to_owned(), None)
+    };
     Ok(PreviewSession {
-        token: token.to_owned(),
+        token,
         session_id: value["sessionId"].as_str().unwrap_or(session_id).to_owned(),
         target_url: target_url.to_owned(),
-        proxy_url: proxy_url.to_owned(),
+        proxy_url,
         created_at: value["createdAt"].as_str().unwrap_or_default().to_owned(),
+        capability,
     })
 }
 
-pub async fn delete(backend: &Backend, token: &str) -> Result<()> {
-    let encoded = crate::sidecars::encode_component(token);
+/// A saved server's previews go through the local host's capability route, which serves the
+/// remote content itself; any other backend proxies its own previews.
+fn route(backend: &Backend) -> &'static str {
+    if backend.client.relayed() {
+        "preview-capabilities"
+    } else {
+        "api/previews"
+    }
+}
+
+/// The path token, absolute content URL and capability of a relayed preview. The host serves
+/// it from an isolated loopback origin that keeps the remote token in its path, or, to a remote
+/// client, from a path of its own named after the capability.
+fn relay_content(
+    base: &str,
+    value: &serde_json::Value,
+    token: &str,
+) -> Option<(String, String, String)> {
+    let capability = value["capability"].as_str().filter(|s| !s.is_empty())?;
+    let content = value["contentUrl"].as_str().filter(|s| !s.is_empty())?;
+    let within = |path: &str, token: &str| {
+        path.strip_prefix("/previews/")
+            .and_then(|rest| rest.strip_prefix(token))
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    if content.starts_with('/') {
+        let host = &base[..base.rfind("api/backends/")?];
+        return within(content, capability).then(|| {
+            (
+                capability.to_owned(),
+                format!("{}{content}", host.trim_end_matches('/')),
+                capability.to_owned(),
+            )
+        });
+    }
+    let url = reqwest::Url::parse(content).ok()?;
+    (url.scheme() == "http" && within(url.path(), token))
+        .then(|| (token.to_owned(), content.to_owned(), capability.to_owned()))
+}
+
+/// Releases a preview by its `PreviewSession::release_key`.
+pub async fn delete(backend: &Backend, key: &str) -> Result<()> {
+    let encoded = crate::sidecars::encode_component(key);
     let response = backend
         .client
-        .delete(format!("{}api/previews/{encoded}", backend.base))
+        .delete(format!("{}{}/{encoded}", backend.base, route(backend)))
         .send()
         .await?;
     if !response.status().is_success() && response.status() != reqwest::StatusCode::NOT_FOUND {
@@ -481,8 +538,102 @@ mod tests {
                 created.resolved_proxy_url(&backend.base),
                 format!("http://127.0.0.1:{}/previews/tok-1/", addr.port())
             );
-            delete(&backend, &created.token).await.unwrap();
+            delete(&backend, created.release_key()).await.unwrap();
             server.await.unwrap();
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_saved_server_preview_is_issued_and_released_as_a_host_capability() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let content = "http://cap-1.preview.localhost:4999/previews/tok-1/";
+            let server = tokio::spawn(async move {
+                let (mut s1, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = s1.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                assert!(req.starts_with("post /api/backends/a/preview-capabilities "));
+                assert!(req.contains(&format!(
+                    "x-codenomad-backend-authority: {}",
+                    "a".repeat(43)
+                )));
+                let body = format!(
+                    r#"{{"token":"tok-1","sessionId":"ses-1","targetUrl":"http://localhost:3000/","proxyUrl":"/previews/tok-1/","createdAt":"t","capability":"cap-1","contentUrl":"{content}"}}"#
+                );
+                s1.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+
+                let (mut s2, _) = listener.accept().await.unwrap();
+                let n = s2.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with("DELETE /api/backends/a/preview-capabilities/cap-1 "));
+                s2.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            });
+
+            let host =
+                Backend::unauthenticated(&format!("http://127.0.0.1:{}/", addr.port())).unwrap();
+            let base = format!("{}api/backends/a/", host.base);
+            let proof = reqwest::header::HeaderValue::from_str(&"a".repeat(43)).unwrap();
+            let backend = Backend {
+                client: host.client.for_relay(base.clone(), proof),
+                base,
+                ..host
+            };
+            let created = create(&backend, "ses-1", "localhost:3000").await.unwrap();
+            // The remote token still names the content path; the capability releases it.
+            assert_eq!(created.token, "tok-1");
+            assert_eq!(created.resolved_proxy_url(&backend.base), content);
+            assert_eq!(created.release_key(), "cap-1");
+            delete(&backend, created.release_key()).await.unwrap();
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_relayed_content_url_must_stay_inside_its_own_preview() {
+        let base = "https://host.test/api/backends/a/";
+        let answer = |content: &str| json!({"capability": "cap-1", "contentUrl": content});
+        // A remote client receives a path on the host, named after the capability.
+        assert_eq!(
+            relay_content(base, &answer("/previews/cap-1/app"), "tok-1"),
+            Some((
+                "cap-1".into(),
+                "https://host.test/previews/cap-1/app".into(),
+                "cap-1".into()
+            ))
+        );
+        for foreign in [
+            "/previews/tok-1/",
+            "/previews/cap-10/",
+            "/api/auth/status",
+            "http://cap-1.preview.localhost:4999/previews/other/",
+            "https://cap-1.preview.localhost:4999/previews/tok-1/",
+            "",
+        ] {
+            assert_eq!(
+                relay_content(base, &answer(foreign), "tok-1"),
+                None,
+                "{foreign}"
+            );
+        }
     }
 }

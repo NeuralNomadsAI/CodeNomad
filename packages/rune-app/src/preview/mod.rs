@@ -183,6 +183,8 @@ pub(crate) fn active_backend(s: &State) -> Option<Backend> {
         .or_else(|| crate::settings::bound_backend(s))
 }
 
+/// A saved server is reached through the local host's relay, so its loopback address still
+/// names another machine.
 fn needs_backend_proxy(backend: &Backend) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -191,7 +193,7 @@ fn needs_backend_proxy(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        !codenomad_client::http::is_loopback_http_url(&backend.base)
+        backend.client.relayed() || !codenomad_client::http::is_loopback_http_url(&backend.base)
     }
 }
 
@@ -827,10 +829,12 @@ fn clip_to_stack(
     (width > 0.0 && height > 0.0).then_some([left, top, width, height])
 }
 
+/// Takes the entry's live preview as the key `cleanup_proxy_token` releases.
 fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
     let token = entry.proxy_token.take();
+    let key = entry.proxy_capability.take().or(token);
     let backend = entry.proxy_backend.take();
-    token.zip(backend)
+    key.zip(backend)
 }
 
 fn cancel_session_proxy_flight(s: &mut State, session_id: &str) {
@@ -1035,9 +1039,9 @@ fn start_proxy_preview_on(s: &mut State, session_id: &str, url: &str, backend: O
     });
 }
 
-fn cleanup_proxy_token(backend: Backend, token: String) {
+fn cleanup_proxy_token(backend: Backend, key: String) {
     platform::spawn(async move {
-        let _ = previews::delete(&backend, &token).await;
+        let _ = previews::delete(&backend, &key).await;
     });
 }
 
@@ -1189,7 +1193,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .draining_proxy_flights
         .retain(|(backend, rx)| match rx.try_recv() {
             Ok(Ok(created)) => {
-                cleanup_proxy_token(backend.clone(), created.token);
+                cleanup_proxy_token(backend.clone(), created.release_key().to_owned());
                 false
             }
             Ok(Err(_)) | Err(codenomad_client::TryRecvError::Closed) => false,
@@ -1219,6 +1223,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         cleanup_proxy_token(old_backend, old_token);
                     }
                     entry.proxy_token = Some(created.token.clone());
+                    entry.proxy_capability = created.capability.clone();
                     entry.proxy_backend = Some(flight.backend.clone());
                     true
                 } else {
@@ -1231,7 +1236,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         entry.loading = false;
                         entry.error = Some(strings::t("rune.connect_error").to_owned());
                     }
-                    cleanup_proxy_token(flight.backend, created.token);
+                    cleanup_proxy_token(flight.backend, created.release_key().to_owned());
                 } else if s.preview.platform.active_key()
                     == Some(&(ViewKind::WebPreview, session_id.clone()))
                 {
