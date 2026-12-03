@@ -1,9 +1,8 @@
 name: Rune Alpha Release
 
 on:
-  schedule:
-    # Nightly build of rust; skips commits with a published alpha.
-    - cron: "0 2 * * *"
+  # Pre-releases now ship unified (Tauri + Electron + Rune + standalone Rust server)
+  # via dev-release.yml as vX.Y.Z-dev-*. Keep manual dispatch here as fallback only.
   workflow_dispatch:
     inputs:
       ref:

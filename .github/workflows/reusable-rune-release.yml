@@ -690,7 +690,7 @@ jobs:
             TAG="v${VERSION}"
             PRERELEASE=true
           fi
-          if [[ "$CHANNEL" == alpha && "$GITHUB_EVENT_NAME" == schedule ]]; then
+          if [[ -z "$SHARED_RELEASE_TAG" && "$CHANNEL" == alpha && "$GITHUB_EVENT_NAME" == schedule ]]; then
             # Nightly: only run if no published alpha release already exists for this rust SHA.
             EXISTING_COUNT=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
               | jq -r --arg sha "$SHA" --arg sha8 "$SHA8" \
