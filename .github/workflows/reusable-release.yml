@@ -136,17 +136,6 @@ jobs:
             echo "release_id=${CREATED_ID}" >> "$GITHUB_OUTPUT"
           fi
 
-  build-and-upload:
-    needs: prepare-release
-    uses: ./.github/workflows/build-and-upload.yml
-    with:
-      ref: ${{ inputs.ref || github.ref }}
-      version: ${{ needs.prepare-release.outputs.version }}
-      tag: ${{ needs.prepare-release.outputs.tag }}
-      release_name: ${{ needs.prepare-release.outputs.release_name }}
-      windows_signing_policy: ${{ inputs.windows_signing_policy }}
-    secrets: inherit
-
   rune-release:
     needs: prepare-release
     if: ${{ inputs.rune_ref != '' }}
@@ -156,6 +145,23 @@ jobs:
       ref: ${{ inputs.rune_ref }}
       shared_release_tag: ${{ needs.prepare-release.outputs.tag }}
       publish_release: false
+      windows_signing_policy: ${{ inputs.windows_signing_policy }}
+    secrets: inherit
+
+  build-and-upload:
+    needs:
+      - prepare-release
+      - rune-release
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare-release.result == 'success'
+      && (inputs.rune_ref == '' || needs.rune-release.result == 'success') }}
+    uses: ./.github/workflows/build-and-upload.yml
+    with:
+      ref: ${{ inputs.ref || github.ref }}
+      version: ${{ needs.prepare-release.outputs.version }}
+      tag: ${{ needs.prepare-release.outputs.tag }}
+      release_name: ${{ needs.prepare-release.outputs.release_name }}
       windows_signing_policy: ${{ inputs.windows_signing_policy }}
     secrets: inherit
 
