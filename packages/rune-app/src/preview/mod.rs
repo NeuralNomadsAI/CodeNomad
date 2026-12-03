@@ -1473,13 +1473,10 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
                     entry.native_history_known = true;
                 }
             }
+            // The view never names a content address here: a proxied page opens its outside
+            // links like any other.
             WebViewEvent::NewWindowRequested(url) => {
-                let restricted = s
-                    .preview
-                    .sessions
-                    .get(session_id)
-                    .is_none_or(|entry| entry.restricted);
-                if !restricted && previews::is_allowed_url(&url) {
+                if previews::is_allowed_url(&url) {
                     let _ = tx.open_url(&url);
                 }
             }

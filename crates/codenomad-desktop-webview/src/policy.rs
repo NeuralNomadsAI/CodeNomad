@@ -31,13 +31,9 @@ pub fn site_url_allowed(raw: &str, origin: Option<&str>) -> bool {
     false
 }
 
-/// Download URL policy matching Tauri's `embedded_view/browser.rs::download`:
-/// restricted views never download; unrestricted views allow credential-free HTTP(S),
-/// same-origin `blob:`, and `data:` URLs only.
-pub fn download_url_allowed(raw: &str, restricted: bool, origin: Option<&str>) -> bool {
-    if restricted {
-        return false;
-    }
+/// Download URL policy matching Tauri's `embedded_view/browser.rs::download`: credential-free
+/// HTTP(S), same-origin `blob:`, and `data:` URLs only.
+pub fn download_url_allowed(raw: &str, origin: Option<&str>) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains(char::is_control) {
         return false;
@@ -187,32 +183,23 @@ mod tests {
             "/sidecars/docs"
         ));
 
-        assert!(!download_url_allowed(
-            "https://example.com/file.zip",
-            true,
-            Some("https://example.com")
-        ));
         assert!(download_url_allowed(
             "https://example.com/file.zip",
-            false,
             Some("https://example.com")
         ));
         assert!(download_url_allowed(
             "data:text/plain;base64,SGVsbG8=",
-            false,
             None
         ));
         assert!(download_url_allowed(
             "blob:https://example.com/123",
-            false,
             Some("https://example.com")
         ));
         assert!(!download_url_allowed(
             "blob:https://evil.example/123",
-            false,
             Some("https://example.com")
         ));
-        assert!(!download_url_allowed("file:///C:/secret.txt", false, None));
+        assert!(!download_url_allowed("file:///C:/secret.txt", None));
         assert!(is_private_preview_url(
             "https://host.example/previews/tok-123/index.html"
         ));

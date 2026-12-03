@@ -812,11 +812,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
     let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let _ = unsafe { args.SetHandled(true) };
-            let (disposed, restricted) = popup_inner
-                .try_borrow()
-                .map(|g| (g.disposed, g.restricted))
-                .unwrap_or((true, true));
-            if disposed || restricted {
+            if popup_inner.try_borrow().map(|g| g.disposed).unwrap_or(true) {
                 return Ok(());
             }
             let mut user_initiated = windows_core::BOOL(0);
@@ -832,7 +828,6 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                     && !is_private_preview_url(&uri)
                     && let Ok(mut guard) = popup_inner.try_borrow_mut()
                     && !guard.disposed
-                    && !guard.restricted
                 {
                     guard.push_event(WebViewEvent::NewWindowRequested(uri));
                 }
@@ -846,11 +841,11 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         let dl_inner = Rc::clone(inner);
         let dl_handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                let (disposed, restricted, origin) = dl_inner
+                let (disposed, origin) = dl_inner
                     .try_borrow()
-                    .map(|g| (g.disposed, g.restricted, g.current_origin.clone()))
-                    .unwrap_or((true, true, None));
-                let allowed = if disposed || restricted {
+                    .map(|g| (g.disposed, g.current_origin.clone()))
+                    .unwrap_or((true, None));
+                let allowed = if disposed {
                     false
                 } else {
                     let uri = unsafe { args.DownloadOperation() }.ok().and_then(|op| {
@@ -858,7 +853,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                         unsafe { op.Uri(&mut raw) }.ok().map(|()| take_pwstr(raw))
                     });
                     uri.as_deref()
-                        .is_some_and(|u| download_url_allowed(u, restricted, origin.as_deref()))
+                        .is_some_and(|u| download_url_allowed(u, origin.as_deref()))
                 };
                 if !allowed {
                     let _ = unsafe { args.SetCancel(true) };

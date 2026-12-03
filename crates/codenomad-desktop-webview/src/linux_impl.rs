@@ -583,7 +583,6 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     .unwrap_or_default();
                 if let Ok(mut guard) = inner_rc.try_borrow_mut()
                     && !guard.disposed
-                    && !guard.restricted
                     && is_allowed_navigation_url(&uri)
                     && !is_private_preview_url(&uri)
                 {
@@ -604,12 +603,7 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     let allowed = inner_rc
                         .try_borrow()
                         .map(|g| {
-                            !g.disposed
-                                && download_url_allowed(
-                                    &uri,
-                                    g.restricted,
-                                    g.current_origin.as_deref(),
-                                )
+                            !g.disposed && download_url_allowed(&uri, g.current_origin.as_deref())
                         })
                         .unwrap_or(false);
                     if !allowed {
@@ -778,10 +772,9 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
         let allowed = dl_weak
             .upgrade()
             .and_then(|rc| {
-                rc.try_borrow().ok().map(|g| {
-                    !g.disposed
-                        && download_url_allowed(&uri, g.restricted, g.current_origin.as_deref())
-                })
+                rc.try_borrow()
+                    .ok()
+                    .map(|g| !g.disposed && download_url_allowed(&uri, g.current_origin.as_deref()))
             })
             .unwrap_or(false);
         if !allowed {

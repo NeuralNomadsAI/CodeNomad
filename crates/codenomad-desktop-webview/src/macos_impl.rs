@@ -36,7 +36,6 @@ use std::{
 
 struct Inner {
     kind: ViewKind,
-    restricted: bool,
     disposed: bool,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
@@ -101,7 +100,6 @@ define_class!(
             if target_frame.is_none() {
                 if let Ok(mut guard) = inner_rc.try_borrow_mut()
                     && !guard.disposed
-                    && !guard.restricted
                     && is_allowed_navigation_url(&uri)
                     && !is_private_preview_url(&uri)
                 {
@@ -141,11 +139,7 @@ define_class!(
                     if guard.disposed {
                         WKNavigationActionPolicy::Cancel
                     } else if should_download {
-                        if download_url_allowed(
-                            &uri,
-                            guard.restricted,
-                            guard.current_origin.as_deref(),
-                        ) {
+                        if download_url_allowed(&uri, guard.current_origin.as_deref()) {
                             WKNavigationActionPolicy::Allow
                         } else {
                             WKNavigationActionPolicy::Cancel
@@ -185,10 +179,7 @@ define_class!(
                     .unwrap_or_default();
                 let allowed = inner_rc
                     .try_borrow()
-                    .map(|g| {
-                        !g.disposed
-                            && download_url_allowed(&uri, g.restricted, g.current_origin.as_deref())
-                    })
+                    .map(|g| !g.disposed && download_url_allowed(&uri, g.current_origin.as_deref()))
                     .unwrap_or(false);
                 if allowed {
                     WKNavigationResponsePolicy::Allow
@@ -295,7 +286,6 @@ define_class!(
                     .unwrap_or_default();
                 if let Ok(mut guard) = inner_rc.try_borrow_mut()
                     && !guard.disposed
-                    && !guard.restricted
                     && is_allowed_navigation_url(&uri)
                     && !is_private_preview_url(&uri)
                 {
@@ -593,7 +583,6 @@ impl PlatformWebView {
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
-            restricted: config.restricted,
             disposed: false,
             allowed_sidecar_scope,
             current_origin: initial_origin,
