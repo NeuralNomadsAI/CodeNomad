@@ -12,7 +12,7 @@ Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargemen
 
 ## Application iPhone et iPad {#ios-app}
 
-1. Depuis une préversion de CodeNomad, téléchargez le fichier non signé `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+1. Depuis une version de CodeNomad, téléchargez le fichier non signé `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Installez-le avec un outil d'installation externe comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, signez-le et installez-le à nouveau tous les 7 jours ; installez les versions plus récentes de la même façon. Sous iOS 16 et ultérieur, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) avant de l'ouvrir la première fois.
 3. Connectez-vous en saisissant un lien d'appairage ou une URL HTTPS de confiance dans **Adresse ou lien du serveur**.
 

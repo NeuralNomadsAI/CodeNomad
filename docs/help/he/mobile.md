@@ -12,7 +12,7 @@
 
 ## אפליקציה ל-iPhone ול-iPad {#ios-app}
 
-1. מגרסת תצוגה מקדימה של CodeNomad, הורידו את הקובץ הלא חתום `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+1. מגרסה של CodeNomad, הורידו את הקובץ הלא חתום `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. התקינו אותו בעזרת כלי התקנה חיצוני כמו Sideloadly, שחותם עליו בחשבון Apple שלכם. בחשבון חינמי, חתמו והתקינו אותו מחדש כל 7 ימים; גרסאות חדשות יותר מתקינים באותה דרך. ב-iOS 16 ומעלה, הפעילו את [מצב מפתח](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) לפני הפתיחה הראשונה.
 3. התחברו על ידי הזנת קישור צימוד או כתובת HTTPS מהימנה של השרת ב-**כתובת או קישור של השרת**.
 
