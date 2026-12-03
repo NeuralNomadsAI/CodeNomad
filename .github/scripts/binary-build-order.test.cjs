@@ -49,6 +49,69 @@ test("PR builds and both release channels share the ordering without bypassing P
   assert.equal(pr.with.set_versions, false)
 })
 
+test("unified releases build and upload Rune before legacy Dev binaries", () => {
+  const { jobs } = workflow("reusable-release.yml")
+  assert.equal(jobs["rune-release"].needs, "prepare-release")
+  assert.deepEqual(jobs["build-and-upload"].needs, ["prepare-release", "rune-release"])
+  assert.match(jobs["build-and-upload"].if, /inputs\.rune_ref == '' \|\| needs\.rune-release\.result == 'success'/)
+})
+
+test("Rune release prioritizes Windows and Android and uploads every platform progressively", () => {
+  const { jobs } = workflow("reusable-rune-release.yml")
+  const priorityBuilds = ["build-rune-web", "build-rune-windows", "build-rune-android"]
+  for (const id of priorityBuilds) {
+    assert.ok(jobs[id], id)
+    assert.ok(!jobs[id].needs.includes("upload-rune-windows"), id)
+    assert.ok(!jobs[id].needs.includes("upload-rune-android"), id)
+  }
+  assert.deepEqual(jobs["upload-rune-windows"].needs, ["gate", "prepare-release", "build-rune-windows", "sign-rune-windows"])
+  assert.deepEqual(jobs["upload-rune-android"].needs, ["gate", "prepare-release", "sign-rune-android"])
+
+  const deferredBuilds = [
+    "build-rune-linux-x64",
+    "build-rune-linux-arm64",
+    "build-rune-macos-x64",
+    "build-rune-macos-arm64",
+  ]
+  for (const id of deferredBuilds) {
+    assert.deepEqual(jobs[id].needs, ["gate", "prepare-release", "build-rune-web", "upload-rune-windows", "upload-rune-android"], id)
+    assert.match(jobs[id].if, /needs\.upload-rune-windows\.result == 'success'/, id)
+    assert.match(jobs[id].if, /needs\.upload-rune-android\.result == 'success'/, id)
+    assert.match(jobs[id].if, /inputs\.include_android == false && needs\.upload-rune-android\.result == 'skipped'/, id)
+  }
+
+  assert.deepEqual(jobs["sign-rune-macos-x64"].needs, ["gate", "prepare-release", "build-rune-macos-x64"])
+  assert.deepEqual(jobs["sign-rune-macos-arm64"].needs, ["gate", "prepare-release", "build-rune-macos-arm64"])
+
+  const uploadJobs = [
+    ["upload-rune-windows", "sign-rune-windows"],
+    ["upload-rune-android", "sign-rune-android"],
+    ["upload-rune-linux-x64", "build-rune-linux-x64"],
+    ["upload-rune-linux-arm64", "build-rune-linux-arm64"],
+    ["upload-rune-macos-x64", "sign-rune-macos-x64"],
+    ["upload-rune-macos-arm64", "sign-rune-macos-arm64"],
+  ]
+  for (const [uploadId, producerId] of uploadJobs) {
+    const job = jobs[uploadId]
+    assert.ok(job, uploadId)
+    assert.ok(job.needs.includes(producerId), `${uploadId} needs ${producerId}`)
+    assert.equal(job.permissions?.contents, "write", uploadId)
+    assert.equal(job.steps[0].with.ref, "${{ github.sha }}", `${uploadId} checks out trusted workflow commit`)
+    assert.ok(jobs["publish-rune-updater"].needs.includes(uploadId), `publish-rune-updater needs ${uploadId}`)
+  }
+
+  for (const [id, job] of Object.entries(jobs)) {
+    if (!id.startsWith("build-rune-")) continue
+    assert.notEqual(job.permissions?.contents, "write", `${id} must not hold contents:write`)
+  }
+
+  for (const rel of ["upload-rune-draft-assets.sh", "sign-rune-macos.sh"]) {
+    const scriptPath = path.join(__dirname, rel)
+    const raw = fs.readFileSync(scriptPath)
+    assert.equal(raw.includes(13), false, `${rel} must use LF line endings`)
+  }
+})
+
 test("npm server publication installs the locked optional dependencies once before building", () => {
   const { steps } = workflow("manual-npm-publish.yml").jobs.publish
   const installs = steps.filter(step => /^node "\$PINNED_NPM_CLI" (?:ci|install)\b/.test(step.run ?? ""))
