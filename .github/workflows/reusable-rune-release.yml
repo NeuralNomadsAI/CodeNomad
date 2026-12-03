@@ -61,6 +61,7 @@ jobs:
       tag: ${{ steps.gate.outputs.tag }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
       android_release: ${{ steps.gate.outputs.android_release }}
+      ios_release: ${{ steps.gate.outputs.ios_release }}
       updater_pubkey_sha256: ${{ steps.gate.outputs.updater_pubkey_sha256 }}
       plan_artifact_id: ${{ steps.plan-ref.outputs.plan_artifact_id }}
       plan_sha256: ${{ steps.plan-ref.outputs.plan_sha256 }}
@@ -190,6 +191,23 @@ jobs:
                 exit 1
               fi
             done
+          }
+
+          # Preview releases carry the unsigned iPhone app once the source commit packs it.
+          ios_release_for() {
+            local sha="$1" rc=0
+            if [[ "$CHANNEL" == stable ]]; then
+              echo false
+              return 0
+            fi
+            fetch_repo_file "scripts/rune/bundle-ios.sh" "$sha" >/dev/null || rc=$?
+            if (( rc == 0 )); then
+              echo true
+            elif (( rc == 1 )); then
+              echo false
+            else
+              exit 1
+            fi
           }
 
           fetch_package_version() {
@@ -503,6 +521,7 @@ jobs:
               fi
               validate_commit "$SHA"
               ACTUAL_BASE_VERSION=$(fetch_package_version "$SHA")
+              IOS_RELEASE=$(ios_release_for "$SHA")
               if [[ "$BASE_VERSION" != "$ACTUAL_BASE_VERSION" ]]; then
                 echo "Restored base_version '${BASE_VERSION}' does not match package.json '${ACTUAL_BASE_VERSION}' at ${SHA}" >&2
                 exit 1
@@ -581,7 +600,7 @@ jobs:
                     EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}-debug.apk")
                   fi
                 fi
-                if [[ "$CHANNEL" != stable ]]; then
+                if [[ "$IOS_RELEASE" == true ]]; then
                   EXPECTED_NAMES+=("CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
                 fi
                 if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != none ]]; then
@@ -609,7 +628,7 @@ jobs:
               fi
 
               printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" "ios_release=$IOS_RELEASE" \
                 "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" \
                 "restored_plan_artifact_id=$ARTIFACT_ID" "plan_sha256=$AUTH_PLAN_SHA256" \
                 "already_published=$ALREADY_PUBLISHED" "published_release_id=$PUB_RELEASE_ID" \
@@ -668,6 +687,7 @@ jobs:
           esac
           validate_commit "$SHA"
           BASE_VERSION=$(fetch_package_version "$SHA")
+          IOS_RELEASE=$(ios_release_for "$SHA")
 
           SHOULD_RUN=true
           if [[ -n "$SHARED_RELEASE_TAG" ]]; then
@@ -717,7 +737,7 @@ jobs:
             "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" > "$PLAN"
           read -r PLAN_SHA256 _ < <(sha256sum "$PLAN")
           printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" "ios_release=$IOS_RELEASE" \
             "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" \
             "plan_sha256=$PLAN_SHA256" "already_published=false" \
             "published_release_id=" "published_win_release_signed=false" >> "$GITHUB_OUTPUT"
@@ -2729,13 +2749,14 @@ jobs:
           export ASSET_SPECS
           bash .github/scripts/upload-rune-draft-assets.sh
 
-  # An unsigned iPhone app for sideloading (the user's account signs it), on preview channels only.
+  # An unsigned iPhone app for sideloading (the user's account signs it), on preview channels whose
+  # source commit packs it (gate's ios_release).
   build-rune-ios:
     needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
-      && inputs.channel != 'stable'
+      && needs.gate.outputs.ios_release == 'true'
       && needs.prepare-release.result == 'success'
       && needs.build-rune-web.result == 'success'
       && needs.upload-rune-windows.result == 'success'
@@ -2803,7 +2824,7 @@ jobs:
 
   upload-rune-ios:
     needs: [gate, prepare-release, build-rune-ios]
-    if: ${{ needs.gate.outputs.run == 'true' && inputs.channel != 'stable' && needs.build-rune-ios.result == 'success' }}
+    if: ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.ios_release == 'true' && needs.build-rune-ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -3538,7 +3559,7 @@ jobs:
               && needs.sign-rune-android.result == 'skipped'
               && needs.upload-rune-android.result == 'skipped'))
       && ((needs.build-rune-ios.result == 'success' && needs.upload-rune-ios.result == 'success')
-          || (inputs.channel == 'stable'
+          || (needs.gate.outputs.ios_release != 'true'
               && needs.build-rune-ios.result == 'skipped'
               && needs.upload-rune-ios.result == 'skipped'))
     runs-on: ubuntu-latest

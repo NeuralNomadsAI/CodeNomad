@@ -10,6 +10,14 @@ Continúa trabajando en tu equipo backend de CodeNomad desde un teléfono o tabl
 
 Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico utiliza el selector de archivos nativo de Android (Storage Access Framework). Las vistas previas web y los SideCars se abren en un Android WebView integrado. Las funciones de voz (dictado, reproducción y conversación de voz en directo) y las notificaciones del sistema no están disponibles en la aplicación de Android; las notificaciones en la aplicación y el historial siguen disponibles.
 
+## Aplicación para iPhone y iPad {#ios-app}
+
+1. Desde una versión preliminar de CodeNomad, descarga el archivo sin firmar `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+2. Instálalo con una herramienta de instalación externa como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, vuelve a firmarlo e instalarlo cada 7 días; instala las versiones nuevas de la misma forma.
+3. Conéctate pegando un enlace de emparejamiento o una URL HTTPS de confianza en **Dirección o enlace del servidor**.
+
+La aplicación para iPhone no adjunta archivos del dispositivo, no guarda descargas, no muestra vistas previas integradas, no escanea códigos QR ni se actualiza sola; las funciones de voz y las notificaciones del sistema no están disponibles.
+
 ## Conectarse desde un teléfono o tableta {#connect}
 
 Los servidores guardados están disponibles en **Explorar** en una pestaña vacía y en **Configuración → Servidores**. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).

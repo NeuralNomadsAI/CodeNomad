@@ -10,6 +10,14 @@ Continue work on your CodeNomad backend host from a phone or tablet using either
 
 Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.
 
+## iPhone and iPad app {#ios-app}
+
+1. From a CodeNomad preview release, download the unsigned `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way.
+3. Connect by pasting a pairing link or trusted HTTPS server URL into **Server address or link**.
+
+The iPhone app does not attach device files, save downloads, show embedded previews, scan QR codes or update itself; voice features and system notifications are unavailable.
+
 ## Connect from a phone or tablet {#connect}
 
 Saved servers are available from **Browse** in an empty tab and **Settings → Servers**. [Restore remote tabs](projects.md#restore-remote-tabs).

@@ -10,6 +10,14 @@ Setzen Sie Ihre Arbeit auf dem CodeNomad-Backend-Host von einem Telefon oder Tab
 
 Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichten nutzen den nativen Android-Systemdateiauswahldialog (Storage Access Framework). Eingebettete Web-Vorschauen und SideCars werden in einer Android WebView geöffnet. Sprachfunktionen (Diktat, Wiedergabe und Live-Sprachgespräch) sowie Systembenachrichtigungen sind in der Android-App nicht verfügbar; In-App-Benachrichtigungen und Verlauf bleiben verfügbar.
 
+## iPhone- und iPad-App {#ios-app}
+
+1. Laden Sie aus einer CodeNomad-Vorabversion die unsignierte `CodeNomad-Rune-ios-<version>-unsigned.ipa` herunter.
+2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise.
+3. Verbinden Sie sich, indem Sie einen Kopplungslink oder eine vertrauenswürdige HTTPS-Serveradresse in **Serveradresse oder -link** einfügen.
+
+Die iPhone-App hängt keine Gerätedateien an, speichert keine Downloads, zeigt keine eingebetteten Vorschauen, scannt keine QR-Codes und aktualisiert sich nicht selbst; Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar.
+
 ## Mit Telefon oder Tablet verbinden {#connect}
 
 Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen → Server** verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).

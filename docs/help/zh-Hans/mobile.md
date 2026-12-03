@@ -10,6 +10,14 @@
 
 向提示词附加文件以及保存下载内容或诊断报告均使用 Android 原生系统文件选择器（Storage Access Framework）。网页预览和 SideCar 在内置 Android WebView 中打开。Android 应用中无法使用语音功能（听写、朗读和实时语音对话）和系统通知；应用内通知和通知历史仍可用。
 
+## iPhone 和 iPad 应用 {#ios-app}
+
+1. 从 CodeNomad 预览版发布中下载未签名的 `CodeNomad-Rune-ios-<version>-unsigned.ipa`。
+2. 使用 Sideloadly 等侧载工具安装,该工具会用你的 Apple 帐户签名。使用免费帐户时,每 7 天需要重新签名并安装;新版本也以同样方式安装。
+3. 在**服务器地址或链接**中粘贴配对链接或受信任的 HTTPS 服务器地址进行连接。
+
+iPhone 应用不能附加设备文件、保存下载、显示内嵌预览、扫描二维码或自行更新;语音功能和系统通知不可用。
+
 ## 从手机或平板连接 {#connect}
 
 可从空白标签页的**浏览**和**设置 → 服务器**访问已保存的服务器。[恢复远程标签页](projects.md#restore-remote-tabs)。
