@@ -6,7 +6,7 @@ Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak
 
 1. CodeNomad sürümlerinden imzalı Android `arm64` APK dosyasını indirip yükleyin.
 2. **Sunucu adresi veya bağlantısı** yanındaki yerleşik QR tarayıcıyla bağlanın (hem ilk eşleştirme hem yeniden eşleştirme için çalışır) veya bir eşleştirme bağlantısı ya da güvenilir HTTPS sunucu URL'si yapıştırın.
-3. Güncellemek için **Ayarlar → Bilgi → Güncellemeler** bölümünü açın (veya uygulama içi güncelleme bildirimini kullanın), daha yeni bir imzalı sürüm olduğunda **APK’yı indir** öğesini seçin ve Android'in sistem paket yükleyicisi üzerinden kurulumu onaylayın.
+3. Güncellemek için **Ayarlar → Bilgi → Güncellemeler** bölümünü açın (veya uygulama içi güncelleme bildirimini kullanın) ve daha yeni bir imzalı sürüm olduğunda **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android sorduğunda CodeNomad'in uygulama yüklemesine izin verin; sonraki güncellemeler onay olmadan yüklenir.
 
 İstemlere dosya eklemek ve indirmeleri veya tanılama raporlarını kaydetmek için Android'in yerel sistem dosya seçicisi (Storage Access Framework) kullanılır. Yerleşik web önizlemeleri ve SideCar'lar gömülü Android WebView içinde açılır. Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve bildirim geçmişi kullanılabilir durumda kalır.
 
@@ -45,7 +45,7 @@ Gezinmeyi ve araçları açmak için **Sol panel** ve **Sağ panel** kontrolleri
 | Yetenek | Android uygulaması | Mobil tarayıcı / PWA |
 | --- | --- | --- |
 | Projeler, konuşmalar, dosyalar ve izinler | Bağlı arka uç ana bilgisayarda çalışır. Dosya ekleme ve indirme/tanılama kaydetme Android'in yerel sistem dosya seçicisini (Storage Access Framework) kullanır; proje referansları ana bilgisayarda çözümlenir. | Erişim kontrollerine bağlı olarak bağlı arka uç ana bilgisayarda çalışır. Cihaz ekleri telefondan yüklenir; proje referansları ana bilgisayarda çözümlenir. |
-| Eşleştirme ve güncellemeler | **Sunucu adresi veya bağlantısı** yanında yerleşik QR tarayıcı; **Ayarlar → Bilgi → Güncellemeler → APK’yı indir** üzerinden imzalı APK güncellemeleri. | Sistem kamerası/bağlantı ile eşleştirme; arayüz güncellemeleri bağlı ana bilgisayardan sunulur. |
+| Eşleştirme ve güncellemeler | **Sunucu adresi veya bağlantısı** yanında yerleşik QR tarayıcı; **Ayarlar → Bilgi → Güncellemeler → Yükle ve yeniden başlat** üzerinden imzalı APK güncellemeleri. | Sistem kamerası/bağlantı ile eşleştirme; arayüz güncellemeleri bağlı ana bilgisayardan sunulur. |
 | Tarayıcı önizlemesi | Gömülü Android WebView önizlemesi (masaüstü tarayıcı otomasyonu veya viewport ön ayarları yoktur). | Tarayıcı iframe geri dönüşü (yalnızca boyutlar; yerel konuk tarayıcı yetenekleri yoktur). |
 | SideCar içeriği ve WebSockets | Bağlantı yoluna bağlıdır; Uzaktan Kontrol SideCar içerik proxy'sini engeller ve ana makine izin verdiği sürece web önizlemelerini WebSocket bağlantılarıyla birlikte sunar. [Tüm kısıtlamalara](remote-control.md) bakın. | Bağlantı yoluna bağlıdır; Uzaktan Kontrol SideCar içerik proxy'sini engeller ve ana makine izin verdiği sürece web önizlemelerini WebSocket bağlantılarıyla birlikte sunar. [Tüm kısıtlamalara](remote-control.md) bakın. |
 | Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano, bildirimler ve yükleme istemi tarayıcı/işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |

@@ -16,13 +16,15 @@ import dev.rune.RuneActivity
  * CodeNomad host activity extending [RuneActivity] to handle:
  * - on-demand QR pairing scans via Rune's handle-based pick bridge without requesting camera
  *   permission at app startup;
- * - native [android.webkit.WebView] overlays for session Web Previews and SideCars.
+ * - native [android.webkit.WebView] overlays for session Web Previews and SideCars;
+ * - in-app updates installed over the running app by [ApkInstaller].
  */
 class CodeNomadActivity : RuneActivity() {
 
     private var pendingQrRequestId: Long? = null
     private var webViewHost: WebViewHost? = null
     private var webViewBackCallback: Any? = null
+    private var apkInstaller: ApkInstaller? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +34,7 @@ class CodeNomadActivity : RuneActivity() {
             host.attachNative()
             webViewHost = host
         }
+        apkInstaller = ApkInstaller(this).also { it.attachNative() }
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback {
                 if (webViewHost?.tryGoBack() == true) {
@@ -52,6 +55,7 @@ class CodeNomadActivity : RuneActivity() {
     override fun onResume() {
         super.onResume()
         webViewHost?.onResume()
+        apkInstaller?.onResume()
     }
 
     override fun onPause() {
@@ -173,6 +177,8 @@ class CodeNomadActivity : RuneActivity() {
         }
         webViewHost?.destroyAndDetach()
         webViewHost = null
+        apkInstaller?.detach()
+        apkInstaller = null
         pendingQrRequestId = null
         QrResultProvider.clear()
         super.onDestroy()

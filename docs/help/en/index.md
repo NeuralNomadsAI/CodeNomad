@@ -45,7 +45,7 @@ codenomad-rs serve --generate-token
 | Session browser preview | Native WebView (WebView2, WKWebView, WebKitGTK) on Windows, macOS and Linux | Iframe where available | Android WebView in the Android app; iframe in a browser while the host allows web previews |
 | Native desktop/browser automation | Owned local windows and previews | Not a substitute for native desktop automation | Host-only automation endpoints unavailable |
 | Authentication | Local bootstrap or password session | Server password session | Built-in QR scanner or pairing link (Remote Control), or trusted HTTPS password sign-in |
-| Installation and updates | Native app with signed in-app updates | Served by `codenomad-rs`; browser PWA optional over trusted HTTPS | Signed Android `arm64` APK with in-app **Download APK** updates, or mobile browser/PWA |
+| Installation and updates | Native app with signed in-app updates | Served by `codenomad-rs`; browser PWA optional over trusted HTTPS | Signed Android `arm64` APK with in-app **Install and restart** updates, or mobile browser/PWA |
 
 For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile/PWA](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
 

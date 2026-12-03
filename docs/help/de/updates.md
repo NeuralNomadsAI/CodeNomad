@@ -14,7 +14,7 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 
 1. Verwenden Sie auf dem Desktop **Hilfe → Nach Updates suchen…**, die Update-Benachrichtigung oder **Einstellungen → Info → Updates**. Öffnen Sie unter Android **Einstellungen → Info → Updates** oder folgen Sie der Update-Benachrichtigung in der App.
 2. Prüfen Sie bei einer geeigneten Desktop-Installation das überprüfte Angebot und wählen Sie ausdrücklich **Installieren und neu starten**.
-3. Wählen Sie unter Android **APK herunterladen** und bestätigen Sie die Installation über das System-Paketinstallationsprogramm von Android.
+3. Wählen Sie unter Android **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal auf der von Android geöffneten Einstellungsseite, Apps zu installieren; danach wird das Update ohne Bestätigung installiert und die App geschlossen.
 4. Sichern Sie vor Installation/Neustart wichtige Arbeit in jedem Fenster und prüfen Sie nach erneutem Start **Einstellungen → Info**.
 
 | Installation | In-App-Update-Verhalten |
@@ -22,10 +22,10 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 | Windows x64 (`codenomad-rune-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
 | Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
-| Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **APK herunterladen** zur Installation über das System-Paketinstallationsprogramm von Android an. |
+| Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
 | Nicht installierte Programmdatei, schreibgeschützter Speicherort, unsignierter/schlüsselloser Build oder Browser | Zeigt **Update herunterladen** (öffnet die Release-Seite) statt einer In-App-Installation. |
 
-Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist; Android zeigt **APK herunterladen**, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
+Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
 
 Jedes Desktop- und Android-Update prüft `latest-rune.json` sowie Ed25519-Minisign-Signaturen (und die SHA-256-Prüfsumme der Nutzdaten, sofern angegeben) vor der Installation oder dem Herunterladen. Updater-Signaturen unterscheiden sich von OS-Code-Signatur- oder Notarisierungszusicherungen.
 

@@ -14,7 +14,7 @@ Estable selecciona la última versión final con `latest-rune.json`. Los canales
 
 1. En escritorio, usa **Ayuda → Buscar actualizaciones…**, la notificación de actualización o **Configuración → Info → Actualizaciones**. En Android, abre **Configuración → Info → Actualizaciones** o sigue la notificación de actualización en la aplicación.
 2. En una instalación de escritorio elegible, revisa la oferta verificada y elige explícitamente **Instalar y reiniciar**.
-3. En Android, elige **Descargar APK** y confirma la instalación mediante el instalador de paquetes del sistema de Android.
+3. En Android, elige **Instalar y reiniciar**. La primera vez, permite que CodeNomad instale aplicaciones en la página de ajustes que abre Android; después, la actualización se instala sin confirmación y la aplicación se cierra.
 4. Guarda el trabajo importante de todas las ventanas antes de instalar/reiniciar y verifica **Configuración → Info** tras volver a iniciar.
 
 | Instalación | Comportamiento de actualización desde la aplicación |
@@ -22,10 +22,10 @@ Estable selecciona la última versión final con `latest-rune.json`. Los canales
 | Windows x64 (`codenomad-rune-setup.exe`) | Descarga el instalador de la versión, verifica SHA-256 y su firma Ed25519 minisign, y ejecuta el instalador preparado en modo silencioso (`--silent --launch`) para reemplazar y relanzar la aplicación. |
 | macOS Apple Silicon / Intel (paquete `.app`) | Descarga y verifica el paquete `.app.tar.gz` firmado, sustituye atómicamente el paquete `.app` escribible y vuelve a iniciar. |
 | AppImage Linux x64 / arm64 | Requiere un archivo `$APPIMAGE` escribible y una clave de actualizador integrada; descarga y verifica el `.AppImage` firmado, lo sustituye atómicamente y vuelve a iniciar. |
-| APK `arm64` de Android | Verifica `latest-rune.json` y su firma Ed25519 minisign (`latest-rune.json.sig`) y ofrece **Descargar APK** para instalar mediante el instalador de paquetes del sistema de Android. |
+| APK `arm64` de Android | Verifica `latest-rune.json` y su firma Ed25519 minisign (`latest-rune.json.sig`) y ofrece **Instalar y reiniciar**: la aplicación descarga el APK, comprueba su firma y su SHA-256 y se instala sobre sí misma. |
 | Binario no instalado, ubicación de solo lectura, compilación sin firma/clave o navegador | Muestra **Descargar actualización** (abre la página de la versión) en lugar de instalar desde la aplicación. |
 
-En **Configuración → Info → Actualizaciones**, las instalaciones de escritorio elegibles muestran **Instalar y reiniciar** cuando hay una versión verificada disponible, Android muestra **Descargar APK**, y el navegador o las compilaciones no elegibles muestran **Descargar actualización**. **Ayuda → Buscar actualizaciones…** ejecuta la comprobación nativa de actualizaciones y te avisa cuando hay una actualización lista.
+En **Configuración → Info → Actualizaciones**, las instalaciones de escritorio elegibles y Android muestran **Instalar y reiniciar** cuando hay una versión verificada disponible, y el navegador o las compilaciones no elegibles muestran **Descargar actualización**. **Ayuda → Buscar actualizaciones…** ejecuta la comprobación nativa de actualizaciones y te avisa cuando hay una actualización lista.
 
 Cada actualización de escritorio y Android verifica `latest-rune.json` y las firmas Ed25519 minisign (además del SHA-256 de la carga útil cuando se indica) antes de instalar o descargar. Las firmas del actualizador son distintas de las garantías de firma de código o notarización del sistema operativo.
 

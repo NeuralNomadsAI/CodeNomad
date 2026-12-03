@@ -13,11 +13,14 @@ use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use std::time::Duration;
 
 pub use codenomad_desktop_updater::{
-    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, InstallLaunchOptions, PreparedInstall,
-    PreviewOrdering, UpdateCheckOutcome, UpdateError, UpdateFeed, UpdateInfo, UpdateLease,
-    UpdaterConfig, acquire_update_lease, check_for_update, cleanup_staged, default_staging_root,
-    download_and_verify, execute_prepared_install, fetch_release_candidate,
-    in_place_update_supported, parse_public_key, prepare_install,
+    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, PreparedInstall, PreviewOrdering,
+    UpdateCheckOutcome, UpdateError, UpdateFeed, UpdateInfo, UpdateLease, UpdaterConfig,
+    acquire_update_lease, check_for_update, cleanup_staged, download_and_verify,
+    execute_prepared_install, fetch_release_candidate, parse_public_key,
+};
+#[cfg(not(target_os = "android"))]
+pub use codenomad_desktop_updater::{
+    InstallLaunchOptions, default_staging_root, in_place_update_supported, prepare_install,
 };
 #[cfg(all(test, not(target_os = "android")))]
 pub use codenomad_desktop_updater::{RUNE_TARGET_SUFFIX, current_target, is_rune_target};
@@ -29,6 +32,7 @@ struct PendingInstall {
 }
 
 static HAS_VALID_PUBKEY: OnceLock<bool> = OnceLock::new();
+#[cfg(not(target_os = "android"))]
 static IN_PLACE_SUPPORTED: OnceLock<bool> = OnceLock::new();
 static MAIN_WAKER: OnceLock<Mutex<Option<rune::Waker>>> = OnceLock::new();
 static PENDING_INSTALL: OnceLock<Mutex<Option<PendingInstall>>> = OnceLock::new();
@@ -62,6 +66,7 @@ fn cleanup_stale_stages() {
     codenomad_desktop_updater::cleanup_stale_stages(&default_staging_root());
 }
 
+#[cfg(not(target_os = "android"))]
 fn wake_main_window() {
     if let Ok(slot) = main_waker_slot().lock()
         && let Some(wake) = slot.as_ref()
@@ -164,6 +169,10 @@ pub fn default_config(
 /// silent in-place update replacement. Result is cached for the process lifetime so
 /// render passes never probe the filesystem or Windows registry.
 pub fn supported_for_current_install() -> bool {
+    // The activity attaches Android's installer after the app starts, so it is asked each time.
+    #[cfg(target_os = "android")]
+    return super::android_install::ready();
+    #[cfg(not(target_os = "android"))]
     *IN_PLACE_SUPPORTED.get_or_init(|| in_place_update_supported(current_app_version()))
 }
 
@@ -469,14 +478,13 @@ async fn run_check(
         Ok(UpdateCheckOutcome::Available(info)) => {
             if cfg!(target_os = "android") {
                 match discovered.candidate.android_apk_url(repo) {
-                    Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url),
+                    Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url.clone()),
                     _ => {
                         return CheckResult::Failed(
                             "Android APK does not match the selected release".into(),
                         );
                     }
                 }
-                return CheckResult::Available(offer);
             }
             offer.installable = supported_for_current_install().then_some(InstallableUpdate {
                 manifest_url: discovered.manifest_url,
@@ -576,60 +584,23 @@ pub fn install_and_restart_async(
         let _ = tx.send(InstallProgress::Downloading).await;
         wake();
 
-        let staged =
-            match download_and_verify(&cfg, &installable.info, &default_staging_root()).await {
-                Ok(staged) => staged,
-                Err(err) => {
-                    let _ = tx
-                        .send(InstallProgress::Failed {
-                            reason: err.to_string(),
-                            release_url,
-                        })
-                        .await;
-                    wake();
-                    return;
-                }
-            };
-
-        let version_owned = current.to_string();
-        let prepared =
-            tokio::task::spawn_blocking(move || -> Result<PreparedInstall, UpdateError> {
-                let result =
-                    prepare_install(&staged, &InstallLaunchOptions::silent_update(version_owned));
-                if result.is_err() {
-                    let _ = cleanup_staged(&staged);
-                }
-                result
-            })
-            .await;
-
-        match prepared {
-            Ok(Ok(prepared)) => {
-                if let Ok(mut slot) = pending_install_slot().lock() {
-                    *slot = Some(PendingInstall {
-                        prepared,
-                        _lease: lease,
-                        _reservation: reservation,
-                    });
-                } else {
-                    let stage_dir = prepared.stage_directory().to_path_buf();
-                    drop(prepared);
-                    let _ = std::fs::remove_dir_all(stage_dir);
-                    let _ = tx
-                        .send(InstallProgress::Failed {
-                            reason: "Failed to arm pending update handoff".into(),
-                            release_url,
-                        })
-                        .await;
-                    wake();
-                    return;
-                }
-                SHUTDOWN_REQUESTED.store(true, Ordering::Release);
-                let _ = tx.send(InstallProgress::Restarting).await;
-                wake();
-                wake_main_window();
-            }
-            Ok(Err(err)) => {
+        // Android's installer reads the APK from the app's own cache folder.
+        #[cfg(target_os = "android")]
+        let Some(staging_root) = super::android_install::staging_root() else {
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason: "Android installer unavailable".into(),
+                    release_url,
+                })
+                .await;
+            wake();
+            return;
+        };
+        #[cfg(not(target_os = "android"))]
+        let staging_root = default_staging_root();
+        let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
+            Ok(staged) => staged,
+            Err(err) => {
                 let _ = tx
                     .send(InstallProgress::Failed {
                         reason: err.to_string(),
@@ -637,15 +608,92 @@ pub fn install_and_restart_async(
                     })
                     .await;
                 wake();
+                return;
             }
-            Err(join_err) => {
-                let _ = tx
-                    .send(InstallProgress::Failed {
-                        reason: join_err.to_string(),
-                        release_url,
-                    })
-                    .await;
-                wake();
+        };
+
+        // Android replaces the app and ends this process; only a failure comes back.
+        #[cfg(target_os = "android")]
+        {
+            let _ = tx.send(InstallProgress::Restarting).await;
+            wake();
+            let reason = match super::android_install::install(&staged.artifact_path) {
+                Ok(failed) => failed
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| "Android installer closed".into()),
+                Err(reason) => reason,
+            };
+            let _ = cleanup_staged(&staged);
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason,
+                    release_url,
+                })
+                .await;
+            wake();
+            drop((lease, reservation));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let version_owned = current.to_string();
+            let prepared =
+                tokio::task::spawn_blocking(move || -> Result<PreparedInstall, UpdateError> {
+                    let result = prepare_install(
+                        &staged,
+                        &InstallLaunchOptions::silent_update(version_owned),
+                    );
+                    if result.is_err() {
+                        let _ = cleanup_staged(&staged);
+                    }
+                    result
+                })
+                .await;
+
+            match prepared {
+                Ok(Ok(prepared)) => {
+                    if let Ok(mut slot) = pending_install_slot().lock() {
+                        *slot = Some(PendingInstall {
+                            prepared,
+                            _lease: lease,
+                            _reservation: reservation,
+                        });
+                    } else {
+                        let stage_dir = prepared.stage_directory().to_path_buf();
+                        drop(prepared);
+                        let _ = std::fs::remove_dir_all(stage_dir);
+                        let _ = tx
+                            .send(InstallProgress::Failed {
+                                reason: "Failed to arm pending update handoff".into(),
+                                release_url,
+                            })
+                            .await;
+                        wake();
+                        return;
+                    }
+                    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+                    let _ = tx.send(InstallProgress::Restarting).await;
+                    wake();
+                    wake_main_window();
+                }
+                Ok(Err(err)) => {
+                    let _ = tx
+                        .send(InstallProgress::Failed {
+                            reason: err.to_string(),
+                            release_url,
+                        })
+                        .await;
+                    wake();
+                }
+                Err(join_err) => {
+                    let _ = tx
+                        .send(InstallProgress::Failed {
+                            reason: join_err.to_string(),
+                            release_url,
+                        })
+                        .await;
+                    wake();
+                }
             }
         }
     });

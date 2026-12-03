@@ -39,7 +39,12 @@ verification; see [WinGet release automation](../docs/guides/winget-release-auto
 
 The Android app checks the selected Rune feed for `android-arm64` and verifies
 the detached manifest signature for every channel. The update notification and
-Settings → Info offer the repository-bound APK through Android's URL handler.
+Settings → Info offer **Install and restart**: the app downloads the APK into its
+cache, checks its minisign signature and SHA-256, and `ApkInstaller` commits it
+through `PackageInstaller` with `USER_ACTION_NOT_REQUIRED`. An app updating itself
+installs without confirmation once the user has allowed CodeNomad to install apps;
+the first install opens that setting and resumes when the user returns. Android
+ends the app on success; a failure shows the update error with the release page.
 Android's package installer checks package signing and version compatibility.
 
 ## Tauri installation contract

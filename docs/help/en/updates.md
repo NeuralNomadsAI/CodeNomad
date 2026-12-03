@@ -14,7 +14,7 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 
 1. On desktop, use **Help → Get Updates...**, the update notification, or **Settings → Info → Updates**. On Android, open **Settings → Info → Updates** or follow the in-app update notification.
 2. On an eligible desktop installation, review the verified offer and choose **Install and restart** explicitly.
-3. On Android, choose **Download APK** and confirm installation through Android's system package installer.
+3. On Android, choose **Install and restart**. The first time, allow CodeNomad to install apps on the settings page Android opens; the update then installs without confirmation and the app closes.
 4. Save important work in every window before installation/restart, then verify **Settings → Info** after relaunch.
 
 | Installation | In-app update behavior |
@@ -22,10 +22,10 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 | Windows x64 (`codenomad-rune-setup.exe`) | Downloads the release installer, verifies SHA-256 and its Ed25519 minisign signature, then runs the staged setup silently (`--silent --launch`) to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
 | Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
-| Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Download APK** for installation through Android's system package installer. |
+| Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
 | Uninstalled binary, read-only location, unsigned/keyless build, or browser | Shows **Download update** (opening the release page) rather than installing in-app. |
 
-In **Settings → Info → Updates**, eligible desktop installations show **Install and restart** when a verified release is available, Android shows **Download APK**, and browser or ineligible builds show **Download update**. **Help → Get Updates...** runs the native update check and notifies you when an update is ready.
+In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available, and browser or ineligible builds show **Download update**. **Help → Get Updates...** runs the native update check and notifies you when an update is ready.
 
 Every desktop and Android update verifies `latest-rune.json` and Ed25519 minisign signatures (plus payload SHA-256 when listed) before installing or downloading. Updater signatures are distinct from OS code-signing or notarization assurances.
 
