@@ -74,7 +74,7 @@ creation/restoration and release live capabilities. Internal content URLs remain
 confined to embedded loading. Unmapped native commits admit only external HTTP(S)
 site addresses as navigation requests.
 
-Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`), keeping the content capability private: native context menus, clipboard exports, link dragging, printing, pop-ups, downloads, page dialogs and permission prompts are suppressed. Agent snapshots, page operations and diagnostics stay available to the hold-scoped channel. WebView2 hides its native status bar and WebKit disables link previews/tooltips. Ordinary native previews retain their normal browser policy.
+Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/native.rs`), keeping the content capability private: native context menus, clipboard exports, link dragging, printing, page dialogs and permission prompts are suppressed. On desktop a link that opens a new window goes to the system browser unless it names a content address, and downloads follow the ordinary preview policy; Android keeps both suppressed. Agent snapshots, page operations and diagnostics stay available to the hold-scoped channel. WebView2 hides its native status bar and WebKit disables link previews/tooltips. Ordinary native previews retain their normal browser policy.
 
 Service-worker script requests are refused on the isolated listener before
 transport construction or upstream dispatch. `Service-Worker-Allowed` stays
