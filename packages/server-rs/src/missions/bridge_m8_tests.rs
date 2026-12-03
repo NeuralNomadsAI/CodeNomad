@@ -176,12 +176,14 @@ async fn spawn_fake_native(dir: String, state: Arc<Mutex<FakeState>>) -> std::ne
                                 Json(json!({
                                     "output": {
                                         "projectID": "prj_test",
+                                        "version": 1,
                                         "discardedEvents": 0,
                                         "padding": padding,
                                         "controlUnavailable": false,
                                         "missions": [{
                                             "id": "msn_test",
                                             "projectID": "prj_test",
+                                            "projectCanonical": d,
                                             "template": "custom",
                                             "taskMode": "native",
                                             "status": "active",
@@ -298,6 +300,7 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     );
     let secret = "test-bridge-secret".to_owned();
     app.mission_bridge = Some(secret.clone());
+    app.mission_reads = true;
     let wid = uuid::Uuid::new_v4();
     app.inner.lock().unwrap().workspaces.push(Workspace {
         id: wid,
@@ -419,6 +422,11 @@ async fn m8_bridge_commands_dispatch_end_to_end() {
     // 7. interrupt: stops retired native task root; refuses active task. The project snapshot
     // it reads is larger than one Mission's bound, as a project with dozens of Missions is.
     state.lock().unwrap().snapshot_padding = 5 * 1024 * 1024;
+    let read = super::reads::admission(axum::extract::State(app.clone()), Path((wid.to_string(), "msn_test".into())))
+        .await
+        .unwrap();
+    let read: Value = serde_json::from_slice(&axum::body::to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_ne!(read["available"], false, "the admission read narrows a large project snapshot: {read}");
     let intr = bridge_call(
         &app,
         &secret,
