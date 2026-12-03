@@ -240,6 +240,10 @@ pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
 
 pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
     ensure_dir(dir)?;
+    // The credential names this device: a backup restored on another iPhone would share it. The
+    // directory's mark covers every file in it, the temporary copy included.
+    #[cfg(target_os = "ios")]
+    codenomad_desktop_webview::ios_backup::exclude(dir).map_err(io::Error::other)?;
     let dest = dir.join(FILE_NAME);
     plain(&dest, false)?;
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -277,9 +281,6 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    // The credential names this device: a backup restored on another iPhone would share it.
-    #[cfg(target_os = "ios")]
-    codenomad_desktop_webview::ios_backup::exclude(&dest).map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -296,19 +297,43 @@ pub(crate) fn clear_in(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Where the credential lives. On iOS it has a directory of its own, kept out of backups, apart
+/// from the app's other data.
+fn default_pairing_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "ios")]
+    return default_store_dir().map(|dir| dir.join("pairing"));
+    #[cfg(not(target_os = "ios"))]
+    default_store_dir()
+}
+
 fn resolve_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
     override_dir
         .map(Path::to_path_buf)
-        .or_else(default_store_dir)
+        .or_else(default_pairing_dir)
+}
+
+/// Moves a credential saved beside the app's other data, which backups copy, into the pairing
+/// directory; a newer one already there wins.
+#[cfg(target_os = "ios")]
+fn migrate_ios_credential(dir: &Path) {
+    let Some(legacy) = default_store_dir() else {
+        return;
+    };
+    let Some(saved) = load_in(&legacy) else {
+        return;
+    };
+    if load_in(dir).is_some() || save_in(dir, &saved).is_ok() {
+        let _ = clear_in(&legacy);
+    }
 }
 
 pub(crate) fn load(override_dir: Option<&Path>) -> Option<SavedPairing> {
     let dir = resolve_dir(override_dir)?;
-    let saved = load_in(&dir)?;
-    // A credential saved before backups were excluded gets the mark when read.
     #[cfg(target_os = "ios")]
-    let _ = codenomad_desktop_webview::ios_backup::exclude(&dir.join(FILE_NAME));
-    Some(saved)
+    if override_dir.is_none() {
+        migrate_ios_credential(&dir);
+    }
+    load_in(&dir)
 }
 
 pub(crate) fn load_for_origin(
@@ -331,6 +356,12 @@ pub(crate) fn clear(override_dir: Option<&Path>) -> io::Result<()> {
     let Some(dir) = resolve_dir(override_dir) else {
         return Ok(());
     };
+    #[cfg(target_os = "ios")]
+    if override_dir.is_none()
+        && let Some(legacy) = default_store_dir()
+    {
+        clear_in(&legacy)?;
+    }
     clear_in(&dir)
 }
 
