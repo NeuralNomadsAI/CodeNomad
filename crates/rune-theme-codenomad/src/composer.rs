@@ -54,6 +54,12 @@ pub mod icons {
 
     pub const SQUARE: Icon = crate::icons::lucide_24("composer-square", crate::icons::svg::SQUARE);
 
+    // Lucide Expand, matching Solid PromptAttachmentsBar's pasted-text action.
+    pub const EXPAND: Icon = crate::icons::lucide_24(
+        "composer-expand",
+        r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 15 6 6"/><path d="m15 9 6-6"/><path d="M21 16v5h-5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="m3 21 6-6"/><path d="M3 8V3h5"/><path d="M9 9 3 3"/></g>"#,
+    );
+
     pub const MORE_HORIZONTAL: Icon = Icon {
         name: "composer-more-horizontal",
         view: 24.0,
@@ -347,6 +353,51 @@ pub fn close_icon_button<S: 'static>(
         .focusable(true)
         .label(label)
         .help(label)
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(icon_action_key(action))
+}
+
+/// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
+pub fn expand_icon_button<S: 'static>(
+    key: impl Into<String>,
+    label: &str,
+    help: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let action: Action<S> = Rc::new(press);
+    let click = action.clone();
+    let (w, h) = if layout::touch_controls() {
+        let side = t.length(Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
+    row()
+        .key(key.into())
+        .w(w)
+        .h(h)
+        .center()
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .hover(t.color("surface-interactive-hover"))
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
+        .role("button")
+        .focusable(true)
+        .label(label)
+        .help(help)
+        .child(
+            rune::icon(&icons::EXPAND, t.number("font-size-xs").px())
+                .color(t.color("attachment-chip-text"))
+                .a11y_hidden(),
+        )
         .on_press_tx(move |s, tx| click(s, tx))
         .on_key(icon_action_key(action))
 }

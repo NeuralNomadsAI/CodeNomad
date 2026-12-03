@@ -740,8 +740,26 @@ pub fn view(
                     }
                 }),
             );
+            let actions = match item {
+                Attachment::Pasted { id, .. } => {
+                    let id = *id;
+                    let expand = theme_composer::expand_icon_button(
+                        format!("expand-{index}"),
+                        t("sessionView.attachments.expandPastedTextAriaLabel"),
+                        t("sessionView.attachments.insertPastedTextTitle"),
+                        screen::action_tx(&scope, move |s, tx| {
+                            if super::long_paste::expand_into_editor(s, id) {
+                                changed(s, tx);
+                                tx.focus("composer", false);
+                            }
+                        }),
+                    );
+                    rune::row().center_y().child(expand).child(remove)
+                }
+                _ => remove,
+            };
             let mut chip =
-                attachment::chip(&label, glyph, Some(remove)).key(format!("attachment-{index}"));
+                attachment::chip(&label, glyph, Some(actions)).key(format!("attachment-{index}"));
             if let Some(description) = kind_description {
                 chip = chip.description_static(description);
             }
