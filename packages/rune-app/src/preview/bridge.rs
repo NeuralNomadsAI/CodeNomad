@@ -144,12 +144,22 @@ impl Site {
         })
     }
 
+    /// The site's own path of a page it serves.
+    fn served<'a>(&self, observed: &'a str) -> Option<&'a str> {
+        observed
+            .strip_prefix(&self.content)
+            .filter(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    }
+
+    /// True for a page of the site, as opposed to one the view wandered to.
+    pub(super) fn serves(&self, observed: &str) -> bool {
+        self.served(observed).is_some()
+    }
+
     /// The address the page has for its reader. `None` withholds the content address of
     /// another preview, which only its own view may name.
     pub(super) fn logical(&self, observed: &str) -> Option<String> {
-        if let Some(rest) = observed.strip_prefix(&self.content)
-            && (rest.is_empty() || rest.starts_with(['/', '?', '#']))
-        {
+        if let Some(rest) = self.served(observed) {
             let slash = if rest.starts_with('/') { "" } else { "/" };
             return Some(format!("{}{slash}{rest}", self.origin));
         }

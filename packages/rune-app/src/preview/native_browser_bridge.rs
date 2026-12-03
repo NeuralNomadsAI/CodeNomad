@@ -434,6 +434,9 @@ pub(super) struct Document {
     pub(super) can_go_forward: bool,
     /// Set while the view shows a proxied preview: the agent reads the site's own addresses.
     pub(super) site: Option<super::bridge::Site>,
+    /// A proxied view left its site: the agent of another machine does not read what this
+    /// one can reach.
+    off_site: bool,
 }
 
 impl Document {
@@ -468,10 +471,16 @@ impl Document {
             WebViewEvent::SourceChanged(url) => {
                 let url = match &self.site {
                     Some(site) => match site.logical(url) {
-                        Some(url) => url,
+                        Some(logical) => {
+                            self.off_site = !site.serves(url);
+                            logical
+                        }
                         None => return,
                     },
-                    None => url.clone(),
+                    None => {
+                        self.off_site = false;
+                        url.clone()
+                    }
                 };
                 if self.url != url {
                     self.revision += 1;
@@ -701,6 +710,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 || !doc.ready
                 || !doc.visible
                 || doc.loading
+                || doc.off_site
                 || params["target"] != doc.witness()
             {
                 let _ = reply.try_send(Err("Browser preview target changed or is busy".into()));
@@ -1005,7 +1015,8 @@ fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -
     };
     let showing = showing(s, view, &backend.session);
     if request.method == "browser.probe" {
-        let available = showing && doc.ready && doc.visible && !doc.registration.is_empty();
+        let available =
+            showing && doc.ready && doc.visible && !doc.off_site && !doc.registration.is_empty();
         let result = if available {
             let title: String = platform(s, view)
                 .and_then(PlatformHost::webview)
@@ -1201,5 +1212,11 @@ mod tests {
             preview.text(&format!(r#"{{"href":"{content}/b"}}"#)),
             r#"{"href":"http://localhost:3000/b"}"#
         );
+        // A page of this machine or of the wider web is not the saved server's to read.
+        assert!(!preview.off_site);
+        preview.observe(&WebViewEvent::SourceChanged("http://127.0.0.1:631/".into()));
+        assert!(preview.off_site);
+        preview.observe(&WebViewEvent::SourceChanged(format!("{content}/a")));
+        assert!(!preview.off_site);
     }
 }
