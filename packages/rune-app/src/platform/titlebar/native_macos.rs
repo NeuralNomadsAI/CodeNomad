@@ -32,9 +32,10 @@ pub(super) struct NativeMenus {
 }
 
 impl NativeMenus {
-    /// Whether the menu bar holds the entries; otherwise the window draws them.
+    /// Whether the menu bar holds the entries, from its first accepted snapshot on; otherwise the
+    /// window draws them.
     pub(super) fn attached(&self) -> bool {
-        self.bar.borrow().is_some()
+        self.bar.borrow().is_some() && !self.shown.borrow().is_empty()
     }
 }
 
@@ -45,13 +46,14 @@ pub(super) fn attach(s: &mut State, bar: MenuBar<State>) {
     }
 }
 
-/// Hands the current entries to the menu bar when a label or state changed. True when the menu
-/// bar gave them back to the window, which must draw them again.
+/// Hands the current entries to the menu bar when a label or state changed. True when the
+/// entries moved to the menu bar or back to the window, which must draw again.
 pub(super) fn sync(s: &State) -> bool {
     let native = &s.titlebar_menu.native;
-    if !native.attached() {
+    if native.bar.borrow().is_none() {
         return false;
     }
+    let was_attached = native.attached();
     // Menu titles go through the label translator, which must speak the entries' language.
     let locale = locale();
     if super::sync_locale(&s.titlebar_menu, locale) {
@@ -78,7 +80,8 @@ pub(super) fn sync(s: &State) -> bool {
         native.bar.borrow_mut().take();
     }
     *native.shown.borrow_mut() = seen;
-    refused
+    // The window redraws when its menus move to the menu bar or come back.
+    refused || !was_attached && native.attached()
 }
 
 /// The entries of `menu` the menu bar shows: AppKit's own left out, separators only between two

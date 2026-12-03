@@ -409,7 +409,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
-    changed |= platform::titlebar::poll(s);
     #[cfg(target_arch = "wasm32")]
     {
         changed |= platform::pairing::poll(s, tx);
@@ -504,6 +503,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     platform::launch::sync(s);
     workspace::capture_files_mode(s);
+    // Last, so the native menu bar reflects every dialog and state this poll settled.
+    changed |= platform::titlebar::poll(s);
     if changed {
         workspace::enforce_memory_budget(s);
     }
