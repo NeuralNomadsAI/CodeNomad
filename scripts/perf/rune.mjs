@@ -34,7 +34,7 @@ export async function withRune(binary, rustBinary, daemon, session, root, run) {
   assert.equal((await daemon.call('GET','/api/info')).pid,daemon.pid,'Rune workload must use the owned benchmark daemon')
   assert(daemon.pruning,'Rune benchmark requires explicitly provisioned pruning capability')
   await daemon.pruning.window(session)
-  return withBackend(daemon, undefined, root, false, async (origin, cookie, {password, backendPid, fetch: backendFetch}) => {
+  return withBackend(daemon, undefined, root, true, async (origin, cookie, {password, backendPid, fetch: backendFetch}) => {
     const opened = await backendFetch(`${origin}/api/workspaces`, {method: 'POST', headers: {'content-type': 'application/json', cookie: `codenomad_session=${cookie}`},
       body: JSON.stringify({path: daemon.project}), signal: AbortSignal.timeout(30_000)})
     assert(opened.ok, `Rune benchmark workspace failed (${opened.status})`)
