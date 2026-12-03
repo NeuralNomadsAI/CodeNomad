@@ -157,6 +157,76 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
 }
 
 #[test]
+fn while_the_session_runs_only_fork_stays_enabled() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = state(&http.backend);
+        s.phase = Phase::Streaming;
+        // The reply still being written, and a sent message only the inbox holds so far.
+        s.messages.extend(
+            [
+                json!({"id":"sent","type":"user","text":"Queued"}),
+                json!({"id":"live","type":"assistant","content":[{"type":"text","text":"Writing"}]}),
+            ]
+            .iter()
+            .map(|row| crate::history::decode_message(row).unwrap().into()),
+        );
+        s.composer.record_optimistic("sent".into());
+        let mut rt = runtime(s);
+        let enabled = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .focusable
+        };
+        // OpenCode forks completed messages of a running session; its claim refuses the rest.
+        assert!(enabled(&rt, "fork-message-prompt"));
+        assert!(enabled(&rt, "fork-message-answer"));
+        assert!(!enabled(&rt, "revert-message-prompt"));
+        assert!(!enabled(&rt, "prune-message-answer"));
+        assert!(rt.find("fork-message-live").is_none());
+        assert!(rt.find("fork-message-sent").is_none());
+        let before = rt.state.notifications.navigation_ticket();
+        activate_inline(&mut rt, "fork-message-prompt");
+        received(&mut rt, "fork dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        // Forking is a navigation: an activation older than it is superseded.
+        assert_eq!(rt.state.notifications.navigation_ticket(), before + 1);
+        let page = http.accept().await;
+        assert!(page.header.starts_with(
+            "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
+        ));
+        page.reply(
+            200,
+            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
+        )
+        .await;
+        let fork = http.accept().await;
+        assert!(
+            fork.header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
+        );
+        assert_eq!(fork.body, json!({"before":"answer"}));
+        assert!(rt.state.phase == Phase::Streaming);
+        // The receipt goes to launcher::choose_after, whose own test covers opening it.
+        fork.reply(200, json!({"data":{"id":"new","fork":{"sessionID":"session","boundary":{"type":"before","messageID":"answer"}}}})).await;
+        received(&mut rt, "fork receipt", |s| {
+            !s.transcript_display.messages.pending()
+        })
+        .await;
+        assert!(
+            !rt.state
+                .transcript_display
+                .messages
+                .error_dialog_open(&rt.state.input_scope)
+        );
+    });
+}
+
+#[test]
 fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
     platform::block_on(async {
         let http = Http::new().await;

@@ -80,6 +80,8 @@ struct Job {
     pruning_turns: Vec<String>,
     pruning_parts: Vec<PrunePartTarget>,
     return_focus: Option<ReturnFocus>,
+    /// The navigation ticket at dispatch: a fork opens only if nothing navigated since.
+    navigation: u64,
 }
 
 enum Intent {
@@ -277,6 +279,7 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
+            navigation: 0,
         });
     }
 
@@ -345,6 +348,7 @@ impl Actions {
             pruning_turns: Vec::new(),
             pruning_parts: Vec::new(),
             return_focus: None,
+            navigation: 0,
         });
     }
 
@@ -467,8 +471,19 @@ fn delete_parts_with_anchor(
 }
 
 fn available(s: &State) -> bool {
-    s.phase == Phase::Ready
-        && has_authoritative_history(s)
+    s.phase == Phase::Ready && settled(s)
+}
+
+/// Forking copies completed messages, which OpenCode allows while the session runs (as Tauri
+/// does); reverting and pruning wait for it to finish, since the native claim refuses them.
+pub(in crate::chat) fn can_fork(s: &State) -> bool {
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && settled(s)
+        && crate::launcher::can_change_session(s)
+}
+
+fn settled(s: &State) -> bool {
+    has_authoritative_history(s)
         && !s.screen.is_launcher()
         && !s.composer.pending()
         && s.composer.unconfirmed_id().is_none()
@@ -500,12 +515,25 @@ fn empty_draft(s: &State) -> bool {
 }
 
 fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
-    if !available(s)
-        || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s)
-        || matches!(&intent, Intent::Fork(_)) && !crate::launcher::can_change_session(s)
-    {
+    let allowed = if matches!(&intent, Intent::Fork(_)) {
+        can_fork(s)
+    } else {
+        available(s)
+    };
+    if !allowed || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s) {
         return;
     }
+    if s.transcript_display.messages.backend.is_none() {
+        return;
+    }
+    // Forking navigates: a notification clicked or a history search opened before it must not
+    // open afterwards, while a click after it still wins (the job keeps the ticket it was given).
+    let navigation = if matches!(&intent, Intent::Fork(_)) {
+        crate::timeline::search::cancel_destination(s);
+        s.notifications.supersede_navigation()
+    } else {
+        s.notifications.navigation_ticket()
+    };
     let owner = &mut s.transcript_display.messages;
     let Some(backend) = owner.backend.clone() else {
         return;
@@ -579,6 +607,7 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
         pruning_turns,
         pruning_parts,
         return_focus,
+        navigation,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -636,6 +665,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let error = job.error;
             let reread = job.reread;
             let return_focus = job.return_focus.clone();
+            let navigation = job.navigation;
             owner.job = None;
             if reread {
                 owner.invalidate_boundary();
@@ -661,7 +691,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.transcript_display.messages.boundary = None;
                         s.revision += 1;
                     }
-                    Ok(Outcome::Fork(id)) => crate::launcher::choose(s, id, tx),
+                    // A newer navigation wins; the fork stays in the session list.
+                    Ok(Outcome::Fork(id)) => crate::launcher::choose_after(s, id, navigation, tx),
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),

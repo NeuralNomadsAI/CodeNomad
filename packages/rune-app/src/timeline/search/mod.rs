@@ -267,6 +267,11 @@ pub(crate) fn overlay_open(s: &State) -> bool {
     is_open(s) && s.transcript_display.timeline.search.scope_open
 }
 
+/// Whether "Open conversation" is still resolving its destination.
+pub(crate) fn destination_pending(s: &State) -> bool {
+    s.transcript_display.timeline.search.destination.is_some()
+}
+
 pub(crate) fn cancel_destination(s: &mut State) {
     state(s).destination = None;
 }

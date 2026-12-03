@@ -260,12 +260,17 @@ impl Host {
         }
     }
 
-    pub(crate) fn supersede_navigation(&mut self) {
-        self.navigation
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    /// Starts a navigation and returns its ticket, the one this call assigned even if a click
+    /// on another thread advances the counter right after.
+    pub(crate) fn supersede_navigation(&mut self) -> u64 {
+        let ticket = self
+            .navigation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         self.activation = None;
         self.click_check = None;
         self.click_wait = None;
+        ticket
     }
 
     pub(crate) fn navigation_ticket(&self) -> u64 {
