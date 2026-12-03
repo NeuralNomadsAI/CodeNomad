@@ -78,6 +78,41 @@
         "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Rune-android-arm64-1.2.1.apk"
       },
       {
+        "id": 700000011,
+        "name": "CodeNomad-Server-windows-x64-1.2.1.zip",
+        "state": "uploaded",
+        "size": 19922944,
+        "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Server-windows-x64-1.2.1.zip"
+      },
+      {
+        "id": 700000012,
+        "name": "CodeNomad-Server-macos-arm64-1.2.1.tar.gz",
+        "state": "uploaded",
+        "size": 18874368,
+        "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Server-macos-arm64-1.2.1.tar.gz"
+      },
+      {
+        "id": 700000013,
+        "name": "CodeNomad-Server-macos-x64-1.2.1.tar.gz",
+        "state": "uploaded",
+        "size": 19398656,
+        "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Server-macos-x64-1.2.1.tar.gz"
+      },
+      {
+        "id": 700000014,
+        "name": "CodeNomad-Server-linux-x64-1.2.1.tar.gz",
+        "state": "uploaded",
+        "size": 18350080,
+        "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Server-linux-x64-1.2.1.tar.gz"
+      },
+      {
+        "id": 700000015,
+        "name": "CodeNomad-Server-linux-arm64-1.2.1.tar.gz",
+        "state": "uploaded",
+        "size": 17825792,
+        "browser_download_url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/CodeNomad-Server-linux-arm64-1.2.1.tar.gz"
+      },
+      {
         "id": 700000007,
         "name": "latest-rune.json",
         "state": "uploaded",

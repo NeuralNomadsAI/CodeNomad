@@ -51,7 +51,7 @@ page, including the locale directory.
 `docs/help/downloads.json` (untranslated, read from this repository even with
 `--content`) lists the stable release assets in display order across Tauri,
 Electron and Rune: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
-`host` (`tauri`/`electron`/`rune`), `arch` (`x64`/`arm64`) and an asset-name
+`host` (`tauri`/`electron`/`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
 `template` with one `{version}` (the tag's `MAJOR.MINOR.PATCH`). Templates must
 match the real asset names of a published release.
 
@@ -268,25 +268,25 @@ labelled Clear button retains its 44px touch target.
 Pages is enabled with **GitHub Actions** as the source at
 **https://codenomad.neuralnomadsai.org/**.
 
-`.github/workflows/help-pages.yml` runs on `dev` pushes, manual runs, pull requests
+`.github/workflows/help-pages.yml` runs on `main` pushes, manual runs, pull requests
 and completed **Release Binaries** (`release.yml`, pushes to `main`) and
 **Rune Stable Release** (`rune-release.yml`, runs on `rust`/`dev`/`main`) runs,
-so a new stable release in either stream republishes the download links. It deploys only from `dev`
-(pushes, manual runs from `dev` and accepted release events, whose `github.ref` is
-the default branch). Help sources, screenshots, images, help scripts, the
+so a new stable release in either stream republishes the download links. It deploys only from `main`
+(pushes to `main`, manual runs from `main` and accepted release events, which always check out
+`main`). Help sources, screenshots, images, help scripts, the
 `scripts/fixtures/help-*.json` fixtures, shared URL module, manifests/lockfile and
 `.node-version` trigger the push and pull-request runs. No extra hosting secret is needed.
 
 - A release event is accepted only when that run succeeded in this repository and
   either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**
   on `rust`, `dev` or `main` (`workflow_dispatch` or `push`); the job gate is checked before checkout. Accepted
-  events check out the trusted `dev` sources; never use the release run's commit
+  events check out the trusted `main` sources; never use the release run's commit
   (`head_sha`) or artifacts.
 - The build job has `contents: read` and a checkout without persisted credentials;
   only the resolver step receives `GH_TOKEN: ${{ github.token }}`. Deployment alone
   has `pages: write` and `id-token: write`.
 - One workflow-level `help-pages-production` concurrency group serializes checkout,
-  resolution, build and deployment for every `dev` run without cancelling the one in
+  resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
 - Pull requests run `npm run test:help` and build without release data, skipping

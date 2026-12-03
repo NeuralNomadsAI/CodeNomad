@@ -17,6 +17,26 @@ Windows, macOS र Linux का लागि निःशुल्क र खु
 
 तीनवटै डेस्कटप build ले उही कार्यस्थान र Windows, macOS तथा Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन दिन्छन्। Rune नयाँ नेटिभ Rust एप हो (जसमा Node.js रनटाइम बिनाको `codenomad-rs` ब्याकएन्ड, Linux arm64 र Android रिमोट APK समावेश छन्); Rune र Tauri ले एपभित्रैबाट अपडेट स्थापना गर्न सक्छन्, जबकि Electron नयाँ रिलिज डाउनलोड गरेर अपडेट हुन्छ। macOS/Linux मा Rune र Tauri ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका नेटिभ WebKit प्रिभ्यू प्रयोग गर्छन्। [build हरू तुलना गर्नुहोस्](install.md#desktop-downloads)।
 
+## स्वतन्त्र Rust सर्भर {#standalone-server}
+
+वेब इन्टरफेस र प्लगइनहरूसहित आउने नेटिभ `codenomad-rs` archive प्रयोग गरी Node.js बिना नै CodeNomad चलाउनुहोस्:
+
+| प्लेटफर्म | स्वतन्त्र Rust सर्भर (`codenomad-rs`) |
+| --- | --- |
+| Windows 10 वा पछिको | [ZIP, x64](release:server-windows-x64) |
+| macOS 14 वा पछिको | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+
+एक कमान्डबाट स्थापना गर्नुहोस् (`latest-rune.json` सँग SHA-256 जाँच गर्छ) र पछि `codenomad-rs --upgrade` बाट यथास्थान अपडेट गर्नुहोस्:
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## प्याकेज म्यानेजर {#package-managers}
 
 Windows मा winget ले Rune build वा Tauri build स्थापना गर्छ:

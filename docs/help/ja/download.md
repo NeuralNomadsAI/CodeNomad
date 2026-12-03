@@ -17,6 +17,26 @@ Windows、macOS、Linux 向けの無料のオープンソース（MIT）デス�
 
 3 つのデスクトップビルドはいずれも同じワークスペースを提供し、Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。Rune は新しいネイティブ Rust アプリ（Node.js ランタイム不要の `codenomad-rs` バックエンドを同梱し、Linux arm64 および Android リモート APK に対応）です。Rune と Tauri はアプリ内から更新をインストールでき、Electron は新しいリリースをダウンロードして更新します。macOS/Linux の Rune と Tauri はネイティブの WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ビルドを比較する](install.md#desktop-downloads)。
 
+## スタンドアロン Rust サーバー {#standalone-server}
+
+ネイティブの `codenomad-rs` アーカイブ（Web インターフェースとプラグインを同梱）を使うと、Node.js なしで CodeNomad をヘッドレス実行できます。
+
+| プラットフォーム | スタンドアロン Rust サーバー（`codenomad-rs`） |
+| --- | --- |
+| Windows 10 以降 | [ZIP、x64](release:server-windows-x64) |
+| macOS 14 以降 | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
+| Linux | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
+
+1 行コマンドでインストール（`latest-rune.json` に対して SHA-256 を検証）し、以後は `codenomad-rs --upgrade` でその場更新できます。
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+```
+
 ## パッケージマネージャー {#package-managers}
 
 Windows では、winget で Rune ビルドまたは Tauri ビルドをインストールできます。
