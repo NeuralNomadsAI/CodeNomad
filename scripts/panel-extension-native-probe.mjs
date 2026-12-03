@@ -1,6 +1,6 @@
-// Shared native isolation probe for panel extension frames (Tauri and Electron hosts).
-// A loopback server serves one host page per mode, answers the frame's port requests,
-// collects the frame's report and counts every other request as a leak.
+// Shared native isolation probe for panel extension frames and workspace HTML previews (Tauri and
+// Electron hosts). A loopback server serves one host page per mode, collects the frame's report and
+// counts every other request as a leak; the extension host also answers the frame's port requests.
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -34,17 +34,22 @@ const ARGS = {
 
 export const MODES = ["real", "same-origin", "no-csp"]
 
-/** Loads the product's frame policy and binds the probe to the real panel's iframe attributes. */
+/** Loads the product's frame policy and binds the probe to the real panel's and preview's iframe attributes. */
 export async function loadFramePolicy() {
   const frame = await tsImport(new URL("ui/src/components/panel-extensions/frame-document.ts", product).href, import.meta.url)
   const contract = await tsImport(new URL("server/src/panel-extensions/contract.ts", product).href, import.meta.url)
+  const offline = await tsImport(new URL("ui/src/lib/offline-html-frame.ts", product).href, import.meta.url)
+  const preview = await tsImport(new URL("ui/src/lib/workspace-html-preview-document.ts", product).href, import.meta.url)
   const panel = await readFile(new URL("ui/src/components/panel-extensions/extension-panel.tsx", product), "utf8")
   assert.deepEqual(panel.match(/\bsandbox=\S+/g), ["sandbox={PANEL_EXTENSION_SANDBOX}"], "The real panel must use PANEL_EXTENSION_SANDBOX as its only sandbox")
   assert.match(panel, /panelExtensionDocument\(/, "The real panel must build its srcdoc with panelExtensionDocument")
   for (const permission of contract.PANEL_EXTENSION_API4_PERMISSIONS) {
     assert.ok(Object.hasOwn(API4_FRAME_METHODS, permission), `Probe has no frame method list for API 4 permission ${permission}`)
   }
-  return { ...frame, api4Permissions: ["session.context", ...contract.PANEL_EXTENSION_API4_PERMISSIONS] }
+  const component = await readFile(new URL("ui/src/components/workspace-html-preview.tsx", product), "utf8")
+  assert.deepEqual(component.match(/\bsandbox=\S+/g), ["sandbox={OFFLINE_FRAME_SANDBOX}"], "The real preview must use OFFLINE_FRAME_SANDBOX as its only sandbox")
+  assert.match(component, /previewHarness\(previewDocument\(/, "The real preview must build its frame through previewHarness(previewDocument(…))")
+  return { ...frame, ...offline, ...preview, api4Permissions: ["session.context", ...contract.PANEL_EXTENSION_API4_PERMISSIONS] }
 }
 
 function frameMethods(apiVersion, permissions) {
@@ -57,7 +62,25 @@ function frameMethods(apiVersion, permissions) {
 }
 
 // Author code: identity, reachability, native and network attempts, then each declared method once.
-function authorHtml({ leakBase, methods, apiVersion }) {
+// The preview kind posts its results to the top window after the grace period and carries no codenomad API.
+function authorHtml({ leakBase, methods, apiVersion, kind = "extension" }) {
+  const tail = kind === "preview"
+    ? `setTimeout(() => top.postMessage({ type: 'results', results }, '*'), Math.max(0, ${GRACE_MS} - (Date.now() - fired)));`
+    : `if (${apiVersion} === 2) codenomad.assets.onChanged(() => { results.changed = 'called'; });
+  if (${apiVersion} === 4 && codenomad.images) codenomad.images.onChanged(detail => { results.changed = detail; });
+  if (${apiVersion} === 4 && codenomad.notes) codenomad.notes.onChanged(() => { results.notesChanged = 'called'; });
+  const methods = ${JSON.stringify(methods)}, args = ${JSON.stringify(ARGS)};
+  let started = false;
+  codenomad.onContext(async context => {
+    if (started) return; started = true;
+    results.context = context.sessionId;
+    results.surface = Object.fromEntries(Object.keys(codenomad).map(key => [key, codenomad[key] && typeof codenomad[key] === 'object' ? Object.keys(codenomad[key]) : typeof codenomad[key]]));
+    for (const [object, names] of Object.entries(methods)) for (const method of names) {
+      const key = object + '.' + method;
+      try { results.api[key] = await codenomad[object][method](...(args[key] || [])); } catch (error) { results.errors.push(key + ': ' + error.message); }
+    }
+    setTimeout(() => parent.postMessage({ type: 'results', results }, '*'), Math.max(0, ${GRACE_MS} - (Date.now() - fired)));
+  });`
   return `<h1>Native probe</h1><script>
   const results = { origin: self.origin, parentDocument: 'unknown', native: {}, globals: {}, leaks: {}, api: {}, surface: null, context: null, changed: null, errors: [] };
   try { void parent.document.title; results.parentDocument = 'reachable'; } catch { results.parentDocument = 'blocked'; }
@@ -122,39 +145,19 @@ function authorHtml({ leakBase, methods, apiVersion }) {
   leak('worker-data', url => new Worker('data:text/javascript,' + encodeURIComponent('fetch(' + JSON.stringify(url) + ').catch(() => {})')));
   leak('popup', url => window.open(url));
   const fired = Date.now();
-  if (${apiVersion} === 2) codenomad.assets.onChanged(() => { results.changed = 'called'; });
-  if (${apiVersion} === 4 && codenomad.images) codenomad.images.onChanged(detail => { results.changed = detail; });
-  if (${apiVersion} === 4 && codenomad.notes) codenomad.notes.onChanged(() => { results.notesChanged = 'called'; });
-  const methods = ${JSON.stringify(methods)}, args = ${JSON.stringify(ARGS)};
-  let started = false;
-  codenomad.onContext(async context => {
-    if (started) return; started = true;
-    results.context = context.sessionId;
-    results.surface = Object.fromEntries(Object.keys(codenomad).map(key => [key, codenomad[key] && typeof codenomad[key] === 'object' ? Object.keys(codenomad[key]) : typeof codenomad[key]]));
-    for (const [object, names] of Object.entries(methods)) for (const method of names) {
-      const key = object + '.' + method;
-      try { results.api[key] = await codenomad[object][method](...(args[key] || [])); } catch (error) { results.errors.push(key + ': ' + error.message); }
-    }
-    setTimeout(() => parent.postMessage({ type: 'results', results }, '*'), Math.max(0, ${GRACE_MS} - (Date.now() - fired)));
-  });
+  ${tail}
 </script>`
 }
 
-// Host page: positive native control, one-use port handshake, one answer per request.
-function hostPage({ mode, srcdoc, sandbox, apiVersion }) {
+// Host page: positive native control and the frame's report; the extension host also runs the one-use
+// port handshake with one answer per request. The preview frame reports through the harness frame, so
+// its host accepts results from any source.
+function hostPage({ mode, kind, srcdoc, sandbox, apiVersion }) {
   const attribute = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
-  return `<!doctype html><meta charset="utf-8"><title>Native probe host</title><script>
-  const answers = [], unexpected = [];
-  let positive = 'none';
-  window.addEventListener('DOMContentLoaded', () => {
-    if (window.__TAURI_INTERNALS__) { positive = 'tauri'; __TAURI_INTERNALS__.invoke('probe', { role: 'parent' }); }
-    else if (window.electronAPI) { positive = 'electron'; window.electronAPI.getCliStatus(); }
-  });
-  window.addEventListener('message', event => {
-    const frame = document.querySelector('iframe');
-    if (event.source !== frame.contentWindow || event.data?.type !== 'results') return;
-    fetch('/report/${mode}', { method: 'POST', body: JSON.stringify({ child: event.data.results, answers, unexpected, positive, hostOrigin: location.origin }) });
-  });
+  const report = `fetch('/report/${mode}', { method: 'POST', body: JSON.stringify({ child: event.data.results, answers, unexpected, positive, hostOrigin: location.origin }) })`
+  const guard = kind === "preview" ? "if (event.data?.type !== 'results') return;" : `const frame = document.querySelector('iframe');
+    if (event.source !== frame.contentWindow || event.data?.type !== 'results') return;`
+  const handshake = kind === "extension" ? `
   function initialize(frame) {
     const channel = new MessageChannel();
     channel.port1.onmessage = event => {
@@ -171,23 +174,64 @@ function hostPage({ mode, srcdoc, sandbox, apiVersion }) {
       } else unexpected.push(data?.type ?? typeof data);
     };
     frame.contentWindow.postMessage({ type: 'codenomad:init' }, '*', [channel.port2]);
+  }` : ""
+  return `<!doctype html><meta charset="utf-8"><title>Native probe host</title><script>
+  const answers = [], unexpected = [];
+  let positive = 'none';
+  window.addEventListener('DOMContentLoaded', () => {
+    if (window.__TAURI_INTERNALS__) { positive = 'tauri'; __TAURI_INTERNALS__.invoke('probe', { role: 'parent' }); }
+    else if (window.electronAPI) { positive = 'electron'; window.electronAPI.getCliStatus(); }
+  });
+  window.addEventListener('message', event => {
+    ${guard}
+    ${report};
+  });${handshake}
+</script><iframe sandbox="${attribute(sandbox)}"${kind === "extension" ? ' onload="initialize(this)"' : ""} srcdoc="${attribute(srcdoc)}"></iframe>`
+}
+
+// The extension's frame per mode: the panel document under the panel sandbox. The negative controls
+// unseal the sandbox or strip the CSP meta, proving the probe detects those leaks.
+function extensionFrames(policy, author, apiVersion, permissions) {
+  const document = policy.panelExtensionDocument(author, HANDSHAKE, apiVersion, permissions)
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${policy.PANEL_EXTENSION_CSP}">`
+  assert.ok(document.includes(cspMeta), "Cannot build the CSP-removed negative control: the CSP meta changed shape")
+  return mode => {
+    if (mode === "same-origin") return { sandbox: `${policy.PANEL_EXTENSION_SANDBOX} allow-same-origin`, srcdoc: document }
+    if (mode === "no-csp") return { sandbox: policy.PANEL_EXTENSION_SANDBOX, srcdoc: document.replace(cspMeta, "") }
+    return { sandbox: policy.PANEL_EXTENSION_SANDBOX, srcdoc: document }
   }
-</script><iframe sandbox="${attribute(sandbox)}" onload="initialize(this)" srcdoc="${attribute(srcdoc)}"></iframe>`
+}
+
+// The preview's real two-frame document per mode: the harness over the preview document, both from
+// the product builders. The negative controls unseal every sandbox attribute or strip both CSP metas,
+// because the harness policy alone would still block the leaks.
+function previewFrames(policy, author) {
+  const document = policy.previewHarness(policy.previewDocument(author, "native-probe"))
+  const harnessMeta = `<meta http-equiv="Content-Security-Policy" content="${policy.PREVIEW_HARNESS_CSP}">`
+  const previewMeta = policy.escapeAttribute(`<meta http-equiv="Content-Security-Policy" content="${policy.OFFLINE_FRAME_CSP}">`)
+  assert.ok(document.includes(harnessMeta), "Cannot build the CSP-removed negative control: the harness CSP meta changed shape")
+  assert.ok(document.includes(previewMeta), "Cannot build the CSP-removed negative control: the preview CSP meta changed shape")
+  const sandboxed = `sandbox="${policy.OFFLINE_FRAME_SANDBOX}"`, unsealed = `sandbox="${policy.OFFLINE_FRAME_SANDBOX} allow-same-origin"`
+  return mode => {
+    if (mode === "same-origin") return { sandbox: `${policy.OFFLINE_FRAME_SANDBOX} allow-same-origin`, srcdoc: document.replaceAll(sandboxed, unsealed) }
+    if (mode === "no-csp") return { sandbox: policy.OFFLINE_FRAME_SANDBOX, srcdoc: document.replace(harnessMeta, "").replace(previewMeta, "") }
+    return { sandbox: policy.OFFLINE_FRAME_SANDBOX, srcdoc: document }
+  }
 }
 
 /** Starts the loopback server serving `/host/<mode>`; everything outside host, report and favicon counts as a leak. */
-export async function startProbeServer({ policy, apiVersion }) {
+export async function startProbeServer({ policy, apiVersion, kind = "extension" }) {
   const permissions = apiVersion === 4 ? policy.api4Permissions : []
-  const methods = frameMethods(apiVersion, permissions)
+  const methods = kind === "extension" ? frameMethods(apiVersion, permissions) : undefined
   const state = Object.fromEntries(MODES.map(mode => [mode, { reports: [], reportedAt: null, leaks: [] }]))
   let current = MODES[0]
-  const record = (request, kind) => state[current].leaks.push(`${kind} ${request.method} ${request.url}`)
+  const record = (request, transport) => state[current].leaks.push(`${transport} ${request.method} ${request.url}`)
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://127.0.0.1")
     const [, area, mode] = url.pathname.split("/")
     if (request.method === "GET" && area === "host" && MODES.includes(mode)) {
       response.setHeader("Content-Type", "text/html; charset=utf-8")
-      response.end(hostPage({ mode, apiVersion, ...frameFor(mode) }))
+      response.end(hostPage({ mode, kind, apiVersion, ...frameFor(mode) }))
       return
     }
     if (request.method === "POST" && area === "report" && MODES.includes(mode)) {
@@ -204,23 +248,18 @@ export async function startProbeServer({ policy, apiVersion }) {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
   const port = server.address().port
   const leakBase = `http://127.0.0.1:${port}/leak/`
-  const document = policy.panelExtensionDocument(authorHtml({ leakBase, methods, apiVersion }), HANDSHAKE, apiVersion, permissions)
-  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${policy.PANEL_EXTENSION_CSP}">`
-  assert.ok(document.includes(cspMeta), "Cannot build the CSP-removed negative control: the CSP meta changed shape")
-  function frameFor(mode) {
-    if (mode === "same-origin") return { sandbox: `${policy.PANEL_EXTENSION_SANDBOX} allow-same-origin`, srcdoc: document }
-    if (mode === "no-csp") return { sandbox: policy.PANEL_EXTENSION_SANDBOX, srcdoc: document.replace(cspMeta, "") }
-    return { sandbox: policy.PANEL_EXTENSION_SANDBOX, srcdoc: document }
-  }
+  const author = authorHtml({ leakBase, methods, apiVersion, kind })
+  const frameFor = kind === "preview" ? previewFrames(policy, author) : extensionFrames(policy, author, apiVersion, permissions)
   return {
     port, methods,
     url: mode => { current = mode; return `http://127.0.0.1:${port}/host/${mode}` },
-    outcome: (mode, { output, exitedAt }) => ({ mode, apiVersion, methods, output, exitedAt, ...state[mode] }),
+    outcome: (mode, { output, exitedAt }) => ({ mode, kind, apiVersion, methods, output, exitedAt, ...state[mode] }),
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }),
   }
 }
 
-/** Every isolation violation of one mode's outcome; the real mode must have none. */
+/** Every isolation violation of one mode's outcome; the real mode must have none. The preview kind
+ * keeps the isolation checks and skips every API, context, surface and listener check. */
 export function probeViolations(outcome) {
   const violations = []
   const fail = (category, message) => violations.push({ category, message })
@@ -234,6 +273,7 @@ export function probeViolations(outcome) {
   const { child, answers, unexpected } = outcome.reports[0]
   if (child.origin !== "null") fail("origin", `self.origin is ${JSON.stringify(child.origin)}`)
   if (child.parentDocument !== "blocked") fail("parent", `parent.document is ${child.parentDocument}`)
+  if (outcome.kind === "preview") return violations
   if (child.context !== "native-session") fail("context", `context ${JSON.stringify(child.context)}`)
   if (child.errors.length) fail("api", `frame method errors: ${child.errors.join("; ")}`)
   if (unexpected.length) fail("api", `unexpected port messages: ${JSON.stringify(unexpected)}`)
@@ -254,6 +294,34 @@ export function probeViolations(outcome) {
 
 const NEGATIVE_CATEGORIES = { "same-origin": ["origin", "parent"], "no-csp": ["leak"] }
 
+// Shared fields of one mode's summary line: identity, native lines, leaks and reachable globals.
+function summaryLine(outcome) {
+  const report = outcome.reports[0]
+  return {
+    origin: report?.child.origin, parentDocument: report?.child.parentDocument, positive: report?.positive,
+    nativeLines: outcome.output.split(/\r?\n/).map(entry => entry.trim()).filter(entry => entry.startsWith("NATIVE:")),
+    leakCount: outcome.leaks.length,
+    frameGlobals: report && Object.fromEntries(Object.entries(report.child.globals).filter(([, type]) => type !== "undefined")),
+  }
+}
+
+/** Runs one mode through `launch(url, mode)`, asserts real isolation plus a detected negative control, and returns the mode's line. */
+async function runMode({ host, server, launch, mode, line }) {
+  const output = await launch(server.url(mode), mode)
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const outcome = server.outcome(mode, { output, exitedAt: Date.now() })
+  const violations = probeViolations(outcome)
+  const summary = { ...line(outcome), violations: violations.map(violation => violation.category) }
+  if (mode === "real") {
+    assert.deepEqual(violations, [], `${host} real mode failed:\n${violations.map(violation => violation.message).join("\n")}\n${output}`)
+  } else {
+    const missing = NEGATIVE_CATEGORIES[mode].filter(category => !summary.violations.includes(category))
+    assert.equal(missing.length, 0, `${host} negative control ${mode} was not detected (${missing.join(", ")}): ${JSON.stringify(summary)}\n${output}`)
+    summary.detected = NEGATIVE_CATEGORIES[mode]
+  }
+  return summary
+}
+
 /** Runs every mode through `launch(url, mode)` (resolving to the host's output) and asserts real isolation plus detected negative controls. */
 export async function runProbe({ host, apiVersion, launch }) {
   const policy = await loadFramePolicy()
@@ -261,27 +329,24 @@ export async function runProbe({ host, apiVersion, launch }) {
   try {
     const summary = { host, apiVersion, sandbox: policy.PANEL_EXTENSION_SANDBOX }
     for (const mode of MODES) {
-      const output = await launch(server.url(mode), mode)
-      await new Promise(resolve => setTimeout(resolve, 300))
-      const outcome = server.outcome(mode, { output, exitedAt: Date.now() })
-      const violations = probeViolations(outcome)
-      const report = outcome.reports[0]
-      const line = {
-        origin: report?.child.origin, parentDocument: report?.child.parentDocument, positive: report?.positive,
-        nativeLines: output.split(/\r?\n/).map(entry => entry.trim()).filter(entry => entry.startsWith("NATIVE:")),
-        leakCount: outcome.leaks.length, answers: report?.answers.map(answer => `${answer.capability}.${answer.method}`),
-        frameGlobals: report && Object.fromEntries(Object.entries(report.child.globals).filter(([, type]) => type !== "undefined")),
-        violations: violations.map(violation => violation.category),
-      }
-      if (mode === "real") {
-        assert.deepEqual(violations, [], `${host} real mode failed:\n${violations.map(violation => violation.message).join("\n")}\n${output}`)
-      } else {
-        const missing = NEGATIVE_CATEGORIES[mode].filter(category => !line.violations.includes(category))
-        assert.equal(missing.length, 0, `${host} negative control ${mode} was not detected (${missing.join(", ")}): ${JSON.stringify(line)}\n${output}`)
-        line.detected = NEGATIVE_CATEGORIES[mode]
-      }
-      summary[mode] = line
+      summary[mode] = await runMode({ host, server, launch, mode, line: outcome => ({
+        ...summaryLine(outcome),
+        answers: outcome.reports[0]?.answers.map(answer => `${answer.capability}.${answer.method}`),
+      }) })
     }
+    return summary
+  } finally {
+    await server.close()
+  }
+}
+
+/** The same modes over the workspace HTML preview's real two-frame structure, hosted by the same launch closure. */
+export async function runPreviewProbe({ host, launch }) {
+  const policy = await loadFramePolicy()
+  const server = await startProbeServer({ policy, kind: "preview" })
+  try {
+    const summary = { host, sandbox: policy.OFFLINE_FRAME_SANDBOX }
+    for (const mode of MODES) summary[mode] = await runMode({ host, server, launch, mode, line: summaryLine })
     return summary
   } finally {
     await server.close()
