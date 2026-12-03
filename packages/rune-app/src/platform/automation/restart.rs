@@ -116,7 +116,7 @@ impl RelaunchPlan {
     pub(crate) fn spawn(&self) -> Result<(), String> {
         let payload = self.restart.to_json().to_string();
         let mut command = Command::new(&self.executable);
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Ok(profile) = crate::platform::data_profiles::active() {
             use crate::platform::data_profiles::AUTOMATION_PROFILE;
             command.env("CLI_CONFIG", &profile.config_file);

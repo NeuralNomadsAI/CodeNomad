@@ -247,7 +247,7 @@ impl Ui {
         outlines: &mut super::super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         platform::window_placement::begin_startup_mutation();
         self.persistence
             .begin_startup_mutation(self.revision, documents, outlines);
@@ -260,7 +260,7 @@ impl Ui {
         outlines: &mut super::super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         platform::window_placement::finish_startup_mutation();
         self.persistence.cancel_startup_mutation(outlines);
         self.staged_revision = None;
@@ -275,7 +275,7 @@ impl Ui {
         wake: rune::Waker,
         stashed: Option<&StashedTemporary>,
     ) {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         platform::window_placement::finish_startup_mutation();
         if self
             .persistence
@@ -294,7 +294,7 @@ impl Ui {
         outlines: &mut super::super::outlines::Cache,
         stashed: Option<&StashedTemporary>,
     ) {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         platform::window_placement::finish_startup_mutation();
         self.persistence
             .apply_cleared(outcome, self.revision, documents, outlines);

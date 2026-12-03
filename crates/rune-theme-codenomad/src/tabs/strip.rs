@@ -67,7 +67,7 @@ pub fn strip_with_help<S: 'static>(
 ) -> El {
     strip_inner(
         touch,
-        cfg!(target_os = "android"),
+        cfg!(any(target_os = "android", target_os = "ios")),
         locale,
         tabs,
         active,
@@ -99,7 +99,7 @@ pub fn strip_interactive<S: 'static>(
 ) -> El {
     strip_inner(
         touch,
-        cfg!(target_os = "android"),
+        cfg!(any(target_os = "android", target_os = "ios")),
         locale,
         tabs,
         active,

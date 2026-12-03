@@ -40,7 +40,7 @@ fn tool_header_focused(s: &State, key: &str) -> bool {
 pub(in crate::chat::tools) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
     touch
         || s.shell.touch()
-        || cfg!(any(target_os = "android", target_os = "ios"))
+        || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
         || (s.shell.width() > 0.0 && s.shell.width() < 768.0)
 }

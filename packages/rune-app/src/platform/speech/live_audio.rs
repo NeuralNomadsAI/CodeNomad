@@ -5,9 +5,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender, Wake};
 
@@ -122,7 +122,7 @@ pub fn pcm16_rms(pcm: &[u8]) -> f32 {
     ((sum / samples as f64).sqrt() as f32 * 4.0).clamp(0.0, 1.0)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn zero_pcm_base64(byte_len: usize) -> String {
     let aligned = (byte_len & !1).max(2);
     STANDARD.encode(vec![0u8; aligned])
@@ -203,7 +203,7 @@ pub(crate) mod test_mock {
 }
 
 pub fn live_audio_available() -> bool {
-    #[cfg(all(unix, not(target_os = "android"), not(test)))]
+    #[cfg(all(unix, not(mobile), not(test)))]
     {
         return super::microphone_available()
             && super::playback_available()
@@ -230,7 +230,7 @@ pub fn start_live_audio(
     {
         windows_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
-    #[cfg(all(unix, not(target_os = "android")))]
+    #[cfg(all(unix, not(mobile)))]
     {
         unix_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
@@ -238,7 +238,7 @@ pub fn start_live_audio(
     {
         web_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = (input_rate, output_rate, send_silence_when_muted, wake);
         Err(CaptureError::Unavailable)
@@ -381,7 +381,7 @@ mod windows_impl {
     }
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(unix, not(mobile)))]
 mod unix_impl {
     use super::*;
     use std::{

@@ -182,7 +182,7 @@ impl LaunchConfig {
             .clone()
             .or_else(|| self.persistent_root.as_ref().map(|root| root.join("rune")))
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn attach_lock(&self) -> Option<&Path> {
         self.attach_lock.as_deref()
     }
@@ -476,14 +476,14 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
         .collect()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> {
     let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     let profile = crate::platform::data_profiles::active().ok()?;
     standalone_state_directory_for(backend_base, &inherited, &profile.home, &profile.key)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn profile_state_directory() -> Option<PathBuf> {
     let profile = crate::platform::data_profiles::active().ok()?;
     let inherited = std::env::vars_os().collect();
@@ -512,7 +512,7 @@ pub(crate) fn standalone_state_directory_with_env(
     standalone_state_directory_for(backend_base, inherited, &home, &profile)
 }
 
-#[cfg(any(not(target_os = "android"), test))]
+#[cfg(any(not(mobile), test))]
 fn standalone_state_directory_for(
     backend_base: &str,
     inherited: &BTreeMap<OsString, OsString>,
@@ -583,7 +583,7 @@ fn desktop_state_directory(
     (root, state_dir, lock_path, attach_lock_path)
 }
 
-#[cfg(all(not(test), not(target_os = "android")))]
+#[cfg(all(not(test), not(mobile)))]
 pub(crate) fn tauri_client_state_sources(directory: &Path) -> Vec<PathBuf> {
     let Ok(profile) = crate::platform::data_profiles::active() else {
         return Vec::new();

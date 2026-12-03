@@ -214,7 +214,7 @@ impl Review {
         self.seen.bind(store);
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub fn has_seen_store(&self) -> bool {
         self.seen.has_store()
     }
@@ -548,7 +548,7 @@ impl Review {
         self.writing() || !self.unconfirmed_writes.is_empty()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub fn acknowledge_unconfirmed_write(&mut self) {
         self.unconfirmed_writes.clear();
     }
@@ -881,7 +881,7 @@ impl Review {
         self.writing = Some((edit, fields));
         self.write = Some(reply);
         let (backend, main, window) = (backend.clone(), main.clone(), window.clone());
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let same_server = || {
@@ -897,7 +897,7 @@ impl Review {
                     && backend.client.stream_drop_epoch() == prepared_stream_epoch
                     && same_server()
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok = if still_authorized() {
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
@@ -905,7 +905,7 @@ impl Review {
             } else {
                 false
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             // Re-attest live HTTP routing right before sending the draft when attestation is
             // tracked; the server HTTP route has no server-id precondition header, so a fresh

@@ -4,7 +4,7 @@ mod behavior;
 mod config_files;
 mod contrast;
 mod conversation;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod data_profiles;
 mod general;
 mod host_support;
@@ -116,7 +116,7 @@ pub(crate) fn scroll_controls_in_timeline_corner(s: &crate::State) -> bool {
         .scroll_controls_in_timeline_corner()
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) fn toggle_message_timeline(s: &crate::State) -> bool {
     use preferences::behavior::GeneralToggle;
     let mut prefs = s.settings.shared.borrow_mut();
@@ -226,11 +226,11 @@ pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {
 pub(crate) fn fixture_state(s: &mut crate::State, value: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_state(value);
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod view;
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use view::automation_window_fixture;
-#[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+#[cfg(any(target_arch = "wasm32", mobile, test))]
 mod web;
 #[cfg(target_arch = "wasm32")]
 mod web_contrast;
@@ -246,7 +246,7 @@ mod window;
 use appearance::awaiting_appearance;
 #[cfg(test)]
 use appearance::effective_contrast;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
 pub(crate) use appearance::{app_locale, render};
 #[cfg(not(target_arch = "wasm32"))]
@@ -265,10 +265,7 @@ pub(crate) use delivery::{
 pub(crate) use shortcuts::{
     matches_shortcut, shortcut_label, with_shortcut_label, with_shortcut_label_excluding,
 };
-#[cfg(all(
-    feature = "test-support",
-    not(any(target_arch = "wasm32", target_os = "android"))
-))]
+#[cfg(all(feature = "test-support", not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use window::gallery;
 #[cfg(windows)]
 pub(crate) use window::request_quit;
@@ -294,11 +291,11 @@ pub(crate) fn take_pending_sidecar_open(
     let mut prefs = s.settings.shared.borrow_mut();
     let pending = prefs.sidecars.take_pending_open()?;
     let preview_allowed = s.settings.sidecar_host_support.sidecars_allowed(&prefs) || {
-        #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+        #[cfg(any(target_arch = "wasm32", mobile, test))]
         {
             s.settings.web.sidecars_allowed(&prefs)
         }
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+        #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
         {
             false
         }
@@ -329,9 +326,9 @@ pub(crate) fn take_pending_sidecar_open(
 }
 
 pub(crate) fn finish_sidecar_open(s: &mut State) {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     web::finish_server_open(s);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let _ = s;
 }
 
@@ -426,12 +423,12 @@ pub(crate) fn apply_sidecar_event(
     }
     changed
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{launch_preferences, settle_close, warn_save_failed};
 
 use crate::{State, backend::Backend, strings};
 use preferences::Preferences;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 use std::cell::Cell;
 use std::{cell::RefCell, rc::Rc};
 
@@ -516,7 +513,7 @@ impl ServerOwner {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 enum UnconfirmedStartupCheck {
     Idle {
         generation: u64,
@@ -531,7 +528,7 @@ enum UnconfirmedStartupCheck {
     Done,
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 impl Default for UnconfirmedStartupCheck {
     fn default() -> Self {
         Self::Idle {
@@ -544,13 +541,13 @@ impl Default for UnconfirmedStartupCheck {
 pub(crate) struct Host {
     shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     opener: Option<rune::WindowHandle>,
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     web: web::Panel,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     unconfirmed_startup: UnconfirmedStartupCheck,
     #[cfg(target_arch = "wasm32")]
     contrast: Option<web_contrast::Watch>,
@@ -582,9 +579,9 @@ pub(crate) fn match_shortcut<T>(
 pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
     let awaiting = awaiting_appearance(s, &s.settings.shared.borrow());
     let preset = s.settings.transcript_filters.preset_is_open(&s.input_scope);
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     return awaiting || preset || s.settings.web.shown();
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+    #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
     {
         awaiting || preset
     }
@@ -679,11 +676,11 @@ pub(crate) fn fixture_config_doc(s: &mut State, doc: serde_json::Value) {
 
 #[cfg(test)]
 pub(crate) fn has_window(s: &State) -> bool {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     {
         s.settings.window.is_some()
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     {
         s.settings.web.shown()
     }
@@ -711,7 +708,7 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
         | memory::cleanup::poll(s, tx)
         | poll_server_open(s, tx)
         | restore_saved_server(s);
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     return changed
         | s.settings.web.poll_window_actions(
             &s.settings.shared.borrow(),
@@ -719,7 +716,7 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
             !web::pairing_required(s),
             tx,
         );
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     changed
 }
 
@@ -748,7 +745,7 @@ fn restore_saved_server(s: &mut State) -> bool {
     })
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) fn register_opener(s: &mut State, handle: rune::WindowHandle) {
     s.settings.opener = Some(handle);
 }
@@ -778,17 +775,17 @@ fn poll_server_open(s: &mut State, tx: &mut rune::Tx) -> bool {
         wake();
     }
     if accepted {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         if let Some(opener) = &s.settings.opener {
             opener.focus();
         }
-        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        #[cfg(any(target_arch = "wasm32", mobile))]
         web::finish_server_open(s);
     }
     true
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(any(target_arch = "wasm32", mobile))]
 pub(crate) fn poll_stats(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let paired = !web::pairing_required(s);
     let mut shared = s.settings.shared.borrow_mut();
@@ -806,7 +803,7 @@ pub(crate) fn refresh(s: &State) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     if let Some(exit) = s
         .settings
         .window
@@ -816,7 +813,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         window::finish_main_exit(s, exit, tx);
         return true;
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     if let Some((request, editor)) = s.settings.window.as_ref().and_then(|(_, _, request)| {
         let editor = request.reopen.borrow_mut().take();
         (editor.is_some()
@@ -1042,18 +1039,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let home_reopen_available = false;
     let home_reopen_changed = shared.set_home_auth_reopen_available(home_reopen_available);
     let reopen_home_auth = shared.take_home_auth_reopen_requested();
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let drain_active = s.settings.web.is_closing();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let drain_active = false;
     let preferences_changed = if drain_active {
         bound | home_reopen_changed
     } else {
         bound | home_reopen_changed | shared.poll()
     };
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let settings_open = s.settings.window.is_some();
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     let settings_open = s.settings.web.shown();
     let sidecar_demand = shared.sidecars_backend().is_some()
         && (settings_open
@@ -1114,14 +1111,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let contrast_changed = false;
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     let changed = {
         let paired = !web::pairing_required(s);
         contrast_changed
             | s.settings.web.poll(&mut shared, &s.wake, paired)
             | (s.settings.web.shown() && preferences_changed)
     };
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let changed = contrast_changed;
     let revision_changed =
         shared.revision != std::mem::replace(&mut s.settings.last_revision, shared.revision);
@@ -1137,13 +1134,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if let Some(owner) = expired_sidecar_owner {
         crate::preview::close_sidecar_for_owner(s, &owner);
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let previous_exit_unconfirmed = poll_android_unconfirmed_startup(s, locale);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let previous_exit_unconfirmed = false;
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     let hidden_sidecar_failure = s.settings.web.take_sidecar_hidden_failure();
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", test)))]
+    #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
     let hidden_sidecar_failure: Option<String> = None;
     for (owner, event) in sidecar_preview_events {
         match event {
@@ -1189,7 +1186,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     if reopen_home_auth {
         crate::chat::authentication::reopen_home_server(s);
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Some(opener) = &s.settings.opener {
             opener.focus();
         }
@@ -1248,7 +1245,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | previous_exit_unconfirmed
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static str) -> bool {
     let Some(source) = s.settings.shared.borrow().backend.clone() else {
         return false;
@@ -1263,7 +1260,7 @@ fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static s
     })
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(super) fn sync_android_unconfirmed(s: &State) {
     let prefs = s.settings.shared.borrow();
     let unresolved = prefs.has_unconfirmed_writes()
@@ -1275,7 +1272,7 @@ pub(super) fn sync_android_unconfirmed(s: &State) {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn poll_android_unconfirmed_startup(s: &mut State, locale: &'static str) -> bool {
     if !s.settings.shared.borrow().memory.has_seen_store()
         && let Some(store) = crate::workspace::native_window_store(s)
@@ -1371,7 +1368,7 @@ pub(crate) fn keep_computer_awake(s: &State) -> bool {
         == Some(true)
 }
 
-#[cfg(any(all(not(target_arch = "wasm32"), not(target_os = "android")), test))]
+#[cfg(any(all(not(target_arch = "wasm32"), not(mobile)), test))]
 pub(crate) fn focus_existing_window_on_second_launch(s: &State) -> bool {
     s.settings
         .shared

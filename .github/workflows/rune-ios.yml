@@ -1,0 +1,128 @@
+name: Rune iOS
+
+# Builds the Rune app for the iOS simulator and for iPhone: launches it on a simulator with light
+# and dark screenshots, and packs an unsigned .ipa (sideloading signs it with the user's account).
+on:
+  push:
+    branches: ["rust", "rune/ios-**"]
+    paths:
+      - ".github/workflows/rune-ios.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packages/rune-app/**"
+      - "crates/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  BUNDLE_ID: ai.neuralnomads.codenomad.rune
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rune-ios
+          cache-on-failure: true
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build for the simulator and for iPhone
+        run: |
+          set -euo pipefail
+          cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios-sim
+          cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios --release
+      - name: Bundle
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="codenomad-rune-app"))')
+          bundle() { # $1 app dir, $2 executable, $3 platform
+            mkdir -p "$1"
+            cp "$2" "$1/CodeNomad"
+            cat > "$1/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>CodeNomad</string>
+            <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+            <key>CFBundleName</key><string>CodeNomad</string>
+            <key>CFBundleDisplayName</key><string>CodeNomad</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>$GITHUB_RUN_NUMBER</string>
+            <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>MinimumOSVersion</key><string>$IPHONEOS_DEPLOYMENT_TARGET</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>CFBundleSupportedPlatforms</key><array><string>$3</string></array>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+            <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
+          </dict></plist>
+          PLIST
+            plutil -lint "$1/Info.plist"
+          }
+          bundle sim/CodeNomad.app target/aarch64-apple-ios-sim/debug/codenomad-rune iPhoneSimulator
+          codesign --force --sign - sim/CodeNomad.app
+          bundle Payload/CodeNomad.app target/aarch64-apple-ios/release/codenomad-rune iPhoneOS
+          mkdir -p dist
+          zip -qry "dist/CodeNomad-Rune-ios-unsigned-$version.ipa" Payload
+          ls -la dist
+      - name: Boot a simulator
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devs = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devs if "iOS" in k), key=lambda k: [int(p) for p in k.rsplit("iOS-", 1)[1].split("-")])
+          phones = [d for d in devs[ios[-1]] if d["name"].startswith("iPhone")]
+          pro = [d for d in phones if "Pro" in d["name"]]
+          d = (pro or phones)[0]
+          print(d["udid"]); print(ios[-1], d["name"], file=sys.stderr)')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance light
+      - name: Launch and screenshot
+        run: |
+          set -uo pipefail
+          mkdir -p shots
+          xcrun simctl install "$UDID" sim/CodeNomad.app
+          launch=$(SIMCTL_CHILD_RUST_BACKTRACE=1 xcrun simctl launch \
+            --stdout="$PWD/shots/stdout.txt" --stderr="$PWD/shots/stderr.txt" "$UDID" "$BUNDLE_ID")
+          echo "$launch"
+          pid=${launch##*: }
+          # The first frame can take many seconds on a simulator without a GPU.
+          sleep 20
+          xcrun simctl io "$UDID" screenshot shots/light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 4
+          xcrun simctl io "$UDID" screenshot shots/dark.png
+          status=0
+          if ps -p "$pid" > /dev/null; then echo "alive (pid $pid)"; else echo "::error::the app exited"; status=1; fi
+          echo "--- stderr"; cat shots/stderr.txt || true
+          cp ~/Library/Logs/DiagnosticReports/*.ips shots/ 2>/dev/null || true
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rune-ios
+          path: |
+            shots/
+            dist/

@@ -21,9 +21,9 @@ struct Live {
     window: WindowHandle,
     path: PathBuf,
     reset: Option<(String, Frame)>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     before_mutation: Option<Frame>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     observed: Option<Frame>,
 }
 
@@ -115,13 +115,13 @@ impl Frame {
 }
 
 fn frame_path(loading: bool) -> Option<PathBuf> {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if super::window_restore::profile_directory().is_some() {
         return super::window_restore::frame_path(loading);
     }
     let _ = loading;
     // Isolated developer hosts retain their existing placement path.
-    if !cfg!(target_os = "android") && super::setting("RUNE_HOST_ROOT").is_none() {
+    if !cfg!(mobile) && super::setting("RUNE_HOST_ROOT").is_none() {
         return None;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -141,7 +141,7 @@ fn load_saved_frame() -> Option<Frame> {
     if let Some(frame) = read_plain_file(&path).as_deref().and_then(Frame::decode) {
         return Some(frame);
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if let Some(legacy) =
         super::window_restore::legacy_frame_path().filter(|legacy| legacy != &path)
     {
@@ -167,7 +167,7 @@ pub(crate) fn saved_zoom() -> f32 {
 }
 
 pub(crate) fn set_live_zoom(ui_zoom: f32) {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if LIVE.lock().is_ok_and(|live| live.is_some())
         && let Some(generation) = super::window_restore::placement_epoch()
     {
@@ -175,7 +175,7 @@ pub(crate) fn set_live_zoom(ui_zoom: f32) {
     }
     let ui_zoom = shell::clamp_zoom(ui_zoom);
     LIVE_ZOOM.store(ui_zoom.to_bits(), Ordering::Relaxed);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if let Ok(mut live) = LIVE.lock()
         && let Some(frame) = live.as_mut().and_then(|live| live.observed.as_mut())
     {
@@ -183,20 +183,20 @@ pub(crate) fn set_live_zoom(ui_zoom: f32) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn attach(window: WindowHandle) {
     let Some(path) = frame_path(false) else {
         return;
     };
     if let Ok(mut live) = LIVE.lock() {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         let observed = capture(&window).map(|(frame, _)| frame);
         *live = Some(Live {
             window,
             path,
             reset: None,
             before_mutation: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             observed,
         });
     }
@@ -231,7 +231,7 @@ fn frame_for(captured: shell::CapturedWindowPlacement) -> (Frame, bool) {
     )
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(super) fn observe(placement: shell::CapturedWindowPlacement) {
     if let Some(generation) = super::window_restore::placement_epoch() {
         profile_policy_changed(&generation);
@@ -243,7 +243,7 @@ pub(super) fn observe(placement: shell::CapturedWindowPlacement) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(super) fn profile_policy_changed(generation: &str) {
     if super::window_restore::placement_epoch_changed(generation)
         && let Ok(mut live) = LIVE.lock()
@@ -262,7 +262,7 @@ pub(super) fn profile_policy_changed(generation: &str) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn begin_startup_mutation() {
     if let Ok(mut live) = LIVE.lock()
         && let Some(live) = live.as_mut()
@@ -271,7 +271,7 @@ pub(crate) fn begin_startup_mutation() {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn finish_startup_mutation() {
     if let Some(generation) = super::window_restore::placement_epoch() {
         profile_policy_changed(&generation);
@@ -284,7 +284,7 @@ pub(crate) fn finish_startup_mutation() {
 }
 
 pub(crate) fn save() {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if let Some(generation) = super::window_restore::placement_epoch() {
         profile_policy_changed(&generation);
     }
@@ -309,14 +309,14 @@ pub(crate) fn save() {
         Frame::decode(&bytes).is_some()
             && write_plain_file(&live.path, "window-frame", &bytes).is_ok()
     };
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     super::window_restore::save_frame(
         live.reset
             .as_ref()
             .map(|(generation, _)| generation.as_str()),
         save,
     );
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     save();
 }
 

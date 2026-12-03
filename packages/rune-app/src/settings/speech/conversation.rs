@@ -110,7 +110,7 @@ pub(in crate::settings) struct VoiceConversation {
     engine_read_failed: bool,
     engine_save_failed: bool,
     changing_engine: bool,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     unconfirmed_engine: bool,
     scope_origin: Option<String>,
     flight: Option<Receiver<EngineReply>>,
@@ -121,7 +121,7 @@ pub(in crate::settings) struct VoiceConversation {
 }
 
 impl VoiceConversation {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.changing_engine || self.unconfirmed_engine
     }
@@ -182,7 +182,7 @@ impl VoiceConversation {
                     self.engine = engine;
                     self.engine_loaded = true;
                     self.engine_read_failed = false;
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     {
                         self.unconfirmed_engine = false;
                     }
@@ -196,7 +196,7 @@ impl VoiceConversation {
                 Ok(EngineReply::Saved(Some(engine))) => {
                     self.flight = None;
                     self.changing_engine = false;
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     {
                         self.unconfirmed_engine = false;
                     }
@@ -209,7 +209,7 @@ impl VoiceConversation {
                 Ok(EngineReply::Saved(None)) => {
                     self.flight = None;
                     self.changing_engine = false;
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     {
                         self.unconfirmed_engine = true;
                     }
@@ -218,7 +218,7 @@ impl VoiceConversation {
                 }
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     if self.changing_engine {
                         self.unconfirmed_engine = true;
                     }
@@ -316,10 +316,10 @@ impl VoiceConversation {
         self.flight = Some(rx);
         self.changing_engine = true;
         let wake = wake.cloned();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let saved =
                 if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
@@ -329,7 +329,7 @@ impl VoiceConversation {
                 } else {
                     set_desktop_voice_conversation_engine(&backend, engine).await
                 };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let saved = set_desktop_voice_conversation_engine(&backend, engine).await;
             let _ = tx.send(EngineReply::Saved(saved)).await;
             if let Some(wake) = wake {
@@ -388,8 +388,8 @@ impl VoiceConversation {
         let config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
 
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let status = if cfg!(target_os = "android") {
-            t("settings.voice.android.unavailable")
+        let status = if cfg!(mobile) {
+            t(crate::platform::VOICE_UNAVAILABLE)
         } else if unavailable {
             t("settings.voice.conversation.loadError")
         } else if !self.engine_loaded || speech.cap_state() == CapState::Loading {

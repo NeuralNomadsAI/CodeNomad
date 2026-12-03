@@ -6,15 +6,12 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Delivery, set_badge};
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
 mod linux;
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+#[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
 pub(crate) use linux::{Delivery, desktop_id};
 
-#[cfg(any(
-    target_os = "macos",
-    all(unix, not(target_os = "macos"), not(target_os = "android"))
-))]
+#[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
 const RETAINED: usize = 128;
 type Action = Box<dyn FnOnce(Option<String>) + Send>;
 type WeakAction = Weak<Mutex<Option<Action>>>;

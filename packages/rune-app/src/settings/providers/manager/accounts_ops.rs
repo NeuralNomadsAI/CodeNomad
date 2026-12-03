@@ -151,7 +151,7 @@ impl Manager {
                 }
             }
             AccountFlightOutcome::Failed(err) => {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 {
                     self.unconfirmed_write = true;
                 }
@@ -185,13 +185,13 @@ impl Manager {
         let (backend_cl, ws_cl, wake_cl) = (backend.clone(), workspace.to_owned(), wake.clone());
         let action_cl = action.clone();
         self.account_flight = Some((action, cancel_tx, cancel_flag, rx));
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             if cancel_cl.load(Ordering::Acquire) {
                 return;
             }
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                 .await
                 .is_err()

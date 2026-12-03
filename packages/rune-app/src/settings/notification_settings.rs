@@ -16,9 +16,9 @@ use std::{cell::RefCell, rc::Rc};
 type Route = (Category, Destination);
 pub(super) type RoutingSweep = Sweep<Route>;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod native;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(super) use native::NativePermission;
 
 #[cfg(target_arch = "wasm32")]
@@ -107,8 +107,8 @@ pub(super) fn view<S: 'static>(
             Destination::ALL.map(|destination| {
                 let system = destination == Destination::System;
                 let route = (category, destination);
-                let checked = !(system && cfg!(target_os = "android"))
-                    && prefs.notification_route(category, destination);
+                let checked =
+                    !(system && cfg!(mobile)) && prefs.notification_route(category, destination);
                 let displayed = sweep
                     .and_then(|sweep| sweep.preview(&route))
                     .unwrap_or(checked);
@@ -178,7 +178,7 @@ pub(super) fn view<S: 'static>(
                     title,
                     chrome::checkbox_cell(
                         title.into(),
-                        focused && !cfg!(target_os = "android"),
+                        focused && !cfg!(mobile),
                         !supported || !prefs.notification_ready(),
                         move |_: &mut S| {
                             let mut prefs = owner.borrow_mut();

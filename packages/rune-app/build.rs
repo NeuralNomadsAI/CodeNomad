@@ -3,6 +3,14 @@ fn main() {
     println!("cargo::rerun-if-env-changed=CODENOMAD_RUNE_VERSION");
     println!("cargo::rerun-if-env-changed=CODENOMAD_UPDATER_PUBKEY");
     println!("cargo::rerun-if-env-changed=TAURI_UPDATER_PUBKEY");
+    // `mobile`: Android and iOS, which share the touch shell and reach a remote server only.
+    println!("cargo::rustc-check-cfg=cfg(mobile)");
+    if matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("android" | "ios")
+    ) {
+        println!("cargo::rustc-cfg=mobile");
+    }
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH");
     if arch.as_deref() == Ok("wasm32") {
         println!("cargo::rustc-link-arg=-zstack-size=2097152");

@@ -634,7 +634,7 @@ impl Document {
         } else {
             None
         };
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             #[cfg(test)]
@@ -682,14 +682,14 @@ impl Document {
                     if write_needs_fresh && (read_rev != snapshot_rev || read_inv != prepared_inv) {
                         skipped = Skip::Stale;
                     } else {
-                        #[cfg(target_os = "android")]
+                        #[cfg(mobile)]
                         let marker_ok =
                             crate::platform::storage::persist_unconfirmed_preference_writes(
                                 marker_gen,
                             )
                             .await
                             .is_ok();
-                        #[cfg(not(target_os = "android"))]
+                        #[cfg(not(mobile))]
                         let marker_ok = true;
                         if !marker_ok {
                             rejected = true;

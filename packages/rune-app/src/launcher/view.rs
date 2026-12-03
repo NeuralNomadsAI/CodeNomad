@@ -182,7 +182,7 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         l.authentication_required,
         l.password_required,
         l.is_paired_session(),
-        cfg!(any(target_os = "android", target_os = "ios")),
+        cfg!(mobile),
     );
     let address_disabled = l.authentication_required && !l.is_paired_session();
     let address_label = t("folderSelection.browseMenu.addField");

@@ -172,7 +172,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     && !s.closing
                     && prefs.window_wake.as_ref().is_some_and(|wake| {
                         let changed = s.info.poll(&prefs, wake);
-                        #[cfg(target_os = "android")]
+                        #[cfg(mobile)]
                         let changed = changed
                             | s.info
                                 .poll_apk_open(&prefs, tx, |s: &mut Window| Some(&mut *s.info));

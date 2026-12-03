@@ -263,8 +263,8 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
     if !crate::settings::show_prompt_voice_input(s) {
         return Some("voice.command.off");
     }
-    if cfg!(target_os = "android") {
-        return Some("settings.voice.android.unavailable");
+    if cfg!(mobile) {
+        return Some(crate::platform::VOICE_UNAVAILABLE);
     }
     if recovered_transcript(s).is_some() {
         return Some("voice.command.pendingTranscription");

@@ -8,7 +8,7 @@ impl Count {
     }
 
     #[cfg(any(
-        all(unix, not(target_os = "macos"), not(target_os = "android")),
+        all(unix, not(target_os = "macos"), not(mobile)),
         target_arch = "wasm32",
         test
     ))]

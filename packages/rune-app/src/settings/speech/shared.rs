@@ -161,7 +161,7 @@ impl Shared {
         let (out, inbox) = bounded(1);
         let wake = wake.clone();
         self.flight = Some(inbox);
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let is_revoked = || {
@@ -179,12 +179,12 @@ impl Shared {
             let outcome = if is_revoked() {
                 PatchOutcome::Rejected
             } else {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_ok =
                     crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                         .await
                         .is_ok();
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let marker_ok = true;
                 if !marker_ok || is_revoked() {
                     PatchOutcome::Rejected

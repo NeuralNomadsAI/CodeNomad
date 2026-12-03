@@ -61,7 +61,7 @@ pub(crate) use drafts::{
 };
 pub(super) use lifecycle::backend_scope;
 use lifecycle::busy;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use lifecycle::revoke_cached_sessions;

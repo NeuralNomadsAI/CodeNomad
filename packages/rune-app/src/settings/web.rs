@@ -119,7 +119,7 @@ impl Panel {
         paired: bool,
         tx: &mut rune::Tx,
     ) -> bool {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let apk_changed = paired
             && self.shown
             && !self.is_closing()
@@ -133,7 +133,7 @@ impl Panel {
                     && panel.section == Section::Info)
                     .then_some(&mut panel.info)
             });
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         let apk_changed = false;
         if paired && self.shown && self.section == Section::Info {
             self.info.announce(prefs, tx);
@@ -232,7 +232,7 @@ impl Panel {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_writes(&self, prefs: &Preferences) -> bool {
         self.sidecars.busy()
             || prefs.sidecars.has_unconfirmed()
@@ -576,12 +576,12 @@ fn open_panel(s: &mut State) {
     s.shell.leave_project();
     let target = Target::capture(s);
     let opener = super::missions::opener_directory(s);
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let seen_store = crate::workspace::native_window_store(s);
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.missions.capture_opener(opener, target.as_ref());
     prefs.provider_target = target;
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         prefs.memory.bind_seen(seen_store);
         if !s.settings.web.shown && prefs.backend.is_some() {
@@ -608,7 +608,7 @@ fn open_panel(s: &mut State) {
 }
 
 fn compact_touch(touch: bool) -> bool {
-    touch && cfg!(any(target_os = "android", test))
+    touch && cfg!(any(mobile, test))
 }
 
 fn may_enter_websearch_key(s: &State) -> bool {
@@ -642,7 +642,7 @@ pub(super) fn open_notifications(s: &mut State) {
     open_section(s, Section::Notifications);
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(any(target_arch = "wasm32", mobile))]
 pub(super) fn open_voice(s: &mut State) {
     open_section(s, Section::Voice);
 }

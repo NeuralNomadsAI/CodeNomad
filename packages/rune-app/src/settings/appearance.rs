@@ -1,5 +1,5 @@
 use super::Preferences;
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(any(target_arch = "wasm32", mobile))]
 use super::web;
 #[cfg(target_arch = "wasm32")]
 use super::web_contrast;
@@ -7,7 +7,7 @@ use crate::{State, strings};
 use rune::{Cx, El};
 
 pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<State>) -> El) -> El {
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     s.settings.web.commit_palette(
         &s.settings.shared,
         cx.system_dark(),
@@ -25,9 +25,9 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         .is_some_and(web_contrast::Watch::more);
     #[cfg(not(target_arch = "wasm32"))]
     let more = cx.system_increased_contrast();
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     let include_preview = s.settings.web.shown() && !web::pairing_required(s);
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let include_preview = false;
     render_with(cx, &prefs, more, include_preview, |cx| {
         let body = view(cx);
@@ -44,7 +44,7 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
                 keyboard_inset,
             )
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             // Android draws the window under its system bars and keyboard: keep the shell, the
             // in-app Settings overlay, and native sign-in recovery above it clear of them while
@@ -57,7 +57,7 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
                 rune_theme_codenomad::layout::with_overlays(root, auth),
             )
         }
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         body
     })
 }

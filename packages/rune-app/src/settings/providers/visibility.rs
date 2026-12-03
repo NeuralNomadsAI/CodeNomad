@@ -40,7 +40,7 @@ pub(super) struct Visibility {
 }
 
 impl Visibility {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.saving || self.unconfirmed_owner.is_some()
     }
@@ -212,15 +212,15 @@ impl Visibility {
             self.saving = true;
             let backend = backend.clone();
             let wake = wake.cloned();
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_gen = crate::platform::storage::android_startup_generation();
             platform::spawn(async move {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let marker_ok =
                     crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                         .await
                         .is_ok();
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let marker_ok = true;
                 let outcome = if !marker_ok {
                     PatchOutcome::Rejected

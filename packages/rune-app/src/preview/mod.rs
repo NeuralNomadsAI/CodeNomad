@@ -1100,7 +1100,7 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         (viewport_picker::Preset::default(), false)
     };
-    #[cfg(target_os = "android")]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let _ = preset;
     let session_error = kind == ViewKind::WebPreview
         && s.preview
