@@ -27,8 +27,8 @@ fn bare_action<S: 'static>(
     k.c.icon_muted = t
         .color("icon-button-color")
         .alpha(t.number("icon-button-idle-opacity").px());
+    // Lit on hover like every icon button: the shared hover fill and this full-strength icon.
     k.c.icon_base = t.color("icon-button-hover-color");
-    k.c.hover = rune::Color::TRANSPARENT;
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut button = IconButton::new(glyph)
@@ -255,6 +255,7 @@ pub fn icon_toggle<S: 'static>(
         .control_size(ControlSize::Small)
         .label(label)
         .help(label)
+        .pressed(active)
         .disabled(disabled)
         .state(if disabled {
             State::Disabled
@@ -262,8 +263,7 @@ pub fn icon_toggle<S: 'static>(
             State::Rest
         })
         .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .checked(active);
+        .build(&k);
     if let Some(fill) = active_fill {
         button = button.fill(fill);
     }

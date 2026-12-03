@@ -111,6 +111,17 @@ impl Backend {
     }
 }
 
+pub fn resolve_agent_id<'a>(agents: &'a [Named], value: &'a str) -> &'a str {
+    if let Some(exact) = agents.iter().find(|entry| entry.id == value) {
+        return exact.id.as_str();
+    }
+    let mut matches = agents.iter().filter(|entry| entry.name == value);
+    match (matches.next(), matches.next()) {
+        (Some(only), None) => only.id.as_str(),
+        _ => value,
+    }
+}
+
 fn string<'a>(value: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
     value[key]
         .as_str()
@@ -128,10 +139,34 @@ fn decode(rows: &Value, kind: Catalogue) -> Result<Vec<Named>> {
         if matches!(kind, Catalogue::Agents) && item["hidden"] == true {
             continue;
         }
-        let name = string(item, "name", 1024)?;
-        let id = match kind {
-            Catalogue::Agents | Catalogue::Commands => name,
-            Catalogue::Skills => string(item, "id", 512)?,
+        let (id, name) = match kind {
+            Catalogue::Agents => match item.get("id") {
+                Some(Value::Null) | None => {
+                    let name = string(item, "name", 1024)?;
+                    (name, name)
+                }
+                Some(_) => {
+                    let id = string(item, "id", 512)?;
+                    if id.trim().is_empty() {
+                        return Err("invalid prompt catalogue field".into());
+                    }
+                    let name = match item.get("name") {
+                        Some(Value::Null) | None => id,
+                        Some(Value::String(s)) if s.trim().is_empty() => id,
+                        Some(_) => string(item, "name", 1024)?,
+                    };
+                    (id, name)
+                }
+            },
+            Catalogue::Commands => {
+                let name = string(item, "name", 1024)?;
+                (name, name)
+            }
+            Catalogue::Skills => {
+                let name = string(item, "name", 1024)?;
+                let id = string(item, "id", 512)?;
+                (id, name)
+            }
         };
         if !seen.insert(id) {
             continue;
@@ -235,6 +270,49 @@ mod tests {
         .unwrap();
         assert_eq!(skills[0].name, "visible");
         assert!(!format!("{skills:?}").contains("private"));
+    }
+
+    #[test]
+    fn agents_catalogue_preserves_native_id_distinct_from_display_name() {
+        let rows = decode(
+            &json!([
+                {"id":"build","name":"Build","mode":"primary","description":"Default coding agent"},
+                {"id":"my-Custom_Agent","name":"My Custom Agent","mode":"primary"},
+                {"id":"review-a","name":"Review","mode":"subagent"},
+                {"id":"review-b","name":"Review","mode":"subagent"},
+                {"id":"nameless","mode":"all"},
+                {"id":"hidden","name":"Hidden","mode":"primary","hidden":true}
+            ]),
+            Catalogue::Agents,
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.id.as_str(), row.name.as_str(), row.primary))
+                .collect::<Vec<_>>(),
+            [
+                ("build", "Build", true),
+                ("my-Custom_Agent", "My Custom Agent", true),
+                ("review-a", "Review", false),
+                ("review-b", "Review", false),
+                ("nameless", "nameless", true),
+            ]
+        );
+        for bad in [
+            json!([{"id":"","name":"Build","mode":"primary"}]),
+            json!([{"id":"   ","name":"Build","mode":"primary"}]),
+            json!([{"id":42,"name":"Build","mode":"primary"}]),
+        ] {
+            assert!(decode(&bad, Catalogue::Agents).is_err(), "{bad}");
+        }
+        assert_eq!(resolve_agent_id(&rows, "build"), "build");
+        assert_eq!(resolve_agent_id(&rows, "Build"), "build");
+        assert_eq!(
+            resolve_agent_id(&rows, "My Custom Agent"),
+            "my-Custom_Agent"
+        );
+        // Ambiguous display name must not guess between distinct IDs.
+        assert_eq!(resolve_agent_id(&rows, "Review"), "Review");
     }
 
     #[test]

@@ -357,11 +357,6 @@ pub fn close_icon_button<S: 'static>(
         .on_key(icon_action_key(action))
 }
 
-/// An attachment chip's actions side by side, such as `expand_icon_button` then `close_icon_button`.
-pub fn chip_actions(actions: impl IntoIterator<Item = El>) -> El {
-    row().center_y().children(actions)
-}
-
 /// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
 pub fn expand_icon_button<S: 'static>(
     key: impl Into<String>,
@@ -405,6 +400,11 @@ pub fn expand_icon_button<S: 'static>(
         )
         .on_press_tx(move |s, tx| click(s, tx))
         .on_key(icon_action_key(action))
+}
+
+/// Vertically centered pair of inline icon actions inside an attachment chip.
+pub fn chip_actions(first: El, second: El) -> El {
+    row().center_y().child(first).child(second)
 }
 
 /// Compact stably keyed wrapper for inline notices and validation errors.

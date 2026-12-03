@@ -754,7 +754,7 @@ pub fn view(
                             }
                         }),
                     );
-                    theme_composer::chip_actions([expand, remove])
+                    theme_composer::chip_actions(expand, remove)
                 }
                 _ => remove,
             };

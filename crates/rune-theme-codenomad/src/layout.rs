@@ -273,7 +273,7 @@ pub fn editor_menu<S: 'static>(
 fn linear_luminance(c: rune::Color) -> f32 {
     0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 }
-fn contrast_ratio(fg: rune::Color, bg: rune::Color) -> f32 {
+pub(crate) fn contrast_ratio(fg: rune::Color, bg: rune::Color) -> f32 {
     let over = rune::Color {
         r: fg.r * fg.a + bg.r * (1.0 - fg.a),
         g: fg.g * fg.a + bg.g * (1.0 - fg.a),
