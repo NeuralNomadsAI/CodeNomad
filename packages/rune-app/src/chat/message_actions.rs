@@ -467,8 +467,19 @@ fn delete_parts_with_anchor(
 }
 
 fn available(s: &State) -> bool {
-    s.phase == Phase::Ready
-        && has_authoritative_history(s)
+    s.phase == Phase::Ready && settled(s)
+}
+
+/// Forking copies completed messages, which OpenCode allows while the session runs (as Tauri
+/// does); reverting and pruning wait for it to finish, since the native claim refuses them.
+pub(in crate::chat) fn can_fork(s: &State) -> bool {
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && settled(s)
+        && crate::launcher::can_change_session(s)
+}
+
+fn settled(s: &State) -> bool {
+    has_authoritative_history(s)
         && !s.screen.is_launcher()
         && !s.composer.pending()
         && s.composer.unconfirmed_id().is_none()
@@ -500,10 +511,12 @@ fn empty_draft(s: &State) -> bool {
 }
 
 fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
-    if !available(s)
-        || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s)
-        || matches!(&intent, Intent::Fork(_)) && !crate::launcher::can_change_session(s)
-    {
+    let allowed = if matches!(&intent, Intent::Fork(_)) {
+        can_fork(s)
+    } else {
+        available(s)
+    };
+    if !allowed || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s) {
         return;
     }
     let owner = &mut s.transcript_display.messages;

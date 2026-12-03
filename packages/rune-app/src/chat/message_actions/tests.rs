@@ -157,6 +157,29 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
 }
 
 #[test]
+fn while_the_session_runs_only_fork_stays_enabled() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = state(&http.backend);
+        s.phase = Phase::Streaming;
+        let rt = runtime(s);
+        let enabled = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .focusable
+        };
+        // OpenCode forks completed messages of a running session; its claim refuses the rest.
+        assert!(enabled("fork-message-prompt"));
+        assert!(enabled("fork-message-answer"));
+        assert!(!enabled("revert-message-prompt"));
+        assert!(!enabled("prune-message-answer"));
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn narrow_prune_dialogs_return_focus_to_the_invoking_segment() {
     platform::block_on(async {
         let http = Http::new().await;
