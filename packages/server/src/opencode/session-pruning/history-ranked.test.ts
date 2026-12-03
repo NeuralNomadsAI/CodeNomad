@@ -278,3 +278,18 @@ test("40 ms slice yields within a native rowid range", async t => {
     assert.equal(result.capped, false)
   } finally { db.close() }
 })
+
+test("ranked search excludes messages at or after a staged revert boundary in session order", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,workspace_id TEXT,project_id TEXT,title TEXT,revert TEXT);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,data TEXT);
+      INSERT INTO session_v2 VALUES ('s','/repo',NULL,'p','Fixture','{"messageID":"msg_b"}');`)
+    const at = Date.parse("2026-01-02Z")
+    db.prepare("INSERT INTO session_message VALUES ('msg_z','s','user',1,?,?)").run(at, JSON.stringify({ text: "revertneedle kept" }))
+    db.prepare("INSERT INTO session_message VALUES ('msg_b','s','user',2,?,?)").run(at + 1, JSON.stringify({ text: "revertneedle boundary" }))
+    db.prepare("INSERT INTO session_message VALUES ('msg_a','s','assistant',3,?,?)").run(at + 2, JSON.stringify({ content: [{ type: "text", text: "revertneedle hidden" }] }))
+    const result = await search(db, "revertneedle")
+    assert.deepEqual(result.hits.map(hit => hit.messageID), ["msg_z"])
+  } finally { db.close() }
+})
