@@ -6,7 +6,7 @@ import type { HistoryScope } from "./history-store"
  * undo leaves: the messages before the boundary in session order, as OpenCode commits it. IDs do
  * not follow that order (queued prompts, client-made IDs). A boundary row already gone hides nothing;
  * message IDs are the table's primary key, so the boundary cannot match another session's row. */
-export const BEFORE_REVERT = " AND coalesce(seq < (SELECT revert_at.seq FROM session_message revert_at WHERE revert_at.id=?), 1)"
+export const BEFORE_REVERT = " AND seq <= coalesce((SELECT revert_at.seq - 1 FROM session_message revert_at WHERE revert_at.id=?), 9223372036854775807)"
 
 export function ownedSession(db: DatabaseSync, scope: HistoryScope) {
   const session = db.prepare("SELECT revert FROM session_v2 WHERE id=? AND directory=? AND project_id=? AND workspace_id IS ?")

@@ -73,7 +73,8 @@ challenge as history queries. Never expose generic RPC or SQL access through the
   assistant steps. Both servers resolve deferred tool media paths using the
   native `partIndex`.
 - Ownership includes directory, project and legacy workspace identity. Staged
-  undo hides the same message-ID tail as the transcript. Missing/deleted targets
+  undo hides the boundary message and every message after it in session order
+  (`seq`), as OpenCode commits it; message IDs do not follow that order. Missing/deleted targets
   return `anchor_missing` (distinct from ownership/revert conflicts); the broker rechecks location, project, revert and workspace
   ownership before publishing either result.
 
