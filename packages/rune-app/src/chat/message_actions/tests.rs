@@ -187,11 +187,14 @@ fn while_the_session_runs_only_fork_stays_enabled() {
         assert!(!enabled(&rt, "prune-message-answer"));
         assert!(rt.find("fork-message-live").is_none());
         assert!(rt.find("fork-message-sent").is_none());
+        let before = rt.state.notifications.navigation_ticket();
         activate_inline(&mut rt, "fork-message-prompt");
         received(&mut rt, "fork dispatch", |s| {
             s.transcript_display.messages.pending()
         })
         .await;
+        // Forking is a navigation: an activation older than it is superseded.
+        assert_eq!(rt.state.notifications.navigation_ticket(), before + 1);
         let page = http.accept().await;
         assert!(page.header.starts_with(
             "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "

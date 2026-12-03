@@ -523,6 +523,14 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     if !allowed || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s) {
         return;
     }
+    if s.transcript_display.messages.backend.is_none() {
+        return;
+    }
+    // Forking navigates: a notification clicked before it must not open afterwards, while one
+    // clicked after it still wins (the job keeps the new ticket).
+    if matches!(&intent, Intent::Fork(_)) {
+        s.notifications.supersede_navigation();
+    }
     let owner = &mut s.transcript_display.messages;
     let Some(backend) = owner.backend.clone() else {
         return;
