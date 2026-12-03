@@ -170,8 +170,11 @@ async fn attempt(
     }
 }
 
-async fn directory(app: &App, source: &EventSource, session: &str) -> Option<String> {
-    let record = crate::opencode::session_record_at(app, &source.endpoint, session).await.ok()?;
+/// The session's local directory. A failed read is a miss the caller retries, never a fault to
+/// report.
+pub(super) async fn directory(app: &App, source: &EventSource, session: &str) -> Option<String> {
+    let read = crate::opencode::session_record_at(app, &source.endpoint, session);
+    let record = crate::automation::diagnostics::suppress(read).await.ok()?;
     let place = record.get("location")?;
     (place.get("workspaceID").is_none()).then_some(())?;
     Some(place["directory"].as_str()?.to_owned())

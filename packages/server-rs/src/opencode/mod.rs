@@ -718,7 +718,7 @@ pub async fn session_record_with_timeout_at(
     if !valid_id(id) {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(&app.native, endpoint, id, timeout, true, 2 * 1024 * 1024, false, upstream_error).await
+    session_record_segment_at(&app.native, endpoint, id, timeout, true, 2 * 1024 * 1024, false).await
 }
 
 /// Desktop discovery treats an absent, replaced or temporarily unreachable daemon as a miss.
@@ -728,10 +728,7 @@ pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Va
         return None;
     }
     let endpoint = native.endpoint()?;
-    fn unavailable() -> Error {
-        (Status::SERVICE_UNAVAILABLE, Json(Value::Null))
-    }
-    let record = session_record_segment_at(
+    let record = crate::automation::diagnostics::suppress(session_record_segment_at(
         native,
         &endpoint,
         id,
@@ -739,13 +736,51 @@ pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Va
         true,
         2 * 1024 * 1024,
         false,
-        unavailable,
-    );
+    ));
     tokio::select! {
         biased;
         _ = native.wait_retired(&endpoint) => None,
         result = record => result.ok().filter(|_| native.current(&endpoint)),
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_failed_session_record_read_is_reported_where_it_failed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let native = Native::test_connection(listener.local_addr().unwrap());
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let upstream = Router::new().route(
+        "/api/session/ses_broken",
+        get(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            async { Status::INTERNAL_SERVER_ERROR }
+        }),
+    );
+    let server = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
+    let endpoint = native.endpoint().unwrap();
+    let capture = crate::automation::diagnostics::TestCapture::new();
+    capture
+        .scope(async {
+            assert!(probe_session_record(&native, "ses_broken").await.is_none());
+            assert_eq!(capture.take(), Vec::<String>::new(), "a desktop probe records nothing");
+
+            let read =
+                session_record_segment_at(&native, &endpoint, "ses_broken", Duration::from_secs(4), true, 4096, false);
+            assert_eq!(read.await.unwrap_err().0, Status::BAD_GATEWAY);
+            let failed = capture.take();
+            // What a call through a function pointer reports: the definition, not the failure.
+            let pointer: fn() -> Error = upstream_error;
+            let _ = pointer();
+            let definition = capture.take();
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert_eq!(definition.len(), 1, "{definition:?}");
+            assert_ne!(failed, definition, "the diagnostic names the failing line");
+            assert_eq!(hits.load(Ordering::Relaxed), 2, "both reads reached the native status check");
+        })
+        .await;
+    server.abort();
 }
 
 #[cfg(test)]
@@ -797,7 +832,7 @@ pub async fn session_record_opaque_at(
     {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(&app.native, endpoint, id, timeout, strict_id, max_bytes, true, upstream_error).await
+    session_record_segment_at(&app.native, endpoint, id, timeout, strict_id, max_bytes, true).await
 }
 
 /// Variant for `GET /api/session/:id/message` admission checks: accepts opaque session IDs with
@@ -818,7 +853,6 @@ pub async fn session_record_media_raw_at(app: &App, endpoint: &Endpoint, id: &st
     session_record_opaque_at(app, endpoint, id, Duration::from_secs(30), false, 16 * 1024 * 1024).await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn session_record_segment_at(
     native: &Native,
     endpoint: &Endpoint,
@@ -827,7 +861,6 @@ async fn session_record_segment_at(
     strict_id: bool,
     max_bytes: usize,
     compact: bool,
-    upstream_error: fn() -> Error,
 ) -> Result<Value, Error> {
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "session", id]);
