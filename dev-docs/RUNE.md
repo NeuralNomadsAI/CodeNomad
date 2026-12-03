@@ -293,6 +293,8 @@ The component index is `rune-components.generated.json`; full sheets and capture
 
 Shared action menus keep their state outside virtualized rows. Model updates call `action_menu::sync` when items or their minimum count change, and `clear` when an owner disappears; the host calls `poll` after input commits. Captured selections survive these updates. A gesture action runs immediately; its deferred focus target respects focus already established outside the closing menu. Popup raster qualification separates the initial hover from deferred platform help and checks frame, surface, text and shadow independently.
 
+Where Rune has no native pop-up menus (Linux, Android, iOS), the main window receives every `Tx::popup_menu` request, text fields' menus included, through `App::on_popup_menu` and draws it above all other layers with `shell::popup_fallback`; Android's text-selection toolbar keeps its own text menus.
+
 Tests use isolated `trial-*` profiles, owned processes and existing Cargo caches, without visible windows or writes to installed profiles, shared OpenCode or user sessions. JavaScript fixtures live in `packages/rune-app/fixtures/`; qualification commands are in `scripts/rune/QUALIFICATION.md`, and execution evidence belongs in ignored output directories or CI artifacts. Synthetic scenes and probes require explicit `test-support`; default native/WASM artifacts retain Rune inspection and simulated-input tooling.
 
 Browser/mobile risks and physical-device gates are in [RUNE_WEB.md](RUNE_WEB.md). The latency guard reuses `scripts/perf/` markers and TUI budgets. Embedded previews and SideCars run via `crates/codenomad-desktop-webview` (`packages/rune-app/src/preview/`); interactive PTY terminal UI remains unimplemented in `packages/rune-app`.

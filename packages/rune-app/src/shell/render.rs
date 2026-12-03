@@ -72,7 +72,22 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Elsewhere the shell fills the window.
     #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);
+    let shell = rune_theme_codenomad::shell::popup_fallback(
+        shell,
+        s.popup_fallback.as_ref(),
+        |s: &mut State| s.popup_fallback = None,
+    );
     settings::transcript_filters::dismiss_on_escape(s, cx, shell)
+}
+
+/// Opens a menu the platform has no native pop-up for (Linux, phones), text fields' included.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_popup_fallback(
+    s: &mut State,
+    request: rune_theme_codenomad::shell::PopupMenuRequest,
+    _: &mut Tx,
+) {
+    s.popup_fallback = Some(request);
 }
 
 /// The size the shell and its overlays are laid out in.
