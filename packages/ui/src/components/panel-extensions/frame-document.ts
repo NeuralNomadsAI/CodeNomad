@@ -1,6 +1,8 @@
+import { OFFLINE_FRAME_CSP, OFFLINE_FRAME_SANDBOX, offlineHtmlDocument } from "../../lib/offline-html-frame"
+
 // Put policy and bridge before all author bytes. Additional CSPs can only restrict it.
-export const PANEL_EXTENSION_SANDBOX = "allow-scripts"
-export const PANEL_EXTENSION_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
+export const PANEL_EXTENSION_SANDBOX = OFFLINE_FRAME_SANDBOX
+export const PANEL_EXTENSION_CSP = OFFLINE_FRAME_CSP
 
 export type PanelExtensionApiVersion = 1 | 2 | 3 | 4
 
@@ -105,5 +107,5 @@ const bridge = (handshake: string, apiVersion: PanelExtensionApiVersion, permiss
 })();`
 
 export function panelExtensionDocument(html: string, handshake: string, apiVersion: PanelExtensionApiVersion = 1, permissions: readonly string[] = []): string {
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PANEL_EXTENSION_CSP}"><script>${bridge(handshake, apiVersion, permissions)}</script>${html}`
+  return offlineHtmlDocument(`<script>${bridge(handshake, apiVersion, permissions)}</script>${html}`)
 }
