@@ -14,7 +14,7 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 
 1. Verwenden Sie auf dem Desktop **Hilfe → Nach Updates suchen…**, die Update-Benachrichtigung oder **Einstellungen → Info → Updates**. Öffnen Sie unter Android **Einstellungen → Info → Updates** oder folgen Sie der Update-Benachrichtigung in der App.
 2. Prüfen Sie bei einer geeigneten Desktop-Installation das überprüfte Angebot und wählen Sie ausdrücklich **Installieren und neu starten**.
-3. Wählen Sie unter Android **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal auf der von Android geöffneten Einstellungsseite, Apps zu installieren; danach wird das Update ohne Bestätigung installiert und die App geschlossen.
+3. Wählen Sie unter Android **Installieren und neu starten**. Erlauben Sie CodeNomad beim ersten Mal auf der von Android geöffneten Einstellungsseite, Apps zu installieren. Ab Android 12 werden Updates danach in der Regel ohne Bestätigung installiert; die App wird geschlossen und Sie öffnen sie erneut.
 4. Sichern Sie vor Installation/Neustart wichtige Arbeit in jedem Fenster und prüfen Sie nach erneutem Start **Einstellungen → Info**.
 
 | Installation | In-App-Update-Verhalten |

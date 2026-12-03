@@ -24,7 +24,6 @@ class CodeNomadActivity : RuneActivity() {
     private var pendingQrRequestId: Long? = null
     private var webViewHost: WebViewHost? = null
     private var webViewBackCallback: Any? = null
-    private var apkInstaller: ApkInstaller? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +33,7 @@ class CodeNomadActivity : RuneActivity() {
             host.attachNative()
             webViewHost = host
         }
-        apkInstaller = ApkInstaller(this).also { it.attachNative() }
+        ApkInstaller.onCreate(this)
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback {
                 if (webViewHost?.tryGoBack() == true) {
@@ -55,11 +54,12 @@ class CodeNomadActivity : RuneActivity() {
     override fun onResume() {
         super.onResume()
         webViewHost?.onResume()
-        apkInstaller?.onResume()
+        ApkInstaller.onResume(this)
     }
 
     override fun onPause() {
         webViewHost?.onPause()
+        ApkInstaller.onPause(this)
         super.onPause()
     }
 
@@ -177,8 +177,7 @@ class CodeNomadActivity : RuneActivity() {
         }
         webViewHost?.destroyAndDetach()
         webViewHost = null
-        apkInstaller?.detach()
-        apkInstaller = null
+        ApkInstaller.onDestroy(this)
         pendingQrRequestId = null
         QrResultProvider.clear()
         super.onDestroy()

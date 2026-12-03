@@ -14,7 +14,7 @@ Estable selecciona la última versión final con `latest-rune.json`. Los canales
 
 1. En escritorio, usa **Ayuda → Buscar actualizaciones…**, la notificación de actualización o **Configuración → Info → Actualizaciones**. En Android, abre **Configuración → Info → Actualizaciones** o sigue la notificación de actualización en la aplicación.
 2. En una instalación de escritorio elegible, revisa la oferta verificada y elige explícitamente **Instalar y reiniciar**.
-3. En Android, elige **Instalar y reiniciar**. La primera vez, permite que CodeNomad instale aplicaciones en la página de ajustes que abre Android; después, la actualización se instala sin confirmación y la aplicación se cierra.
+3. En Android, elige **Instalar y reiniciar**. La primera vez, permite que CodeNomad instale aplicaciones en la página de ajustes que abre Android. En Android 12 y posteriores, las actualizaciones se instalan después normalmente sin confirmación; la aplicación se cierra y vuelves a abrirla.
 4. Guarda el trabajo importante de todas las ventanas antes de instalar/reiniciar y verifica **Configuración → Info** tras volver a iniciar.
 
 | Instalación | Comportamiento de actualización desde la aplicación |

@@ -6,7 +6,7 @@ Continúa trabajando en tu equipo backend de CodeNomad desde un teléfono o tabl
 
 1. Descarga e instala el APK de Android `arm64` firmado desde las versiones publicadas de CodeNomad.
 2. Conéctate con el escáner QR integrado junto a **Dirección o enlace del servidor** (sirve tanto para el emparejamiento inicial como para volver a emparejar), o pega un enlace de emparejamiento o una URL HTTPS de confianza.
-3. Para actualizar, abre **Configuración → Info → Actualizaciones** (o sigue la notificación de actualización en la aplicación) y elige **Instalar y reiniciar** cuando haya una versión firmada más reciente. La primera vez, permite que CodeNomad instale aplicaciones cuando Android lo pida; las siguientes actualizaciones se instalan sin confirmación.
+3. Para actualizar, abre **Configuración → Info → Actualizaciones** (o sigue la notificación de actualización en la aplicación) y elige **Instalar y reiniciar** cuando haya una versión firmada más reciente. La primera vez, permite que CodeNomad instale aplicaciones cuando Android lo pida; en Android 12 y posteriores, las siguientes actualizaciones se instalan normalmente sin confirmación. La aplicación se cierra al instalarse la actualización; vuelve a abrirla.
 
 Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico utiliza el selector de archivos nativo de Android (Storage Access Framework). Las vistas previas web y los SideCars se abren en un Android WebView integrado. Las funciones de voz (dictado, reproducción y conversación de voz en directo) y las notificaciones del sistema no están disponibles en la aplicación de Android; las notificaciones en la aplicación y el historial siguen disponibles.
 

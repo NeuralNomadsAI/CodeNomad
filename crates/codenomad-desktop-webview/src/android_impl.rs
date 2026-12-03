@@ -98,7 +98,13 @@ pub struct LocalRef {
 }
 
 impl LocalRef {
-    pub fn new(env: *mut JNIEnv, obj: jobject) -> Self {
+    /// Owns local reference `obj`, deleted on drop.
+    ///
+    /// # Safety
+    ///
+    /// `env` is the current thread's `JNIEnv*` and outlives the value; `obj` is null or a
+    /// local reference nothing else deletes.
+    pub unsafe fn new(env: *mut JNIEnv, obj: jobject) -> Self {
         Self { env, obj }
     }
 

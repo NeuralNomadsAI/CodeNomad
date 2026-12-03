@@ -14,7 +14,7 @@ Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizl
 
 1. Masaüstünde **Yardım → Güncellemeleri denetle…** öğesini, güncelleme bildirimini veya **Ayarlar → Bilgi → Güncellemeler** bölümünü kullanın. Android'de **Ayarlar → Bilgi → Güncellemeler** öğesini açın veya uygulama içi güncelleme bildirimini izleyin.
 2. Uygun bir masaüstü kurulumunda doğrulanmış teklifi inceleyin ve açıkça **Yükle ve yeniden başlat** öğesini seçin.
-3. Android'de **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android'in açtığı ayarlar sayfasında CodeNomad'in uygulama yüklemesine izin verin; ardından güncelleme onay olmadan yüklenir ve uygulama kapanır.
+3. Android'de **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android'in açtığı ayarlar sayfasında CodeNomad'in uygulama yüklemesine izin verin. Android 12 ve sonrasında güncellemeler bundan sonra genellikle onay olmadan yüklenir; uygulama kapanır ve onu yeniden açarsınız.
 4. Kurulumdan/yeniden başlatmadan önce her pencerede önemli çalışmaları kaydedin, yeniden başlattıktan sonra **Ayarlar → Bilgi** bölümünü doğrulayın.
 
 | Kurulum | Uygulama içi güncelleme davranışı |

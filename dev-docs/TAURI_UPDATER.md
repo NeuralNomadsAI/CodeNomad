@@ -40,11 +40,16 @@ verification; see [WinGet release automation](../docs/guides/winget-release-auto
 The Android app checks the selected Rune feed for `android-arm64` and verifies
 the detached manifest signature for every channel. The update notification and
 Settings → Info offer **Install and restart**: the app downloads the APK into its
-cache, checks its minisign signature and SHA-256, and `ApkInstaller` commits it
-through `PackageInstaller` with `USER_ACTION_NOT_REQUIRED`. An app updating itself
-installs without confirmation once the user has allowed CodeNomad to install apps;
-the first install opens that setting and resumes when the user returns. Android
-ends the app on success; a failure shows the update error with the release page.
+cache and checks its minisign signature and SHA-256. `ApkInstaller`, a process-wide
+object the activity in front only lends its window to, writes it into a
+`PackageInstaller` session, compares the written bytes' SHA-256 with the verified one,
+deletes the cached copy and commits with `USER_ACTION_NOT_REQUIRED`; a session that
+fails before commit is abandoned. The non-exported `ApkInstallReceiver` takes the
+session status and ignores any other session. The first install opens Android's
+install-unknown-apps setting and resumes when the user returns; from Android 12 an app
+updating itself then usually installs without confirmation, and a confirmation Android
+still asks for opens when the app is in front. Android ends the app on success and
+the user opens it again; a failure shows the update error with the release page.
 Android's package installer checks package signing and version compatibility.
 
 ## Tauri installation contract

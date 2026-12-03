@@ -14,7 +14,7 @@ Stable sélectionne la dernière version finale portant `latest-rune.json`. Les 
 
 1. Sur ordinateur, utilisez **Aide → Rechercher des mises à jour…**, la notification de mise à jour ou **Paramètres → Info → Mises à jour**. Sur Android, ouvrez **Paramètres → Info → Mises à jour** ou suivez la notification de mise à jour dans l’application.
 2. Sur une installation de bureau admissible, examinez la proposition vérifiée et choisissez explicitement **Installer et redémarrer**.
-3. Sur Android, choisissez **Installer et redémarrer**. La première fois, autorisez CodeNomad à installer des applications dans la page de réglages qu’Android ouvre ; la mise à jour s’installe ensuite sans confirmation et l’application se ferme.
+3. Sur Android, choisissez **Installer et redémarrer**. La première fois, autorisez CodeNomad à installer des applications dans la page de réglages qu’Android ouvre. Sur Android 12 et versions ultérieures, les mises à jour s’installent ensuite généralement sans confirmation ; l’application se ferme et vous la rouvrez.
 4. Enregistrez le travail important de chaque fenêtre avant installation/redémarrage, puis vérifiez **Paramètres → Info** après relancement.
 
 | Installation | Comportement de mise à jour dans l’application |

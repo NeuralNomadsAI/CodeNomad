@@ -347,6 +347,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             };
             notice = match progress {
                 InstallProgress::Downloading => continue,
+                // Android installs after this and reports back only a failure; success ends the
+                // process, so the install stays under way.
+                InstallProgress::Restarting if cfg!(target_os = "android") => {
+                    notice = Some(DesktopNotice::Restarting);
+                    continue;
+                }
                 InstallProgress::Restarting => Some(DesktopNotice::Restarting),
                 InstallProgress::OfferChanged => {
                     updates.restarting = None;

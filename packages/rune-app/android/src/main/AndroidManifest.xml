@@ -34,6 +34,9 @@
             android:authorities="${applicationId}.rune.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <receiver
+            android:name=".ApkInstallReceiver"
+            android:exported="false" />
         <provider
             android:name=".QrResultProvider"
             android:authorities="${applicationId}.qr.result"

@@ -617,13 +617,14 @@ pub fn install_and_restart_async(
         {
             let _ = tx.send(InstallProgress::Restarting).await;
             wake();
-            let reason = match super::android_install::install(&staged.artifact_path) {
-                Ok(failed) => failed
-                    .recv()
-                    .await
-                    .unwrap_or_else(|_| "Android installer closed".into()),
-                Err(reason) => reason,
-            };
+            let reason =
+                match super::android_install::install(&staged.artifact_path, &staged.sha256) {
+                    Ok(failed) => failed
+                        .recv()
+                        .await
+                        .unwrap_or_else(|_| "Android installer closed".into()),
+                    Err(reason) => reason,
+                };
             let _ = cleanup_staged(&staged);
             let _ = tx
                 .send(InstallProgress::Failed {

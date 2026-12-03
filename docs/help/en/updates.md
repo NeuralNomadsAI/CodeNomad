@@ -14,7 +14,7 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 
 1. On desktop, use **Help → Get Updates...**, the update notification, or **Settings → Info → Updates**. On Android, open **Settings → Info → Updates** or follow the in-app update notification.
 2. On an eligible desktop installation, review the verified offer and choose **Install and restart** explicitly.
-3. On Android, choose **Install and restart**. The first time, allow CodeNomad to install apps on the settings page Android opens; the update then installs without confirmation and the app closes.
+3. On Android, choose **Install and restart**. The first time, allow CodeNomad to install apps on the settings page Android opens. On Android 12 and later, updates then usually install without confirmation; the app closes, and you open it again.
 4. Save important work in every window before installation/restart, then verify **Settings → Info** after relaunch.
 
 | Installation | In-app update behavior |
