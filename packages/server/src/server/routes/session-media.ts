@@ -9,6 +9,30 @@ import type { ServiceConnection } from "../../workspaces/opencode-service"
 import type { WorkspaceManager } from "../../workspaces/manager"
 
 type MediaParams = { id: string; sessionId: string; messageId: string; part: string; index: string; digest: string }
+type MessagePage = { data: ReadonlyArray<{ id: string }>; cursor: { next?: string | null } }
+
+/** Messages read one by one from the newest: an undone tail is usually a single turn. */
+const BOUNDARY_WALK = 16
+
+/**
+ * Whether `messageId` comes before the undo boundary in session order. Prompts keep the IDs
+ * their client chose, which need not ascend, so the newest messages are read down to whichever
+ * of the two comes first; history ending first keeps the image, and a longer tail compares IDs.
+ */
+async function precedesBoundary(page: (cursor?: string) => Promise<MessagePage>, messageId: string, boundary: string) {
+  if (messageId === boundary) return false
+  let read = await page()
+  for (let pages = 1; ; pages++) {
+    for (const row of read.data) {
+      if (row.id === boundary) return true
+      if (row.id === messageId) return false
+    }
+    const next = read.cursor.next
+    if (!read.data.length || !next) return true
+    if (pages >= BOUNDARY_WALK) return messageId < boundary
+    read = await page(next)
+  }
+}
 
 /**
  * Serves one tool image that a transcript page deferred (`opencode/session-media.ts`),
@@ -71,7 +95,10 @@ export function registerSessionMediaRoutes(app: FastifyInstance, deps: { workspa
       current()
       const boundary = (latest.revert as { messageID?: unknown } | null | undefined)?.messageID
       const file = toolFile(message, part, index)
-      if (message.id !== messageId || (typeof boundary === "string" && messageId >= boundary) || !isRenderableToolImage(file)) {
+      if (message.id !== messageId || !isRenderableToolImage(file)
+        || (typeof boundary === "string" && !await precedesBoundary(
+          cursor => wait(client.message.list(cursor ? { sessionID: sessionId, limit: 1, cursor } : { sessionID: sessionId, limit: 1, order: "desc" }, { signal })),
+          messageId, boundary))) {
         return sendError(404, "Media not found")
       }
       current()

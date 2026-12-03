@@ -232,6 +232,61 @@ fn extract_media(
     decode_media_fields(message_id, digest, revert_boundary, fields.as_ref())
 }
 
+/// Messages read one by one from the newest: an undone tail is usually a single turn.
+const BOUNDARY_WALK: usize = 16;
+
+/// Whether `message` comes before the undo `boundary` in session order (TS `precedesBoundary`).
+/// Prompts keep the IDs their client chose, which need not ascend, so the newest messages are
+/// read down to whichever of the two comes first; history ending first keeps the image, and a
+/// longer tail compares IDs.
+async fn precedes_boundary(
+    client: &reqwest::Client,
+    endpoint: &crate::opencode::Endpoint,
+    session: &str,
+    message: &str,
+    boundary: &str,
+) -> Result<bool, Error> {
+    let unavailable = || error(Status::BAD_GATEWAY, "Media unavailable");
+    if message == boundary {
+        return Ok(false);
+    }
+    let mut cursor: Option<String> = None;
+    for _ in 0..BOUNDARY_WALK {
+        let mut url = endpoint.url.clone();
+        url.path_segments_mut().map_err(|_| unavailable())?.clear().extend(["api", "session", session, "message"]);
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("limit", "1");
+            match &cursor {
+                Some(cursor) => query.append_pair("cursor", cursor),
+                None => query.append_pair("order", "desc"),
+            };
+        }
+        let response =
+            client.get(url).basic_auth("opencode", Some(&endpoint.password)).send().await.map_err(|_| unavailable())?;
+        if response.status() != Status::OK || !is_json_content_type(response.headers()) {
+            return Err(unavailable());
+        }
+        let page = crate::opencode::read_json(response, MESSAGE_LIMIT).await.map_err(|_| unavailable())?;
+        let rows = page["data"].as_array().ok_or_else(unavailable)?;
+        for row in rows {
+            match row["id"].as_str() {
+                Some(id) if id == boundary => return Ok(true),
+                Some(id) if id == message => return Ok(false),
+                _ => {}
+            }
+        }
+        cursor = page.get("cursor").ok_or_else(unavailable)?["next"]
+            .as_str()
+            .filter(|next| !next.is_empty())
+            .map(str::to_owned);
+        if rows.is_empty() || cursor.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(message.encode_utf16().cmp(boundary.encode_utf16()).is_lt())
+}
+
 pub(super) async fn route(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -355,9 +410,23 @@ pub(super) async fn route(
                 Err(failure) if failure.0 == Status::CONFLICT => return Err(failure),
                 Err(_) => return Err(unavailable()),
             };
-            let revert = newest["revert"]["messageID"].as_str();
-            if revert.is_some_and(|boundary| r.message.encode_utf16().cmp(boundary.encode_utf16()).is_ge()) {
-                return Err(missing());
+            if let Some(boundary) = newest["revert"]["messageID"].as_str() {
+                let before =
+                    match precedes_boundary(&app.native.client, &placement.endpoint, &r.session, &r.message, boundary)
+                        .await
+                    {
+                        Ok(before) => before,
+                        Err(_) if !placement.operation_current(&app, &r.workspace).await => {
+                            return Ok(crate::shared::abort_response());
+                        }
+                        Err(failure) => return Err(failure),
+                    };
+                if !before {
+                    return Err(missing());
+                }
+                if !placement.operation_current(&app, &r.workspace).await {
+                    return Ok(crate::shared::abort_response());
+                }
             }
             let (mime, mut bytes, mem) = if uri_len > INLINE_LIMIT {
                 let (message_id, digest) = (r.message.clone(), r.digest.to_owned());
@@ -655,5 +724,46 @@ mod tests {
 
         shutdown.cancel();
         server.await.unwrap().unwrap();
+    }
+    /// A native session whose messages page newest first, one per page.
+    async fn ordered_session(
+        order: &'static [&'static str],
+    ) -> (crate::opencode::Endpoint, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let upstream = axum::Router::new().route(
+            "/api/session/s/message",
+            axum::routing::get(
+                move |query: axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                    let at = match query.get("cursor") {
+                        Some(cursor) => cursor.parse::<isize>().unwrap(),
+                        None => {
+                            assert_eq!(query.get("order").map(String::as_str), Some("desc"));
+                            order.len() as isize - 1
+                        }
+                    };
+                    axum::Json(if at < 0 {
+                        json!({"data": [], "cursor": {}})
+                    } else {
+                        json!({"data": [{"id": order[at as usize]}], "cursor": {"next": (at - 1).to_string()}})
+                    })
+                },
+            ),
+        );
+        let server = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
+        let url = reqwest::Url::parse(&format!("http://{address}")).unwrap();
+        (crate::opencode::Endpoint { url, password: "pw".into(), version: String::new(), pid: 0 }, server)
+    }
+
+    #[tokio::test]
+    async fn undo_boundary_follows_session_order_not_id_order() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (endpoint, server) = ordered_session(&["msg_1", "msg_2", "aaa_prompt"]).await;
+        assert!(precedes_boundary(&client, &endpoint, "s", "msg_2", "aaa_prompt").await.unwrap());
+        assert!(!precedes_boundary(&client, &endpoint, "s", "msg_2", "msg_2").await.unwrap());
+        server.abort();
+        let (endpoint, server) = ordered_session(&["zzz_prompt", "msg_2"]).await;
+        assert!(!precedes_boundary(&client, &endpoint, "s", "msg_2", "zzz_prompt").await.unwrap());
+        server.abort();
     }
 }

@@ -19,6 +19,13 @@ async function fixture() {
     { type: "text", text: "Reading" },
     { type: "tool", id: "call", name: "read", state: { status: "completed", content: [{ type: "text", text: "ok" }, { type: "file", mime: "image/png", uri }] } },
   ] }
+  // Session order, oldest first; native pages it newest first, one message per page here.
+  let order = ["msg_1", "msg_2", "msg_3"]
+  upstream.get<{ Querystring: { cursor?: string; order?: string } }>("/api/session/s/message", async request => {
+    const at = request.query.cursor === undefined ? order.length - 1 : Number(request.query.cursor)
+    if (request.query.cursor === undefined) assert.equal(request.query.order, "desc")
+    return at < 0 ? { data: [], cursor: {} } : { data: [{ id: order[at] }], cursor: { next: String(at - 1) } }
+  })
   upstream.get("/api/session/s", async () => ({ data: structuredClone(session) }))
   upstream.get<{ Params: { messageID: string } }>("/api/session/s/message/:messageID", async request => {
     afterRead(); if (request.params.messageID !== message.id) throw new Error("missing")
@@ -39,7 +46,7 @@ async function fixture() {
   const url = (overrides: { message?: string; part?: string; index?: string; digest?: string } = {}) =>
     `/api/workspaces/w/session-media/s/${overrides.message ?? "msg_2"}/${overrides.part ?? "1"}/${overrides.index ?? "1"}/${overrides.digest ?? mediaDigest(uri)}`
   return { app, url, ownership: (value: boolean) => { owned = value }, race: (callback: () => void) => { afterRead = callback },
-    change: (value: object) => { session = { ...session, ...value } } }
+    change: (value: object) => { session = { ...session, ...value } }, sequence: (ids: string[]) => { order = ids } }
 }
 
 test("serves a deferred tool image's exact bytes to its workspace, pinned by digest and undo boundary", async () => {
@@ -64,6 +71,14 @@ test("serves a deferred tool image's exact bytes to its workspace, pinned by dig
     assert.equal((await f.app.inject(f.url())).statusCode, 404, "an undone message is not history")
     f.change({ revert: { messageID: "msg_3" } })
     assert.equal((await f.app.inject(f.url())).statusCode, 200)
+    // A prompt keeps the ID its client chose: session order decides, not the IDs' sort.
+    f.sequence(["msg_1", "msg_2", "aaa_prompt"])
+    f.change({ revert: { messageID: "aaa_prompt" } })
+    assert.equal((await f.app.inject(f.url())).statusCode, 200, "an image before a low-ID boundary stays")
+    f.sequence(["zzz_prompt", "msg_2"])
+    f.change({ revert: { messageID: "zzz_prompt" } })
+    assert.equal((await f.app.inject(f.url())).statusCode, 404, "an image after a high-ID boundary is undone")
+    f.sequence(["msg_1", "msg_2", "msg_3"])
     f.ownership(false)
     assert.equal((await f.app.inject(f.url())).statusCode, 403)
     f.ownership(true)
