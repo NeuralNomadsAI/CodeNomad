@@ -269,7 +269,8 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             })),
         });
     }
-    if eligible && owner.backend.is_some() {
+    // A sent message still only in the inbox has no native row to fork after.
+    if eligible && owner.backend.is_some() && !s.composer.is_optimistic(id) {
         let id_owned = id.clone();
         let return_focus = focus("fork");
         actions.push(ActionEntry {
@@ -280,7 +281,9 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             description: None,
             disabled: !can_fork(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
-                if lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed) {
+                if !s.composer.is_optimistic(&id_owned)
+                    && lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed)
+                {
                     start(
                         s,
                         Intent::Fork(id_owned.clone()),

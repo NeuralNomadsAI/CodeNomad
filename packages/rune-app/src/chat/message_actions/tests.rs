@@ -162,8 +162,18 @@ fn while_the_session_runs_only_fork_stays_enabled() {
         let http = Http::new().await;
         let mut s = state(&http.backend);
         s.phase = Phase::Streaming;
-        let rt = runtime(s);
-        let enabled = |key: &str| {
+        // The reply still being written, and a sent message only the inbox holds so far.
+        s.messages.extend(
+            [
+                json!({"id":"sent","type":"user","text":"Queued"}),
+                json!({"id":"live","type":"assistant","content":[{"type":"text","text":"Writing"}]}),
+            ]
+            .iter()
+            .map(|row| crate::history::decode_message(row).unwrap().into()),
+        );
+        s.composer.record_optimistic("sent".into());
+        let mut rt = runtime(s);
+        let enabled = |rt: &Runtime<State>, key: &str| {
             rt.elements()
                 .into_iter()
                 .find(|e| e.key.as_deref() == Some(key))
@@ -171,11 +181,33 @@ fn while_the_session_runs_only_fork_stays_enabled() {
                 .focusable
         };
         // OpenCode forks completed messages of a running session; its claim refuses the rest.
-        assert!(enabled("fork-message-prompt"));
-        assert!(enabled("fork-message-answer"));
-        assert!(!enabled("revert-message-prompt"));
-        assert!(!enabled("prune-message-answer"));
-        http.quiet().await;
+        assert!(enabled(&rt, "fork-message-prompt"));
+        assert!(enabled(&rt, "fork-message-answer"));
+        assert!(!enabled(&rt, "revert-message-prompt"));
+        assert!(!enabled(&rt, "prune-message-answer"));
+        assert!(rt.find("fork-message-live").is_none());
+        assert!(rt.find("fork-message-sent").is_none());
+        activate_inline(&mut rt, "fork-message-prompt");
+        received(&mut rt, "fork dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        let page = http.accept().await;
+        assert!(page.header.starts_with(
+            "GET /workspaces/owned/instance/api/session/session/message?limit=200&order=desc "
+        ));
+        page.reply(
+            200,
+            json!({"data":[{"id":"answer","type":"assistant"},{"id":"prompt","type":"user"}]}),
+        )
+        .await;
+        let fork = http.accept().await;
+        assert!(
+            fork.header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/fork ")
+        );
+        assert_eq!(fork.body, json!({"before":"answer"}));
+        assert!(rt.state.phase == Phase::Streaming);
     });
 }
 
