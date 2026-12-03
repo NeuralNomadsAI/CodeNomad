@@ -18,7 +18,7 @@ import ActionOverflowMenu, { type ActionOverflowMenuItem } from "./action-overfl
 import { observeActionOverflow } from "./measured-action-overflow"
 import { getMessageDurationMs, getMessageStartedAt } from "../lib/message-timing"
 import SpeechActionButton from "./speech-action-button"
-import { getUserMessageMenuState, isMessageTextStreaming, shouldShowGeneratingPlaceholder } from "../stores/message-v2/message-status"
+import { getUserMessageBadge, getUserMessageMenuState, isMessageTextStreaming, shouldShowGeneratingPlaceholder } from "../stores/message-v2/message-status"
 import { deleteMessageTechnicalParts } from "../stores/session-actions"
 import { cancelHeldSend, chooseHeldSendDelivery, heldSendDelivery } from "../stores/held-sends"
 import { assistantAgentMeta } from "../lib/assistant-meta"
@@ -177,6 +177,7 @@ export default function MessageItem(props: MessageItemProps) {
       remove: () => cancelHeldSend(instanceId, messageId),
     }
   })
+  const userBadge = createMemo(() => getUserMessageBadge(props.record.status, queueActions()?.delivery))
   const canCopyFromRow = () => canCopyMessage() && (canUseHistoryActions() || Boolean(queueActions()))
   const createdTimestamp = () => getMessageStartedAt(props.messageInfo, props.record.createdAt) ?? props.record.createdAt
   const totalDuration = () => getMessageDurationMs(props.messageInfo, props.record.status, props.record.createdAt)
@@ -640,8 +641,12 @@ export default function MessageItem(props: MessageItemProps) {
             </Show>
           </div>
 
-          <Show when={isUser() && userMenuState() === "queue"}>
-            <span class="message-queued-badge">{t("messageItem.status.queued")}</span>
+          <Show when={isUser() && userBadge()}>
+            {(badge) => (
+              <span class="message-queued-badge">
+                {badge() === "queued" ? t("messageItem.status.queued") : t("messageItem.status.sending")}
+              </span>
+            )}
           </Show>
 
           <div

@@ -22,6 +22,19 @@ export function shouldShowGeneratingPlaceholder(
   return !hasContent && role === "assistant" && status === "streaming"
 }
 
+/**
+ * A user row's badge. QUEUED only while the prompt waits in a queue (OpenCode's
+ * inbox or a send CodeNomad holds); an accepted prompt OpenCode has not stored
+ * yet was sent, so it shows none.
+ */
+export function getUserMessageBadge(
+  status: MessageStatus,
+  queuedDelivery?: "queue" | "steer",
+): "queued" | "sending" | undefined {
+  if (queuedDelivery === "queue") return "queued"
+  return status === "sending" ? "sending" : undefined
+}
+
 export function getUserMessageMenuState(
   status: MessageStatus,
   delivery?: "queue" | "steer",

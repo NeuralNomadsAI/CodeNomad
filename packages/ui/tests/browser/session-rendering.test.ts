@@ -489,9 +489,14 @@ test("a real send stays rendered across delayed admission, inbox echo and author
       }
     })
     assert.deepEqual(placement, { beforeMenu: true, alignedBeforeMenu: true })
+    assert.equal(await queuedBadge.textContent(), "Sending...")
     assert.equal(await page.locator(".message-stream-block").filter({ hasText: marker }).locator(".message-sending").count(), 0)
     for (const phase of ["before-accept", "accepted", "inbox-echo", "persisted"]) {
-      if (phase === "accepted") await page.evaluate(() => (window as any).fixture.acceptPrompt())
+      if (phase === "accepted") {
+        await page.evaluate(() => (window as any).fixture.acceptPrompt())
+        // Accepted, not queued: OpenCode stores it only when it delivers it.
+        await queuedBadge.waitFor({ state: "detached" })
+      }
       if (phase === "inbox-echo") await page.evaluate(() => (window as any).fixture.echoPrompt())
       if (phase === "persisted") await page.evaluate(() => (window as any).fixture.persistPrompt())
       await page.evaluate(() => (window as any).fixture.reload())
