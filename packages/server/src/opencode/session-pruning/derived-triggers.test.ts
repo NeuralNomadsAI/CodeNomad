@@ -124,6 +124,11 @@ for (const [label, sql] of [
   ["an unaudited trigger quoting an audited one", "CREATE TRIGGER other AFTER UPDATE ON session_message BEGIN SELECT 'DELETE FROM session_search_document'; END"],
   ["a cascade from a derived table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_document(id) ON DELETE CASCADE)"],
   ["a cascade from a derived table named in another case", "CREATE TABLE mirror(id INTEGER REFERENCES Session_Search_Document(id) ON DELETE CASCADE)"],
+  ["a cascade named in another case on a connection with case-sensitive LIKE", `PRAGMA case_sensitive_like=ON;
+    CREATE TABLE mirror(id INTEGER REFERENCES Session_Search_Document(id) ON DELETE CASCADE)`],
+  ["a view under the Missions head table's name", `DROP TABLE codenomad_mission_head_v1;
+    CREATE VIEW codenomad_mission_head_v1 AS SELECT 1 AS range`],
+  ["Missions head triggers without their table", "DROP TABLE codenomad_mission_head_v1"],
   ["a cascade from an FTS5 shadow table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_docsize(id) ON DELETE CASCADE)"],
   ["an index added to an FTS5 shadow table", "CREATE UNIQUE INDEX shadow ON session_search_docsize(sz)"],
   ["an index added to the document table", "CREATE INDEX by_session ON session_search_document(session_id)"],

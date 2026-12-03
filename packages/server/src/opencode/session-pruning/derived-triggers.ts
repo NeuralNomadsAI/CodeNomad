@@ -121,8 +121,9 @@ const SEARCH_TRIGGERS = Object.fromEntries(LAYOUT_NAMES.map(layout =>
 const HEAD_TRIGGERS = canonicalSet(MISSION_HEAD.triggers)
 const HEAD_TABLE = "codenomad_mission_head_v1"
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+// Names compare case-insensitively, as SQLite resolves them, whatever case_sensitive_like says.
 const derived = (column: string) =>
-  `(${column} LIKE 'session\\_search%' ESCAPE '\\' OR ${column} LIKE 'codenomad\\_mission\\_head\\_v1' ESCAPE '\\')`
+  `(lower(${column}) GLOB 'session_search*' OR lower(${column}) = '${HEAD_TABLE}')`
 
 /** The tables and indexes, implicit ones included, behind the derived names (in any case). */
 function derivedSchema(db: DatabaseSync) {
@@ -162,13 +163,18 @@ export function hasUnknownTrigger(db: DatabaseSync) {
   const view = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='view' AND name COLLATE NOCASE = ?").get(SOURCE_VIEW)
   if (view ? !layout || view.name !== SOURCE_VIEW || typeof view.sql !== "string"
     || sha256(canonicalSQL(view.sql) ?? "") !== SOURCE_VIEW_SHA256 : layout) return true
-  const head = Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(HEAD_TABLE))
+  // The head's name belongs to its table: any other object under it, in any case, is refused.
+  const headObject = db.prepare("SELECT type, name FROM sqlite_schema WHERE lower(name)=? AND type<>'index'").get(HEAD_TABLE)
+  if (headObject && (headObject.type !== "table" || headObject.name !== HEAD_TABLE)) return true
+  const head = Boolean(headObject)
   const schema = derivedSchema(db), expected = reference(db, layout, head)
   if (schema.length !== expected.length || schema.some((line, i) => line !== expected[i])) return true
   const triggers = db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger'").all()
     .map(({ sql }) => typeof sql === "string" ? canonicalSQL(sql) : undefined)
   const search = layout ? SEARCH_TRIGGERS[layout] : new Set<string>()
   if (triggers.some(sql => sql === undefined || !(search.has(sql) || HEAD_TRIGGERS.has(sql)))) return true
+  // Head triggers write the head table, which must then exist.
+  if (!head && triggers.some(sql => HEAD_TRIGGERS.has(sql!))) return true
   // Without one of them, removed text would stay searchable or kept text would drop out.
   if ([...search].some(sql => !triggers.includes(sql))) return true
   // A row the audited triggers delete, FTS5 shadow rows included, must not cascade elsewhere.
