@@ -171,7 +171,7 @@ pub fn default_config(
 pub fn supported_for_current_install() -> bool {
     // The activity attaches Android's installer after the app starts, so it is asked each time.
     #[cfg(mobile)]
-    return codenomad_desktop_webview::android_install::ready();
+    return super::mobile_install::ready();
     #[cfg(not(mobile))]
     *IN_PLACE_SUPPORTED.get_or_init(|| in_place_update_supported(current_app_version()))
 }
@@ -586,7 +586,7 @@ pub fn install_and_restart_async(
 
         // Android's installer reads the APK from the app's own cache folder.
         #[cfg(mobile)]
-        let Some(staging_root) = codenomad_desktop_webview::android_install::staging_root() else {
+        let Some(staging_root) = super::mobile_install::staging_root() else {
             let _ = tx
                 .send(InstallProgress::Failed {
                     reason: "Android installer unavailable".into(),
@@ -621,7 +621,7 @@ pub fn install_and_restart_async(
             let on_failed = Box::new(move |reason: String| {
                 let _ = failed.try_send(reason);
             });
-            let reason = match codenomad_desktop_webview::android_install::install(
+            let reason = match super::mobile_install::install(
                 &staged.artifact_path,
                 &staged.sha256,
                 on_failed,
