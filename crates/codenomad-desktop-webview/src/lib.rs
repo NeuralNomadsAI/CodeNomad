@@ -31,6 +31,15 @@ pub mod android_jni {
     pub use jni_sys;
 }
 
+#[cfg(target_os = "ios")]
+mod ios_backup_impl;
+
+/// Files kept out of iOS device backups.
+#[cfg(target_os = "ios")]
+pub mod ios_backup {
+    pub use crate::ios_backup_impl::exclude;
+}
+
 /// In-place update of the Android app through the Kotlin `ApkInstaller`.
 #[cfg(target_os = "android")]
 pub mod android_install {

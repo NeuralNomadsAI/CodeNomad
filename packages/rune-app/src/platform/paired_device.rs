@@ -277,6 +277,9 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
+    // The credential names this device: a backup restored on another iPhone would share it.
+    #[cfg(target_os = "ios")]
+    codenomad_desktop_webview::ios_backup::exclude(&dest).map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -301,7 +304,11 @@ fn resolve_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
 
 pub(crate) fn load(override_dir: Option<&Path>) -> Option<SavedPairing> {
     let dir = resolve_dir(override_dir)?;
-    load_in(&dir)
+    let saved = load_in(&dir)?;
+    // A credential saved before backups were excluded gets the mark when read.
+    #[cfg(target_os = "ios")]
+    let _ = codenomad_desktop_webview::ios_backup::exclude(&dir.join(FILE_NAME));
+    Some(saved)
 }
 
 pub(crate) fn load_for_origin(
