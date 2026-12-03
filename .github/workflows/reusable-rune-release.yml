@@ -1506,7 +1506,7 @@ jobs:
       && needs.upload-rune-windows.result == 'success'
       && (needs.upload-rune-android.result == 'success'
           || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     permissions:
       actions: read
