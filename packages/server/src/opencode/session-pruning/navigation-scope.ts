@@ -2,6 +2,11 @@ import type { DatabaseSync } from "node:sqlite"
 import { storageDirectory } from "./storage-path"
 import type { HistoryScope } from "./history-store"
 
+/** SQL condition, with the undo boundary's message ID as its one parameter, keeping what a staged
+ * undo leaves: the messages before the boundary in session order, as OpenCode commits it. IDs do
+ * not follow that order (queued prompts, client-made IDs). A boundary row already gone hides nothing. */
+export const BEFORE_REVERT = " AND seq < coalesce((SELECT revert_at.seq FROM session_message revert_at WHERE revert_at.id=?), 9007199254740991)"
+
 export function ownedSession(db: DatabaseSync, scope: HistoryScope) {
   const session = db.prepare("SELECT revert FROM session_v2 WHERE id=? AND directory=? AND project_id=? AND workspace_id IS ?")
     .get(scope.sessionID!, storageDirectory(scope.directory), scope.projectID!, scope.workspaceID ?? null)

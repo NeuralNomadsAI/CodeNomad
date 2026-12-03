@@ -179,13 +179,20 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
         set_error(s, tx, kind, None);
         return false;
     };
-    let user_messages: Vec<(String, String)> = s
+    // Every loaded message in session order, with the body of user prompts: the undo boundary
+    // may be any message.
+    let messages: Vec<(String, Option<String>)> = s
         .messages
         .iter()
-        .filter(|row| row.role == "user" && !row.id.is_empty())
-        .map(|row| (row.id.clone(), row.body.clone()))
+        .filter(|row| !row.id.is_empty())
+        .map(|row| {
+            (
+                row.id.clone(),
+                (row.role == "user").then(|| row.body.clone()),
+            )
+        })
         .collect();
-    if kind == BuiltinKind::Undo && user_messages.is_empty() {
+    if kind == BuiltinKind::Undo && messages.iter().all(|(_, body)| body.is_none()) {
         set_error(s, tx, kind, None);
         return false;
     }
@@ -218,10 +225,13 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
                             return SlashResult::Failed { kind, detail: None };
                         }
                     };
-                    let end = boundary.as_deref().map_or(user_messages.len(), |b| {
-                        codenomad_client::history::before_revert(&user_messages, b, |(id, _)| id)
+                    let end = boundary.as_deref().map_or(messages.len(), |b| {
+                        codenomad_client::history::before_revert(&messages, b, |(id, _)| id)
                     });
-                    let target = user_messages[..end].last();
+                    let target = messages[..end]
+                        .iter()
+                        .rev()
+                        .find_map(|(id, body)| Some((id, body.as_ref()?)));
                     let Some((message_id, body)) = target else {
                         return SlashResult::Failed { kind, detail: None };
                     };

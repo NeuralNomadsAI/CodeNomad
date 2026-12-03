@@ -206,13 +206,14 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
     let Some(backend) = active_session_backend(s) else {
         return;
     };
-    let user_messages: Vec<(String, String)> = s
+    // Every loaded message in session order, with the body of user prompts: the undo boundary
+    // may be any message.
+    let messages: Vec<(String, Option<String>)> = s
         .messages
         .iter()
-        .filter(|m| m.role == "user")
-        .map(|m| (m.id.clone(), m.body.clone()))
+        .map(|m| (m.id.clone(), (m.role == "user").then(|| m.body.clone())))
         .collect();
-    if user_messages.is_empty() {
+    if messages.iter().all(|(_, body)| body.is_none()) {
         return;
     }
     let scope = s.input_scope.clone();
@@ -226,16 +227,13 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
                 .staged_revert()
                 .await
                 .map_err(|err| is_unauthorized(err.as_ref()))?;
-            let end = boundary
-                .as_deref()
-                .map_or(user_messages.len(), |revert_id| {
-                    codenomad_client::history::before_revert(
-                        &user_messages,
-                        revert_id,
-                        |(id, _)| id,
-                    )
-                });
-            let target = user_messages[..end].last();
+            let end = boundary.as_deref().map_or(messages.len(), |revert_id| {
+                codenomad_client::history::before_revert(&messages, revert_id, |(id, _)| id)
+            });
+            let target = messages[..end]
+                .iter()
+                .rev()
+                .find_map(|(id, body)| Some((id, body.as_ref()?)));
             let Some((target_id, target_body)) = target else {
                 return Ok(None);
             };

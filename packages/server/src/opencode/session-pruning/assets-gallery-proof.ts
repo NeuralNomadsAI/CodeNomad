@@ -3,6 +3,7 @@ import path from "node:path"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { messageStorage } from "./message-storage"
 import { MESSAGE_LIMIT } from "./assets-store"
+import { BEFORE_REVERT } from "./navigation-scope"
 
 // Generation annotations of the image gallery, proven from the transcript alone
 // (dev-docs/SESSION_PRUNING_RPC.md#image-gallery): no file access, no `kv`, no cache.
@@ -45,7 +46,7 @@ export const key = (...values: string[]) => createHash("sha256").update(values.j
 /** Gallery membership: a `read` tool part and an image file. */
 export const isGalleryFile = (tool: Part | undefined, file: Part | undefined) => tool?.type === "tool" && tool.name === "read"
   && file?.type === "file" && typeof file.uri === "string" && IMAGE_MIME.test(file.mime ?? "")
-export const visible = (boundary: string | undefined) => boundary ? " AND id < ?" : ""
+export const visible = (boundary: string | undefined) => boundary ? BEFORE_REVERT : ""
 export const after = (boundary: string | undefined): SQLInputValue[] => boundary ? [boundary] : []
 
 // Daemon path style: names resolve lexically, Windows paths compare without case.
