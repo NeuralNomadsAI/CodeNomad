@@ -152,6 +152,16 @@ test("a page that navigates itself returns the reader to source without a reques
     await page.evaluate(() => window.postMessage({ type: "codenomad-preview:leaving", nonce: "spoofed" }, "*"))
     await page.waitForTimeout(200)
     assert.equal(await outer(page).count(), 1)
+    // Each guard alone must hold too: a wrong nonce from inside the preview frame, whose source is a foreign window.
+    await inner(page).evaluate(() => top.postMessage({ type: "codenomad-preview:leaving", nonce: "spoofed" }, "*"))
+    await page.waitForTimeout(200)
+    assert.equal(await outer(page).count(), 1)
+    // And the real nonce, read from the attribute-escaped lead inside the harness srcdoc, posted from the app page itself.
+    const nonce = /const nonce = &quot;([\w-]+)&quot;/.exec(await outer(page).getAttribute("srcdoc") ?? "")?.[1]
+    assert.ok(nonce, "the harness srcdoc carries the render nonce")
+    await page.evaluate(nonce => window.postMessage({ type: "codenomad-preview:leaving", nonce }, "*"), nonce)
+    await page.waitForTimeout(200)
+    assert.equal(await outer(page).count(), 1)
     for (const [html, target] of [
       [`<p id="here">here</p><script>setTimeout(() => { location.href = "/late.html" }, 300)</script>`, "/late.html"],
       [`<head><script>location.href = "/early.html"</script></head><p id="here">here</p>`, "/early.html"],
