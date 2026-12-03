@@ -523,3 +523,22 @@ fn decode_preserves_native_part_index_from_filtered_window_parts() {
         "tools=read;reasoning=1"
     )));
 }
+
+#[test]
+fn a_staged_undo_hides_from_its_loaded_message_whatever_the_ids() {
+    // Earlier prompts sent with random IDs sort above the native replies after the boundary.
+    let ids = [
+        "msg_23a000000001aaaaaaaaaaaaaa",
+        "msg_f0000000000000000000000000000001",
+        "msg_23b000000001aaaaaaaaaaaaaa",
+        "msg_b0000000000000000000000000000003",
+        "msg_23c000000001aaaaaaaaaaaaaa",
+    ];
+    let cut = |boundary| history::before_revert(&ids, boundary, |id| id);
+    assert_eq!(cut("msg_b0000000000000000000000000000003"), 3);
+    // A boundary outside the loaded page falls back to OpenCode's ID order.
+    let native = [ids[0], ids[2], ids[4]];
+    assert_eq!(history::before_revert(&native, "msg_23b5", |id| id), 2);
+    assert_eq!(history::before_revert(&native, "msg_0", |id| id), 0);
+    assert_eq!(history::before_revert(&native, "msg_z", |id| id), 3);
+}

@@ -665,3 +665,25 @@ fn prompt_and_history_limits_do_not_expand_catalogues() {
         assert!(history::edge_page(&right, &left.rows[..1], After).is_err());
     });
 }
+
+#[test]
+fn prompt_ids_sort_after_every_earlier_message() {
+    // A native message ID created now, and Rune's own successive prompt IDs.
+    let native = "msg_23c696b27001ykuJXJ0WoiGWlP";
+    let ids: Vec<String> = (0..2000)
+        .map(|_| crate::prompt::message_id().unwrap())
+        .collect();
+    assert!(
+        ids.iter()
+            .all(|id| id.len() == native.len() && id.starts_with("msg_"))
+    );
+    assert!(
+        ids[0].as_str() > native,
+        "{} sorts before an earlier native ID",
+        ids[0]
+    );
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "IDs ascend in creation order"
+    );
+}

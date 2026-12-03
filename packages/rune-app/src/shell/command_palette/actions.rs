@@ -226,11 +226,16 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
                 .staged_revert()
                 .await
                 .map_err(|err| is_unauthorized(err.as_ref()))?;
-            let target = user_messages.iter().rev().find(|(id, _)| {
-                boundary
-                    .as_deref()
-                    .is_none_or(|revert_id| id.as_str() < revert_id)
-            });
+            let end = boundary
+                .as_deref()
+                .map_or(user_messages.len(), |revert_id| {
+                    codenomad_client::history::before_revert(
+                        &user_messages,
+                        revert_id,
+                        |(id, _)| id,
+                    )
+                });
+            let target = user_messages[..end].last();
             let Some((target_id, target_body)) = target else {
                 return Ok(None);
             };

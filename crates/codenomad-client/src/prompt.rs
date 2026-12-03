@@ -11,8 +11,27 @@ pub fn inline_uri(mime: &str, bytes: &[u8]) -> String {
     uri
 }
 
+/// A new prompt's message ID in OpenCode's ascending form: the creation time in milliseconds
+/// shifted by a 12-bit counter, as 12 hex digits, then 14 random base62 characters. OpenCode
+/// orders a session's messages by ID, so a staged undo hides every message whose ID sorts at or
+/// after its boundary: a prompt's ID must sort after every earlier message's.
 pub fn message_id() -> crate::history::Result<String> {
-    let mut bytes = [0; 16];
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    #[cfg(not(target_arch = "wasm32"))]
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock before 1970")?
+        .as_millis() as u64;
+    #[cfg(target_arch = "wasm32")]
+    let now = js_sys::Date::now() as u64;
+    // Strictly increasing within this process, even when the clock steps back.
+    let mut value = (now << 12) + 1;
+    let _ = LAST.try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        value = value.max(last + 1);
+        Some(value)
+    });
+    let mut bytes = [0; 14];
     #[cfg(not(target_arch = "wasm32"))]
     getrandom::fill(&mut bytes).map_err(|_| "message entropy unavailable")?;
     #[cfg(target_arch = "wasm32")]
@@ -22,11 +41,13 @@ pub fn message_id() -> crate::history::Result<String> {
         .map_err(|_| "browser crypto unavailable")?
         .get_random_values_with_u8_array(&mut bytes)
         .map_err(|_| "message entropy unavailable")?;
-    use std::fmt::Write;
-    let mut id = String::from("msg_");
-    for byte in bytes {
-        write!(id, "{byte:02x}")?;
-    }
+    const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut id = format!("msg_{:012x}", value & 0xffff_ffff_ffff);
+    id.extend(
+        bytes
+            .iter()
+            .map(|byte| BASE62[usize::from(*byte) % 62] as char),
+    );
     Ok(id)
 }
 

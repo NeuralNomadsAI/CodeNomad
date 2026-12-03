@@ -218,10 +218,10 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
                             return SlashResult::Failed { kind, detail: None };
                         }
                     };
-                    let target = user_messages
-                        .iter()
-                        .rev()
-                        .find(|(id, _)| boundary.as_deref().is_none_or(|b| id.as_str() < b));
+                    let end = boundary.as_deref().map_or(user_messages.len(), |b| {
+                        codenomad_client::history::before_revert(&user_messages, b, |(id, _)| id)
+                    });
+                    let target = user_messages[..end].last();
                     let Some((message_id, body)) = target else {
                         return SlashResult::Failed { kind, detail: None };
                     };
