@@ -54,12 +54,6 @@ pub fn set_files_tab(s: &mut State, files: bool) {
     );
 }
 
-/// Whether the right panel is open on its Missions tab, as the panel shows it.
-fn missions_shown(s: &State) -> bool {
-    crate::shell::right_panel_visible(s)
-        && crate::shell::right_panel_shown_tab(s) == RightPanelTab::Missions
-}
-
 pub(crate) fn right_panel_tab(s: &State) -> RightPanelTab {
     let Some(ui) = s.workspace.as_ref() else {
         // Without a workspace tab manager (shell gallery / direct-chat fixtures),
@@ -152,7 +146,8 @@ pub(crate) fn close_mission_reader(s: &mut State) -> Option<String> {
 }
 
 pub(crate) fn restore_mission_reader_focus(s: &State, back: Option<String>, tx: &mut rune::Tx) {
-    let visible = missions_shown(s);
+    let visible =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
     let mounted = visible
         && back
             .as_deref()
@@ -212,7 +207,8 @@ fn on_mission_reader_open(s: &mut State, tx: &mut rune::Tx) {
 
 /// Whether a one-time Mission's delete confirmation shows in the visible Missions panel.
 pub(crate) fn mission_delete_open(s: &State) -> bool {
-    missions_shown(s)
+    crate::shell::right_panel_visible(s)
+        && crate::shell::right_panel_shown_tab(s) == RightPanelTab::Missions
         && s.workspace.as_ref().is_some_and(|ui| {
             ui.entries[ui.active]
                 .missions
@@ -222,7 +218,9 @@ pub(crate) fn mission_delete_open(s: &State) -> bool {
 }
 
 pub(crate) fn mission_confirmation(s: &State) -> Option<El> {
-    if !missions_shown(s) {
+    if !crate::shell::right_panel_visible(s)
+        || crate::shell::right_panel_shown_tab(s) != RightPanelTab::Missions
+    {
         return None;
     }
     let ui = s.workspace.as_ref()?;
@@ -254,7 +252,7 @@ pub(crate) fn mission_confirmation(s: &State) -> Option<El> {
 }
 
 fn confirm_calendar_delete(s: &mut State, accept: bool, tx: &mut rune::Tx) {
-    if !missions_shown(s) {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
         return;
     }
     if let Some(ui) = &mut s.workspace
@@ -266,7 +264,7 @@ fn confirm_calendar_delete(s: &mut State, accept: bool, tx: &mut rune::Tx) {
 }
 
 fn control(s: &mut State, source: &missions::Source, gesture: missions::Gesture) {
-    if !missions_shown(s) {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
         return;
     }
     let Some(ui) = &mut s.workspace else {
@@ -287,7 +285,7 @@ fn briefing_act(
     key: &missions::BriefingKey,
     gesture: missions::BriefingGesture,
 ) {
-    if !missions_shown(s) {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
         return;
     }
     let launcher_conn = s
@@ -324,7 +322,7 @@ fn recover(
     target: &codenomad_client::missions::RecoveryTarget,
     revision: u64,
 ) {
-    if !missions_shown(s) {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
         return;
     }
     let Some(connection) = s
@@ -377,7 +375,8 @@ fn open_mission_target(
         .and_then(|ui| ui.entries.get(ui.active))
         .and_then(|entry| entry.missions.as_ref())
         .is_some_and(|panel| panel.has_reader());
-    let panel_open = missions_shown(s);
+    let panel_open =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
     if (!panel_open && !reader_open) || !codenomad_client::history::valid_id(&session_id) {
         return;
     }
@@ -458,7 +457,8 @@ pub(crate) fn mission_navigation_still_valid(
     let Some(panel) = mission_owner(s) else {
         return false;
     };
-    let panel_open = missions_shown(s);
+    let panel_open =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
     (panel_open || panel.has_reader())
         && panel.navigation_epoch() == epoch
         && question.map_or_else(
@@ -473,7 +473,8 @@ fn mission_owner(s: &State) -> Option<&missions::Panel> {
 }
 
 fn mission_edit(s: &mut State) -> (Option<&mut missions::Panel>, &mut TextEdit) {
-    let visible = missions_shown(s);
+    let visible =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
     let panel = s.workspace.as_mut().and_then(|ui| {
         visible
             .then(|| &mut ui.entries[ui.active])
@@ -852,7 +853,9 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
         }
     }
     // No observer may grant demand; the real mounted occurrence owns it.
-    if !(missions_shown(s)) && !mission_has_reader(s) {
+    if !(crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions)
+        && !mission_has_reader(s)
+    {
         return;
     }
     let Some(ui) = &mut s.workspace else { return };
@@ -1285,7 +1288,8 @@ pub(crate) fn set_detached_online(s: &mut State, online: bool) -> bool {
 pub(crate) fn mission_observation_project(s: &State) -> Option<&str> {
     // Cached streams belong to other occurrences. Only the current conversation
     // can carry this occurrence's events in place of the project observer.
-    if !((missions_shown(s)) || mission_has_reader(s))
+    if !((crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions)
+        || mission_has_reader(s))
         || s.incoming
             .as_ref()
             .is_some_and(|stream| !stream.is_closed())
