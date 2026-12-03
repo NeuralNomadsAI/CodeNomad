@@ -12,7 +12,7 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 
 ## iPhone- und iPad-App {#ios-app}
 
-1. Laden Sie aus einer CodeNomad-Vorabversion die unsignierte `CodeNomad-Rune-ios-<version>-unsigned.ipa` herunter.
+1. Laden Sie aus einer CodeNomad-Rune-Version die unsignierte `CodeNomad-Rune-ios-<version>-unsigned.ipa` herunter.
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 3. Verbinden Sie sich, indem Sie einen Kopplungslink oder eine vertrauenswürdige HTTPS-Serveradresse in **Serveradresse oder -link** eingeben.
 

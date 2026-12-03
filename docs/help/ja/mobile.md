@@ -12,7 +12,7 @@
 
 ## iPhone / iPad アプリ {#ios-app}
 
-1. CodeNomad のプレビューリリースから、未署名の `CodeNomad-Rune-ios-<version>-unsigned.ipa` をダウンロードします。
+1. CodeNomad Rune のリリースから、未署名の `CodeNomad-Rune-ios-<version>-unsigned.ipa` をダウンロードします。
 2. Sideloadly などのサイドロードツールでインストールします。ツールが Apple アカウントで署名します。無料アカウントでは 7 日ごとに署名とインストールをやり直してください。新しいバージョンも同じ方法でインストールします。 iOS 16 以降では、初めて開く前に[デベロッパモード](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)をオンにしてください。
 3. **サーバーのアドレスまたはリンク** にペアリングリンクまたは信頼できる HTTPS サーバー URL を入力して接続します。
 

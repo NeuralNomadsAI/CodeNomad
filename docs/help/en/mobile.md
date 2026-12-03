@@ -12,7 +12,7 @@ Attaching files to prompts and saving downloads or diagnostic reports use Androi
 
 ## iPhone and iPad app {#ios-app}
 
-1. From a CodeNomad preview release, download the unsigned `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+1. From a CodeNomad Rune release, download the unsigned `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way. On iOS 16 and later, turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) before opening it the first time.
 3. Connect by entering a pairing link or trusted HTTPS server URL in **Server address or link**.
 

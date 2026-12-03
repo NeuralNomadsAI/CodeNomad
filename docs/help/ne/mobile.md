@@ -12,7 +12,7 @@
 
 ## iPhone र iPad एप {#ios-app}
 
-1. CodeNomad को पूर्वावलोकन रिलिजबाट हस्ताक्षर नगरिएको `CodeNomad-Rune-ios-<version>-unsigned.ipa` डाउनलोड गर्नुहोस्।
+1. CodeNomad Rune को रिलिजबाट हस्ताक्षर नगरिएको `CodeNomad-Rune-ios-<version>-unsigned.ipa` डाउनलोड गर्नुहोस्।
 2. यसलाई Sideloadly जस्तो साइडलोडिङ उपकरणले स्थापना गर्नुहोस्, जसले तपाईंको Apple खाताले हस्ताक्षर गर्छ। निःशुल्क खातामा, हरेक ७ दिनमा फेरि हस्ताक्षर गरी स्थापना गर्नुहोस्; नयाँ संस्करणहरू पनि यसरी नै स्थापना गर्नुहोस्। iOS 16 वा पछिको संस्करणमा, पहिलो पटक खोल्नुअघि [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) सक्रिय गर्नुहोस्।
 3. **सर्भरको ठेगाना वा लिङ्क** मा जोडा लिंक वा विश्वसनीय HTTPS सर्भर URL प्रविष्ट गरेर जडान गर्नुहोस्।
 

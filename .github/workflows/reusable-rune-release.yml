@@ -193,13 +193,9 @@ jobs:
             done
           }
 
-          # Preview releases carry the unsigned iPhone app once the source commit packs it.
+          # Releases carry the unsigned iPhone app once the source commit packs it.
           ios_release_for() {
             local sha="$1" rc=0
-            if [[ "$CHANNEL" == stable ]]; then
-              echo false
-              return 0
-            fi
             fetch_repo_file "scripts/rune/bundle-ios.sh" "$sha" >/dev/null || rc=$?
             if (( rc == 0 )); then
               echo true
@@ -2749,7 +2745,7 @@ jobs:
           export ASSET_SPECS
           bash .github/scripts/upload-rune-draft-assets.sh
 
-  # An unsigned iPhone app for sideloading (the user's account signs it), on preview channels whose
+  # An unsigned iPhone app for sideloading (the user's account signs it), on every channel whose
   # source commit packs it (gate's ios_release).
   build-rune-ios:
     needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
