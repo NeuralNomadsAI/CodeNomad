@@ -241,7 +241,7 @@ impl Images {
                     if !self.trailing && !self.write_active {
                         match outcome {
                             ReadOutcome::Snapshot(snapshot) => {
-                                #[cfg(target_os = "android")]
+                                #[cfg(mobile)]
                                 write_barrier::clear_unconfirmed(
                                     Domain::Images,
                                     &target.backend.base,
@@ -366,10 +366,10 @@ impl Images {
         self.error = false;
         self.generation_picker_open = false;
         self.write_active = true;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                 .await
                 .is_err()

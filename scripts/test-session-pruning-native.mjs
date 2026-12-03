@@ -21,6 +21,8 @@ if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute path to the
 const runtimeVersion = execFileSync(cli, ["--version"], { encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 const ui = process.argv.includes("--ui")
 const splitParts = process.argv.includes("--part-rows")
+// OpenCode's full-text index adds derived triggers on session rows that pruning must keep intact.
+const searchIndex = process.argv.includes("--sqlite-fts")
 const pluginArgument = process.argv[3]?.startsWith("--") ? undefined : process.argv[3]
 const pluginDirectory = pluginArgument ?? fileURLToPath(new URL("../packages/server/src/opencode/session-pruning/", import.meta.url))
 if (!path.isAbsolute(pluginDirectory)) throw new Error("Plugin directory must be absolute")
@@ -127,7 +129,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   }, models: { fixture: {} } } },
   plugins: [path.join(root, "plugin")],
   // Runtimes with optional blob storage externalize tool files; others ignore the key.
-  experimental: { media_blob: true, part_rows: splitParts },
+  experimental: { media_blob: true, part_rows: splitParts, sqlite_fts: searchIndex },
 })
 function start() {
   const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, env, windowsHide: true })
@@ -319,6 +321,8 @@ try {
   const input = { sessionID: session.id, messageID: target.id, revision: preview.revision, indexes: [0] }
   const prune = () => client.rpc.call({ rpcID: "codenomad.session-pruning", method: "prune", location, input }, locationOptions)
   db = new DatabaseSync(env.OPENCODE_DB)
+  const indexTriggers = () => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'session_search_%'").get().n
+  if (searchIndex) await until(() => indexTriggers() > 0)
   const claim = () => db.prepare("SELECT time_suspended FROM session_v2 WHERE id=?").get(session.id).time_suspended
   held = new Promise(resolve => { releaseProvider = resolve })
   const beforeBusy = requests.length
@@ -335,6 +339,7 @@ try {
   const result = (await prune()).output
   assert.equal(result.status, "pruned")
   assert.deepEqual((await prune()).output, result)
+  if (searchIndex) assert(indexTriggers() > 0, "pruning keeps OpenCode's search index triggers")
   await until(() => [first, second].every(events => events.some(event => event.type === "rpc.codenomad.session-pruning.pruned" && event.data.messageID === target.id)))
   assert.deepEqual((await client.session.message.get({ sessionID: session.id, messageID: target.id })).content, target.content.slice(1))
   // The second ordering: native admission begins while our write lock is held.
@@ -392,7 +397,10 @@ try {
     const text = answer.content.find(part => part.type === "text")
     mixed = { sessionID: carry.id, messageID: answer.id, content: [...answer.content, { ...text, text: "MIXED_INLINE_TAIL_CANARY" }] }
   }
-  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok")
+  // A fresh connection: this long-lived one caches FTS5 structure that OpenCode's search indexer
+  // has since rewritten, and would report the index as corrupt.
+  const checker = new DatabaseSync(env.OPENCODE_DB, { readOnly: true })
+  try { assert.equal(checker.prepare("PRAGMA integrity_check").get().integrity_check, "ok") } finally { checker.close() }
   const enqueued = first.filter(event => event.type === "session.inbox.enqueued")
   assert(enqueued.length > 0)
   for (const event of enqueued) assert.equal(typeof event.created, "number", "SSE timestamps are event metadata, not HTTP inbox fields")

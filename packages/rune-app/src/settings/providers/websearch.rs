@@ -192,7 +192,7 @@ impl WebSearch {
             && self.authority == target.provider_authority()
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn matches_scope(&self, target: &Target) -> bool {
         self.expanded
             && self.same_scope(target)
@@ -313,7 +313,7 @@ impl WebSearch {
                     if !self.trailing && !self.write_active {
                         match result {
                             Some(snapshot) => {
-                                #[cfg(target_os = "android")]
+                                #[cfg(mobile)]
                                 write_barrier::clear_unconfirmed(
                                     Domain::WebSearch,
                                     &target.backend.base,
@@ -437,10 +437,10 @@ impl WebSearch {
             id: guard.id(),
             kind,
         });
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                 .await
                 .is_err()

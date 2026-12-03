@@ -18,11 +18,11 @@ pub use codenomad_desktop_updater::{
     acquire_update_lease, check_for_update, cleanup_staged, download_and_verify,
     execute_prepared_install, fetch_release_candidate, parse_public_key,
 };
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub use codenomad_desktop_updater::{
     InstallLaunchOptions, default_staging_root, in_place_update_supported, prepare_install,
 };
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(mobile)))]
 pub use codenomad_desktop_updater::{RUNE_TARGET_SUFFIX, current_target, is_rune_target};
 
 struct PendingInstall {
@@ -32,7 +32,7 @@ struct PendingInstall {
 }
 
 static HAS_VALID_PUBKEY: OnceLock<bool> = OnceLock::new();
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 static IN_PLACE_SUPPORTED: OnceLock<bool> = OnceLock::new();
 static MAIN_WAKER: OnceLock<Mutex<Option<rune::Waker>>> = OnceLock::new();
 static PENDING_INSTALL: OnceLock<Mutex<Option<PendingInstall>>> = OnceLock::new();
@@ -66,7 +66,7 @@ fn cleanup_stale_stages() {
     codenomad_desktop_updater::cleanup_stale_stages(&default_staging_root());
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn wake_main_window() {
     if let Ok(slot) = main_waker_slot().lock()
         && let Some(wake) = slot.as_ref()
@@ -89,7 +89,7 @@ pub(crate) fn has_pending_install() -> bool {
 
 /// Cancels a pending update install (for example when the user aborts closing Preferences),
 /// cleaning up all staged files and releasing the update lease.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn cancel_pending_install() {
     SHUTDOWN_REQUESTED.store(false, Ordering::Release);
     let pending = pending_install_slot()
@@ -157,7 +157,7 @@ pub fn in_place_ready() -> bool {
 }
 
 /// Builds a fail-closed production `UpdaterConfig` targeting this Rune build.
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(all(test, not(mobile)))]
 pub fn default_config(
     manifest_url: impl Into<String>,
     public_key: impl Into<String>,
@@ -170,9 +170,9 @@ pub fn default_config(
 /// render passes never probe the filesystem or Windows registry.
 pub fn supported_for_current_install() -> bool {
     // The activity attaches Android's installer after the app starts, so it is asked each time.
-    #[cfg(target_os = "android")]
-    return codenomad_desktop_webview::android_install::ready();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(mobile)]
+    return super::mobile_install::ready();
+    #[cfg(not(mobile))]
     *IN_PLACE_SUPPORTED.get_or_init(|| in_place_update_supported(current_app_version()))
 }
 
@@ -434,10 +434,15 @@ async fn run_check(
     current_version: &str,
     feed: UpdateFeed,
 ) -> CheckResult {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let Ok(_lease) = acquire_update_lease() else {
         return CheckResult::Busy;
     };
+    // Shortcut: iOS installs come from outside the app (Sideloadly, later the App Store), so it
+    // checks no feed; an iOS check comes with a signed distribution channel.
+    if cfg!(target_os = "ios") {
+        return CheckResult::UpToDate;
+    }
     let result = if cfg!(target_os = "android") {
         codenomad_desktop_updater::fetch_android_release_candidate(
             api_base,
@@ -585,8 +590,8 @@ pub fn install_and_restart_async(
         wake();
 
         // Android's installer reads the APK from the app's own cache folder.
-        #[cfg(target_os = "android")]
-        let Some(staging_root) = codenomad_desktop_webview::android_install::staging_root() else {
+        #[cfg(mobile)]
+        let Some(staging_root) = super::mobile_install::staging_root() else {
             let _ = tx
                 .send(InstallProgress::Failed {
                     reason: "Android installer unavailable".into(),
@@ -596,7 +601,7 @@ pub fn install_and_restart_async(
             wake();
             return;
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         let staging_root = default_staging_root();
         let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
             Ok(staged) => staged,
@@ -613,7 +618,7 @@ pub fn install_and_restart_async(
         };
 
         // Android replaces the app and ends this process; only a failure comes back.
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             let _ = tx.send(InstallProgress::Restarting).await;
             wake();
@@ -621,7 +626,7 @@ pub fn install_and_restart_async(
             let on_failed = Box::new(move |reason: String| {
                 let _ = failed.try_send(reason);
             });
-            let reason = match codenomad_desktop_webview::android_install::install(
+            let reason = match super::mobile_install::install(
                 &staged.artifact_path,
                 &staged.sha256,
                 on_failed,
@@ -642,7 +647,7 @@ pub fn install_and_restart_async(
             wake();
             drop((lease, reservation));
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         {
             let version_owned = current.to_string();
             let prepared =
@@ -818,7 +823,7 @@ mod tests {
         });
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn adapter_builds_fail_closed_config_for_current_desktop_target() {
         let cfg = default_config(

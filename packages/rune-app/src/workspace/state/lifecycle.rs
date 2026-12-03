@@ -225,7 +225,7 @@ pub fn connected(s: &mut State) {
         .launcher()
         .and_then(|l| l.state_directory())
         .or_else(|| {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if s.screen.launcher().is_some_and(|l| l.local_connection()) {
                 return platform::window_restore::profile_directory();
             }
@@ -268,7 +268,7 @@ pub fn connected(s: &mut State) {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) fn profile_policy_changed(
     s: &mut State,
     policy: platform::storage::windows::RestorePolicy,

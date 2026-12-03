@@ -15,7 +15,7 @@ mod tests;
 #[allow(dead_code)]
 mod windows;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
 
 use crate::State;
@@ -524,13 +524,13 @@ pub(crate) fn init_startup_handoff() -> bool {
 }
 
 /// True only when this process started with a validated scoped automation relaunch handoff.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn has_valid_relaunch_handoff() -> bool {
     lock_recover(&global().previous_restart).is_some()
 }
 
 /// True when a scoped automation relaunch is queued for process exit.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn has_pending_relaunch() -> bool {
     lock_recover(&global().pending_relaunch).is_some()
 }
@@ -557,7 +557,7 @@ pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     attach_compositor(app, &bridge).on_focus(|s, focused, _tx| {
         crate::shell::notifications::record_focus(s, focused);
         global().set_focused(focused);
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         super::window_restore::focus_changed(focused);
     })
 }

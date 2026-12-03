@@ -21,7 +21,7 @@ pub(super) use codenomad_client::settings::Owner;
 use codenomad_client::settings::PreferencesWatch;
 pub(super) use document::env_var_is_masked;
 use document::{Choice, Document};
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(super) use drain::CloseDrain;
 use rune_theme_codenomad::palettes::ColorSchemeColors;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -36,7 +36,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 pub(super) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) provider_target: Option<super::providers::Target>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) open_section: Option<super::responsive::Section>,
     pub(super) memory: super::memory::Setting,
     pub(super) missions: super::missions::Shared,

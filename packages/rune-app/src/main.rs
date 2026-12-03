@@ -459,7 +459,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         timeline::filters_changed(s);
     }
     changed |= timeline::search::settle_destination(s, tx);
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", mobile))]
     {
         changed |= settings::poll_stats(s, now, tx);
     }
@@ -517,7 +517,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 rune::android_main!(main);
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android")), not(test)))]
+    #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
     platform::speech::capture::unix::dispatch_worker();
     #[cfg(target_os = "windows")]
     {
@@ -566,13 +566,13 @@ fn main() {
         gallery::shell::run();
         return;
     }
-    #[cfg(all(feature = "test-support", not(target_os = "android")))]
+    #[cfg(all(feature = "test-support", not(mobile)))]
     if platform::has_flag("--gallery-preferences") {
         settings::gallery();
         return;
     }
     platform::automation::init_startup_handoff();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if let Err(error) = platform::data_profiles::active() {
         eprintln!("{error}");
         std::process::exit(2);
@@ -580,30 +580,30 @@ fn main() {
     if !platform::launch::enter() {
         return;
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if !platform::window_restore::enter() {
         return;
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if !rune_theme_codenomad::shell::is_headless() {
         platform::data_profiles::presence::start();
     }
     rune_theme_codenomad::automation::register_fast_exit(on_fast_exit);
     run_app();
     platform::updater::finish_pending_install();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     platform::data_profiles::presence::finish();
     platform::automation::finish_pending_relaunch();
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn on_fast_exit() {
     platform::window_placement::save();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     platform::window_restore::finish();
     platform::data_profiles::finish_relaunch();
     platform::finish();
     platform::updater::finish_pending_install();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     platform::data_profiles::presence::finish();
     platform::automation::finish_pending_relaunch();
 }
@@ -655,14 +655,14 @@ fn run_app() {
             workspace::finish(s, tx);
             #[cfg(not(target_arch = "wasm32"))]
             workspace::release_window_store(s);
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
             platform::window_restore::close(
                 rune_theme_codenomad::shell::application_quitting()
                     || platform::updater::has_pending_install(),
             );
         },
     );
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     platform::window_restore::finish();
     #[cfg(not(target_arch = "wasm32"))]
     platform::data_profiles::finish_relaunch();

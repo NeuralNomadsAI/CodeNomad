@@ -10,7 +10,7 @@ pub const MAX_WAV_BYTES: usize = 44 + (PCM_RATE as usize) * 2 * MAX_RECORDING_SE
 pub const HEX_PREWARM_SILENCE: &[u8] =
     b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\x00\x7d\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedPcmWav {
     pub sample_rate: u32,
@@ -25,7 +25,7 @@ pub fn encode_mono_s16le_wav(pcm: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Wraps signed 16-bit LE mono PCM bytes at `sample_rate` Hz in a 44-byte RIFF/WAVE container.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub fn encode_mono_s16le_wav_at(pcm: &[u8], sample_rate: u32) -> Option<Vec<u8>> {
     let data_len = pcm.len() & !1;
     if sample_rate == 0 || data_len == 0 || 44 + data_len > MAX_WAV_BYTES {
@@ -69,7 +69,7 @@ pub fn is_canonical_mono_s16le_wav(wav: &[u8]) -> bool {
 
 /// Parses an uncompressed 16-bit PCM RIFF/WAVE file (any sample rate, 1..=8 channels, arbitrary chunk order).
 #[cfg(any(not(target_arch = "wasm32"), test))]
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub fn parse_pcm16_wav(bytes: &[u8]) -> Option<ParsedPcmWav> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;

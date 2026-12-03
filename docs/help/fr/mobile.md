@@ -10,6 +10,14 @@ Poursuivez votre travail sur votre hôte backend CodeNomad depuis un téléphone
 
 Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargements et des rapports de diagnostic utilisent le sélecteur de fichiers système d’Android (Storage Access Framework). Les aperçus web et les SideCars s’ouvrent dans une Android WebView intégrée. Les fonctions vocales (dictée, lecture et conversation vocale en direct) et les notifications système sont indisponibles dans l’application Android ; les notifications intégrées et l’historique restent disponibles.
 
+## Application iPhone et iPad {#ios-app}
+
+1. Depuis une préversion de CodeNomad, téléchargez le fichier non signé `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+2. Installez-le avec un outil d'installation externe comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, signez-le et installez-le à nouveau tous les 7 jours ; installez les versions plus récentes de la même façon. Sous iOS 16 et ultérieur, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) avant de l'ouvrir la première fois.
+3. Connectez-vous en saisissant un lien d'appairage ou une URL HTTPS de confiance dans **Adresse ou lien du serveur**.
+
+L'application iPhone ne joint pas de fichiers de l'appareil, n'enregistre pas de téléchargements, n'affiche pas d'aperçus intégrés, ne scanne pas de QR codes et ne se met pas à jour elle-même ; les fonctions vocales et les notifications système ne sont pas disponibles.
+
 ## Se connecter depuis un téléphone ou une tablette {#connect}
 
 Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet vide et dans **Paramètres → Serveurs**. [Restaurer les onglets distants](projects.md#restore-remote-tabs).

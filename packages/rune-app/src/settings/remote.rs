@@ -71,7 +71,7 @@ pub(super) struct Remote {
     explicit_refresh: bool,
     needs_read: bool,
     unconfirmed: Option<Mutation>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     suspended_unconfirmed: bool,
     disabled_info_open: bool,
     previews_info_open: bool,
@@ -188,7 +188,7 @@ async fn snapshot(backend: &Backend) -> Result<SnapshotRead, remote::Error> {
 }
 
 impl Remote {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.unconfirmed.is_some()
             || self.suspended_unconfirmed
@@ -199,7 +199,7 @@ impl Remote {
     }
 
     pub fn close(&mut self) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let suspended_unconfirmed = self.unconfirmed.is_some()
             || self.suspended_unconfirmed
             || self.starting.is_some()
@@ -209,7 +209,7 @@ impl Remote {
         let direct = std::mem::take(&mut self.direct);
         *self = Self {
             direct,
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             suspended_unconfirmed,
             ..Self::default()
         };
@@ -483,7 +483,7 @@ impl Remote {
                 self.needs_read = matches!(self.unconfirmed, Some(Mutation::Revoke(_, _)))
                     && (read.devices_error.is_some() || devices.is_none());
                 self.snapshot_verified = !self.needs_read;
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 if self.snapshot_verified && self.devices_verified {
                     self.suspended_unconfirmed = false;
                 }
@@ -886,7 +886,7 @@ impl Remote {
             Action::Revoke(id) => self.unconfirmed = Some(Mutation::Revoke(id.clone(), None)),
             Action::Refresh { .. } => {}
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let still_ok = || {
@@ -904,7 +904,7 @@ impl Remote {
                         || backend.attest_server().await.is_ok())
                     && still_ok()
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok = if matches!(action, Action::Refresh { .. }) {
                 true
             } else {
@@ -912,7 +912,7 @@ impl Remote {
                     .await
                     .is_ok()
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             let attest_ref = &attest;
             let sanitize_err = |err: remote::Error| async move {
@@ -1082,7 +1082,7 @@ impl Remote {
         });
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,

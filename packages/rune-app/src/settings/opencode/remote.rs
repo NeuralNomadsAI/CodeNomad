@@ -59,7 +59,7 @@ pub(super) struct State {
     )>,
     generation: u64,
     install: super::install::Install,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     install_unconfirmed: bool,
 }
 
@@ -103,12 +103,12 @@ impl State {
         &mut self.install
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.install.has_unresolved_write() || self.install_unconfirmed
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn set_unconfirmed(&mut self, unconfirmed: bool) {
         self.install_unconfirmed = unconfirmed;
     }
@@ -122,7 +122,7 @@ impl State {
     }
 
     fn invalidate_remote(&mut self, keep_profile: bool) {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if self.install.has_unresolved_write() {
             self.install_unconfirmed = true;
         }

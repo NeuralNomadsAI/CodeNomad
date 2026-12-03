@@ -72,13 +72,13 @@ objc2-app-kit = { version = "0.2.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.2.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSObject", "NSString"] }
 objc2-user-notifications = { version = "0.2.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_os = "ios")))'.dependencies]
 enumflags2 = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["sync"] }
 zbus = "5"
 
-[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
 codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

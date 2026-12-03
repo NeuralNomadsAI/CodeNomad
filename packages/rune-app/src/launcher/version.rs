@@ -14,9 +14,9 @@ pub(crate) fn update_backend(s: &State) -> Option<Backend> {
 }
 
 pub(crate) fn update_offer(s: &State) -> Option<UpdateOffer> {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     return s.desktop_updates.offer();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     {
         let offer = server_update_offer(s);
         #[cfg(not(target_arch = "wasm32"))]

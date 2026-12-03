@@ -5,7 +5,7 @@ use super::Preferences;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use crate::platform;
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(in crate::settings) struct CloseDrain {
     started: std::time::Instant,
     last_progress: std::time::Instant,
@@ -60,18 +60,18 @@ impl Preferences {
             || self.missions.has_unconfirmed()
             || self.speech.has_unconfirmed()
             || self.memory.has_unconfirmed_write();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             base || self.opencode_install.has_unresolved_write()
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         {
             base
         }
     }
 
     #[cfg(any(
-        all(not(target_arch = "wasm32"), not(target_os = "android")),
+        all(not(target_arch = "wasm32"), not(mobile)),
         all(test, not(target_arch = "wasm32"))
     ))]
     pub(in crate::settings) fn flush(&mut self) -> bool {
@@ -127,7 +127,7 @@ impl Preferences {
         !self.has_unconfirmed_writes()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub(in crate::settings) fn begin_close_drain(
         &mut self,
         wake: Option<rune::Waker>,
@@ -174,7 +174,7 @@ impl Preferences {
         })
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub(in crate::settings) fn step_close_drain(&mut self, drain: &mut CloseDrain) -> (bool, bool) {
         use std::time::Instant;
         if self.backend.is_none() || self.authentication_required {

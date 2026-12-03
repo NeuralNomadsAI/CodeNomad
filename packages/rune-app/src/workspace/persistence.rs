@@ -1,7 +1,7 @@
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 use super::decode;
 use super::{Snapshot, encode_for_save, panel_layout};
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 use crate::platform::storage::windows::RestorePolicy;
 use crate::{
     files::document::store::Store as Documents,
@@ -13,7 +13,7 @@ use codenomad_client::TryRecvError;
 use codenomad_client::{Receiver, bounded};
 use std::path::PathBuf;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(super) async fn load_desktop_snapshot(
     store: &Store,
     directory: &std::path::Path,
@@ -75,9 +75,9 @@ pub(super) struct Persistence {
     pub file_draft_read_error: bool,
     pub partial: bool,
     pub store: Option<Store>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) profile_policy: Option<RestorePolicy>,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     resetting_profile: Option<Receiver<(bool, ClearOutcome)>>,
     #[cfg(not(target_arch = "wasm32"))]
     layout_dir: Option<PathBuf>,
@@ -120,9 +120,9 @@ impl Persistence {
             file_draft_read_error: false,
             partial: false,
             store: None,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
             profile_policy: None,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
             resetting_profile: None,
             #[cfg(not(target_arch = "wasm32"))]
             layout_dir: None,
@@ -164,13 +164,13 @@ impl Persistence {
         let Some(directory) = directory else {
             return;
         };
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         let window_storage = crate::platform::window_restore::window_storage(&directory);
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         let layout_dir = window_storage
             .as_ref()
             .map_or_else(|| directory.clone(), |(path, _, _, _)| path.clone());
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let layout_dir = directory.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -185,24 +185,21 @@ impl Persistence {
         self.loading = true;
         crate::platform::spawn(async move {
             let result = async {
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                #[cfg(not(any(target_arch = "wasm32", mobile)))]
                 let store = match window_storage {
                     Some((path, profile, leader, primary)) => {
                         Store::open_window(path, profile, leader, primary).await?
                     }
                     None => Store::open(directory).await?,
                 };
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let store = Store::open(directory).await?;
                 #[cfg(target_arch = "wasm32")]
                 let store = Store::open().await?;
                 let restore_enabled = store.restore_enabled().await.ok();
                 let (snapshot, drafts) = match restore_enabled {
                     Some(true) => {
-                        #[cfg(all(
-                            not(test),
-                            not(any(target_arch = "wasm32", target_os = "android"))
-                        ))]
+                        #[cfg(all(not(test), not(any(target_arch = "wasm32", mobile))))]
                         let snapshot = {
                             let sources = crate::host::tauri_client_state_sources(&layout_dir);
                             match load_desktop_snapshot(&store, &layout_dir, sources).await {
@@ -213,7 +210,7 @@ impl Persistence {
                                 Err(err) => Err(err),
                             }
                         };
-                        #[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
+                        #[cfg(any(test, target_arch = "wasm32", mobile))]
                         let snapshot = load_snapshot(&store).await;
                         let drafts = store.load_file_drafts().await;
                         (snapshot, drafts)
@@ -579,7 +576,7 @@ impl Persistence {
         ));
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) fn poll_profile_policy(
         &mut self,
         revision: u64,
@@ -1077,7 +1074,7 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
     super::state::settle_prompt_receipts_for_finish(s);
     super::capture_files_mode(s);
     super::capture(s);
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     crate::settings::startup_state::wait_for_flight(s, std::time::Duration::from_secs(5));
     if let Some(mut ui) = s.workspace.take() {
         ui.openings.close();

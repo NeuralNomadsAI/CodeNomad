@@ -7,19 +7,19 @@ use codenomad_client::{
 };
 
 impl SharedSideCars {
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub(in crate::settings) fn has_unconfirmed(&self) -> bool {
         self.uncertain.is_some()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub(in crate::settings) fn has_unacknowledged_unconfirmed(&self) -> bool {
         self.uncertain
             .as_ref()
             .is_some_and(|u| !u.close_warning_acknowledged)
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub(in crate::settings) fn acknowledge_close_warning(&mut self) {
         if let Some(uncertain) = &mut self.uncertain {
             uncertain.close_warning_acknowledged = true;

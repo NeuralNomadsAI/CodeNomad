@@ -515,7 +515,7 @@ pub(super) struct Speech {
 }
 
 impl Speech {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.conversation.has_unresolved_write()
     }
@@ -536,7 +536,7 @@ impl Speech {
         self.conversation.clear_secrets();
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn suspend_for_auth(&mut self) {
         self.close();
         self.owner = None;

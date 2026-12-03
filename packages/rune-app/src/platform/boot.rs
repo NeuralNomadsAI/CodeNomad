@@ -26,12 +26,12 @@ type OwnerWorker = (
 #[derive(Default)]
 struct Workers {
     owners: Vec<OwnerWorker>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     attach_holds: Vec<Arc<Mutex<Option<crate::host::AttachHold>>>>,
 }
 impl Workers {
     fn finish(self, force: bool) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         for hold in self.attach_holds {
             if let Ok(mut slot) = hold.lock() {
                 *slot = None;
@@ -55,9 +55,9 @@ fn workers() -> &'static Mutex<Workers> {
 }
 pub fn finish() {
     let pending = std::mem::take(&mut *workers().lock().unwrap());
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let force = super::updater::has_pending_install() || super::automation::has_pending_relaunch();
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let force = false;
     pending.finish(force);
 }
@@ -68,9 +68,9 @@ pub struct LocalHost {
     stopping: Arc<AtomicBool>,
     commands: Option<mpsc::Sender<HostCommand>>,
     state_directory: Option<PathBuf>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     attach_scope: Option<String>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     attach_hold: Option<Arc<Mutex<Option<crate::host::AttachHold>>>>,
 }
 impl LocalHost {
@@ -80,11 +80,11 @@ impl LocalHost {
     pub fn state_directory(&self) -> Option<PathBuf> {
         self.state_directory.clone()
     }
-    #[cfg(all(test, not(target_os = "android")))]
+    #[cfg(all(test, not(mobile)))]
     pub(crate) fn attached(scope_id: Option<String>) -> Self {
         Self::attached_with_hold(scope_id, None)
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     fn attached_with_hold(
         scope_id: Option<String>,
         attach_hold: Option<Arc<Mutex<Option<crate::host::AttachHold>>>>,
@@ -109,7 +109,7 @@ impl LocalHost {
                 .ok()
                 .map(|()| receiver);
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Some(scope) = self.attach_scope.clone() {
             let (reply, receiver) = codenomad_client::bounded(1);
             let _ = std::thread::Builder::new()
@@ -158,9 +158,9 @@ impl LocalHost {
             stopping,
             commands: Some(commands),
             state_directory: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             attach_scope: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             attach_hold: None,
         }
     }
@@ -176,7 +176,7 @@ impl Drop for LocalHost {
         if let Some(commands) = &self.commands {
             let _ = commands.send(HostCommand::Stop { force: false });
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Some(hold) = self.attach_hold.take()
             && let Ok(mut slot) = hold.lock()
         {
@@ -290,7 +290,7 @@ fn resolve_boot_plan(inputs: BootInputs<'_>) -> Option<Result<BootPlan>> {
     Some(Ok(BootPlan::Desktop { executable }))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn connect_attach_target(
     target: &codenomad_host_process::AttachTarget,
 ) -> std::io::Result<Backend> {
@@ -306,7 +306,7 @@ fn connect_attach_target(
     Ok(backend)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn attach_target_for_backend(
     backend: &Backend,
     cookie_name: &str,
@@ -326,13 +326,13 @@ fn attach_target_for_backend(
     target.is_valid().then_some(target)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 enum DesktopAcquisition<T> {
     Owned(T),
     Attached(codenomad_host_process::AttachTarget),
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn acquire_or_attach_desktop<T>(
     wait_timeout: std::time::Duration,
     idle_timeout: std::time::Duration,
@@ -389,7 +389,7 @@ fn acquire_or_attach_desktop<T>(
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn attach_with_hold(
     attach_lock: Option<&std::path::Path>,
     attach_scope: Option<&str>,
@@ -429,10 +429,10 @@ fn run_owner_loop<C>(
     ctx: &mut C,
     rx: &mpsc::Receiver<HostCommand>,
     force_stop: &AtomicBool,
-    #[cfg(not(target_os = "android"))] keep_alive_while_attached: bool,
-    #[cfg(not(target_os = "android"))] poll_interval: std::time::Duration,
-    #[cfg(not(target_os = "android"))] mut has_attached: impl FnMut() -> bool,
-    #[cfg(not(target_os = "android"))] mut try_retire: impl FnMut() -> bool,
+    #[cfg(not(mobile))] keep_alive_while_attached: bool,
+    #[cfg(not(mobile))] poll_interval: std::time::Duration,
+    #[cfg(not(mobile))] mut has_attached: impl FnMut() -> bool,
+    #[cfg(not(mobile))] mut try_retire: impl FnMut() -> bool,
     mut child_exited: impl FnMut(&mut C) -> bool,
     mut on_renew: impl FnMut(&mut C, codenomad_client::Sender<crate::host::ManagedRenewal>),
 ) {
@@ -447,9 +447,9 @@ fn run_owner_loop<C>(
             Err(_) => break,
         }
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let _ = forced;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if keep_alive_while_attached && !forced && !force_stop.load(Ordering::SeqCst) {
         loop {
             while !force_stop.load(Ordering::SeqCst) && !child_exited(ctx) && has_attached() {
@@ -474,15 +474,15 @@ fn run_owner_loop<C>(
             }
         }
     }
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let _ = &mut child_exited;
 }
 
 pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let pending_attach = super::launch::take_pending_attach();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     let attach_scope = super::launch::current_attach_scope();
     let plan = resolve_boot_plan(BootInputs {
         backend: super::setting("RUNE_BACKEND"),
@@ -495,7 +495,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
         args: &args,
         current_exe: std::env::current_exe().ok(),
     })?;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     if matches!(plan, Ok(BootPlan::Desktop { .. })) {
         super::launch::mark_desktop_managed();
     }
@@ -508,7 +508,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
     let registry_commands = commands.clone();
     let worker = std::thread::spawn(move || {
         let result = plan.and_then(|plan| {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let is_desktop = matches!(plan, BootPlan::Desktop { .. });
             let config = match plan {
                 BootPlan::Isolated(request) => {
@@ -521,9 +521,9 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 }
                 BootPlan::Desktop { executable } => crate::host::LaunchConfig::desktop(executable)?,
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let attach_lock = config.attach_lock().map(PathBuf::from);
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if is_desktop
                 && let Some(target) = pending_attach
                 && let Some((backend, attached)) = attach_with_hold(
@@ -541,9 +541,9 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             let state_directory = config.state_directory();
             let controller = crate::host::Controller::default();
             let child_cancel = Arc::new(AtomicBool::new(false));
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let cookie_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let mut child = if is_desktop {
                 if let Some(scope_ref) = attach_scope.as_deref() {
                     loop {
@@ -622,19 +622,19 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             } else {
                 controller.launch_cancellable(config, &stopping, || {})?
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let mut child = controller.launch_cancellable(config, &stopping, || {})?;
             if stopping.load(Ordering::SeqCst) {
                 child_cancel.store(true, Ordering::SeqCst);
                 drop(rx);
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 if is_desktop {
                     super::launch::release_desktop_owner();
                 }
                 let _ = child.stop();
                 return Ok(());
             }
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if let Ok(mut slot) = cookie_slot.lock() {
                 *slot = Some(child.cookie_name().to_owned());
             }
@@ -643,7 +643,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 Err(err) => {
                     child_cancel.store(true, Ordering::SeqCst);
                     drop(rx);
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     if is_desktop {
                         super::launch::release_desktop_owner();
                     }
@@ -651,7 +651,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                     return Err(err.into());
                 }
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if is_desktop {
                 let state = attach_target_for_backend(&backend, child.cookie_name()).map_or(
                     codenomad_host_process::AttachState::Inactive,
@@ -664,31 +664,31 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                 stopping: stopping.clone(),
                 commands: Some(commands),
                 state_directory,
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 attach_scope: None,
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 attach_hold: None,
             };
             if out.send_blocking(Ok((backend, guard))).is_ok() {
                 wake();
                 // Dropping the UI guard only signals; shutdown waits stay on this owner worker.
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let keep_alive = is_desktop && attach_lock.is_some();
                 run_owner_loop(
                     &mut child,
                     &rx,
                     &force_stop,
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     keep_alive,
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     std::time::Duration::from_millis(50),
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     || {
                         attach_lock
                             .as_deref()
                             .is_some_and(crate::host::has_attached_windows)
                     },
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(mobile))]
                     || {
                         let previous = super::launch::take_owner_attach_for_retire();
                         if attach_lock
@@ -710,7 +710,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                                 .renew_managed_session(&child_cancel)
                                 .unwrap_or(crate::host::ManagedRenewal::Denied)
                         };
-                        #[cfg(not(target_os = "android"))]
+                        #[cfg(not(mobile))]
                         if is_desktop {
                             match renewed {
                                 crate::host::ManagedRenewal::Renewed(ref refreshed) => {
@@ -736,7 +736,7 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             }
             child_cancel.store(true, Ordering::SeqCst);
             drop(rx);
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if is_desktop {
                 super::launch::release_desktop_owner();
             }
@@ -806,9 +806,9 @@ mod tests {
             stopping: stopping.clone(),
             commands: Some(commands),
             state_directory: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             attach_scope: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             attach_hold: None,
         });
         assert!(stopping.load(Ordering::SeqCst));
@@ -818,7 +818,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn attached_local_host_connects_valid_loopback_targets_and_rejects_foreign_urls() {
         let target = codenomad_host_process::AttachTarget {
@@ -854,7 +854,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn concurrent_double_click_waits_through_none_and_wait_until_owner_publishes_or_exits() {
         use codenomad_host_process::{AttachProbe, AttachTarget};
@@ -992,14 +992,14 @@ mod tests {
         });
         Workers {
             owners: vec![(stopping, force_stop, commands, worker)],
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             attach_holds: Vec::new(),
         }
         .finish(false);
         assert_eq!(result.try_recv(), Ok(()));
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn owner_keeps_server_alive_while_attached_windows_hold_lock_and_stops_when_last_closes() {
         let dir = std::env::temp_dir().join(format!(
@@ -1108,7 +1108,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn attach_with_hold_falls_back_and_releases_hold_when_owner_vanishes() {
         let dir = std::env::temp_dir().join(format!(
@@ -1149,7 +1149,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     #[test]
     fn acquire_or_attach_desktop_aborts_promptly_when_stopping_is_signalled() {
         let stopping = Arc::new(AtomicBool::new(false));

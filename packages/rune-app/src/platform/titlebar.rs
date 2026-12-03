@@ -154,13 +154,13 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let app = crate::platform::automation::attach(app).on_open_url(crate::launcher::open_url);
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let app = if super::window_restore::open_inactive() {
         app.open_inactive()
     } else {
         app
     };
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let app = if super::window_restore::profile_directory().is_some() {
         app.on_placement(|_, placement, _| {
             super::window_placement::observe(shell::captured_window_placement(placement));
@@ -169,7 +169,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     } else {
         app
     };
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     {
         let handle = app.handle();
         let updates = handle.clone();
@@ -183,7 +183,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             },
         );
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
     let app = app.app_id(crate::platform::notifications_desktop::desktop_id());
     #[cfg(target_os = "windows")]
     let app = {
@@ -216,7 +216,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             #[cfg(target_os = "macos")]
             let bar = shell::MenuBar::new(menus.clone());
             crate::platform::automation::on_ready();
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             {
                 crate::platform::window_placement::attach(window.clone());
                 super::window_restore::ready(window);
@@ -225,15 +225,15 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             handle.update(move |s, _| {
                 #[cfg(target_os = "macos")]
                 native_macos::attach(s, bar);
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 crate::settings::register_opener(s, window.clone());
                 s.notifications.attach_window(window.clone());
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 {
                     crate::preview::attach_window(s, window.clone());
                     crate::platform::launch::attach(s, window);
                 }
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 crate::preview::attach_window(s, window);
             });
         })

@@ -11,6 +11,8 @@ pub(crate) struct SessionPreview {
     pub(crate) target_url: String,
     pub(crate) resolved_url: String,
     pub(crate) proxy_token: Option<String>,
+    /// Released instead of the token when a saved server's host issued the preview.
+    pub(super) proxy_capability: Option<String>,
     pub(crate) proxy_backend: Option<Backend>,
     pub(crate) proxy_request_id: u64,
     pub(crate) address: TextEdit,
@@ -37,6 +39,7 @@ impl SessionPreview {
             },
             target_url: url,
             proxy_token: None,
+            proxy_capability: None,
             proxy_backend: None,
             proxy_request_id: 0,
             native_can_back: false,

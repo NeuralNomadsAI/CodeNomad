@@ -17,11 +17,11 @@ pub(crate) mod notification_badge;
 pub(crate) mod notification_permission;
 #[cfg(any(
     target_os = "macos",
-    all(unix, not(target_os = "macos"), not(target_os = "android")),
+    all(unix, not(target_os = "macos"), not(mobile)),
     test
 ))]
 pub(crate) mod notifications_desktop;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) mod window_restore;
 #[cfg(target_os = "windows")]
 pub(crate) use codenomad_windows_notifications as notifications;
@@ -49,6 +49,8 @@ pub(crate) mod workspace_open;
 pub(crate) use connection::configured_target;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod host;
+#[cfg(mobile)]
+mod mobile_install;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updater;
 use std::{future::Future, time::Duration};
@@ -478,10 +480,18 @@ pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bo
         )
     }
 }
+/// The note a phone shows where voice is unavailable.
+pub(crate) const VOICE_UNAVAILABLE: &str = if cfg!(target_os = "android") {
+    "settings.voice.android.unavailable"
+} else {
+    "settings.voice.unavailable"
+};
+
 pub fn attachment_export_available() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        true
+        // Limit: Rune's iOS host has no save dialog yet.
+        !cfg!(target_os = "ios")
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -668,11 +678,11 @@ pub fn default_backend() -> String {
     if let Some(base) = setting("RUNE_BACKEND") {
         return base;
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(mobile, target_os = "ios"))]
     {
         String::new()
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile, target_os = "ios")))]
     {
         "http://127.0.0.1:3000/".into()
     }
@@ -687,7 +697,7 @@ pub fn default_backend() -> String {
 pub fn has_flag(flag: &str) -> bool {
     std::env::args().any(|arg| arg == flag)
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub fn preferences_window<S: 'static>(
     owner: &crate::State,
     spec: rune::AppSpec<S>,
@@ -710,12 +720,12 @@ pub fn preferences_window<S: 'static>(
 
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_file;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) mod preferences_placement;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod window_placement;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub fn preferences_save_warning(
     locale: &'static str,
     view: fn(&&'static str, &mut rune::Cx<&'static str>) -> rune::El,
@@ -757,7 +767,7 @@ pub fn scene_is(name: &str) -> bool {
 /// and a phone's folders aren't the server's: there the launcher lists the server's own
 /// (`launcher/folders.rs`).
 pub fn folder_picker_available() -> bool {
-    cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+    cfg!(not(any(target_arch = "wasm32", mobile)))
 }
 pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
     #[cfg(not(target_arch = "wasm32"))]

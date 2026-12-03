@@ -1,8 +1,8 @@
 mod draft_blobs;
 mod file_drafts;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 mod profile_policy;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) mod windows;
 
 use super::*;
@@ -15,17 +15,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 const TAURI_IMPORT_BLOCKED: &str = "tauri-import-blocked";
 
 pub struct Files {
     directory: PathBuf,
     lock: File,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     restore_profile: Option<PathBuf>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     primary_window: bool,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     profile_generation: std::sync::Mutex<String>,
     keep_window: Option<PathBuf>,
 }
@@ -66,7 +66,7 @@ fn plain(path: &Path, directory: bool) -> Result<()> {
 impl Files {
     // The host supplies its owned profile directory after successful bootstrap.
     pub fn open(directory: PathBuf) -> Result<Self> {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             // Same-process Activity recreation can briefly overlap with a trailing background
             // store flush; wait briefly on `WouldBlock` instead of permanently stranding `Store`.
@@ -104,11 +104,11 @@ impl Files {
         Ok(Self {
             directory,
             lock,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             restore_profile: None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             primary_window: false,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             profile_generation: Default::default(),
             keep_window: None,
         })
@@ -118,8 +118,8 @@ impl Files {
         if !directory.is_absolute() {
             return Err("absolute state directory required".into());
         }
-        #[cfg(target_os = "android")]
-        if let Some(app_dir) = crate::platform::paired_device::android_app_data_dir()
+        #[cfg(mobile)]
+        if let Some(app_dir) = crate::platform::paired_device::mobile_app_data_dir()
             && (directory == app_dir || directory.parent() == Some(app_dir.as_path()))
             && let Some(files_dir) = app_dir.parent()
             && let Some(pkg_root) = files_dir.parent()
@@ -201,7 +201,7 @@ impl Files {
         }
     }
     pub(super) fn restore_enabled(&self) -> Result<bool> {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Some(profile) = &self.restore_profile {
             let policy = windows::policy(profile)?;
             return Ok(policy.enabled && self.accepts_policy(&policy));
@@ -297,7 +297,7 @@ impl Files {
             file.write_all(bytes)?;
             file.sync_all()?;
             drop(file);
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             if let Some(profile) = &self.restore_profile
                 && matches!(
                     name,
@@ -334,14 +334,14 @@ impl Files {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     fn accepts_policy(&self, policy: &windows::RestorePolicy) -> bool {
         self.profile_generation
             .lock()
             .is_ok_and(|generation| *generation == policy.generation)
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     fn accept_policy(&self, policy: windows::RestorePolicy) -> Result<()> {
         if self.load_file("window-policy.json", 128)?.as_deref()
             != Some(policy.generation.as_bytes())
@@ -420,7 +420,7 @@ pub struct Store {
     manages_profile: bool,
     state_lock: std::sync::Arc<std::sync::Mutex<()>>,
     file_drafts_lock: std::sync::Arc<std::sync::Mutex<()>>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     preferences_frame_lock: std::sync::Arc<std::sync::Mutex<()>>,
     staged: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     staged_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -430,7 +430,7 @@ pub struct Store {
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 mod android_unconfirmed {
     use super::*;
     use std::sync::{
@@ -456,7 +456,7 @@ mod android_unconfirmed {
     #[cfg(test)]
     static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn current_generation() -> u64 {
         STARTUP_GEN.load(Ordering::SeqCst)
     }
@@ -486,9 +486,9 @@ mod android_unconfirmed {
                 .clone()
                 .ok_or_else(|| "state store unavailable".into());
         }
-        #[cfg(all(target_os = "android", not(test)))]
+        #[cfg(all(mobile, not(test)))]
         {
-            crate::platform::paired_device::android_app_data_dir()
+            crate::platform::paired_device::mobile_app_data_dir()
                 .ok_or_else(|| "state store unavailable".into())
         }
     }
@@ -638,32 +638,32 @@ mod android_unconfirmed {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(crate) fn android_startup_generation() -> u64 {
     android_unconfirmed::current_generation()
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(crate) fn begin_android_startup_check() -> u64 {
     android_unconfirmed::begin_startup()
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(crate) async fn persist_unconfirmed_preference_writes(admitted_gen: u64) -> Result<()> {
     android_unconfirmed::persist(admitted_gen).await
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(crate) async fn peek_unconfirmed_preference_writes_async(generation: u64) -> bool {
     android_unconfirmed::peek_startup(generation).await
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(crate) fn acknowledge_startup_unconfirmed_warning(generation: u64) {
     android_unconfirmed::acknowledge_startup(generation);
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 pub(crate) fn clear_unconfirmed_preference_writes() {
     android_unconfirmed::clear();
 }
@@ -676,7 +676,7 @@ pub(crate) fn reset_android_unconfirmed_dir_for_test(dir: Option<PathBuf>) {
 #[derive(Default)]
 struct ProfileControl {
     files: Option<std::sync::Arc<Files>>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     next_attempt: Option<std::time::Instant>,
 }
 
@@ -763,13 +763,13 @@ impl Store {
         })
         .await?
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn preferences_frame(&self) -> Option<Vec<u8>> {
         let _guard = self.preferences_frame_lock.lock().ok()?;
         self.files.load_file("preferences.json", 512).ok().flatten()
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn save_preferences_frame(&self, bytes: &[u8]) -> Result<()> {
         let _guard = self
             .preferences_frame_lock
@@ -782,7 +782,7 @@ impl Store {
         Self::open_inner(directory, None, false, true).await
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) async fn open_window(
         directory: PathBuf,
         profile: PathBuf,
@@ -796,7 +796,7 @@ impl Store {
         if self.manages_profile {
             return true;
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if let Some(profile) = &self.files.restore_profile
             && let Ok(mut control) = self.profile_control.lock()
         {
@@ -819,7 +819,7 @@ impl Store {
         self.profile_control.lock().ok()?.files.clone()
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) fn refresh_profile_control(&self) {
         if self.files.restore_profile.is_some()
             && let Ok(mut control) = self.profile_control.lock()
@@ -845,12 +845,12 @@ impl Store {
                 let separate_profile = restore_profile
                     .as_ref()
                     .filter(|profile| *profile != &files.directory);
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let profile_control = {
                     let _ = leads_profile;
                     None
                 };
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let profile_control = separate_profile
                     .filter(|_| primary || leads_profile)
                     .and_then(|profile| Files::open(profile.clone()).ok());
@@ -862,12 +862,12 @@ impl Store {
                         files.directory.clone()
                     }
                 });
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 {
                     files.primary_window = primary;
                     files.restore_profile = restore_profile;
                 }
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 if let Some(profile) = &files.restore_profile
                     && let Ok((policy, registered)) =
                         windows::window_policy(profile, &files.directory, primary)
@@ -910,7 +910,7 @@ impl Store {
             manages_profile,
             state_lock: Default::default(),
             file_drafts_lock: Default::default(),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             preferences_frame_lock: Default::default(),
             staged: Default::default(),
             staged_seq: Default::default(),
@@ -920,7 +920,7 @@ impl Store {
         };
         Ok(store)
     }
-    #[cfg(any(not(target_os = "android"), test))]
+    #[cfg(any(not(mobile), test))]
     pub async fn load(&self) -> Result<Option<Vec<u8>>> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
@@ -939,7 +939,7 @@ impl Store {
         })
         .await?
     }
-    #[cfg(all(not(test), not(target_os = "android")))]
+    #[cfg(all(not(test), not(mobile)))]
     pub(crate) async fn hydrate_draft_snapshot(
         &self,
         bytes: Vec<u8>,
@@ -952,7 +952,7 @@ impl Store {
         })
         .await?
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     pub(crate) async fn load_or_import(
         &self,
         import: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
@@ -1047,12 +1047,12 @@ impl Store {
                     *staged = None;
                 }
                 // An explicit clear must not resurrect the old Tauri snapshot on the next launch.
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let blocked = files.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok()
                     && profile_control.is_none_or(|profile| {
                         profile.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok()
                     });
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let blocked = true;
                 let state_ok = blocked
                     && files.remove_file("state.json").is_ok()
@@ -1060,7 +1060,7 @@ impl Store {
                 let state_ok = profile_control.is_none_or(|profile| {
                     profile.remove_file("state.json").is_ok() && profile.clear_blobs().is_ok()
                 }) && state_ok;
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(mobile))]
                 let state_ok = if clear_registry {
                     windows::clear(
                         &profile_control.unwrap_or(files).directory,
@@ -1077,7 +1077,7 @@ impl Store {
                 } else {
                     true
                 } && state_ok;
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 let _ = clear_registry;
                 let outlines_ok = files.remove_file("outlines-v1.json").is_ok();
                 let outlines_ok = profile_control

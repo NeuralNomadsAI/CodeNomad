@@ -66,8 +66,8 @@ impl Speech {
     }
 
     fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
-        if cfg!(target_os = "android") {
-            return t("settings.voice.android.unavailable");
+        if cfg!(mobile) {
+            return t(crate::platform::VOICE_UNAVAILABLE);
         }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
@@ -118,8 +118,8 @@ impl Speech {
         server_loaded: bool,
         server_failed: bool,
     ) -> &'static str {
-        if cfg!(target_os = "android") {
-            return t("settings.voice.android.unavailable");
+        if cfg!(mobile) {
+            return t(crate::platform::VOICE_UNAVAILABLE);
         }
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");
@@ -621,7 +621,7 @@ impl Speech {
         );
 
         let compatibility_warning = self.loaded_capabilities().and_then(|c| {
-            if cfg!(target_os = "android") {
+            if cfg!(mobile) {
                 return None;
             }
             if !c.available || !c.tts_configured || !c.supports_tts {
@@ -632,7 +632,7 @@ impl Speech {
                     Some(t("settings.speech.compatibility.streamingUnavailable").to_owned())
                 }
                 SpeechPlaybackSupport::BrowserStreamingUnavailable => {
-                    Some(streaming_format_warning(cfg!(target_os = "android")))
+                    Some(streaming_format_warning(cfg!(mobile)))
                 }
                 _ => None,
             }

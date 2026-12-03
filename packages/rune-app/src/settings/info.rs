@@ -64,14 +64,14 @@ pub(super) struct Info {
     updater_trigger: bool,
     #[cfg(not(target_arch = "wasm32"))]
     install_requested: bool,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     apk_open: Option<(String, Receiver<Result<bool, String>>)>,
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     announced: [Option<&'static str>; 4],
 }
 
 impl Info {
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn announce(&mut self, prefs: &Preferences, tx: &mut rune::Tx) {
         let notices = [
             self.release_open
@@ -170,7 +170,9 @@ impl Info {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
-            let enabled = !cfg!(test) && !rune_theme_codenomad::shell::is_headless();
+            // iOS installs come from outside the app: no update check or status there.
+            let enabled =
+                !cfg!(any(test, target_os = "ios")) && !rune_theme_codenomad::shell::is_headless();
             changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
         changed
@@ -323,7 +325,7 @@ impl Info {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn can_check_feed(&self, meta: &Value) -> bool {
-        meta.is_object() || cfg!(target_os = "android") && self.owner.is_none()
+        meta.is_object() || cfg!(mobile) && self.owner.is_none()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -360,14 +362,14 @@ impl Info {
                 _ => {}
             }
         }
-        if cfg!(target_os = "android") {
+        if cfg!(mobile) {
             (None, None, false)
         } else {
             (latest, link, false)
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     fn check_apk_feed(&mut self, prefs: &Preferences, url: &str) -> bool {
         if super::refuse_external_activation() {
             return true;
@@ -403,7 +405,7 @@ impl Info {
         true
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn poll_apk_open<S: 'static>(
         &mut self,
         prefs: &Preferences,
@@ -485,7 +487,7 @@ impl Info {
         let updater_busy = self.updater_check.is_some() || self.updater_install.is_some();
         #[cfg(target_arch = "wasm32")]
         let updater_busy = false;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let updater_busy = updater_busy || self.apk_open.is_some();
         let busy = self.flight.is_some() || prefs.update_feed_pending() || updater_busy;
         let (latest, download_link, can_install) = self.update_release(value);
@@ -498,7 +500,7 @@ impl Info {
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
         let ui = value_text(&value["ui"]["version"]);
         #[cfg(not(target_arch = "wasm32"))]
-        let ui = if cfg!(target_os = "android") {
+        let ui = if cfg!(mobile) {
             Some(platform::updater::current_app_version())
         } else {
             ui.or_else(|| Some(platform::updater::current_app_version()))
@@ -546,10 +548,10 @@ impl Info {
             }
         } else if let Some(url) = download_link {
             has_download_button = true;
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let download_prefs = shared.clone();
             update_actions = update_actions.child(layout::button_tx(
-                t(if cfg!(target_os = "android") {
+                t(if cfg!(mobile) {
                     "settings.info.updates.downloadApk"
                 } else {
                     "settings.info.updates.download"
@@ -557,7 +559,7 @@ impl Info {
                 busy || self.failed,
                 move |s: &mut S, tx| {
                     if let Some(info) = access(s) {
-                        #[cfg(target_os = "android")]
+                        #[cfg(mobile)]
                         if info.check_apk_feed(&download_prefs.borrow(), &url) {
                             return;
                         }
@@ -590,7 +592,7 @@ impl Info {
         update_actions = update_actions.child(
             layout::button(
                 t("settings.info.updates.refresh"),
-                busy || !prefs.can_retry() && !cfg!(target_os = "android"),
+                busy || !prefs.can_retry() && !cfg!(mobile),
                 move |s: &mut S| {
                     if let Some(info) = access(s) {
                         info.refresh = true;

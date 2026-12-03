@@ -137,7 +137,7 @@ fn closing_cancels_the_in_flight_offer_http_read() {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 #[test]
 fn a_close_request_wins_over_the_checked_offer_in_the_same_frame() {
     platform::block_on(async {
@@ -351,7 +351,7 @@ fn opencode_binary_selection_add_remove_and_fresh_list_fencing() {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 #[test]
 fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
     platform::block_on(async {
@@ -778,7 +778,7 @@ fn opencode_binary_preflight_503_recovers_and_remove_clears_failed_selection() {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 #[test]
 fn opencode_login_start_single_initial_read_and_reconnect_reload() {
     platform::block_on(async {

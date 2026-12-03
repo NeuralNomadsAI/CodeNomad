@@ -125,7 +125,7 @@ pub(super) fn acquire(config: &LaunchConfig) -> io::Result<Option<DesktopLease>>
     acquire_at(path, true).map(Some)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
     match acquire_at(path, false) {
         Ok(_) => Some(false),
@@ -137,13 +137,13 @@ pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
 
 /// Shared OS file lock held by each attached secondary desktop window while connected to the
 /// owner's managed server. Released automatically on drop or process exit/crash.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 #[derive(Debug)]
 pub(crate) struct AttachHold {
     file: File,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 impl Drop for AttachHold {
     fn drop(&mut self) {
         // Release explicitly before close; Unix forks can briefly duplicate descriptors.
@@ -151,7 +151,7 @@ impl Drop for AttachHold {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn open_shared_lock_file(path: &Path, create: bool) -> io::Result<File> {
     let parent = path
         .parent()
@@ -198,7 +198,7 @@ fn open_shared_lock_file(path: &Path, create: bool) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
     let file = open_shared_lock_file(path, true)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
@@ -214,12 +214,12 @@ pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn has_attached_windows(path: &Path) -> bool {
     presence_in_use(path).unwrap_or(false)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub(crate) fn presence_in_use(path: &Path) -> Option<bool> {
     let file = match open_shared_lock_file(path, false) {
         Ok(file) => file,

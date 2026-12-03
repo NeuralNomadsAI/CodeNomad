@@ -57,7 +57,7 @@ pub(super) struct State {
         Receiver<(std::result::Result<LoginStartState, LoginStartError>, bool)>,
     )>,
     pending_write_error: Option<LoginStartError>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     unconfirmed: bool,
     needs_reload: bool,
     info_open: bool,
@@ -82,12 +82,12 @@ impl State {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.write_flight.is_some() || self.pending_write_error.is_some() || self.unconfirmed
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub(super) fn set_unconfirmed(&mut self, unconfirmed: bool) {
         self.unconfirmed = unconfirmed;
     }
@@ -109,13 +109,13 @@ impl State {
         let authority = backend.map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let unconfirmed = self.unconfirmed || self.write_flight.is_some();
             *self = Self {
                 authority: authority.map(str::to_owned),
                 relayed: backend.is_some_and(|backend| backend.client.relayed()),
                 transport_epoch: epoch,
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 unconfirmed,
                 ..Self::default()
             };
@@ -152,31 +152,31 @@ impl State {
                             self.status = Some(state);
                             self.failure = None;
                             self.pending_write_error = None;
-                            #[cfg(target_os = "android")]
+                            #[cfg(mobile)]
                             {
                                 self.unconfirmed = false;
                             }
                             self.needs_reload = false;
                         }
                         Err(LoginStartError::Relay(relay)) if self.relayed => {
-                            #[cfg(target_os = "android")]
+                            #[cfg(mobile)]
                             {
                                 self.unconfirmed = false;
                             }
-                            #[cfg(not(target_os = "android"))]
+                            #[cfg(not(mobile))]
                             let _ = dispatched;
                             self.relay_failure = Some(relay);
                             self.pending_write_error = None;
                             self.needs_reload = false;
                         }
                         Err(error) => {
-                            #[cfg(target_os = "android")]
+                            #[cfg(mobile)]
                             if dispatched && error != LoginStartError::UnsupportedBinary {
                                 self.unconfirmed = true;
                             } else {
                                 self.unconfirmed = false;
                             }
-                            #[cfg(not(target_os = "android"))]
+                            #[cfg(not(mobile))]
                             let _ = dispatched;
                             // Reload actual host state after a refused change; keep the cause unless
                             // reading the host state also fails.
@@ -193,7 +193,7 @@ impl State {
                 _ => {
                     // Transport dropped or reconnected while the POST was in flight: ignore the
                     // pre-reconnect response and force an authoritative follow-up GET once online.
-                    #[cfg(target_os = "android")]
+                    #[cfg(mobile)]
                     {
                         self.unconfirmed = true;
                     }
@@ -215,7 +215,7 @@ impl State {
                 match result {
                     Ok(state) => {
                         self.status = Some(state);
-                        #[cfg(target_os = "android")]
+                        #[cfg(mobile)]
                         {
                             self.unconfirmed = false;
                         }
@@ -327,15 +327,15 @@ impl State {
         self.pending_write_error = None;
         let (out, rx) = bounded(1);
         self.write_flight = Some((seq, rx));
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok =
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
                     .is_ok();
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             let outcome = if !marker_ok {
                 (Err(LoginStartError::Failed), false)

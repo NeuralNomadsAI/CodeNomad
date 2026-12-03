@@ -213,7 +213,7 @@ impl Controls {
         }
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn discard_palette(&self) {
         self.palette_choice.set(None);
     }
@@ -659,7 +659,7 @@ impl Controls {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,

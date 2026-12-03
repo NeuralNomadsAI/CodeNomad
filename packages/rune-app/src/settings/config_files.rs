@@ -71,12 +71,12 @@ impl Editor {
         self.write.is_some()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.busy() || !self.unconfirmed_writes.is_empty()
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(mobile, test))]
     pub fn acknowledge_unconfirmed_write(&mut self) {
         self.unconfirmed_writes.clear();
     }
@@ -94,7 +94,7 @@ impl Editor {
             .insert(file_id.to_owned(), submitted.to_owned());
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn discard_draft(&mut self) {
         if let Some(original) = &self.original {
             self.draft = TextEdit::new(original);
@@ -577,7 +577,7 @@ impl Editor {
         self.write = Some((id.clone(), payload.clone(), inbox));
         self.notice = None;
         self.saved_notice = false;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
             let same_server = || {
@@ -593,7 +593,7 @@ impl Editor {
                     && backend.client.stream_drop_epoch() == prepared_stream_epoch
                     && same_server()
             };
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok = if still_authorized() {
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
@@ -601,7 +601,7 @@ impl Editor {
             } else {
                 false
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             // Re-attest live HTTP routing right before sending the draft when attestation is
             // tracked; the server HTTP route has no server-id precondition header, so a fresh

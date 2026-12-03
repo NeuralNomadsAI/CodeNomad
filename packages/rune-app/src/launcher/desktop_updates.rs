@@ -80,7 +80,7 @@ impl DesktopUpdates {
 
     pub(super) fn observe_feed(&mut self, saved: Option<&str>, available: bool) -> bool {
         let feed = updater::resolve_feed(saved);
-        if cfg!(target_os = "android") && available && self.feed.is_some_and(|last| last != feed) {
+        if cfg!(mobile) && available && self.feed.is_some_and(|last| last != feed) {
             self.feed = None;
             self.offer = None;
             self.offer_feed_confirmed = false;
@@ -104,7 +104,7 @@ impl DesktopUpdates {
 
     pub(crate) fn offer(&self) -> Option<UpdateOffer> {
         let offer = self.offer.as_ref()?;
-        if cfg!(target_os = "android") {
+        if cfg!(mobile) {
             self.apk_offer(&offer.version)?;
         }
         Some(UpdateOffer {
@@ -282,7 +282,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .set_source(source.as_ref().map(|b| b.client_id.as_str()));
     let mut notice = None;
     let mut fallback = None;
-    let previous_apk = if cfg!(target_os = "android") {
+    let previous_apk = if cfg!(mobile) {
         s.desktop_updates
             .offer
             .as_ref()
@@ -292,7 +292,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let result = s.desktop_updates.finish();
     let changed = result.is_some();
-    if cfg!(target_os = "android")
+    if cfg!(mobile)
         && let Some((_, confirmed, result)) = &result
     {
         let delay =
@@ -327,7 +327,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             fallback = announced;
         }
     }
-    if cfg!(target_os = "android")
+    if cfg!(mobile)
         && notice.is_none()
         && let Some((_, true, CheckResult::Available(offer))) = &result
         && previous_apk.as_ref() != Some(offer)
@@ -349,7 +349,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 InstallProgress::Downloading => continue,
                 // Android installs after this and reports back only a failure; success ends the
                 // process, so the install stays under way.
-                InstallProgress::Restarting if cfg!(target_os = "android") => {
+                InstallProgress::Restarting if cfg!(mobile) => {
                     notice = Some(DesktopNotice::Restarting);
                     continue;
                 }
@@ -397,7 +397,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         begin_check(s);
     }
     let opened = poll_apk_open(s, tx);
-    let cleared = cfg!(target_os = "android")
+    let cleared = cfg!(mobile)
         && !s
             .desktop_updates
             .offer

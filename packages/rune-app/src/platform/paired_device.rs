@@ -107,9 +107,22 @@ fn parse_android_user_id(status: &str) -> Option<u32> {
     None
 }
 
-#[cfg(target_os = "android")]
-pub(crate) fn android_app_data_dir() -> Option<PathBuf> {
+/// The app's private data directory on a phone.
+#[cfg(mobile)]
+pub(crate) fn mobile_app_data_dir() -> Option<PathBuf> {
     default_store_dir()
+}
+
+/// `Library/Application Support` of the app container (its `HOME`): private, backed up and kept
+/// across updates.
+#[cfg(target_os = "ios")]
+fn default_store_dir() -> Option<PathBuf> {
+    let library = PathBuf::from(std::env::var_os("HOME")?).join("Library");
+    plain(&library, true).ok()?;
+    let support = library.join("Application Support");
+    fs::create_dir_all(&support).ok()?;
+    plain(&support, true).ok()?;
+    Some(support.join("codenomad-rune"))
 }
 
 #[cfg(target_os = "android")]
@@ -136,7 +149,7 @@ fn default_store_dir() -> Option<PathBuf> {
     Some(root.join("files").join("codenomad-rune"))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn is_qualification_process() -> bool {
     cfg!(test)
         || std::env::args().any(|arg| {
@@ -152,7 +165,7 @@ fn is_qualification_process() -> bool {
         })
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn default_store_dir() -> Option<PathBuf> {
     if is_qualification_process() {
         return None;

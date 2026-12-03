@@ -69,7 +69,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             changed |= s.shell.restore_widths(widths);
         }
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     {
         changed |= ui.persistence.poll_profile_policy(
             ui.revision,

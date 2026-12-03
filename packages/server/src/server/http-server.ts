@@ -304,7 +304,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       || deps.allowedOrigins?.includes(target.origin) === true
   })
   app.addHook("onRequest", (request, reply, done) => {
-    if (guardServerPairRequest(request, reply, remoteGate.directHttpsOrigins?.() ?? [])) return
+    if (guardServerPairRequest(request, reply, remoteGate?.directHttpsOrigins?.() ?? [])) return
     if (!gateRemoteRequest(request, reply, requestGate)) done()
   })
 
@@ -334,12 +334,12 @@ export function createHttpServer(deps: HttpServerDeps) {
   })
   const allowsDirectSource = registerDirectOriginPolicy(app, {
     meta: deps.serverMeta, allowedOrigins: deps.allowedOrigins, devServerUrl: deps.uiDevServerUrl,
-    publicHost: () => remoteGate.publicHost(), isPreview: isLivePreview,
+    publicHost: () => remoteGate?.publicHost?.() ?? null, isPreview: isLivePreview,
   })
   const backendUiAccess = createBackendUiAccess({
     enabled: multiBackendEnabled, selfOrigins: getSelfOrigins, allowsDirectSource,
-    publicHost: () => remoteGate.publicHost(),
-    directHttpsOrigins: () => remoteGate.directHttpsOrigins?.() ?? [],
+    publicHost: () => remoteGate?.publicHost?.() ?? null,
+    directHttpsOrigins: () => remoteGate?.directHttpsOrigins?.() ?? [],
   })
   const remotePrincipals = createRelayPrincipalBinding({
     auth: deps.authManager, devices: deps.remoteControlManager, local: backendUiAccess.localUiRequest,
@@ -628,7 +628,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   } else {
     setupStaticUi(app, deps.uiStaticDir, uiEntry, deps.authManager, deps.previewManager, proxyLogger, remotePreviewsAllowed,
       request => isRemoteSocket(request.raw.socket) || request.protocol === "https" ? "https"
-        : verifiedDirectServerOrigin(request, remoteGate.directHttpsOrigins?.() ?? []) ? "either" : "http")
+        : verifiedDirectServerOrigin(request, remoteGate?.directHttpsOrigins?.() ?? []) ? "either" : "http")
   }
 
   return {

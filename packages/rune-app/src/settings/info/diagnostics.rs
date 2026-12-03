@@ -57,7 +57,7 @@ impl Diagnostics {
             .unwrap_or_else(|| device::Client::snapshot().os)
     }
 
-    #[cfg(any(target_arch = "wasm32", target_os = "android", test))]
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub(super) fn feedback(&self) -> Option<&'static str> {
         self.feedback
     }

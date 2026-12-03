@@ -278,7 +278,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         *focus == format!("file-row-{path}") || focus.starts_with(&format!("{row_key}:"))
     });
     let reveal_at_rest = touch
-        || cfg!(any(target_os = "android", target_os = "ios"))
+        || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
         || (s.shell.width() > 0.0 && s.shell.width() < 768.0);
     let (buttons, popup) = controls::view(

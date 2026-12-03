@@ -7,15 +7,15 @@ pub(super) struct Seen {
     remembered: BTreeMap<String, i64>,
     #[cfg(not(target_arch = "wasm32"))]
     store: Option<crate::platform::storage::Store>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     visit_id: u64,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     needs_load: bool,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     baseline_ready: bool,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     deferred_observed: BTreeMap<String, (i64, i64)>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pending_load: Option<(
         u64,
         codenomad_client::Receiver<Option<BTreeMap<String, i64>>>,
@@ -27,13 +27,13 @@ impl Seen {
     pub fn bind(&mut self, store: Option<crate::platform::storage::Store>) {
         let newly_bound = self.store.is_none() && store.is_some();
         self.store = store;
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if newly_bound {
             self.pending_load = None;
             self.needs_load = true;
             self.baseline_ready = false;
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         if newly_bound
             && let Some(marks) = self
                 .store
@@ -47,7 +47,7 @@ impl Seen {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub fn has_store(&self) -> bool {
         self.store.is_some()
     }
@@ -59,7 +59,7 @@ impl Seen {
 
     pub fn begin_visit(&mut self) {
         self.scopes.clear();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             self.visit_id = self.visit_id.wrapping_add(1);
             for (prior, current) in self.deferred_observed.values_mut() {
@@ -70,7 +70,7 @@ impl Seen {
             self.needs_load = self.store.is_some();
             self.baseline_ready = self.store.is_none();
         }
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
         if let Some(marks) = self
             .store
             .as_ref()
@@ -83,7 +83,7 @@ impl Seen {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     fn flush_deferred_observations(&mut self, disk_marks: &BTreeMap<String, i64>) {
         let deferred = std::mem::take(&mut self.deferred_observed);
         for (key, (prior_at, current_at)) in deferred {
@@ -122,7 +122,7 @@ impl Seen {
     }
 
     pub fn poll(&mut self, wake: Option<&rune::Waker>) -> bool {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             if self.needs_load {
                 self.needs_load = false;
@@ -187,7 +187,7 @@ impl Seen {
             }
             false
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         {
             let _ = wake;
             false
@@ -203,7 +203,7 @@ impl Seen {
             let stored = read_browser(&key).max(self.remembered.get(&key).copied().unwrap_or(0));
             (stored, stored)
         });
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if !self.baseline_ready {
             if expanded && let Some(at) = timestamp(&list.observed_at) {
                 let (_, current) = self.deferred_observed.entry(key).or_insert((0, 0));
@@ -228,7 +228,7 @@ impl Seen {
                     let _ = store.mark_memory_seen(key, at).await;
                 });
             } else {
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 {
                     let (_, current) = self.deferred_observed.entry(key).or_insert((0, 0));
                     if at > *current {
@@ -240,7 +240,7 @@ impl Seen {
     }
 
     pub fn badge(&self, server: &str, list: &List, entry: &Entry) -> Option<&'static str> {
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         if !self.baseline_ready {
             return None;
         }
@@ -316,7 +316,7 @@ fn native_consultation_uses_the_saved_frontier_on_each_visit() {
         let mut seen = Seen::default();
         seen.bind(Some(store.clone()));
         seen.begin_visit();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         while !seen.baseline_ready {
             seen.poll(None);
             platform::sleep(std::time::Duration::from_millis(5)).await;
@@ -340,7 +340,7 @@ fn native_consultation_uses_the_saved_frontier_on_each_visit() {
             Some("settings.memory.new")
         );
         seen.begin_visit();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         while !seen.baseline_ready {
             seen.poll(None);
             platform::sleep(std::time::Duration::from_millis(5)).await;

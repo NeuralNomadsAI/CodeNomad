@@ -14,7 +14,7 @@ const FAILED: &str = "settings.opencode.setup.actionFailed";
 pub(in crate::settings) struct Install {
     check: Option<Check>,
     write: Option<(String, Receiver<Completion>)>,
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     unconfirmed: bool,
     completion: Option<RecordedCompletion>,
 }
@@ -106,7 +106,7 @@ impl Install {
         self.check.is_some() || self.write.is_some()
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub fn has_unresolved_write(&self) -> bool {
         self.write.is_some() || self.unconfirmed
     }
@@ -201,15 +201,15 @@ impl Install {
         let relayed = backend.client.relayed();
         let replace_legacy = expected.legacy;
         self.write = Some((backend.client_id.clone(), input));
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             let marker_ok =
                 crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
                     .await
                     .is_ok();
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             let marker_ok = true;
             let completion = if !marker_ok {
                 Completion {
@@ -267,7 +267,7 @@ impl Install {
             Err(_) => return false,
         };
         let (owner, _) = self.write.take().unwrap();
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         {
             self.unconfirmed = completion.error.is_some()
                 && completion.status.is_none()

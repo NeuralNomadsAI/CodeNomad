@@ -86,7 +86,7 @@ pub(crate) fn emit_from(
     );
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(crate) fn deliver_error_now(
     s: &mut State,
     source: &Backend,
@@ -228,7 +228,7 @@ pub(super) fn claim_routes(
 }
 
 fn poll_app_update(s: &mut State) {
-    if cfg!(target_os = "android") {
+    if cfg!(mobile) {
         return;
     }
     let Some(offer) = crate::launcher::server_update_offer(s) else {
@@ -385,7 +385,7 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
         route.screen = true;
         route.history = true;
     }
-    let message_key = if key == "available" && cfg!(target_os = "android") {
+    let message_key = if key == "available" && cfg!(mobile) {
         "releases.devUpdateAvailable.message".to_owned()
     } else {
         format!("releases.desktop.{key}")

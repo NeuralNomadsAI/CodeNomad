@@ -90,7 +90,8 @@ pub fn hold_notice(s: &mut State, notice: Option<String>) {
 }
 
 pub fn available(s: &State) -> bool {
-    if s.composer.recall.is_some() || s.composer_editing_locked() {
+    // Limit: Rune's iOS host has no document picker yet; clipboard paste still attaches.
+    if cfg!(target_os = "ios") || s.composer.recall.is_some() || s.composer_editing_locked() {
         return false;
     }
     if s.no_session_composer_active() {

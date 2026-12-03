@@ -1,7 +1,4 @@
-#[cfg(any(
-    target_os = "macos",
-    all(unix, not(target_os = "macos"), not(target_os = "android"))
-))]
+#[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
 use crate::platform::notifications_desktop;
 use crate::{State, platform::notification_badge, settings::notification_routing};
 pub(crate) use notification_routing::Category;
@@ -23,7 +20,7 @@ pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
     measure as measure_notices, open_history, tick as poll_app_notices,
 };
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use messages::{DesktopNotice, desktop_notice};
@@ -95,10 +92,7 @@ pub(crate) struct Host {
     window: Option<rune::WindowHandle>,
     #[cfg(target_os = "windows")]
     pub(crate) native: Option<crate::platform::notifications::Delivery>,
-    #[cfg(any(
-        target_os = "macos",
-        all(unix, not(target_os = "macos"), not(target_os = "android"))
-    ))]
+    #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
     pub(crate) native: Option<notifications_desktop::Delivery>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) background: Option<rune_theme_codenomad::shell::WindowFeed<State>>,
@@ -140,10 +134,7 @@ enum Presented {
     Native {
         _presented: crate::platform::notifications::Presented,
     },
-    #[cfg(any(
-        target_os = "macos",
-        all(unix, not(target_os = "macos"), not(target_os = "android"))
-    ))]
+    #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
     Desktop {
         _presented: notifications_desktop::Presented,
     },
@@ -181,7 +172,7 @@ impl Default for Host {
             #[cfg(any(
                 target_os = "windows",
                 target_os = "macos",
-                all(unix, not(target_os = "macos"), not(target_os = "android"))
+                all(unix, not(target_os = "macos"), not(mobile))
             ))]
             native: None,
             #[cfg(target_arch = "wasm32")]
@@ -217,10 +208,7 @@ impl Host {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_window(&mut self, window: rune::WindowHandle) {
-        #[cfg(any(
-            target_os = "macos",
-            all(unix, not(target_os = "macos"), not(target_os = "android"))
-        ))]
+        #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
         if !rune_theme_codenomad::shell::is_headless() && !cfg!(any(test, feature = "test-support"))
         {
             self.native = notifications_desktop::Delivery::new();
@@ -254,7 +242,7 @@ impl Host {
         if self.window.is_some() && !rune_theme_codenomad::shell::is_headless() {
             notifications_desktop::set_badge(self.badge.label().as_deref());
         }
-        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+        #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
         if let Some(delivery) = &self.native {
             delivery.set_badge(self.badge.get());
         }
@@ -355,10 +343,7 @@ impl Host {
                 .map(|_presented| Presented::Native { _presented });
             #[cfg(target_arch = "wasm32")]
             return web::present(title, body, move || action(None));
-            #[cfg(any(
-                target_os = "macos",
-                all(unix, not(target_os = "macos"), not(target_os = "android"))
-            ))]
+            #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
             return self
                 .native
                 .as_ref()?
@@ -367,7 +352,7 @@ impl Host {
             #[cfg(not(any(
                 target_os = "windows",
                 target_os = "macos",
-                all(unix, not(target_os = "macos"), not(target_os = "android")),
+                all(unix, not(target_os = "macos"), not(mobile)),
                 target_arch = "wasm32"
             )))]
             {
@@ -537,9 +522,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             continue;
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         let _ = ticket;
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(mobile))]
         {
             let Some(index) = s
                 .notifications

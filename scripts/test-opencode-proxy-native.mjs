@@ -12,6 +12,7 @@ export async function testNativeProxy({ client, baseUrl, root, authorization, ru
   const { PROMPT_INLINE_FILE_LIMITS } = await tsImport("../packages/server/src/api-types.ts", import.meta.url)
   const { sessionEnvironment } = await tsImport("../packages/server/src/workspaces/session-environment.ts", import.meta.url)
   const { createInstanceFetch } = await tsImport("../packages/ui/src/lib/sdk-manager.ts", import.meta.url)
+  const { WorktreeDeletionFence } = await tsImport("../packages/server/src/workspaces/worktree-session-evacuation.ts", import.meta.url)
   const app = Fastify()
   await app.register(replyFrom)
   const owns = candidate => path.resolve(candidate) === path.resolve(root)
@@ -30,7 +31,7 @@ export async function testNativeProxy({ client, baseUrl, root, authorization, ru
       ownsLocation: async (_id, location) => owns(location.directory) && location.workspaceID === undefined,
       ownsPath: async (_id, candidate) => owns(candidate),
     },
-    worktreeDeletionFence: { enter: () => () => {} },
+    worktreeDeletionFence: new WorktreeDeletionFence(),
     logger: pino({ level: "silent" }),
   })
   await app.listen({ host: "127.0.0.1", port: 0 })
