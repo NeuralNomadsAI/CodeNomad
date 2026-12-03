@@ -747,7 +747,15 @@ pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Va
 async fn a_failed_session_record_read_is_reported_where_it_failed() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native = Native::test_connection(listener.local_addr().unwrap());
-    let upstream = Router::new().route("/api/session/ses_broken", get(|| async { Status::INTERNAL_SERVER_ERROR }));
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let upstream = Router::new().route(
+        "/api/session/ses_broken",
+        get(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            async { Status::INTERNAL_SERVER_ERROR }
+        }),
+    );
     let server = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
     let endpoint = native.endpoint().unwrap();
     let capture = crate::automation::diagnostics::TestCapture::new();
@@ -767,6 +775,7 @@ async fn a_failed_session_record_read_is_reported_where_it_failed() {
             assert_eq!(failed.len(), 1, "{failed:?}");
             assert_eq!(definition.len(), 1, "{definition:?}");
             assert_ne!(failed, definition, "the diagnostic names the failing line");
+            assert_eq!(hits.load(Ordering::Relaxed), 2, "both reads reached the native status check");
         })
         .await;
     server.abort();
@@ -842,7 +851,6 @@ pub async fn session_record_media_raw_at(app: &App, endpoint: &Endpoint, id: &st
     session_record_opaque_at(app, endpoint, id, Duration::from_secs(30), false, 16 * 1024 * 1024).await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn session_record_segment_at(
     native: &Native,
     endpoint: &Endpoint,

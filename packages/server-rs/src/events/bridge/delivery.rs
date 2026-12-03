@@ -42,6 +42,8 @@ enum SessionLocationLookup {
     Unresolved,
 }
 
+/// A failed read is retried once and otherwise left unresolved for the event: a miss, never a
+/// fault to report.
 async fn resolve_session_location(
     app: &App,
     endpoint: &Arc<crate::opencode::Endpoint>,
@@ -51,14 +53,16 @@ async fn resolve_session_location(
         Some(dir) => CachedLocation::Directory(dir),
         None => CachedLocation::ForeignWorkspace,
     };
-    match crate::opencode::session_location_at(app, endpoint, session).await {
+    let read =
+        || crate::automation::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
+    match read().await {
         Ok(found) => SessionLocationLookup::Found(to_loc(found)),
         Err((axum::http::StatusCode::NOT_FOUND, _)) => SessionLocationLookup::Missing,
         Err(_) => {
             if !app.native.current(endpoint) {
                 return SessionLocationLookup::Missing;
             }
-            match crate::opencode::session_location_at(app, endpoint, session).await {
+            match read().await {
                 Ok(found) => SessionLocationLookup::Found(to_loc(found)),
                 Err((axum::http::StatusCode::NOT_FOUND, _)) => SessionLocationLookup::Missing,
                 Err(_) => SessionLocationLookup::Unresolved,
