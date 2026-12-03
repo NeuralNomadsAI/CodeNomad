@@ -57,6 +57,23 @@ export function installShutdownStdinHandler(
   source.on("data", onData)
 }
 
+interface ExitEventSource {
+  once(event: "beforeExit", listener: () => void): unknown
+  off(event: "beforeExit", listener: () => void): unknown
+  exitCode?: number | string | null
+}
+
+/** A drained event loop ends the process with status 0 even while `main` is still
+ * pending. Until the returned function runs, that exit is a failed startup. */
+export function guardIncompleteStartup(source: ExitEventSource, logger: ShutdownLogger, phase: () => string): () => void {
+  const onBeforeExit = () => {
+    logger.error({ phase: phase() }, "Startup stalled: the event loop emptied before the server was listening")
+    source.exitCode = 1
+  }
+  source.once("beforeExit", onBeforeExit)
+  return () => { source.off("beforeExit", onBeforeExit) }
+}
+
 export type ServerShutdownOperations = Record<
   "stopInstanceEventBridge" | "stopSidecars" | "stopClientConnections" | "stopRemoteControl" | "stopRemoteProxySessions" | "stopWorkspaces" |
   "stopHttpServers" | "stopReleaseMonitor",
