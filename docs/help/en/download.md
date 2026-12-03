@@ -1,26 +1,28 @@
 # Download CodeNomad
 
-Free and open-source (MIT) desktop app for Windows, macOS and Linux. It connects to your OpenCode service; check the [requirements](install.md#requirements) first.
+Free and open-source (MIT) desktop app for Windows, macOS and Linux, plus a remote Android app. It connects to your OpenCode service; check the [requirements](install.md#requirements) first.
 
-## Desktop apps {#desktop}
+## Desktop and Android apps {#desktop}
 
 {{release}}
 
 {{download-button}}
 
-| Platform | Tauri (recommended) | Electron |
-| --- | --- | --- |
-| Windows 10 or later | [Installer, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
-| macOS — Tauri 14+; Electron 13.5+ | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
-| Linux x64 (tested on Ubuntu 24.04) | [AppImage, x64](release:tauri-linux-x64) | [Debian package, x64](release:electron-linux-x64) |
+| Platform | Rune (new native) | Tauri | Electron |
+| --- | --- | --- | --- |
+| Windows 10 or later | [Installer, x64](release:rune-windows-x64) | [Installer, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
+| macOS — Rune & Tauri 14+; Electron 13.5+ | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
+| Linux (tested on Ubuntu 24.04) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | [AppImage, x64](release:tauri-linux-x64) | [Debian package, x64](release:electron-linux-x64) |
+| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | — | — |
 
-Both builds provide the same workspace and native agent browser automation on Windows, macOS and Linux. Tauri can install updates from within the app; Electron is updated by downloading a new release. Tauri macOS/Linux use native WebKit mobile profiles with engine-specific density and input limits. [Compare the builds](install.md#desktop-downloads).
+All three desktop builds provide the same workspace and native agent browser automation on Windows, macOS and Linux. Rune is the new native Rust app (bundling the `codenomad-rs` backend without a Node.js runtime, plus Linux arm64 and an Android remote APK); Rune and Tauri can install updates from within the app, while Electron is updated by downloading a new release. Rune and Tauri on macOS/Linux use native WebKit previews with engine-specific density and input limits. [Compare the builds](install.md#desktop-downloads).
 
 ## Package managers {#package-managers}
 
-On Windows, winget installs the Tauri build:
+On Windows, winget installs either the Rune build or the Tauri build:
 
 ```sh
+winget install NeuralNomadsAI.CodeNomadRune
 winget install NeuralNomadsAI.CodeNomad
 ```
 
@@ -36,8 +38,9 @@ The [standalone server](server.md#run) page covers the first sign-in, global ins
 
 Download only from this page or the [official releases](https://github.com/NeuralNomadsAI/CodeNomad/releases), and never run an untrusted archive merely to bypass a warning.
 
-- **Linux**: make the AppImage executable or install the Debian package; see [Install on Linux](install.md#linux-install).
+- **Linux**: make the AppImage executable (Rune x64/arm64 or Tauri x64) or install the Electron Debian package; see [Install on Linux](install.md#linux-install).
 - **macOS**: if macOS blocks the first launch, see [macOS quarantine](troubleshooting.md#macos-quarantine).
+- **Android**: install the signed Rune APK and pair with a running CodeNomad host; see [Mobile and PWA](mobile.md).
 - **Every platform**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements), then [select OpenCode on first launch](install.md#first-launch). Other launch problems are covered in [troubleshooting](troubleshooting.md#desktop-launch).
 
 ## Support development {#support-development}

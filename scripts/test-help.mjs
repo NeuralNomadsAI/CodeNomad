@@ -429,7 +429,10 @@ test("the tour clip is a silent faststart H.264 4:2:0 loop of 40-50 s at 1280x72
 })
 
 const LATEST_RELEASE = "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest"
+const RELEASES_PAGE = "https://github.com/NeuralNomadsAI/CodeNomad/releases"
 const releaseFixture = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release.json"), "utf8"))
+const classicOnlyFixture = (({ rune, ...classic }) => classic)(releaseFixture)
+const fixtureAsset = (data, id) => data.assets[id] ?? data.rune?.assets[id]
 const downloads = JSON.parse(await readFile(resolve(root, "docs/help/downloads.json"), "utf8"))
 const megabytes = (locale, bytes) => new Intl.NumberFormat(locale, { style: "unit", unit: "megabyte", maximumFractionDigits: 0 }).format(Math.round(bytes / 1e6))
 const chromeFor = async (locale) => JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8"))
@@ -444,27 +447,49 @@ async function releaseFixturePages(ctx) {
   return paths
 }
 
-test("release links use resolved asset URLs with localized sizes, and the latest release page without data", async (ctx) => {
+test("release links use resolved asset URLs with localized sizes, and fall back safely without Rune or release data", async (ctx) => {
   const { source, output } = await releaseFixturePages(ctx)
   assert.deepEqual((await buildHelp({ content: source, output, release: releaseFixture })).problems, [])
   for (const locale of LOCALES) {
     await checkHtml(output, locale, "install", LOCALES)
     const html = await readFile(join(output, locale, "install.html"), "utf8")
     for (const entry of downloads) {
-      const asset = releaseFixture.assets[entry.id]
+      const asset = fixtureAsset(releaseFixture, entry.id)
       assert.ok(html.includes(`<a href="${asset.url}">${entry.id}</a> <span class="download-size">${escapeHtml(megabytes(locale, asset.size))}</span>`), `${locale}: ${entry.id}`)
     }
     const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(releaseFixture.publishedAt))
-    const line = escapeHtml((await chromeFor(locale)).release.published).replace("{version}", releaseFixture.version).replace("{date}", escapeHtml(date))
-    assert.equal(html.split(`<p class="release-line">${line}</p>`).length, 2, `${locale}: one release line`)
-    assert.equal(html.split(escapeHtml(date)).length, 2, `${locale}: the date appears once`)
+    const runeDate = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(releaseFixture.rune.publishedAt))
+    const chromeStrings = (await chromeFor(locale)).release
+    const line = escapeHtml(chromeStrings.published).replace("{version}", releaseFixture.version).replace("{date}", escapeHtml(date))
+    const runeLine = escapeHtml(chromeStrings.publishedRune).replace("{version}", releaseFixture.rune.version).replace("{date}", escapeHtml(runeDate))
+    assert.equal(html.split(`<p class="release-line">${runeLine} · ${line}</p>`).length, 2, `${locale}: one combined release line`)
+    assert.equal(html.split(escapeHtml(date)).length, 2, `${locale}: the classic date appears once`)
+    assert.equal(html.split(escapeHtml(runeDate)).length, 2, `${locale}: the Rune date appears once`)
     assert.ok(html.includes('<meta name="description" content="Lead paragraph.">'), "the generated line never becomes the description")
+  }
+
+  assert.deepEqual((await buildHelp({ content: source, output, release: classicOnlyFixture })).problems, [])
+  for (const locale of LOCALES) {
+    const html = await readFile(join(output, locale, "install.html"), "utf8")
+    for (const entry of downloads) {
+      if (entry.host === "rune") assert.ok(html.includes(`<a href="${RELEASES_PAGE}">${entry.id}</a>`), `${locale}: ${entry.id} falls back to releases page`)
+      else {
+        const asset = classicOnlyFixture.assets[entry.id]
+        assert.ok(html.includes(`<a href="${asset.url}">${entry.id}</a> <span class="download-size">${escapeHtml(megabytes(locale, asset.size))}</span>`), `${locale}: ${entry.id}`)
+      }
+    }
+    const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(classicOnlyFixture.publishedAt))
+    const line = escapeHtml((await chromeFor(locale)).release.published).replace("{version}", classicOnlyFixture.version).replace("{date}", escapeHtml(date))
+    assert.equal(html.split(`<p class="release-line">${line}</p>`).length, 2, `${locale}: single classic release line without Rune`)
   }
 
   assert.deepEqual((await buildHelp({ content: source, output })).problems, [])
   for (const locale of LOCALES) {
     const html = await readFile(join(output, locale, "install.html"), "utf8")
-    for (const entry of downloads) assert.ok(html.includes(`<a href="${LATEST_RELEASE}">${entry.id}</a>`), `${locale}: ${entry.id}`)
+    for (const entry of downloads) {
+      const expectedHref = entry.host === "rune" ? RELEASES_PAGE : LATEST_RELEASE
+      assert.ok(html.includes(`<a href="${expectedHref}">${entry.id}</a>`), `${locale}: ${entry.id}`)
+    }
     assert.ok(!html.includes("download-size") && !html.includes("/releases/download/"), "no asset URL or size without release data")
     assert.ok(html.includes(`<p class="release-line"><a href="${LATEST_RELEASE}">${escapeHtml((await chromeFor(locale)).release.unavailable)}</a></p>`))
   }
@@ -539,22 +564,32 @@ test("release data is revalidated: exact repository download URLs, positive size
     changed((asset, release) => { release.publishedAt = "yesterday" }),
     changed((asset, release) => { release.publishedAt = Date.parse(releaseFixture.publishedAt) }),
     changed((asset, release) => { release.body = "<script>alert(1)</script>" }),
+    changed((asset, release) => { release.rune = null }),
+    changed((asset, release) => { release.rune.tag = "v1.2.1" }),
+    changed((asset, release) => { release.rune.version = "1.2.2" }),
+    changed((asset, release) => { delete release.rune.assets["rune-android-arm64"] }),
+    changed((asset, release) => { release.rune.assets["rune-windows-x64"].url = `${base}${name}` }),
+    changed((asset, release) => { release.rune.assets["rune-windows-x64"].size = 0 }),
   ]
   for (const release of invalid) {
     await assert.rejects(buildHelp({ content: source, output, release }), /release data:/, JSON.stringify(release)?.slice(0, 300))
   }
   const valid = validateRelease(releaseFixture, await readDownloads())
   assert.equal(valid.version, "1.0.0")
+  assert.equal(valid.rune?.version, "1.2.1")
   assert.equal([...valid.assets.keys()].join(), downloads.map((entry) => entry.id).join(), "the fixture covers every downloads.json asset")
+  const classicOnly = validateRelease(classicOnlyFixture, await readDownloads())
+  assert.equal(classicOnly.rune, null, "classic-only release data without rune-v* is valid")
+  assert.equal(classicOnly.assets.size, 8)
 })
 
 test("downloads.json lists the stable assets in display order and rejects unsafe templates", async (ctx) => {
-  assert.deepEqual(downloads.map((entry) => entry.id), ["tauri-windows-x64", "tauri-macos-arm64", "tauri-macos-x64", "tauri-linux-x64", "electron-windows-x64", "electron-macos-arm64", "electron-macos-x64", "electron-linux-x64"], "Tauri is the recommended build and comes first")
+  assert.deepEqual(downloads.map((entry) => entry.id), ["tauri-windows-x64", "tauri-macos-arm64", "tauri-macos-x64", "tauri-linux-x64", "electron-windows-x64", "electron-macos-arm64", "electron-macos-x64", "electron-linux-x64", "rune-windows-x64", "rune-macos-arm64", "rune-macos-x64", "rune-linux-x64", "rune-linux-arm64", "rune-android-arm64"], "Tauri, Electron and Rune assets are listed in display order")
   const directory = await temporary(ctx)
   const entry = downloads[0]
   for (const manifest of [
     [], {}, [{ ...entry }, { ...entry }], [{ ...entry, extra: 1 }], [{ ...entry, id: "Tauri Windows" }],
-    [{ ...entry, platform: "android" }], [{ ...entry, host: "web" }], [{ ...entry, arch: "ia32" }],
+    [{ ...entry, platform: "ios" }], [{ ...entry, host: "web" }], [{ ...entry, arch: "ia32" }],
     [{ ...entry, template: "CodeNomad.exe" }], [{ ...entry, template: "{version}-{version}.exe" }],
     [{ ...entry, template: "../CodeNomad-{version}.exe" }], [{ ...entry, template: "CodeNomad {version}.exe" }],
     [entry, { ...entry, id: "other" }],
@@ -674,18 +709,29 @@ test("the build CLI accepts --release and fails on invalid release data", async 
   await assert.rejects(run(process.execPath, [script, output, "--content", source, "--release", broken]), /release data:/)
 })
 
-// Trimmed recordings of the real GitHub release listing: page 1 holds newer dev prereleases
-// around v1.0.0, page 2 two older stable releases whose asset names predate downloads.json
-// and an early dev build published without the prerelease flag.
+// Trimmed recordings of the real GitHub release listing: page 1 holds a Rune alpha prerelease
+// and rune-v1.2.1 ahead of dev prereleases around v1.0.0, page 2 two older stable releases whose
+// asset names predate downloads.json and an early dev build published without the prerelease flag.
 const apiPage1 = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release-api-page1.json"), "utf8"))
 const apiPage2 = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release-api-page2.json"), "utf8"))
 const recorded = [...apiPage1, ...apiPage2]
 const stable100 = apiPage1.find((release) => release.tag_name === "v1.0.0")
+const stableRune121 = apiPage1.find((release) => release.tag_name === "rune-v1.2.1")
+const recordedWithoutRune = recorded.filter((release) => release !== stableRune121)
 // A copy of v1.0.0 as a newer stable release v1.0.1, published a day later.
 function release101(change = () => {}) {
   const release = structuredClone(stable100)
   const rename = (value) => value.replaceAll("1.0.0", "1.0.1")
   Object.assign(release, { id: 1, tag_name: "v1.0.1", name: "v1.0.1", published_at: "2026-10-25T13:58:04Z", html_url: rename(release.html_url) })
+  for (const asset of release.assets) Object.assign(asset, { name: rename(asset.name), browser_download_url: rename(asset.browser_download_url) })
+  change(release, (name) => release.assets.find((asset) => asset.name === name))
+  return release
+}
+// A copy of rune-v1.2.1 as a newer stable Rune release rune-v1.2.2, published a day later.
+function runeRelease122(change = () => {}) {
+  const release = structuredClone(stableRune121)
+  const rename = (value) => value.replaceAll("1.2.1", "1.2.2")
+  Object.assign(release, { id: 2, tag_name: "rune-v1.2.2", name: "CodeNomad Rune v1.2.2", published_at: "2026-12-02T14:30:00Z", html_url: rename(release.html_url) })
   for (const asset of release.assets) Object.assign(asset, { name: rename(asset.name), browser_download_url: rename(asset.browser_download_url) })
   change(release, (name) => release.assets.find((asset) => asset.name === name))
   return release
@@ -703,18 +749,55 @@ function fakeGitHub(pages, { status = 200, link = (page) => page < pages.length 
 }
 const ciEnv = { GITHUB_ACTIONS: "true", GH_TOKEN: "test-token" }
 
-test("the release resolver picks the newest complete stable release and ignores drafts, prereleases and other tags", async () => {
+test("the release resolver picks the newest complete stable v* and rune-v* releases and falls back gracefully without rune-v*", async () => {
   const { release, skipped } = selectRelease(recorded, downloads)
-  assert.deepEqual(release, releaseFixture, "the recorded v1.0.0 listing resolves to the builder fixture")
-  assert.deepEqual(skipped, [], "newer complete dev prereleases are ignored")
-  assert.ok(apiPage1.slice(0, apiPage1.indexOf(stable100)).every((entry) => entry.prerelease), "the recording lists newer prereleases first")
-  assert.equal(selectRelease([...recorded, release101()], downloads).release.tag, "v1.0.1", "order follows published_at, not list position")
+  assert.deepEqual(release, releaseFixture, "the recorded v1.0.0 + rune-v1.2.1 listing resolves to the builder fixture")
+  assert.deepEqual(skipped, [], "newer complete dev and Rune alpha prereleases are ignored")
+  assert.ok(apiPage1.slice(0, apiPage1.indexOf(stableRune121)).every((entry) => entry.prerelease), "the recording lists newer prereleases first")
+  assert.equal(selectRelease([...recorded, release101()], downloads).release.tag, "v1.0.1", "classic order follows published_at, not list position")
+  assert.equal(selectRelease([...recorded, runeRelease122()], downloads).release.rune.tag, "rune-v1.2.2", "Rune order follows published_at, not list position")
+  const withoutRune = selectRelease(recordedWithoutRune, downloads)
+  assert.deepEqual(withoutRune.release, classicOnlyFixture, "missing rune-v* resolves cleanly to classic-only Tauri/Electron release")
+  assert.deepEqual(withoutRune.skipped, [])
   assert.ok(apiPage2.some((entry) => entry.tag_name === "v0.2.8-dev" && !entry.prerelease), "the recording keeps an early non-prerelease dev tag")
   for (const hidden of [{ draft: true, published_at: null }, { prerelease: true }, { tag_name: "v1.0.1-dev" }, { tag_name: "1.0.1" }, { tag_name: "v1.0", published_at: "invalid" }]) {
     const result = selectRelease([release101((entry) => Object.assign(entry, hidden)), ...recorded], downloads)
     assert.equal(result.release.tag, "v1.0.0", JSON.stringify(hidden))
     assert.deepEqual(result.skipped, [])
   }
+  for (const hidden of [{ draft: true, published_at: null }, { prerelease: true }, { tag_name: "rune-v1.2.2-alpha.1" }, { tag_name: "rune-1.2.2" }]) {
+    const result = selectRelease([runeRelease122((entry) => Object.assign(entry, hidden)), ...recorded], downloads)
+    assert.equal(result.release.rune.tag, "rune-v1.2.1", JSON.stringify(hidden))
+    assert.deepEqual(result.skipped, [])
+  }
+  const unified122 = (() => {
+    const classic = structuredClone(stable100)
+    const rune = runeRelease122()
+    const toUnifiedClassic = (value) => value.replaceAll("1.0.0", "1.2.2")
+    const toUnifiedRuneUrl = (value) => value.replace("/releases/download/rune-v1.2.2/", "/releases/download/v1.2.2/")
+    Object.assign(classic, {
+      id: 3,
+      tag_name: "v1.2.2",
+      name: "v1.2.2",
+      published_at: "2026-12-03T10:00:00Z",
+      html_url: toUnifiedClassic(classic.html_url),
+      assets: [
+        ...classic.assets.map((asset) => ({ ...asset, name: toUnifiedClassic(asset.name), browser_download_url: toUnifiedClassic(asset.browser_download_url) })),
+        ...rune.assets.map((asset) => ({ ...asset, browser_download_url: toUnifiedRuneUrl(asset.browser_download_url) })),
+      ],
+    })
+    return classic
+  })()
+  const unifiedResult = selectRelease([unified122, ...recorded], downloads)
+  assert.equal(unifiedResult.release.tag, "v1.2.2", "unified vX.Y.Z resolves as primary classic release")
+  assert.equal(unifiedResult.release.rune.tag, "v1.2.2", "unified vX.Y.Z carrying all Rune assets also resolves as the Rune stream")
+  assert.deepEqual(unifiedResult.skipped, [])
+  const partialUnified = structuredClone(unified122)
+  partialUnified.assets = partialUnified.assets.filter((asset) => asset.name !== "CodeNomad-Rune-android-arm64-1.2.2.apk")
+  const partialUnifiedResult = selectRelease([partialUnified, ...recorded], downloads)
+  assert.equal(partialUnifiedResult.release.tag, "v1.2.2", "classic assets from unified vX.Y.Z still resolve when only a Rune asset is missing")
+  assert.equal(partialUnifiedResult.release.rune.tag, "rune-v1.2.1", "incomplete Rune subset on unified vX.Y.Z falls back to rune-v1.2.1")
+  assert.deepEqual(partialUnifiedResult.skipped, [{ tag: "v1.2.2", missing: ["CodeNomad-Rune-android-arm64-1.2.2.apk"] }])
 })
 
 test("the release resolver falls back past an incomplete newest release and reports what it lacks", () => {
@@ -728,6 +811,19 @@ test("the release resolver falls back past an incomplete newest release and repo
     assert.deepEqual(release, releaseFixture)
     assert.deepEqual(skipped, [{ tag: "v1.0.1", missing: [name] }])
   }
+  const runeName = "CodeNomad-Rune-android-arm64-1.2.2.apk"
+  for (const change of [
+    (release) => { release.assets = release.assets.filter((asset) => asset.name !== runeName) },
+    (release, asset) => { asset(runeName).state = "starter" },
+    (release, asset) => { asset(runeName).size = 0 },
+  ]) {
+    const { release, skipped } = selectRelease([runeRelease122(change), ...recorded], downloads)
+    assert.deepEqual(release, releaseFixture)
+    assert.deepEqual(skipped, [{ tag: "rune-v1.2.2", missing: [runeName] }])
+  }
+  const incompleteFirstRune = selectRelease([runeRelease122((release) => { release.assets = release.assets.filter((asset) => asset.name !== runeName) }), ...recordedWithoutRune], downloads)
+  assert.deepEqual(incompleteFirstRune.release, classicOnlyFixture, "an incomplete first rune-v* falls back to classic-only instead of failing")
+  assert.deepEqual(incompleteFirstRune.skipped, [{ tag: "rune-v1.2.2", missing: [runeName] }])
   assert.throws(() => selectRelease(apiPage2, downloads), /no stable release has every downloads\.json asset \(incomplete: v0\.20\.1, v0\.20\.0\)/)
   assert.throws(() => selectRelease([...apiPage1.filter((entry) => entry !== stable100), ...apiPage2], downloads), /no stable release/)
   assert.throws(() => selectRelease([], downloads), /no stable release/)
@@ -735,6 +831,7 @@ test("the release resolver falls back past an incomplete newest release and repo
 
 test("the release resolver rejects malformed listings, duplicates and unexpected asset URLs", () => {
   const name = "CodeNomad-Tauri-windows-x64-1.0.1.exe"
+  const runeName = "CodeNomad-Rune-windows-x64-1.2.2-setup.exe"
   const cases = [
     {}, null, "[]",
     [null], [{ ...stable100, tag_name: undefined }], [{ ...stable100, draft: "false" }], [{ ...stable100, prerelease: null }], [{ ...stable100, assets: null }],
@@ -747,10 +844,13 @@ test("the release resolver rejects malformed listings, duplicates and unexpected
     [release101((release) => { release.published_at = "2026-02-30T00:00:00Z" })],
     [release101((release) => { release.published_at = "2026-10-25T13:58:04+02:00" })],
     [stable100, structuredClone(stable100)],
+    [stable100, stableRune121, structuredClone(stableRune121)],
     [release101((release, asset) => { release.assets.push(structuredClone(asset(name))) })],
     [release101((release, asset) => { release.assets.push({ ...structuredClone(asset(name)), state: "starter" }) })],
     [release101((release, asset) => { asset(name).browser_download_url = `https://evil.example/NeuralNomadsAI/CodeNomad/releases/download/v1.0.1/${name}` })],
     [release101((release, asset) => { asset(name).browser_download_url = `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.0.0/${name}` })],
+    [stable100, runeRelease122((release) => { release.published_at = "invalid" })],
+    [stable100, runeRelease122((release, asset) => { asset(runeName).browser_download_url = `https://evil.example/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.2/${runeName}` })],
   ]
   for (const releases of cases) assert.throws(() => selectRelease(releases, downloads), /GitHub releases:/, JSON.stringify(releases)?.slice(0, 200))
   assert.throws(() => selectRelease(recorded, []), /downloads\.json/)
@@ -806,12 +906,15 @@ test("the resolver CLI runs only in CI with a token, writes validated release da
   const output = join(directory, "release.json")
   const logs = []
   const log = (line) => logs.push(line)
-  const github = fakeGitHub([[release101((release) => { release.assets = release.assets.filter((asset) => !asset.name.endsWith(".deb")) }), ...apiPage1], apiPage2])
+  const github = fakeGitHub([[release101((release) => { release.assets = release.assets.filter((asset) => !asset.name.endsWith(".deb")) }), runeRelease122((release) => { release.assets = release.assets.filter((asset) => !asset.name.endsWith(".apk")) }), ...apiPage1], apiPage2])
   await resolveRelease({ argv: [output], env: ciEnv, fetch: github.fetch, log })
   const written = JSON.parse(await readFile(output, "utf8"))
   assert.deepEqual(written, releaseFixture)
   validateRelease(written, await readDownloads())
-  assert.deepEqual(logs.filter((line) => line.startsWith("::")), ["::notice title=Help release::Download links use v1.0.0: newer stable release v1.0.1 is missing CodeNomad-Electron-linux-x64-1.0.1.deb"])
+  assert.deepEqual(logs.filter((line) => line.startsWith("::")), [
+    "::notice title=Help release::Download links use v1.0.0: newer stable release v1.0.1 is missing CodeNomad-Electron-linux-x64-1.0.1.deb",
+    "::notice title=Help release::Download links use rune-v1.2.1: newer stable release rune-v1.2.2 is missing CodeNomad-Rune-android-arm64-1.2.2.apk",
+  ])
   const { source, output: site } = await releaseFixturePages(ctx)
   assert.deepEqual((await buildHelp({ content: source, output: site, release: written })).problems, [], "the builder accepts resolved data")
 
@@ -838,14 +941,22 @@ test("the resolver CLI runs only in CI with a token, writes validated release da
 test("the help workflow republishes after successful releases and keeps pull requests away from resolution and deployment", async () => {
   const workflow = parseYaml(await readFile(resolve(root, ".github/workflows/help-pages.yml"), "utf8"))
   const release = parseYaml(await readFile(resolve(root, ".github/workflows/release.yml"), "utf8"))
-  assert.deepEqual(workflow.on.workflow_run, { workflows: [release.name], types: ["completed"], branches: ["main"] })
+  const runeRelease = parseYaml(await readFile(resolve(root, ".github/workflows/rune-release.yml"), "utf8"))
+  assert.deepEqual(workflow.on.workflow_run, { workflows: [release.name, runeRelease.name], types: ["completed"], branches: ["main", "dev", "rust"] })
   for (const event of ["push", "pull_request"]) {
     for (const path of ["docs/help/**", "scripts/*help*.mjs", "scripts/fixtures/help-*.json", ".github/workflows/help-pages.yml"]) assert.ok(workflow.on[event].paths.includes(path), `${event}: ${path}`)
   }
   assert.deepEqual(workflow.permissions, { "contents": "read" })
   const { build, deploy } = workflow.jobs
   assert.deepEqual(build.permissions, { "contents": "read" })
-  const gate = ["github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.head_branch == 'main'", "github.event.workflow_run.head_repository.full_name == github.repository", "github.event.workflow_run.event == 'push'"]
+  const gate = [
+    "github.event.workflow_run.conclusion == 'success'",
+    "github.event.workflow_run.head_repository.full_name == github.repository",
+    "github.event.workflow_run.name == 'Release Binaries' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push'",
+    "github.event.workflow_run.name == 'Rune Stable Release'",
+    "github.event.workflow_run.head_branch == 'rust'",
+    "github.event.workflow_run.event == 'workflow_dispatch'",
+  ]
   for (const condition of gate) {
     assert.ok(build.if.includes(condition), `build gate: ${condition}`)
     assert.ok(workflow.concurrency.group.includes(condition), `rejected release events never join the production group: ${condition}`)

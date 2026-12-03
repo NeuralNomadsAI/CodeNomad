@@ -29,11 +29,12 @@ on:
       - '.node-version'
       - '.github/workflows/help-pages.yml'
   workflow_dispatch:
-  # A stable release uploads its binaries from main; republish so the download links follow it.
+  # Stable releases upload binaries from Release Binaries (main) or Rune Stable Release (rust/dev/main);
+  # republish from trusted dev sources so download links follow both release streams.
   workflow_run:
-    workflows: [Release Binaries]
+    workflows: [Release Binaries, Rune Stable Release]
     types: [completed]
-    branches: [main]
+    branches: [main, dev, rust]
 
 permissions:
   contents: read
@@ -44,17 +45,17 @@ permissions:
 concurrency:
   group: >-
     ${{ (github.event_name == 'pull_request' && format('help-pages-pr-{0}', github.event.pull_request.number))
-    || (github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push') && format('help-pages-ignored-{0}', github.run_id))
+    || (github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && ((github.event.workflow_run.name == 'Release Binaries' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Rune Stable Release' && (github.event.workflow_run.head_branch == 'rust' || github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'main') && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'push')))) && format('help-pages-ignored-{0}', github.run_id))
     || (github.ref == 'refs/heads/dev' && 'help-pages-production')
     || format('help-pages-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    # A release event counts only for a successful push run on this repository's main branch.
+    # A release event counts only for a successful Release Binaries push on main or a successful Rune Stable Release run on rust/dev/main in this repository.
     if: >-
       github.event_name != 'workflow_run'
-      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push')
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && ((github.event.workflow_run.name == 'Release Binaries' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Rune Stable Release' && (github.event.workflow_run.head_branch == 'rust' || github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'main') && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'push'))))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

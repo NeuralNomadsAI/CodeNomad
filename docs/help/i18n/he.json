@@ -1,7 +1,7 @@
 {
   "language": "עברית",
   "search": { "label": "חיפוש בעזרה", "clear": "ניקוי", "empty": "חיפוש במאמרים ובכותרות.", "noResults": "לא נמצאו תוצאות עבור '{query}'. נסו מונח אחר.", "failure": "לא ניתן לטעון את החיפוש. טענו מחדש את העמוד או השתמשו בנושאי העזרה.", "loading": "טעינת החיפוש…", "count": "{count} תוצאות" },
-  "release": { "published": "גרסה {version}, פורסמה ב-{date}", "unavailable": "פרטי הגרסה מופיעים בדף הגרסה האחרונה." },
+  "release": { "published": "גרסה {version}, פורסמה ב-{date}", "publishedRune": "CodeNomad Rune {version}, פורסמה ב-{date}", "unavailable": "פרטי הגרסה מופיעים בדף הגרסה האחרונה." },
   "siteTitle": "עזרה עבור CodeNomad",
   "brand": "עזרה",
   "tagline": "סביבת עבודה של OpenCode לפרויקטים, שיחות ועצי עבודה.",
