@@ -115,12 +115,21 @@ const HOVERED_SURFACES: [&str; 5] = [
     "surface-shade-strong",
 ];
 
+/// Each surface an icon button rests on under either hover fill: the Kit's overlay, or the
+/// `surface-hover` fill the transcript's message actions use.
+fn hovered_backgrounds(c: &impl Fn(&str) -> Color) -> Vec<Color> {
+    let fills = [c("surface-hover-overlay"), c("surface-hover")];
+    HOVERED_SURFACES
+        .iter()
+        .flat_map(|name| fills.map(|fill| over(fill, c(name))))
+        .collect()
+}
+
 /// The accent a toggle's icon takes under the hover fill: `accent-primary`, moved toward
-/// `text-primary` until it keeps 3:1 on every hovered surface, since an accent as light as its
+/// `text-primary` until it keeps 3:1 on every hovered background, since an accent as light as its
 /// surface (Parchment) would vanish.
 fn hover_accent(c: &impl Fn(&str) -> Color) -> Color {
-    let hover = c("surface-hover-overlay");
-    let surfaces = HOVERED_SURFACES.map(|name| over(hover, c(name)));
+    let surfaces = hovered_backgrounds(c);
     let (accent, text) = (c("accent-primary"), c("text-primary"));
     (0..=10)
         .map(|step| mix(accent, text, step as f32 / 10.0))
@@ -429,10 +438,12 @@ mod tests {
         let check = |id: &str, dark: bool| {
             let t = tokens(dark);
             let ink = kit(dark).c.icon_accent;
-            for name in HOVERED_SURFACES {
-                let bg = over(t.color("surface-hover-overlay"), t.color(name));
-                let ratio = crate::layout::contrast_ratio(ink, bg);
-                assert!(ratio >= 3.0, "{id} {name}: {ratio:.2}");
+            for fill in ["surface-hover-overlay", "surface-hover"] {
+                for name in HOVERED_SURFACES {
+                    let bg = over(t.color(fill), t.color(name));
+                    let ratio = crate::layout::contrast_ratio(ink, bg);
+                    assert!(ratio >= 3.0, "{id} {fill} on {name}: {ratio:.2}");
+                }
             }
         };
         for palette in crate::palettes::built_in() {

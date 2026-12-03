@@ -128,6 +128,8 @@ pub fn unseen_task_mark<S: 'static>(
         .child(
             icon(&CHECK, TASK_STATUS_ICON_SIZE)
                 .color(t.color("session-status-idle-fg"))
+                // Under its own hover fill, which can stack on the row's, at full strength.
+                .group_color(t.color("text-primary"))
                 .a11y_hidden(),
         )
 }

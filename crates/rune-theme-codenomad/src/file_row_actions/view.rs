@@ -25,16 +25,11 @@ fn button<S: 'static>(
     } else {
         Color::TRANSPARENT
     };
-    // Like an IconButton: a toggle that is off lights in the accent on hover.
-    let ink = if hover && !active && item.checked.is_some() {
-        kit(dark).c.icon_accent
+    let ink = t.color(if active || hover || focus {
+        "text-primary"
     } else {
-        t.color(if active || hover || focus {
-            "text-primary"
-        } else {
-            "text-muted"
-        })
-    };
+        "text-muted"
+    });
     let alpha = if active || hover || focus {
         1.0
     } else {
