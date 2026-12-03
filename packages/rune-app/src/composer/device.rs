@@ -152,6 +152,10 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 s.composer.device.read = None;
                 let error = match result {
                     Ok(bytes) => {
+                        // Like Solid, a clipboard image is referenced by an `[Image #N]` marker.
+                        let marker =
+                            matches!(offer.source, platform::device_picker::Source::Png(_))
+                                .then(|| image_marker(&s.draft.text));
                         let draft = &mut s.composer.draft;
                         if !draft.attach_for(
                             &s.draft,
@@ -159,7 +163,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                                 name: offer.name.clone(),
                                 mime: offer.mime,
                                 bytes,
-                                token: None,
+                                token: marker.clone(),
                             },
                         ) {
                             Some(Error::Limit)
@@ -172,6 +176,11 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                         }) || super::long_paste::prompt_body_admissible(s))
                             && crate::workspace::attachment_draft_admissible(s)
                         {
+                            // The read completes a frame or two after the paste: the marker
+                            // lands at the caret then, replacing a selection as the paste would.
+                            if let Some(marker) = marker {
+                                s.draft.insert(&marker);
+                            }
                             crate::workspace::draft_changed(s, tx);
                             None
                         } else {
@@ -218,6 +227,27 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return true;
     }
     changed
+}
+
+/// The next `[Image #N]` marker, numbered past the highest one in `text` as Solid does.
+fn image_marker(text: &str) -> String {
+    let highest = text
+        .split_inclusive(']')
+        .filter_map(|chunk| {
+            let inner = chunk.strip_suffix(']')?;
+            let inner = inner[inner.rfind('[')? + 1..].trim();
+            let (kind, count) = inner.split_at_checked(5)?;
+            if !kind.eq_ignore_ascii_case("image") {
+                return None;
+            }
+            let count = count.trim_start().strip_prefix('#')?.trim();
+            // `parse` alone would also take a leading `+`.
+            count.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
+            count.parse::<u64>().ok()
+        })
+        .max()
+        .unwrap_or(0);
+    format!("[Image #{}]", highest.saturating_add(1))
 }
 
 pub fn notice(name: &str, error: Error) -> String {
