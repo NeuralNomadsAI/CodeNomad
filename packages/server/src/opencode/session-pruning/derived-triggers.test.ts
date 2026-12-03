@@ -148,7 +148,9 @@ for (const [label, sql] of [
   ["a view under the Missions head table's name", `DROP TABLE codenomad_mission_head_v1;
     CREATE VIEW codenomad_mission_head_v1 AS SELECT 1 AS range`],
   ["Missions head triggers without their table", "DROP TABLE codenomad_mission_head_v1"],
-  ["a cascade from the split parts pruning deletes", "CREATE TABLE mirror(id TEXT REFERENCES session_part(message_id) ON DELETE CASCADE)"],
+  ["a cascade from the split parts pruning deletes", `CREATE TABLE mirror(message_id TEXT, ordinal INTEGER,
+    FOREIGN KEY(message_id, ordinal) REFERENCES session_part(message_id, ordinal) ON DELETE CASCADE);
+    INSERT INTO mirror VALUES('m', 1)`],
   ["a cascade from an FTS5 shadow table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_docsize(id) ON DELETE CASCADE)"],
   ["an index added to an FTS5 shadow table", "CREATE UNIQUE INDEX shadow ON session_search_docsize(sz)"],
   ["an index added to the document table", "CREATE INDEX by_session ON session_search_document(session_id)"],
