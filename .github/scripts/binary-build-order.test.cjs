@@ -72,6 +72,7 @@ test("Rune release prioritizes Windows and Android and uploads every platform pr
     "build-rune-linux-arm64",
     "build-rune-macos-x64",
     "build-rune-macos-arm64",
+    "build-rune-ios",
   ]
   for (const id of deferredBuilds) {
     assert.deepEqual(jobs[id].needs, ["gate", "prepare-release", "build-rune-web", "upload-rune-windows", "upload-rune-android"], id)
@@ -90,6 +91,7 @@ test("Rune release prioritizes Windows and Android and uploads every platform pr
     ["upload-rune-linux-arm64", "build-rune-linux-arm64"],
     ["upload-rune-macos-x64", "sign-rune-macos-x64"],
     ["upload-rune-macos-arm64", "sign-rune-macos-arm64"],
+    ["upload-rune-ios", "build-rune-ios"],
   ]
   for (const [uploadId, producerId] of uploadJobs) {
     const job = jobs[uploadId]

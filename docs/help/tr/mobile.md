@@ -10,6 +10,14 @@ Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak
 
 İstemlere dosya eklemek ve indirmeleri veya tanılama raporlarını kaydetmek için Android'in yerel sistem dosya seçicisi (Storage Access Framework) kullanılır. Yerleşik web önizlemeleri ve SideCar'lar gömülü Android WebView içinde açılır. Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve bildirim geçmişi kullanılabilir durumda kalır.
 
+## iPhone ve iPad uygulaması {#ios-app}
+
+1. Bir CodeNomad ön sürümünden imzasız `CodeNomad-Rune-ios-<version>-unsigned.ipa` dosyasını indirin.
+2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
+3. **Sunucu adresi veya bağlantısı** alanına bir eşleştirme bağlantısı veya güvenilir HTTPS sunucu URL'si girerek bağlanın.
+
+iPhone uygulaması cihaz dosyası eklemez, indirmeleri kaydetmez, gömülü önizlemeleri göstermez, QR kodu taramaz ve kendini güncellemez; ses özellikleri ve sistem bildirimleri kullanılamaz.
+
 ## Bir telefon veya tabletten bağlanın {#connect}
 
 Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzerinden kullanılabilir. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).

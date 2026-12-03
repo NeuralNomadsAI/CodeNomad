@@ -61,6 +61,7 @@ jobs:
       tag: ${{ steps.gate.outputs.tag }}
       prerelease: ${{ steps.gate.outputs.prerelease }}
       android_release: ${{ steps.gate.outputs.android_release }}
+      ios_release: ${{ steps.gate.outputs.ios_release }}
       updater_pubkey_sha256: ${{ steps.gate.outputs.updater_pubkey_sha256 }}
       plan_artifact_id: ${{ steps.plan-ref.outputs.plan_artifact_id }}
       plan_sha256: ${{ steps.plan-ref.outputs.plan_sha256 }}
@@ -190,6 +191,23 @@ jobs:
                 exit 1
               fi
             done
+          }
+
+          # Preview releases carry the unsigned iPhone app once the source commit packs it.
+          ios_release_for() {
+            local sha="$1" rc=0
+            if [[ "$CHANNEL" == stable ]]; then
+              echo false
+              return 0
+            fi
+            fetch_repo_file "scripts/rune/bundle-ios.sh" "$sha" >/dev/null || rc=$?
+            if (( rc == 0 )); then
+              echo true
+            elif (( rc == 1 )); then
+              echo false
+            else
+              exit 1
+            fi
           }
 
           fetch_package_version() {
@@ -503,6 +521,7 @@ jobs:
               fi
               validate_commit "$SHA"
               ACTUAL_BASE_VERSION=$(fetch_package_version "$SHA")
+              IOS_RELEASE=$(ios_release_for "$SHA")
               if [[ "$BASE_VERSION" != "$ACTUAL_BASE_VERSION" ]]; then
                 echo "Restored base_version '${BASE_VERSION}' does not match package.json '${ACTUAL_BASE_VERSION}' at ${SHA}" >&2
                 exit 1
@@ -581,6 +600,9 @@ jobs:
                     EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}-debug.apk")
                   fi
                 fi
+                if [[ "$IOS_RELEASE" == true ]]; then
+                  EXPECTED_NAMES+=("CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
+                fi
                 if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != none ]]; then
                   EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
                 fi
@@ -606,7 +628,7 @@ jobs:
               fi
 
               printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+                "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" "ios_release=$IOS_RELEASE" \
                 "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" \
                 "restored_plan_artifact_id=$ARTIFACT_ID" "plan_sha256=$AUTH_PLAN_SHA256" \
                 "already_published=$ALREADY_PUBLISHED" "published_release_id=$PUB_RELEASE_ID" \
@@ -665,6 +687,7 @@ jobs:
           esac
           validate_commit "$SHA"
           BASE_VERSION=$(fetch_package_version "$SHA")
+          IOS_RELEASE=$(ios_release_for "$SHA")
 
           SHOULD_RUN=true
           if [[ -n "$SHARED_RELEASE_TAG" ]]; then
@@ -714,7 +737,7 @@ jobs:
             "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" > "$PLAN"
           read -r PLAN_SHA256 _ < <(sha256sum "$PLAN")
           printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
-            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" \
+            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" "android_release=$ANDROID_RELEASE" "ios_release=$IOS_RELEASE" \
             "updater_pubkey_sha256=$UPDATER_PUBKEY_SHA256" \
             "plan_sha256=$PLAN_SHA256" "already_published=false" \
             "published_release_id=" "published_win_release_signed=false" >> "$GITHUB_OUTPUT"
@@ -2726,6 +2749,123 @@ jobs:
           export ASSET_SPECS
           bash .github/scripts/upload-rune-draft-assets.sh
 
+  # An unsigned iPhone app for sideloading (the user's account signs it), on preview channels whose
+  # source commit packs it (gate's ios_release).
+  build-rune-ios:
+    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    if: >-
+      ${{ !cancelled()
+      && needs.gate.outputs.run == 'true'
+      && needs.gate.outputs.ios_release == 'true'
+      && needs.prepare-release.result == 'success'
+      && needs.build-rune-web.result == 'success'
+      && needs.upload-rune-windows.result == 'success'
+      && (needs.upload-rune-android.result == 'success'
+          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      CARGO_INCREMENTAL: "0"
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Rust 1.99.1 (iOS arm64)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-apple-ios
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Build and pack the unsigned iPhone app
+        id: package
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -Eeuo pipefail
+          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
+          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          cargo build --locked --profile dist --target aarch64-apple-ios -p codenomad-rune-app --bin codenomad-rune
+          bash scripts/rune/bundle-ios.sh "${CARGO_TARGET_DIR}/aarch64-apple-ios/dist/codenomad-rune" iPhoneOS \
+            "${RUNNER_TEMP}/ipa/Payload/CodeNomad.app" "$VERSION" "$GITHUB_RUN_NUMBER"
+          mkdir -p target/rune-release
+          OUT="${GITHUB_WORKSPACE}/target/rune-release/CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry "$OUT" Payload)
+          read -r IPA_SHA256 _ < <(shasum -a 256 "$OUT")
+          echo "sha256=${IPA_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Retain the iPhone app for upload
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-release-ios-arm64-a${{ github.run_attempt }}
+          path: target/rune-release/CodeNomad-Rune-ios-${{ env.VERSION }}-unsigned.ipa
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+
+  upload-rune-ios:
+    needs: [gate, prepare-release, build-rune-ios]
+    if: ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.ios_release == 'true' && needs.build-rune-ios.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout trusted draft upload helper
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts/upload-rune-draft-assets.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Upload the verified iPhone app to draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ inputs.channel }}
+          SHARED_RELEASE_TAG: ${{ inputs.shared_release_tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+          PLAN_ARTIFACT_ID: ${{ needs.gate.outputs.plan_artifact_id }}
+          PLAN_SHA256: ${{ needs.gate.outputs.plan_sha256 }}
+          APP_ARTIFACT_ID: ${{ needs.build-rune-ios.outputs.artifact_id }}
+          APP_SHA256: ${{ needs.build-rune-ios.outputs.sha256 }}
+        run: |
+          set -Eeuo pipefail
+          ASSET_SPECS=$(jq -cn \
+            --arg app_id "$APP_ARTIFACT_ID" \
+            --arg app_file "CodeNomad-Rune-ios-${VERSION}-unsigned.ipa" \
+            --arg app_sha "$APP_SHA256" \
+            '[
+              {slot: "ios-arm64", artifact_id: $app_id, name_regex: "^rune-release-ios-arm64-a[1-9][0-9]*$", file_name: $app_file, sha256: $app_sha}
+            ]')
+          export ASSET_SPECS
+          bash .github/scripts/upload-rune-draft-assets.sh
+
   build-rune-android:
     needs: [gate, prepare-release]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.include_android != false }}
@@ -3397,6 +3537,8 @@ jobs:
       - upload-rune-linux-arm64
       - sign-rune-android
       - upload-rune-android
+      - build-rune-ios
+      - upload-rune-ios
     if: >-
       !cancelled()
       && needs.gate.outputs.run == 'true'
@@ -3416,6 +3558,10 @@ jobs:
           || (inputs.include_android == false
               && needs.sign-rune-android.result == 'skipped'
               && needs.upload-rune-android.result == 'skipped'))
+      && ((needs.build-rune-ios.result == 'success' && needs.upload-rune-ios.result == 'success')
+          || (needs.gate.outputs.ios_release != 'true'
+              && needs.build-rune-ios.result == 'skipped'
+              && needs.upload-rune-ios.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -3460,6 +3606,9 @@ jobs:
       ANDROID_ARTIFACT_ID: ${{ needs.sign-rune-android.outputs.artifact_id }}
       ANDROID_SHA256: ${{ needs.sign-rune-android.outputs.sha256 }}
       ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
+      IOS_ENABLED: ${{ needs.build-rune-ios.result == 'success' }}
+      IOS_ARTIFACT_ID: ${{ needs.build-rune-ios.outputs.artifact_id }}
+      IOS_SHA256: ${{ needs.build-rune-ios.outputs.sha256 }}
       HAS_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY != '' }}
       HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
@@ -3648,6 +3797,9 @@ jobs:
             fi
             EXPECTED_NAMES+=("$APK_NAME")
           fi
+          if [[ "$IOS_ENABLED" == true ]]; then
+            EXPECTED_NAMES+=("CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
+          fi
           if [[ "$EXPECTED_UPDATER_PUBKEY_SHA256" != none ]]; then
             EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
           fi
@@ -3770,6 +3922,10 @@ jobs:
             download_by_id "android-arm64" "$ANDROID_ARTIFACT_ID" '^rune-release-android-arm64-a[1-9][0-9]*$' \
               "$EXPECTED_APK" "$ANDROID_SHA256"
           fi
+          if [[ "$IOS_ENABLED" == true ]]; then
+            download_by_id "ios-arm64" "$IOS_ARTIFACT_ID" '^rune-release-ios-arm64-a[1-9][0-9]*$' \
+              "CodeNomad-Rune-ios-${VERSION}-unsigned.ipa" "$IOS_SHA256"
+          fi
 
       - name: Upload desktop and Android release assets to draft
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
@@ -3829,9 +3985,14 @@ jobs:
             [server-linux-x64]="CodeNomad-Server-linux-x64-${VERSION}.tar.gz"
             [server-linux-arm64]="CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
           )
+          SLOTS=(windows-x64 macos-arm64 macos-x64 linux-x64 linux-arm64 server-windows-x64 server-macos-arm64 server-macos-x64 server-linux-x64 server-linux-arm64)
+          if [[ "$IOS_ENABLED" == true ]]; then
+            DESKTOP_FILES[ios-arm64]="CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+            SLOTS+=(ios-arm64)
+          fi
 
           VERIFY_FILES=()
-          for slot in windows-x64 macos-arm64 macos-x64 linux-x64 linux-arm64 server-windows-x64 server-macos-arm64 server-macos-x64 server-linux-x64 server-linux-arm64; do
+          for slot in "${SLOTS[@]}"; do
             name="${DESKTOP_FILES[$slot]}"
             dir="${ART_ROOT}/${slot}"
             file="${dir}/${name}"
@@ -4002,6 +4163,11 @@ jobs:
             APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
             SLOT_FOR_ASSET["$APK_NAME"]="android-arm64"
             EXPECTED_ASSETS+=("$APK_NAME")
+          fi
+          if [[ "$IOS_ENABLED" == true ]]; then
+            IPA_NAME="CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+            SLOT_FOR_ASSET["$IPA_NAME"]="ios-arm64"
+            EXPECTED_ASSETS+=("$IPA_NAME")
           fi
 
           for name in "${EXPECTED_ASSETS[@]}"; do
@@ -4382,6 +4548,9 @@ jobs:
           )
           if [[ "$ANDROID_ENABLED" == true ]]; then
             EXPECTED_FILES+=("${ART_ROOT}/android-arm64/${APK_NAME}")
+          fi
+          if [[ "$IOS_ENABLED" == true ]]; then
+            EXPECTED_FILES+=("${ART_ROOT}/ios-arm64/CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
           fi
           if [[ "$VERIFIED_MANIFEST" == true ]]; then
             EXPECTED_FILES+=(
