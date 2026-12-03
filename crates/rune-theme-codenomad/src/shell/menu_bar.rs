@@ -32,6 +32,11 @@ impl<S: 'static> MenuBar<S> {
             });
         self.handle.set_menu(items).is_ok()
     }
+
+    /// Whether AppKit failed to install a snapshot `set` queued.
+    pub fn failed(&self) -> bool {
+        !self.handle.take_menu_errors().is_empty()
+    }
 }
 
 fn native_item<S: 'static>(
