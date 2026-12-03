@@ -83,8 +83,8 @@ use rune::{Tx, edit::TextEdit};
 #[cfg(feature = "test-support")]
 pub use sessions::back;
 pub(crate) use sessions::{
-    bind_search, can_close_session, can_rebind_session, choose_child_ticket, choose_destination,
-    choose_mission_conversation, protected_session_ids,
+    bind_search, can_close_session, can_rebind_session, choose_after, choose_child_ticket,
+    choose_destination, choose_mission_conversation, protected_session_ids,
 };
 pub use sessions::{
     can_change_session, can_open_child_session, can_visit, choose, close_session, create,

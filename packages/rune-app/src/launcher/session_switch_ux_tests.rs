@@ -1178,6 +1178,74 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
 }
 
 #[test]
+fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+        let settle = |rt: &mut Runtime<State>, id: &str| {
+            crate::workspace::active_session(&rt.state) == Some(id)
+                && rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| !reader.provisional() && reader.has_visible_window())
+        };
+        rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !settle(&mut rt, "ses-a") {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-a");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // A navigation since the ticket was read wins: nothing is selected.
+        let stale = rt.state.notifications.navigation_ticket();
+        rt.update(|s, _| s.notifications.supersede_navigation());
+        rt.update(|s, tx| super::choose_after(s, "ses-warm".into(), stale, tx));
+        assert!(rt.state.screen.launcher().unwrap().cold_selection.is_none());
+
+        // A selection already under way also wins.
+        let (release_placement, placement_gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(placement_gate);
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+        let ticket = rt.state.notifications.navigation_ticket();
+        rt.update(|s, tx| super::choose_after(s, "ses-other".into(), ticket, tx));
+        assert_eq!(
+            super::pending_selection(&rt.state).map(|(id, _)| id),
+            Some("ses-warm")
+        );
+        drop(release_placement);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !settle(&mut rt, "ses-warm") {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "could not settle ses-warm");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // Otherwise the result opens, holding the ticket it was dispatched with.
+        let ticket = rt.state.notifications.navigation_ticket();
+        rt.update(|s, tx| super::choose_after(s, "ses-a".into(), ticket, tx));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !settle(&mut rt, "ses-a") {
+            pump(&mut rt);
+            assert!(Instant::now() < deadline, "the late result did not open");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(rt.state.notifications.navigation_ticket(), ticket);
+    });
+}
+
+#[test]
 fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_permissions() {
     crate::platform::block_on(async {
         let gates = Gates::default();

@@ -689,6 +689,20 @@ pub fn choose(s: &mut State, id: String, tx: &mut Tx) {
     choose_destination(s, id, None, tx);
 }
 
+/// Opens a conversation an earlier action produced, unless another navigation began after
+/// `ticket` was read. The selection keeps that ticket, so one starting later still wins.
+pub(crate) fn choose_after(s: &mut State, id: String, ticket: u64, tx: &mut Tx) {
+    if ticket != s.notifications.navigation_ticket()
+        || s.screen
+            .launcher()
+            .is_some_and(|l| l.cold_selection.is_some())
+        || crate::timeline::search::destination_pending(s)
+    {
+        return;
+    }
+    choose_destination(s, id, Some(ticket), tx);
+}
+
 pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
     s.notifications.supersede_navigation();
     crate::shell::blank_cleanup::abort_for_session(s, &id);

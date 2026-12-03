@@ -654,7 +654,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let error = job.error;
             let reread = job.reread;
             let return_focus = job.return_focus.clone();
-            let navigated = job.navigation != s.notifications.navigation_ticket();
+            let navigation = job.navigation;
             owner.job = None;
             if reread {
                 owner.invalidate_boundary();
@@ -681,7 +681,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.revision += 1;
                     }
                     // A newer navigation wins; the fork stays in the session list.
-                    Ok(Outcome::Fork(id)) if !navigated => crate::launcher::choose(s, id, tx),
+                    Ok(Outcome::Fork(id)) => crate::launcher::choose_after(s, id, navigation, tx),
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),
