@@ -46,7 +46,9 @@ object the activity in front only lends its window to, writes it into a
 deletes the cached copy and commits with `USER_ACTION_NOT_REQUIRED`; a session that
 fails before commit is abandoned. The non-exported `ApkInstallReceiver` takes the
 session status and ignores any other session. The first install opens Android's
-install-unknown-apps setting and resumes when the user returns; from Android 12 an app
+install-unknown-apps setting and resumes when the user returns (if Android ends the app
+then, as Android 11 can, the next start clears the staged APK and the update is offered
+again); from Android 12 an app
 updating itself then usually installs without confirmation, and a confirmation Android
 still asks for opens when the app is in front. Android ends the app on success and
 the user opens it again; a failure shows the update error with the release page.

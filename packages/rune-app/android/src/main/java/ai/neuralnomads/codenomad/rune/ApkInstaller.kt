@@ -14,6 +14,11 @@ import android.provider.Settings
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
@@ -49,7 +54,7 @@ object ApkInstaller {
             val cache = activity.applicationContext.cacheDir
             // An attempt this process did not start is over (Android may end the app when the user
             // allows installs): its staged APK goes, and the update notice offers it again.
-            File(cache, STAGING).deleteRecursively()
+            clear(File(cache, STAGING))
             nativeAttach(cache.absolutePath)
         }
     }
@@ -182,6 +187,26 @@ object ApkInstaller {
                 main.post { if (attempt == ofAttempt) fail(message) }
             }
         }.start()
+    }
+
+    /** Deletes [dir] and what it holds without following links, as the native updater stages. */
+    private fun clear(dir: File) {
+        runCatching {
+            Files.walkFileTree(
+                dir.toPath(),
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        Files.deleteIfExists(file)
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun postVisitDirectory(entry: Path, error: IOException?): FileVisitResult {
+                        Files.deleteIfExists(entry)
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        }
     }
 
     private fun fail(message: String) {
