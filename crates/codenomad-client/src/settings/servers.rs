@@ -1,6 +1,6 @@
 //! Saved remote CodeNomad server profiles (`Owner::State.remoteServers`) and relay operations.
 use crate::{
-    backend::{Backend, read_json},
+    backend::{Backend, read_json, read_json_limited},
     settings::{Owner, PatchOutcome},
 };
 use reqwest::Url;
@@ -111,6 +111,18 @@ pub enum RemoteAdmissionError {
     Unauthorized,
     Unreachable,
 }
+
+impl std::fmt::Display for RemoteAdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused => f.write_str("remote backend refused"),
+            Self::Unauthorized => f.write_str("remote backend unauthorized"),
+            Self::Unreachable => f.write_str("remote backend unreachable"),
+        }
+    }
+}
+
+impl std::error::Error for RemoteAdmissionError {}
 
 fn valid_relay_proof(headers: &reqwest::header::HeaderMap) -> Option<reqwest::header::HeaderValue> {
     let mut values = headers.get_all("x-codenomad-backend-authority").iter();
@@ -342,20 +354,84 @@ fn with_local_origin(
     builder
 }
 
-/// Classify a post-admission HTTP status from a host-relayed remote request.
-pub fn relay_status_failure(status: reqwest::StatusCode) -> Option<RemoteAdmissionError> {
+/// Classify a post-admission HTTP status and optional JSON error body from a host-relayed
+/// remote request.
+///
+/// Real host relays (`backend-relay.ts` / `browse-manager.ts` / `server-rs`) return HTTP `502`
+/// with a relay error code (`"unreachable"`, `"tls_error"`, `"ssh_unavailable"`, `"ssh_host_key"`,
+/// `"ssh_auth"`) when a relay proof is revoked or the remote host cannot be reached, whereas
+/// OpenCode endpoints (`opencode-update.ts`) also emit HTTP `502` with OpenCode-specific error
+/// codes such as `"service_activation_failed"` or `"upgrade_failed"` while the remote backend
+/// itself remains healthy.
+pub fn relay_response_failure(
+    status: reqwest::StatusCode,
+    body: Option<&Value>,
+    treat_any_502_as_unreachable: bool,
+) -> Option<RemoteAdmissionError> {
     match status {
         reqwest::StatusCode::UNAUTHORIZED => Some(RemoteAdmissionError::Unauthorized),
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::UPGRADE_REQUIRED => {
             Some(RemoteAdmissionError::Refused)
         }
         reqwest::StatusCode::FORBIDDEN => Some(RemoteAdmissionError::Unreachable),
+        reqwest::StatusCode::BAD_GATEWAY => {
+            let is_relay_error = body
+                .and_then(|value| value.get("error"))
+                .and_then(Value::as_str)
+                .is_some_and(|code| {
+                    matches!(
+                        code,
+                        "unreachable"
+                            | "tls_error"
+                            | "ssh_unavailable"
+                            | "ssh_host_key"
+                            | "ssh_auth"
+                    )
+                });
+            (is_relay_error || treat_any_502_as_unreachable)
+                .then_some(RemoteAdmissionError::Unreachable)
+        }
         _ => None,
     }
 }
 
+/// Classify a post-admission HTTP status without a parsed JSON body.
+pub fn relay_status_failure(status: reqwest::StatusCode) -> Option<RemoteAdmissionError> {
+    relay_response_failure(status, None, false)
+}
+
+/// Validate an HTTP response, classifying non-2xx relayed responses (including `502` relay
+/// proof/transport error bodies) as `RemoteAdmissionError` before falling back to
+/// `Response::error_for_status`.
+pub async fn check_relayed_response(
+    backend: &Backend,
+    response: reqwest::Response,
+    treat_any_502_as_unreachable: bool,
+) -> crate::history::Result<reqwest::Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    if backend.client.relayed() {
+        if status == reqwest::StatusCode::BAD_GATEWAY && !treat_any_502_as_unreachable {
+            let body = read_json_limited(response, 4096).await.ok();
+            if let Some(err) = relay_response_failure(status, body.as_ref(), false) {
+                return Err(Box::new(err));
+            }
+            return Err(format!("HTTP {status}").into());
+        }
+        if let Some(err) = relay_response_failure(status, None, treat_any_502_as_unreachable) {
+            return Err(Box::new(err));
+        }
+    }
+    Ok(response.error_for_status()?)
+}
+
 /// Extract a post-admission relay failure from a client error returned by a relayed backend.
 pub fn relay_error(error: &crate::history::Error) -> Option<RemoteAdmissionError> {
+    if let Some(admission) = error.downcast_ref::<RemoteAdmissionError>() {
+        return Some(*admission);
+    }
     error
         .downcast_ref::<reqwest::Error>()
         .and_then(reqwest::Error::status)
@@ -881,6 +957,43 @@ mod tests {
         assert_eq!(
             relay_status_failure(reqwest::StatusCode::SERVICE_UNAVAILABLE),
             None
+        );
+        for code in [
+            "unreachable",
+            "tls_error",
+            "ssh_unavailable",
+            "ssh_host_key",
+            "ssh_auth",
+        ] {
+            assert_eq!(
+                relay_response_failure(
+                    reqwest::StatusCode::BAD_GATEWAY,
+                    Some(&json!({"error": code})),
+                    false,
+                ),
+                Some(RemoteAdmissionError::Unreachable),
+                "502 {code} must map to Unreachable"
+            );
+        }
+        assert_eq!(
+            relay_response_failure(
+                reqwest::StatusCode::BAD_GATEWAY,
+                Some(&json!({"error": "service_activation_failed"})),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            relay_response_failure(
+                reqwest::StatusCode::BAD_GATEWAY,
+                Some(&json!({"success": false, "error": "upgrade_failed"})),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            relay_response_failure(reqwest::StatusCode::BAD_GATEWAY, None, true),
+            Some(RemoteAdmissionError::Unreachable)
         );
         #[cfg(not(target_arch = "wasm32"))]
         {

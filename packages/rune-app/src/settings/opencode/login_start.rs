@@ -72,6 +72,10 @@ impl State {
     pub(super) fn cancel_read(&mut self) -> bool {
         if self.read_flight.take().is_some() {
             self.sequence = self.sequence.wrapping_add(1);
+            if let Some(error) = self.pending_write_error.take() {
+                self.failure = Some(Failure::from(error));
+                self.needs_reload = true;
+            }
             true
         } else {
             false

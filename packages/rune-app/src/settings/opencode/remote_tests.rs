@@ -109,6 +109,7 @@ pub(super) async fn send_http_reply(stream: &mut tokio::net::TcpStream, reply: M
         403 => "Forbidden",
         404 => "Not Found",
         426 => "Upgrade Required",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
         _ => "Error",
     };

@@ -175,17 +175,32 @@ impl Backend {
         let request = request.fetch_cache_no_store();
         let response = request.send().await?;
         let status = response.status();
-        let response = match response.error_for_status() {
-            Ok(response) => response,
-            Err(err) => {
-                if self.client.server_identity().is_some()
-                    && !status.is_server_error()
-                    && status != reqwest::StatusCode::REQUEST_TIMEOUT
-                    && status != reqwest::StatusCode::TOO_MANY_REQUESTS
-                {
-                    self.client.revoke_server_attestation_at(generation, seq);
+        let response = if self.client.relayed() && !status.is_success() {
+            if self.client.server_identity().is_some()
+                && !status.is_server_error()
+                && status != reqwest::StatusCode::REQUEST_TIMEOUT
+                && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+            {
+                self.client.revoke_server_attestation_at(generation, seq);
+            }
+            if let Some(err) = crate::settings::servers::relay_response_failure(status, None, true)
+            {
+                return Err(Box::new(err));
+            }
+            return Err(response.error_for_status().unwrap_err().into());
+        } else {
+            match response.error_for_status() {
+                Ok(response) => response,
+                Err(err) => {
+                    if self.client.server_identity().is_some()
+                        && !status.is_server_error()
+                        && status != reqwest::StatusCode::REQUEST_TIMEOUT
+                        && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+                    {
+                        self.client.revoke_server_attestation_at(generation, seq);
+                    }
+                    return Err(err.into());
                 }
-                return Err(err.into());
             }
         };
         let meta = match read_json(response).await {

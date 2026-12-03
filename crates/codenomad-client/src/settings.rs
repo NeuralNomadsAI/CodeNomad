@@ -197,7 +197,10 @@ pub async fn opencode_status(backend: &Backend, recheck: bool) -> Result<OpenCod
     if recheck {
         request = request.query(&[("recheck", "1")]);
     }
-    open_code_status(read_json(request.send().await?.error_for_status()?).await?)
+    let response =
+        crate::settings::servers::check_relayed_response(backend, request.send().await?, false)
+            .await?;
+    open_code_status(read_json(response).await?)
 }
 
 fn open_code_status(data: Value) -> Result<OpenCodeStatus> {
