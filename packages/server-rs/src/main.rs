@@ -54,9 +54,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "opencode") {
         std::process::exit(opencode::install::command(&args[1..]).await);
     }
+    if args.first().is_some_and(|a| a == "upgrade") {
+        let options = match host::upgrade::parse_subcommand(&args[1..]) {
+            Ok(opts) => opts,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        };
+        std::process::exit(host::upgrade::command(options).await);
+    }
     let launch = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
             Ok(host::cli::Command::Serve(launch)) => *launch,
+            Ok(host::cli::Command::Upgrade(opts)) => std::process::exit(host::upgrade::command(opts).await),
             Ok(host::cli::Command::Print(text)) => return Ok(println!("{text}")),
             Err(message) => {
                 eprintln!("error: {message}");

@@ -5,6 +5,7 @@ pub mod cli;
 pub mod log_file;
 pub mod native_parent;
 pub mod ui;
+pub mod upgrade;
 
 use std::{
     ffi::OsStr,

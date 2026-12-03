@@ -39,6 +39,29 @@ export const RUNE_TARGETS = {
   },
 }
 
+export const SERVER_TARGETS = {
+  "windows-x86_64-server": {
+    assetName: (version) => `CodeNomad-Server-windows-x64-${version}.zip`,
+    extension: ".zip",
+  },
+  "darwin-aarch64-server": {
+    assetName: (version) => `CodeNomad-Server-macos-arm64-${version}.tar.gz`,
+    extension: ".tar.gz",
+  },
+  "darwin-x86_64-server": {
+    assetName: (version) => `CodeNomad-Server-macos-x64-${version}.tar.gz`,
+    extension: ".tar.gz",
+  },
+  "linux-x86_64-server": {
+    assetName: (version) => `CodeNomad-Server-linux-x64-${version}.tar.gz`,
+    extension: ".tar.gz",
+  },
+  "linux-aarch64-server": {
+    assetName: (version) => `CodeNomad-Server-linux-arm64-${version}.tar.gz`,
+    extension: ".tar.gz",
+  },
+}
+
 const ANDROID_TARGET = "android-arm64"
 const ANDROID_APK = {
   assetName: (version) => `CodeNomad-Rune-android-arm64-${version}.apk`,
@@ -351,7 +374,9 @@ export function stageRuneUpdater({
 }) {
   const platform = target === ANDROID_TARGET
     ? ANDROID_APK
-    : Object.hasOwn(RUNE_TARGETS, target) && RUNE_TARGETS[target]
+    : Object.hasOwn(RUNE_TARGETS, target)
+      ? RUNE_TARGETS[target]
+      : Object.hasOwn(SERVER_TARGETS, target) && SERVER_TARGETS[target]
   if (!platform) throw new Error(`Unsupported Rune updater target: ${target}`)
   if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
   if (!REPO_RE.test(repository ?? "") || !tag) {
@@ -433,6 +458,11 @@ export function mergeRuneUpdater({ fragmentsDir, payloadsDir, assets, repository
   const targetsByName = { ...RUNE_TARGETS }
   if (assetList.some((asset) => asset?.name === ANDROID_APK.assetName(version))) {
     targetsByName[ANDROID_TARGET] = ANDROID_APK
+  }
+  for (const [target, spec] of Object.entries(SERVER_TARGETS)) {
+    if (assetList.some((asset) => asset?.name === spec.assetName(version))) {
+      targetsByName[target] = spec
+    }
   }
   const targets = Object.keys(targetsByName).sort()
   const expectedFragments = targets.map((target) => `${target}.json`)

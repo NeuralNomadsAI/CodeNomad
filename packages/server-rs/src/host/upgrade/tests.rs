@@ -1,0 +1,264 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use flate2::{Compression, write::GzEncoder};
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::json;
+use std::io::Write;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn test_keypair() -> (Ed25519KeyPair, [u8; 8], String) {
+    let seed = [0x42u8; 32];
+    let kp = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+    let key_id = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut packet = Vec::with_capacity(42);
+    packet.extend_from_slice(b"Ed");
+    packet.extend_from_slice(&key_id);
+    packet.extend_from_slice(kp.public_key().as_ref());
+    let pub_text = format!("untrusted comment: test key\n{}\n", BASE64.encode(&packet));
+    (kp, key_id, BASE64.encode(pub_text.as_bytes()))
+}
+
+fn sign_test_bytes(kp: &Ed25519KeyPair, key_id: [u8; 8], bytes: &[u8], file: &str, version: &str) -> String {
+    let mut hasher = minisign::Blake2b512::new();
+    hasher.update(bytes);
+    let prehash = hasher.finalize();
+    let data_sig = kp.sign(&prehash);
+    let trusted_comment = format!("timestamp:1700000000\tfile:{file}\tversion:{version}\tprehashed");
+    let mut global_msg = Vec::new();
+    global_msg.extend_from_slice(data_sig.as_ref());
+    global_msg.extend_from_slice(trusted_comment.as_bytes());
+    let global_sig = kp.sign(&global_msg);
+    let mut packet = Vec::with_capacity(74);
+    packet.extend_from_slice(b"ED");
+    packet.extend_from_slice(&key_id);
+    packet.extend_from_slice(data_sig.as_ref());
+    let sig_text = format!(
+        "untrusted comment: test sig\n{}\ntrusted comment: {trusted_comment}\n{}\n",
+        BASE64.encode(&packet),
+        BASE64.encode(global_sig.as_ref()),
+    );
+    BASE64.encode(sig_text.as_bytes())
+}
+
+fn make_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    for (name, data) in entries {
+        let mut header = [0u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[100..107].copy_from_slice(b"0000755");
+        let size_oct = format!("{:011o}", data.len());
+        header[124..135].copy_from_slice(size_oct.as_bytes());
+        header[156] = b'0';
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        for b in &mut header[148..156] {
+            *b = b' ';
+        }
+        let sum: u64 = header.iter().map(|&b| b as u64).sum();
+        let chk = format!("{sum:06o}\0 ");
+        header[148..156].copy_from_slice(chk.as_bytes());
+        tar.extend_from_slice(&header);
+        tar.extend_from_slice(data);
+        let pad = (512 - (data.len() % 512)) % 512;
+        tar.resize(tar.len() + pad, 0);
+    }
+    tar.resize(tar.len() + 1024, 0);
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap()
+}
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            writer.start_file(*name, opts).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn minisign_verifies_valid_and_rejects_tampered_or_wrong_version() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let pubkey = PublicKey::parse(&pub_b64).unwrap();
+    let payload = b"standalone server archive payload";
+    let sig_b64 = sign_test_bytes(&kp, key_id, payload, "server.tar.gz", "1.3.0");
+    let sig = Signature::parse(&sig_b64).unwrap();
+    sig.verify_bytes(&pubkey, payload, "1.3.0").unwrap();
+    assert!(sig.verify_bytes(&pubkey, b"tampered", "1.3.0").is_err());
+    assert!(sig.verify_bytes(&pubkey, payload, "1.3.1").is_err());
+}
+
+#[test]
+fn archive_extracts_valid_tar_and_zip_and_rejects_traversal() {
+    let root = crate::shared::test_dir("upgrade-archive");
+    let tar_bytes = make_tar_gz(&[("codenomad-rs", b"bin"), ("public/index.html", b"<html/>")]);
+    archive::extract(&tar_bytes, false, &root.join("tar")).unwrap();
+    assert_eq!(fs::read(root.join("tar/codenomad-rs")).unwrap(), b"bin");
+    assert_eq!(fs::read(root.join("tar/public/index.html")).unwrap(), b"<html/>");
+
+    let zip_bytes = make_zip(&[("codenomad-rs.exe", b"exe"), ("plugins/a/plugin.mjs", b"export {}")]);
+    archive::extract(&zip_bytes, true, &root.join("zip")).unwrap();
+    assert_eq!(fs::read(root.join("zip/codenomad-rs.exe")).unwrap(), b"exe");
+    assert_eq!(fs::read(root.join("zip/plugins/a/plugin.mjs")).unwrap(), b"export {}");
+
+    let evil_tar = make_tar_gz(&[("../escape", b"nope")]);
+    assert!(archive::extract(&evil_tar, false, &root.join("evil-tar")).is_err());
+    let evil_zip = make_zip(&[("../escape", b"nope")]);
+    assert!(archive::extract(&evil_zip, true, &root.join("evil-zip")).is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn select_candidate_accepts_unified_v_tag_and_refuses_downgrade() {
+    let releases = vec![
+        ReleaseRecord {
+            tag_name: "v1.3.0".into(),
+            draft: false,
+            prerelease: false,
+            published_at: Some("2026-12-03T10:00:00Z".into()),
+            assets: vec!["latest.json".into(), "latest-rune.json".into(), "latest-rune.json.sig".into()],
+        },
+        ReleaseRecord {
+            tag_name: "v1.4.0".into(),
+            draft: false,
+            prerelease: false,
+            published_at: Some("2026-12-04T10:00:00Z".into()),
+            assets: vec!["latest.json".into()],
+        },
+    ];
+    let picked = select_candidate(&releases, "1.2.1", Feed::Stable).unwrap().unwrap();
+    assert_eq!(picked.tag_name, "v1.3.0");
+    assert!(select_candidate(&releases, "1.3.0", Feed::Stable).unwrap().is_none());
+    assert!(select_candidate(&releases, "1.4.0", Feed::Stable).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-e2e");
+    let install_dir = root.join("install");
+    fs::create_dir_all(install_dir.join("public")).unwrap();
+    fs::create_dir_all(install_dir.join("plugins/session-pruning")).unwrap();
+    let bin_name = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
+    let exe_path = install_dir.join(bin_name);
+    fs::write(&exe_path, b"old-binary").unwrap();
+    fs::write(install_dir.join("public/index.html"), b"old-ui").unwrap();
+    fs::write(install_dir.join("plugins/session-pruning/plugin.mjs"), b"old-plugin").unwrap();
+
+    let (asset_name, archive_bytes) = if cfg!(windows) {
+        (
+            "CodeNomad-Server-windows-x64-1.3.0.zip",
+            make_zip(&[
+                ("codenomad-rs.exe", b"new-binary-v1.3.0"),
+                ("public/index.html", b"new-ui-v1.3.0"),
+                ("plugins/session-pruning/plugin.mjs", b"new-plugin-v1.3.0"),
+            ]),
+        )
+    } else {
+        (
+            "CodeNomad-Server-linux-x64-1.3.0.tar.gz",
+            make_tar_gz(&[
+                ("codenomad-rs", b"new-binary-v1.3.0"),
+                ("public/index.html", b"new-ui-v1.3.0"),
+                ("plugins/session-pruning/plugin.mjs", b"new-plugin-v1.3.0"),
+            ]),
+        )
+    };
+    let target = if cfg!(windows) { "windows-x86_64-server" } else { "linux-x86_64-server" };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asset_url = format!("{base}/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/{asset_name}");
+    let archive_sig = sign_test_bytes(&kp, key_id, &archive_bytes, asset_name, "1.3.0");
+    let archive_sha = hex_sha256(&archive_bytes);
+    let manifest_bytes = serde_json::to_vec(&json!({
+        "version": "1.3.0",
+        "platforms": {
+            target: {
+                "url": asset_url,
+                "signature": archive_sig,
+                "sha256": archive_sha,
+            }
+        }
+    }))
+    .unwrap();
+    let manifest_sig = sign_test_bytes(&kp, key_id, &manifest_bytes, "latest-rune.json", "1.3.0");
+    let releases_json = serde_json::to_vec(&json!([
+        {
+            "tag_name": "v1.3.0",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-03T11:00:00Z",
+            "assets": [
+                {"name": "latest-rune.json"},
+                {"name": "latest-rune.json.sig"},
+                {"name": asset_name}
+            ]
+        }
+    ]))
+    .unwrap();
+
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            let (status, body): (&str, &[u8]) = if path.starts_with("/repos/") && path.contains("page=1") {
+                ("200 OK", &releases_json)
+            } else if path.ends_with("/latest-rune.json") {
+                ("200 OK", &manifest_bytes)
+            } else if path.ends_with("/latest-rune.json.sig") {
+                ("200 OK", manifest_sig.as_bytes())
+            } else if path.ends_with(asset_name) {
+                ("200 OK", &archive_bytes)
+            } else {
+                ("404 Not Found", b"not found")
+            };
+            let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body).await;
+        }
+    });
+
+    let ctx = Context {
+        api_base: base.clone(),
+        download_base: base,
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64,
+        exe_path: exe_path.clone(),
+        feed: Feed::Stable,
+        check_only: false,
+        allow_loopback_http: true,
+    };
+
+    // Guard refuses when a desktop client binary sits beside codenomad-rs.
+    fs::write(install_dir.join("codenomad-rune"), b"desktop").unwrap();
+    assert!(run(&ctx).await.unwrap_err().contains("desktop installation"));
+    fs::remove_file(install_dir.join("codenomad-rune")).unwrap();
+
+    // Check-only reports availability without touching disk.
+    let mut check_ctx = Context { check_only: true, ..ctx };
+    let checked = run(&check_ctx).await.unwrap();
+    assert_eq!(checked, Outcome::Available { current: "1.2.1".into(), next: "1.3.0".into(), tag: "v1.3.0".into() });
+    assert_eq!(fs::read(&exe_path).unwrap(), b"old-binary");
+
+    // Real upgrade swaps binary, public/, and plugins/ atomically.
+    check_ctx.check_only = false;
+    let upgraded = run(&check_ctx).await.unwrap();
+    assert_eq!(upgraded, Outcome::Upgraded { from: "1.2.1".into(), to: "1.3.0".into(), tag: "v1.3.0".into() });
+    assert_eq!(fs::read(&exe_path).unwrap(), b"new-binary-v1.3.0");
+    assert_eq!(fs::read(install_dir.join("public/index.html")).unwrap(), b"new-ui-v1.3.0");
+    assert_eq!(fs::read(install_dir.join("plugins/session-pruning/plugin.mjs")).unwrap(), b"new-plugin-v1.3.0");
+
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}

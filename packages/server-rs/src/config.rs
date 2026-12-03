@@ -8,6 +8,9 @@ pub const VERSION: &str = match option_env!("CNRS_BUILD_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// Pinned base64 minisign public key (`TAURI_UPDATER_PUBKEY`) used by `codenomad-rs --upgrade`.
+pub const UPDATER_PUBKEY: Option<&str> = option_env!("TAURI_UPDATER_PUBKEY");
+
 /// An install environment naming a daemon record instead of the daemon's profile: refused, since
 /// discovery through the CLI without that profile would reach the account's own daemon.
 pub fn service_record_named() -> bool {

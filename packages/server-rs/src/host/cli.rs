@@ -57,6 +57,8 @@ const OPTIONS: [(&str, Kind, &str); 27] = [
 
 pub enum Command {
     Serve(Box<Launch>),
+    /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
+    Upgrade(super::upgrade::Options),
     /// `--version` or `--help`: printed, exit 0.
     Print(String),
 }
@@ -126,8 +128,14 @@ fn parse_with_env(
             || variable(name).and_then(env::var_os).is_some_and(|v| !v.is_empty())
     };
     let flag = |name: &str| Ok::<_, String>(variable(name).map_or(Ok(false), switch)? || given.contains_key(name));
-    if given.contains_key("upgrade") {
-        return Err("--upgrade is not supported by the Rust server".into());
+    if let Some(raw_feed) = given.get("upgrade") {
+        let feed = match raw_feed.as_deref() {
+            Some(value) => Some(super::upgrade::Feed::parse(value).ok_or_else(|| {
+                format!("unsupported update channel '{value}' for --upgrade (expected stable, preview, or alpha)")
+            })?),
+            None => None,
+        };
+        return Ok(Command::Upgrade(super::upgrade::Options { feed, check_only: false }));
     }
     if flag("launch")? {
         return Err("--launch is not supported by the Rust server".into());
@@ -322,6 +330,7 @@ mod tests {
     fn launch(args: &[&str]) -> Result<Launch, String> {
         match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
             Command::Serve(launch) => Ok(*launch),
+            Command::Upgrade(_) => Err("upgrade".into()),
             Command::Print(_) => Err("printed".into()),
         }
     }
@@ -447,8 +456,10 @@ mod tests {
             (&["--generate-token=1"], "option '--generate-token' does not take an argument"),
             (&["--tls-key", "k.pem"], "--tls-key and --tls-cert must be provided together"),
             (&["--host", "fe80::1%eth0"], "IPv6 zone identifiers are not supported in --host"),
-            (&["--upgrade"], "--upgrade is not supported by the Rust server"),
-            (&["--upgrade", "1.2.3"], "--upgrade is not supported by the Rust server"),
+            (
+                &["--upgrade", "1.2.3"],
+                "unsupported update channel '1.2.3' for --upgrade (expected stable, preview, or alpha)",
+            ),
             (&["--launch"], "--launch is not supported by the Rust server"),
             (
                 &["--host", "0.0.0.0", "--https", "false", "--http", "true"],

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 import {
   RUNE_MANIFEST_FILENAME,
   RUNE_TARGETS,
+  SERVER_TARGETS,
   blake2b256,
   extractTrustedVersion,
   mergeRuneUpdater,
@@ -316,10 +317,21 @@ test("stable publication verifies all five signed fragments, payloads and the si
       signature: JSON.parse(readFileSync(path.join(fragmentsDir, "android-arm64.json"), "utf8")).signature,
       sha256: apk.digest.slice("sha256:".length),
     })
-    assert.throws(() => merge({ assets: [...assets, { ...apk, digest: assets[0].digest }] }), /digest mismatch/i)
+
+    const serverAssets = Object.entries(SERVER_TARGETS).map(([target, spec]) =>
+      stage(target, spec.extension, spec.assetName(version)),
+    )
+    const mergedWithServers = merge({ assets: [...assets, apk, ...serverAssets] })
+    for (const [target, spec] of Object.entries(SERVER_TARGETS)) {
+      const entry = mergedWithServers.platforms[target]
+      assert.ok(entry, `missing server target ${target}`)
+      assert.equal(entry.url, `https://github.com/${repository}/releases/download/${tag}/${spec.assetName(version)}`)
+      assert.match(entry.sha256, /^[0-9a-f]{64}$/)
+    }
+    assert.throws(() => merge({ assets: [...assets, { ...apk, digest: assets[0].digest }, ...serverAssets] }), /digest mismatch/i)
 
     writeFileSync(path.join(payloadsDir, assets[0].name), "tampered bytes")
-    assert.throws(() => merge({ assets: [...assets, apk] }), /digest mismatch/i)
+    assert.throws(() => merge({ assets: [...assets, apk, ...serverAssets] }), /digest mismatch/i)
 
     execFileSync(process.execPath, [SCRIPT_PATH, "sign", manifestPath, "--version", version], {
       env: signEnv,

@@ -235,8 +235,13 @@ fn version(tag: &str) -> &str {
         .unwrap_or(tag)
 }
 fn is_rune_stable_tag(tag: &str) -> bool {
-    let tag = crate::shared::js_trim(tag);
-    tag.starts_with("rune-v") || tag.starts_with("rune-V")
+    let trimmed = crate::shared::js_trim(tag);
+    let has_prefix = trimmed.starts_with("rune-v")
+        || trimmed.starts_with("rune-V")
+        || trimmed.starts_with('v')
+        || trimmed.starts_with('V');
+    let ver = version(trimmed);
+    has_prefix && !ver.is_empty() && !ver.contains('-') && ver.as_bytes()[0].is_ascii_digit()
 }
 fn timestamp(release: &Value) -> i64 {
     release["published_at"]
@@ -573,8 +578,17 @@ mod tests {
         let preview = select_latest(&releases, "preview").expect("preview release selected");
         assert_eq!(preview["tag_name"], "v0.21.0-dev-20261129-11111111");
 
-        // Stable ignores non-rune-v* releases even if they carry latest-rune.json.
-        assert!(select_latest(&releases, "stable").is_none());
+        // Stable accepts unified vX.Y.Z releases carrying latest-rune.json (and ignores Tauri-only releases without it).
+        let stable = select_latest(&releases, "stable").expect("unified stable release selected");
+        assert_eq!(stable["tag_name"], "v0.20.1");
+        let tauri_only_stable = vec![json!({
+            "tag_name": "v0.20.2",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-11-21T00:00:00Z",
+            "assets": [{"name": "latest.json"}]
+        })];
+        assert!(select_latest(&tauri_only_stable, "stable").is_none());
 
         // When only an -alpha release exists, preview returns None.
         let alpha_only = vec![json!({

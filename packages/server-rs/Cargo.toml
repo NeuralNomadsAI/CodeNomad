@@ -45,7 +45,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 # config.yaml / state.yaml shared with the TypeScript server (maintained serde_yaml fork).
 serde_norway = "0.9"
+ring = "0.17"
+semver = "1"
 sha2 = "0.10"
+url = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io-util"] }
