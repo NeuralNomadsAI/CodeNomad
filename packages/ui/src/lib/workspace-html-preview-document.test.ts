@@ -20,7 +20,7 @@ test("the lead embeds the nonce safely and reports pagehide", () => {
 })
 
 test("previewHarness seals navigation and carries no script", () => {
-  assert.equal(PREVIEW_HARNESS_CSP, "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; base-uri 'none'")
+  assert.equal(PREVIEW_HARNESS_CSP, "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'none'; base-uri 'none'")
   const harness = previewHarness(previewDocument("<p>x</p>", "n"))
   assert.ok(harness.startsWith(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_HARNESS_CSP}"><style>html,body{margin:0;height:100%;background:Canvas}iframe{display:block;width:100%;height:100%;border:0}</style>`))
   assert.equal(harness.endsWith(`</iframe>`), true)

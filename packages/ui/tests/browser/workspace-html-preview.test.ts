@@ -111,6 +111,19 @@ document.body.appendChild(image)
   } finally { await page.close() }
 })
 
+test("inline data: images decode in the preview", async () => {
+  const { page, errors } = await open()
+  const refusals: string[] = []
+  page.on("console", message => { if (message.type() === "error" || message.type() === "warning") refusals.push(message.text()) })
+  try {
+    await openFile(page, `<img id="dot" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">`)
+    await preview(page).locator("#dot").waitFor({ state: "attached" })
+    const decoded = await inner(page).waitForFunction(() => (document.getElementById("dot") as HTMLImageElement).naturalWidth > 0, undefined, { timeout: 5_000 }).then(() => true, () => false)
+    assert.equal(decoded, true, `the inline image never decoded; console: ${refusals.join(" | ")}`)
+    assert.deepEqual(errors, [])
+  } finally { await page.close() }
+})
+
 test("fragment links scroll in place and other links never navigate", async () => {
   const { page, errors, requests, responses } = await open()
   try {

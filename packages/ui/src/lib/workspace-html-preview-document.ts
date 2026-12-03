@@ -1,8 +1,10 @@
 import { OFFLINE_FRAME_CSP, OFFLINE_FRAME_PERMISSIONS, OFFLINE_FRAME_SANDBOX } from "./offline-html-frame"
 
-/** The embedder's policy: frame-src 'none' is what stops the preview frame from navigating itself, even via a script that runs before the first load. */
+/** The embedder's policy: frame-src 'none' is what stops the preview frame from navigating itself, even via a script
+ * that runs before the first load. A srcdoc document also inherits this policy, so img-src and font-src must carry
+ * the shared offline allowances here too, or the intersection would narrow the preview's own policy to 'none'. */
 export const PREVIEW_HARNESS_CSP: string =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; base-uri 'none'"
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'none'; base-uri 'none'"
 
 /** Message the preview lead posts to the top window on pagehide, tagged with the render nonce. */
 export const PREVIEW_LEAVING_MESSAGE = "codenomad-preview:leaving"
