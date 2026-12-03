@@ -95,12 +95,13 @@ pub fn header_toggle<S: 'static>(
         } else {
             rune_kit::ControlSize::Regular
         })
+        .pressed(active)
         .disabled(disabled);
     if !disabled {
         let click = action.clone();
         btn = btn.on_press_tx(move |s, tx| click(s, tx));
     }
-    let mut built = btn.build(&k).checked(active).key("session-preview-toggle");
+    let mut built = btn.build(&k).key("session-preview-toggle");
     if active_on {
         built = built.fill(t.color("icon-toggle-active-bg"));
     }

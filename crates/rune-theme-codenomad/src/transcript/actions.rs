@@ -255,6 +255,7 @@ pub fn icon_toggle<S: 'static>(
         .control_size(ControlSize::Small)
         .label(label)
         .help(label)
+        .pressed(active)
         .disabled(disabled)
         .state(if disabled {
             State::Disabled
@@ -262,8 +263,7 @@ pub fn icon_toggle<S: 'static>(
             State::Rest
         })
         .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .checked(active);
+        .build(&k);
     if let Some(fill) = active_fill {
         button = button.fill(fill);
     }

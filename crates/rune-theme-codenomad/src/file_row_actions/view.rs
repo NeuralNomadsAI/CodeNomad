@@ -61,7 +61,13 @@ fn button<S: 'static>(
         .gap(0.0)
         .radius(0.0)
         .fill(bg)
-        .hover(Color::TRANSPARENT)
+        // Like every icon button, the shared hover fill under the lit icon; an active one's own
+        // fill already steps on hover.
+        .hover(if active {
+            Color::TRANSPARENT
+        } else {
+            kit(dark).c.hover
+        })
         .press(Color::TRANSPARENT)
         .opacity(alpha)
         .motion(rune::Spring::NONE)
