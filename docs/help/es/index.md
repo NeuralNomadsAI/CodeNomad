@@ -45,7 +45,7 @@ codenomad-rs serve --generate-token
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
 | Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
 | Autenticación | Inicialización local o sesión con contraseña | Sesión con contraseña del servidor | Escáner QR integrado o enlace de emparejamiento (Control remoto), o inicio de sesión con contraseña sobre HTTPS de confianza |
-| Instalación y actualizaciones | Aplicación nativa con actualizaciones firmadas desde la aplicación | Servida por `codenomad-rs`; PWA de navegador opcional sobre HTTPS de confianza | APK `arm64` de Android firmado con actualizaciones desde la aplicación mediante **Descargar APK**, o navegador móvil/PWA |
+| Instalación y actualizaciones | Aplicación nativa con actualizaciones firmadas desde la aplicación | Servida por `codenomad-rs`; PWA de navegador opcional sobre HTTPS de confianza | APK `arm64` de Android firmado con actualizaciones desde la aplicación mediante **Instalar y reiniciar**, o navegador móvil/PWA |
 
 Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [móvil/PWA](mobile.md). Conectarte desde otro dispositivo no convierte el sistema de archivos de ese dispositivo en el espacio de trabajo del servidor.
 

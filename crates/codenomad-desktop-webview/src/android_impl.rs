@@ -92,17 +92,23 @@ impl Drop for DetachGuard {
     }
 }
 
-struct LocalRef {
+pub struct LocalRef {
     env: *mut JNIEnv,
     obj: jobject,
 }
 
 impl LocalRef {
-    fn new(env: *mut JNIEnv, obj: jobject) -> Self {
+    /// Owns local reference `obj`, deleted on drop.
+    ///
+    /// # Safety
+    ///
+    /// `env` is the current thread's `JNIEnv*` and outlives the value; `obj` is null or a
+    /// local reference nothing else deletes.
+    pub unsafe fn new(env: *mut JNIEnv, obj: jobject) -> Self {
         Self { env, obj }
     }
 
-    fn raw(&self) -> jobject {
+    pub fn raw(&self) -> jobject {
         self.obj
     }
 }
@@ -120,7 +126,12 @@ impl Drop for LocalRef {
     }
 }
 
-fn with_jni_env<R>(vm: *mut JavaVM, f: impl FnOnce(*mut JNIEnv) -> R) -> Option<R> {
+/// Runs `f` with this thread's `JNIEnv*`, attaching the thread for the call if needed.
+///
+/// # Safety
+///
+/// `vm` is null or the process's live `JavaVM*`.
+pub unsafe fn with_jni_env<R>(vm: *mut JavaVM, f: impl FnOnce(*mut JNIEnv) -> R) -> Option<R> {
     if vm.is_null() {
         return None;
     }
@@ -148,7 +159,12 @@ fn with_jni_env<R>(vm: *mut JavaVM, f: impl FnOnce(*mut JNIEnv) -> R) -> Option<
     Some(f(env_ptr.cast::<JNIEnv>()))
 }
 
-unsafe fn jni_clear_exception(env: *mut JNIEnv) -> bool {
+/// Clears a pending Java exception, returning whether there was one.
+///
+/// # Safety
+///
+/// `env` is the current thread's `JNIEnv*`.
+pub unsafe fn jni_clear_exception(env: *mut JNIEnv) -> bool {
     // SAFETY: caller guarantees `env` is a valid `JNIEnv*` for the current thread.
     unsafe {
         if let Some(check) = (**env).ExceptionCheck
@@ -163,7 +179,17 @@ unsafe fn jni_clear_exception(env: *mut JNIEnv) -> bool {
     }
 }
 
-unsafe fn jni_method(env: *mut JNIEnv, cls: jclass, name: &CStr, sig: &CStr) -> Option<jmethodID> {
+/// The ID of method `name` with signature `sig` on `cls`.
+///
+/// # Safety
+///
+/// `env` is the current thread's `JNIEnv*` and `cls` a live class reference.
+pub unsafe fn jni_method(
+    env: *mut JNIEnv,
+    cls: jclass,
+    name: &CStr,
+    sig: &CStr,
+) -> Option<jmethodID> {
     // SAFETY: caller guarantees `env` and `cls` are valid JNI pointers.
     unsafe {
         let get_mid = (**env).GetMethodID?;
@@ -176,7 +202,13 @@ unsafe fn jni_method(env: *mut JNIEnv, cls: jclass, name: &CStr, sig: &CStr) -> 
     }
 }
 
-unsafe fn new_jstring(env: *mut JNIEnv, text: &str) -> Option<LocalRef> {
+/// A Java string holding `text`.
+///
+/// # Safety
+///
+/// `env` is the current thread's `JNIEnv*`; the returned reference is dropped before the current
+/// JNI local frame ends and before the thread detaches.
+pub unsafe fn new_jstring(env: *mut JNIEnv, text: &str) -> Option<LocalRef> {
     // Strip interior NULs defensively before converting to CString for `NewStringUTF`.
     let clean: String = text.chars().filter(|&c| c != '\0').collect();
     let cstr = CString::new(clean).ok()?;
@@ -192,7 +224,12 @@ unsafe fn new_jstring(env: *mut JNIEnv, text: &str) -> Option<LocalRef> {
     }
 }
 
-unsafe fn read_jstring(env: *mut JNIEnv, raw: jstring) -> Option<String> {
+/// The text of Java string `raw`.
+///
+/// # Safety
+///
+/// `env` is the current thread's `JNIEnv*` and `raw` null or a live `jstring`.
+pub unsafe fn read_jstring(env: *mut JNIEnv, raw: jstring) -> Option<String> {
     if env.is_null() || raw.is_null() {
         return None;
     }
@@ -270,7 +307,7 @@ fn with_host_call<R>(
     f: impl FnOnce(*mut JNIEnv, jobject, jmethodID) -> R,
 ) -> Option<R> {
     let vm = HOST.lock().ok()?.as_ref()?.vm;
-    with_jni_env(vm, |env| {
+    let call = |env: *mut JNIEnv| {
         let (local_host, method) = {
             let guard = HOST.lock().ok()?;
             let host = guard.as_ref()?;
@@ -291,8 +328,9 @@ fn with_host_call<R>(
             (local, select(host))
         };
         Some(f(env, local_host.raw(), method))
-    })
-    .flatten()
+    };
+    // SAFETY: `vm` is the live `JavaVM*` `nativeAttach` stored with the host.
+    unsafe { with_jni_env(vm, call) }.flatten()
 }
 
 /// Returns the live Android display density reported by `WebViewHost`, if available.

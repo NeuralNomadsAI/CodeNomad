@@ -20,6 +20,15 @@ mod windows_impl;
 #[cfg(target_os = "android")]
 pub use android_impl::android_density;
 
+/// JNI helpers shared with the app's other Android bridges.
+#[cfg(target_os = "android")]
+pub mod android_jni {
+    pub use crate::android_impl::{
+        LocalRef, jni_clear_exception, jni_method, new_jstring, read_jstring, with_jni_env,
+    };
+    pub use jni_sys;
+}
+
 pub use policy::{
     download_url_allowed, extract_origin, is_allowed_navigation_url, is_private_preview_url,
     sidecar_url_allowed, site_url_allowed,

@@ -14,7 +14,7 @@ Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizl
 
 1. Masaüstünde **Yardım → Güncellemeleri denetle…** öğesini, güncelleme bildirimini veya **Ayarlar → Bilgi → Güncellemeler** bölümünü kullanın. Android'de **Ayarlar → Bilgi → Güncellemeler** öğesini açın veya uygulama içi güncelleme bildirimini izleyin.
 2. Uygun bir masaüstü kurulumunda doğrulanmış teklifi inceleyin ve açıkça **Yükle ve yeniden başlat** öğesini seçin.
-3. Android'de **APK’yı indir** öğesini seçin ve Android'in sistem paket yükleyicisi aracılığıyla kurulumu onaylayın.
+3. Android'de **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android'in açtığı ayarlar sayfasında CodeNomad'in uygulama yüklemesine izin verin. Android 12 ve sonrasında güncellemeler bundan sonra genellikle onay olmadan yüklenir; uygulama kapanır ve onu yeniden açarsınız.
 4. Kurulumdan/yeniden başlatmadan önce her pencerede önemli çalışmaları kaydedin, yeniden başlattıktan sonra **Ayarlar → Bilgi** bölümünü doğrulayın.
 
 | Kurulum | Uygulama içi güncelleme davranışı |
@@ -22,10 +22,10 @@ Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizl
 | Windows x64 (`codenomad-rune-setup.exe`) | Sürüm yükleyicisini indirir, SHA-256 ve Ed25519 minisign imzasını doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan kurulumu sessizce (`--silent --launch`) çalıştırır. |
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
 | Linux x64 / arm64 AppImage | Yazılabilir bir `$APPIMAGE` dosyası ve gömülü güncelleyici anahtarı gerektirir; imzalı `.AppImage` dosyasını indirip doğrular, atomik olarak değiştirir ve yeniden başlatır. |
-| Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından Android'in sistem paket yükleyicisiyle kurulum için **APK’yı indir** seçeneğini sunar. |
+| Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
 | Kurulmamış ikili dosya, salt okunur konum, imzasız/anahtarsız derleme veya tarayıcı | Uygulama içi kurulum yerine **Güncellemeyi indir** (sürüm sayfasını açar) öğesini gösterir. |
 
-**Ayarlar → Bilgi → Güncellemeler** bölümünde, doğrulanmış bir sürüm mevcut olduğunda uygun masaüstü kurulumları **Yükle ve yeniden başlat**, Android **APK’yı indir**, tarayıcı veya uygun olmayan derlemeler ise **Güncellemeyi indir** öğesini gösterir. **Yardım → Güncellemeleri denetle…** yerel güncelleme denetimini çalıştırır ve bir güncelleme hazır olduğunda sizi bilgilendirir.
+**Ayarlar → Bilgi → Güncellemeler** bölümünde, doğrulanmış bir sürüm mevcut olduğunda uygun masaüstü kurulumları ve Android **Yükle ve yeniden başlat**, tarayıcı veya uygun olmayan derlemeler ise **Güncellemeyi indir** öğesini gösterir. **Yardım → Güncellemeleri denetle…** yerel güncelleme denetimini çalıştırır ve bir güncelleme hazır olduğunda sizi bilgilendirir.
 
 Her masaüstü ve Android güncellemesi, yüklemeden veya indirmeden önce `latest-rune.json` dosyasını ve Ed25519 minisign imzalarını (listelendiğinde yük SHA-256 değeriyle birlikte) doğrular. Güncelleyici imzaları, işletim sistemi kod imzalama veya noter onayı güvencelerinden farklıdır.
 

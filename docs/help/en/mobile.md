@@ -6,7 +6,7 @@ Continue work on your CodeNomad backend host from a phone or tablet using either
 
 1. Download and install the signed Android `arm64` APK from CodeNomad releases.
 2. Connect using the built-in QR scanner next to **Server address or link** (which handles both initial pairing and re-pairing), or paste a pairing link or trusted HTTPS server URL.
-3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Download APK** when a newer signed release is available, then confirm installation through Android's system package installer.
+3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. The app closes once the update is installed; open it again.
 
 Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.
 
@@ -45,7 +45,7 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 | Capability | Android app | Mobile browser / PWA |
 | --- | --- | --- |
 | Projects, conversations, files and permissions | Operate on the connected backend host. Device attachments and saving downloads or diagnostics use Android's native system file picker (Storage Access Framework); project references resolve on the host. | Operate on the connected backend host, subject to its access controls. Device attachments upload from the phone; project references resolve on the host. |
-| Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Download APK**. | Pair via system camera/link; UI updates are served from the connected host. |
+| Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
 | Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
 | SideCar content and WebSockets | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). |
 | Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard, notifications and install prompt depend on browser/OS support, secure context and user permissions. |
