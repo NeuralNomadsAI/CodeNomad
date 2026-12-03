@@ -19,4 +19,7 @@ jobs:
       # Set the repository variable once the SignPath release certificate is
       # issued; a release then fails rather than publishing unsigned Windows files.
       windows_signing_policy: ${{ vars.SIGNPATH_RELEASE_SIGNING == 'true' && 'release-signing' || '' }}
+      # Coexistence stage: bundle Rune Desktop, Android, and standalone codenomad-rs
+      # server from `rust` into the same vX.Y.Z release unless explicitly disabled.
+      rune_ref: ${{ vars.UNIFIED_RUNE_RELEASE != 'false' && 'rust' || '' }}
     secrets: inherit
