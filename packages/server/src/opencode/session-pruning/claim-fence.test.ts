@@ -56,8 +56,12 @@ for (const [label, sql] of [
 test("missing native claim storage rolls back without a content write or receipt", () => {
   const db = fixture()
   try {
-    db.exec("ALTER TABLE session_v2 RENAME COLUMN time_suspended TO missing_claim")
-    assert.equal(run(db).status, "blocked")
+    // Rebuilt rather than altered: ALTER TABLE opens the temp schema, which the fence refuses first.
+    db.exec(`DROP TABLE session_v2;
+      CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,time_compacting INTEGER,revert TEXT);
+      INSERT INTO session_v2 VALUES('s','/work','p',NULL,NULL,NULL);`)
+    assert.equal(db.prepare("PRAGMA database_list").all().length, 1)
+    assert.throws(() => run(db), /no such column: time_suspended/)
     assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM session_message").get()!.data as string).content, content)
     assert.equal(db.prepare("SELECT count(*) AS n FROM kv WHERE key LIKE 'receipt/%'").get()!.n, 0)
     assert.equal(db.isTransaction, false)

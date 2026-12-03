@@ -62,8 +62,10 @@ export function pruneTransaction(
     if (key) {
       const now = Date.now()
       // A receipt contains hashes/counts/IDs only, not deleted tool payloads.
-      db.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)")
+      const stored = db.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)")
         .run(key, JSON.stringify(result), now, now)
+      // A trigger's RAISE(IGNORE) would drop the receipt silently; never commit without it.
+      if (stored.changes !== 1) return { status: "blocked", reason: "unsupported_storage" }
     }
     db.exec("COMMIT")
     return result

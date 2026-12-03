@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { storageDirectory } from "./storage-path"
+import { hasUnknownTrigger } from "./derived-triggers"
 
 // This is an internal storage contract, NOT a public OpenCode lock API.
 // Validate the actual storage/claim state; runtime version labels are not gates.
@@ -20,7 +21,7 @@ export interface StorageIdentity {
 export function validateClaimFence(db: DatabaseSync, sessionID: string, identity: StorageIdentity) {
   if (!db.isTransaction) throw new Error("Claim fence requires an acquired write transaction")
   if (db.prepare("PRAGMA database_list").all().length !== 1) return "unsupported_storage" as const
-  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' LIMIT 1").get()) return "unsupported_storage" as const
+  if (hasUnknownTrigger(db)) return "unsupported_storage" as const
   const marker = db.prepare("SELECT value FROM kv WHERE key=?").get(identity.key)
   if (marker?.value !== JSON.stringify(identity.nonce)) return "unsupported_storage" as const
   const session = db.prepare("SELECT directory,project_id,workspace_id,time_suspended,time_compacting,revert FROM session_v2 WHERE id=?").get(sessionID)
