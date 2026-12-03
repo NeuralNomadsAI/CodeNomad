@@ -319,6 +319,9 @@ fn migrate_ios_credential(dir: &Path) {
     let Some(legacy) = default_store_dir() else {
         return;
     };
+    if !legacy.is_absolute() || plain(&legacy, true).is_err() {
+        return;
+    }
     // An interrupted save there can leave a temporary copy holding the credential.
     if let Ok(entries) = fs::read_dir(&legacy) {
         let prefix = format!("{FILE_NAME}.tmp.");
@@ -336,7 +339,7 @@ fn migrate_ios_credential(dir: &Path) {
         return;
     };
     let moved = match fs::symlink_metadata(dir.join(FILE_NAME)) {
-        Ok(_) => true,
+        Ok(_) => load_in(dir).is_some(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => save_in(dir, &saved).is_ok(),
         Err(_) => false,
     };
