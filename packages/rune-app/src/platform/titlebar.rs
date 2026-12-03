@@ -213,6 +213,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         #[cfg(target_os = "macos")]
         let menus = app.handle();
         app.on_ready(move |window| {
+            #[cfg(target_os = "macos")]
+            let bar = shell::MenuBar::new(menus.clone());
             crate::platform::automation::on_ready();
             #[cfg(not(target_os = "android"))]
             {
@@ -220,11 +222,9 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
                 super::window_restore::ready(window);
             }
             let window = window.clone();
-            #[cfg(target_os = "macos")]
-            let menus = menus.clone();
             handle.update(move |s, _| {
                 #[cfg(target_os = "macos")]
-                native_macos::attach(s, menus);
+                native_macos::attach(s, bar);
                 #[cfg(not(target_os = "android"))]
                 crate::settings::register_opener(s, window.clone());
                 s.notifications.attach_window(window.clone());

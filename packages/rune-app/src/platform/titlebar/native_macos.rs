@@ -1,94 +1,102 @@
 //! The macOS menu bar holds the window's File, View, Window and Help entries, which then no
 //! longer show in the window, as in the Tauri app. AppKit keeps its own app menu, its Edit
-//! menu (routed to the focused field) and its Window items.
-use super::{Menu, accelerators::Action, entries};
+//! menu (routed to the focused field) and its Window items. Shortcuts stay with the window's
+//! key handling and its guards; the menu bar shows none of its own.
+use super::{Menu, entries};
 use crate::{State, platform::Desktop};
-use rune::{AppHandle, MenuItem, Shortcut, Tx};
-use rune_theme_codenomad::shell::TitlebarMenuEntry;
+use rune::Tx;
+use rune_theme_codenomad::shell::{self, MenuBar, TitlebarMenuEntry};
 use std::cell::RefCell;
 
-/// Top-level menus by the names AppKit's own menus use, so Window joins the system one; Rune
-/// titles them with the app's localized menu labels.
+/// Top-level menus by the names AppKit's own menus use, so Window joins the system one.
 const MENUS: [(Menu, &str); 4] = [
     (Menu::File, "File"),
     (Menu::View, "View"),
     (Menu::Window, "Window"),
     (Menu::Help, "Help"),
 ];
-/// Entries AppKit's Window menu already offers.
-const SYSTEM: [&str; 2] = ["titlebar-menu-minimize", "titlebar-menu-maximize"];
+/// Entries AppKit's Window menu already offers, aimed at the key window.
+const SYSTEM: [&str; 3] = [
+    "titlebar-menu-minimize",
+    "titlebar-menu-maximize",
+    "titlebar-menu-window-close",
+];
 
 #[derive(Default)]
 pub(super) struct NativeMenus {
-    handle: Option<AppHandle<State>>,
-    /// The items last handed to AppKit, as compared text.
+    /// Set once the menu bar took the entries; cleared if it refuses them.
+    bar: RefCell<Option<MenuBar<State>>>,
+    /// The entries last handed to AppKit, as compared text.
     shown: RefCell<String>,
 }
 
 impl NativeMenus {
-    /// Whether the menu bar holds the entries (headless runs keep them in the window).
+    /// Whether the menu bar holds the entries; otherwise the window draws them.
     pub(super) fn attached(&self) -> bool {
-        self.handle.is_some()
+        self.bar.borrow().is_some()
     }
 }
 
-pub(super) fn attach(s: &mut State, handle: AppHandle<State>) {
-    s.titlebar_menu.native.handle = Some(handle);
+pub(super) fn attach(s: &mut State, bar: MenuBar<State>) {
+    // A headless run has no menu bar.
+    if !shell::is_headless() {
+        *s.titlebar_menu.native.bar.borrow_mut() = Some(bar);
+    }
 }
 
-/// Hands the current entries to the menu bar when a label, state or shortcut changed.
+/// Hands the current entries to the menu bar when a label or state changed.
 pub(super) fn sync(s: &State) {
-    let Some(handle) = &s.titlebar_menu.native.handle else {
+    let native = &s.titlebar_menu.native;
+    if !native.attached() {
         return;
-    };
+    }
+    let menus: Vec<_> = MENUS
+        .map(|(menu, name)| (name, shown_entries(s, menu)))
+        .into();
     let mut seen = String::new();
-    let mut items = Vec::new();
-    for (menu, name) in MENUS {
-        let kept: Vec<_> = entries(s, menu, Desktop::Mac)
-            .into_iter()
-            .filter(|entry| entry_id(entry).is_none_or(|id| !SYSTEM.contains(&id)))
-            .collect();
-        // A separator stays only between two entries.
-        let mut pending_separator = false;
-        let mut any = false;
-        for entry in kept {
-            if matches!(entry, TitlebarMenuEntry::Separator) {
-                pending_separator = any;
-                continue;
-            }
-            if std::mem::take(&mut pending_separator) {
-                items.extend(
-                    native_item(menu, TitlebarMenuEntry::Separator, &mut seen)
-                        .map(|item| item.menu(name)),
-                );
-            }
-            items.extend(native_item(menu, entry, &mut seen).map(|item| item.menu(name)));
-            any = true;
-        }
+    for (_, entries) in &menus {
+        entries.iter().for_each(|entry| describe(entry, &mut seen));
     }
-    if *s.titlebar_menu.native.shown.borrow() != seen {
-        let _ = handle.set_menu(items);
-        *s.titlebar_menu.native.shown.borrow_mut() = seen;
+    if *native.shown.borrow() == seen {
+        return;
     }
+    let refused = native
+        .bar
+        .borrow()
+        .as_ref()
+        .is_some_and(|bar| !bar.set(menus, pick));
+    if refused {
+        // The window draws its menus again.
+        native.bar.borrow_mut().take();
+        (s.wake)();
+    }
+    *native.shown.borrow_mut() = seen;
 }
 
-fn entry_id(entry: &TitlebarMenuEntry<State>) -> Option<&'static str> {
+/// The entries of `menu` the menu bar shows: AppKit's own left out, separators only between two
+/// entries.
+fn shown_entries(s: &State, menu: Menu) -> Vec<TitlebarMenuEntry<State>> {
+    let mut shown = Vec::new();
+    let mut pending_separator = false;
+    for entry in entries(s, menu, Desktop::Mac) {
+        match &entry {
+            TitlebarMenuEntry::Separator => pending_separator = !shown.is_empty(),
+            TitlebarMenuEntry::Item { id, .. } | TitlebarMenuEntry::Submenu { id, .. }
+                if SYSTEM.contains(id) => {}
+            _ => {
+                if std::mem::take(&mut pending_separator) {
+                    shown.push(TitlebarMenuEntry::Separator);
+                }
+                shown.push(entry);
+            }
+        }
+    }
+    shown
+}
+
+fn describe(entry: &TitlebarMenuEntry<State>, seen: &mut String) {
     match entry {
-        TitlebarMenuEntry::Item { id, .. } | TitlebarMenuEntry::Submenu { id, .. } => Some(id),
-        TitlebarMenuEntry::Separator => None,
-    }
-}
-
-fn native_item(
-    menu: Menu,
-    entry: TitlebarMenuEntry<State>,
-    seen: &mut String,
-) -> Option<MenuItem<State>> {
-    Some(match entry {
-        TitlebarMenuEntry::Separator => {
-            seen.push_str("-\n");
-            MenuItem::separator()
-        }
+        TitlebarMenuEntry::Separator => seen.push_str("-\n"),
         TitlebarMenuEntry::Item {
             id,
             label,
@@ -96,19 +104,7 @@ fn native_item(
             checked,
             ..
         } => {
-            let shortcut = key_equivalent(id);
-            seen.push_str(&format!(
-                "{id}\t{label}\t{enabled}\t{checked:?}\t{shortcut:?}\n"
-            ));
-            let item = MenuItem::with_action(label, move |s: &mut State, tx| pick(s, menu, id, tx))
-                .id(id)
-                .enabled(enabled)
-                .checked(checked.unwrap_or(false));
-            // The window's own key handling keeps these chords; the menu shows them.
-            match shortcut {
-                Some(shortcut) => item.key_equivalent(shortcut).keys_first(),
-                None => item,
-            }
+            seen.push_str(&format!("{id}\t{label}\t{enabled}\t{checked:?}\n"));
         }
         TitlebarMenuEntry::Submenu {
             id,
@@ -118,33 +114,15 @@ fn native_item(
             ..
         } => {
             seen.push_str(&format!("{id}\t{label}\t{enabled}\t[\n"));
-            let children: Vec<_> = items
-                .into_iter()
-                .filter_map(|child| native_item(menu, child, seen))
-                .collect();
+            items.iter().for_each(|child| describe(child, seen));
             seen.push_str("]\n");
-            MenuItem::submenu(label, children).id(id).enabled(enabled)
         }
-    })
+    }
 }
 
-fn key_equivalent(id: &str) -> Option<Shortcut> {
-    let action = match id {
-        "titlebar-menu-new-window" => Action::NewWindow,
-        "titlebar-menu-window-close" => Action::Close,
-        "titlebar-menu-reload" => Action::Reload,
-        "titlebar-menu-force-reload" => Action::ForceReload,
-        "titlebar-menu-reset-zoom" => Action::ResetZoom,
-        "titlebar-menu-zoom-in" => Action::ZoomIn,
-        "titlebar-menu-zoom-out" => Action::ZoomOut,
-        "titlebar-menu-fullscreen" => Action::FullScreen,
-        _ => return None,
-    };
-    action.chord(Desktop::Mac)?.to_string().parse().ok()
-}
-
-/// Runs the entry `id` of `menu` as it stands now, as a pick in the window's menu would.
-fn pick(s: &mut State, menu: Menu, id: &str, tx: &mut Tx) {
+/// Runs the entry `id` of the menu at `index` as it stands now, as a pick in the window's menu
+/// would.
+fn pick(s: &mut State, index: usize, id: &'static str, tx: &mut Tx) {
     fn find(entries: Vec<TitlebarMenuEntry<State>>, id: &str) -> Option<TitlebarMenuEntry<State>> {
         entries.into_iter().find_map(|entry| match entry {
             TitlebarMenuEntry::Item { id: own, .. } if own == id => Some(entry),
@@ -152,11 +130,14 @@ fn pick(s: &mut State, menu: Menu, id: &str, tx: &mut Tx) {
             _ => None,
         })
     }
+    let Some((menu, _)) = MENUS.get(index) else {
+        return;
+    };
     if let Some(TitlebarMenuEntry::Item {
         enabled: true,
         on_select,
         ..
-    }) = find(entries(s, menu, Desktop::Mac), id)
+    }) = find(entries(s, *menu, Desktop::Mac), id)
     {
         on_select(s, tx);
     }
