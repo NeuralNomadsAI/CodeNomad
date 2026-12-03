@@ -37,7 +37,7 @@ export const TOUR_URL = "https://youtu.be/IGuOApJ6-Kc"
 const ACTION = /^<a href="[a-z0-9-]+\.html(?:#[a-z0-9-]+)?">[^<]+<\/a>$/
 const DIRECTIVE = /^\{\{([a-z0-9-]+)\}\}$/
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/
-const RUNE_RELEASE_TAG = /^rune-v(\d+\.\d+\.\d+)$/
+const RUNE_RELEASE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
 const RELEASE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const ASSET_NAME = /^[A-Za-z0-9._-]+$/
 const RELEASES_PAGE = `${repo}/releases`

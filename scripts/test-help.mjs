@@ -770,6 +770,34 @@ test("the release resolver picks the newest complete stable v* and rune-v* relea
     assert.equal(result.release.rune.tag, "rune-v1.2.1", JSON.stringify(hidden))
     assert.deepEqual(result.skipped, [])
   }
+  const unified122 = (() => {
+    const classic = structuredClone(stable100)
+    const rune = runeRelease122()
+    const toUnifiedClassic = (value) => value.replaceAll("1.0.0", "1.2.2")
+    const toUnifiedRuneUrl = (value) => value.replace("/releases/download/rune-v1.2.2/", "/releases/download/v1.2.2/")
+    Object.assign(classic, {
+      id: 3,
+      tag_name: "v1.2.2",
+      name: "v1.2.2",
+      published_at: "2026-12-03T10:00:00Z",
+      html_url: toUnifiedClassic(classic.html_url),
+      assets: [
+        ...classic.assets.map((asset) => ({ ...asset, name: toUnifiedClassic(asset.name), browser_download_url: toUnifiedClassic(asset.browser_download_url) })),
+        ...rune.assets.map((asset) => ({ ...asset, browser_download_url: toUnifiedRuneUrl(asset.browser_download_url) })),
+      ],
+    })
+    return classic
+  })()
+  const unifiedResult = selectRelease([unified122, ...recorded], downloads)
+  assert.equal(unifiedResult.release.tag, "v1.2.2", "unified vX.Y.Z resolves as primary classic release")
+  assert.equal(unifiedResult.release.rune.tag, "v1.2.2", "unified vX.Y.Z carrying all Rune assets also resolves as the Rune stream")
+  assert.deepEqual(unifiedResult.skipped, [])
+  const partialUnified = structuredClone(unified122)
+  partialUnified.assets = partialUnified.assets.filter((asset) => asset.name !== "CodeNomad-Rune-android-arm64-1.2.2.apk")
+  const partialUnifiedResult = selectRelease([partialUnified, ...recorded], downloads)
+  assert.equal(partialUnifiedResult.release.tag, "v1.2.2", "classic assets from unified vX.Y.Z still resolve when only a Rune asset is missing")
+  assert.equal(partialUnifiedResult.release.rune.tag, "rune-v1.2.1", "incomplete Rune subset on unified vX.Y.Z falls back to rune-v1.2.1")
+  assert.deepEqual(partialUnifiedResult.skipped, [{ tag: "v1.2.2", missing: ["CodeNomad-Rune-android-arm64-1.2.2.apk"] }])
 })
 
 test("the release resolver falls back past an incomplete newest release and reports what it lacks", () => {

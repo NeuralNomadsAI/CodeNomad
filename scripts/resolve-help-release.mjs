@@ -11,7 +11,8 @@ const FIRST_PAGE = "https://api.github.com/repos/NeuralNomadsAI/CodeNomad/releas
 // GitHub paginates this listing through the numeric path of NeuralNomadsAI/CodeNomad (id 1087925615).
 const PAGE_PATH = /^\/(?:repos\/NeuralNomadsAI\/CodeNomad|repositories\/1087925615)\/releases$/
 const CLASSIC_TAG = /^v(\d+\.\d+\.\d+)$/
-const RUNE_TAG = /^rune-v(\d+\.\d+\.\d+)$/
+const RUNE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
+const STANDALONE_RUNE_TAG = /^rune-v(\d+\.\d+\.\d+)$/
 const UTC_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
@@ -20,7 +21,8 @@ const validDate = (value) => typeof value === "string" && UTC_DATE.test(value) &
 const commandData = (value) => String(value).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
 // Early non-prerelease builds such as v0.2.8-dev carry no stable version; only vMAJOR.MINOR.PATCH and rune-vMAJOR.MINOR.PATCH qualify.
 const isClassicCandidate = (release) => !release.draft && !release.prerelease && CLASSIC_TAG.test(release.tag_name)
-const isRuneCandidate = (release) => !release.draft && !release.prerelease && RUNE_TAG.test(release.tag_name)
+const hasRuneAsset = (release) => Array.isArray(release.assets) && release.assets.some((asset) => typeof asset?.name === "string" && asset.name.startsWith("CodeNomad-Rune-"))
+const isRuneCandidate = (release) => !release.draft && !release.prerelease && (STANDALONE_RUNE_TAG.test(release.tag_name) || (CLASSIC_TAG.test(release.tag_name) && hasRuneAsset(release)))
 const isCandidate = (release) => isClassicCandidate(release) || isRuneCandidate(release)
 
 function checkRelease(release, index) {
@@ -148,7 +150,8 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const downloads = await readDownloads()
   const { release, skipped } = selectRelease(await fetchReleases({ fetch, token: env.GH_TOKEN }), downloads)
   for (const { tag, missing } of skipped) {
-    const target = RUNE_TAG.test(tag) ? (release.rune?.tag ?? "Tauri fallback") : release.tag
+    const isRuneSkip = STANDALONE_RUNE_TAG.test(tag) || missing.every((name) => name.startsWith("CodeNomad-Rune-"))
+    const target = isRuneSkip ? (release.rune?.tag ?? "Tauri fallback") : release.tag
     log(`::notice title=Help release::${commandData(`Download links use ${target}: newer stable release ${tag} is missing ${missing.join(", ")}`)}`)
   }
   await writeFile(output, `${JSON.stringify(release, null, 2)}\n`)
