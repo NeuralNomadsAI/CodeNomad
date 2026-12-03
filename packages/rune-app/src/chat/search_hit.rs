@@ -106,6 +106,18 @@ impl SearchHit {
             );
         }
         let Some((index, key, steps)) = self.technical_block(row, steps) else {
+            if let Some((kind, _)) = self.part {
+                let filtered = match kind {
+                    Kind::Reasoning => !super::anchors::reasoning_visible(s),
+                    Kind::Tool => crate::settings::window_filter_header(s)
+                        .as_deref()
+                        .is_some_and(|h| h.contains("tools=")),
+                    _ => false,
+                };
+                if filtered {
+                    return Landing::Filtered;
+                }
+            }
             return Landing::Missing;
         };
         if !super::anchors::part_visible(s, rows, row, index) {

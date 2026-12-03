@@ -256,6 +256,11 @@ pub(in crate::chat) fn refresh_after_message_action(s: &mut State) {
 }
 
 pub(crate) fn refresh_for_filter_change(s: &mut State) {
+    let filter = crate::settings::window_filter_header(s);
+    if let Some(reader) = &mut s.reader {
+        reader.set_requested_filter(filter);
+        reader.clear_prefetched();
+    }
     if s.screen.is_launcher()
         || s.transcript_display.messages.backend().is_none()
         || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
@@ -266,14 +271,23 @@ pub(crate) fn refresh_for_filter_change(s: &mut State) {
     let Some(reader) = &mut s.reader else {
         return;
     };
-    if reader.hidden || !reader.has_visible_window() {
+    if reader.hidden {
         return;
     }
-    let bookmark = reader.bookmark_at(s.transcript_display.reading(), history_bounds);
+    let visible = reader.has_visible_window();
+    let bookmark = if visible {
+        reader.bookmark_at(s.transcript_display.reading(), history_bounds)
+    } else {
+        reader.bookmark.clone()
+    };
     cancel_page(s);
     s.history_error = false;
     if let Some(reader) = &mut s.reader {
-        reader.resume_watching(bookmark, s.transcript_display.reading());
+        if visible {
+            reader.resume_watching(bookmark, s.transcript_display.reading());
+        } else {
+            reader.resume(bookmark);
+        }
         s.paging = false;
     }
 }

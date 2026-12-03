@@ -104,6 +104,7 @@ fn build_long_session_rows(count: usize) -> Vec<Row> {
                 0,
                 Part::Reasoning(Reasoning {
                     part_index: Some(0),
+                    run_ordinal: None,
                     ordinal: 0,
                     text: reasoning_text,
                     units,

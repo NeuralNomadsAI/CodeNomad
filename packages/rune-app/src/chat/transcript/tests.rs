@@ -657,6 +657,48 @@ fn tail_window_and_filter_header_respect_nothing_preset() {
         }),
     );
     assert_eq!(crate::settings::window_filter_header(&s), None);
+
+    // M2: anchors honor native text_run_ordinal & tool_ordinal on server-filtered rows.
+    let filtered_row: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "m-native-ord",
+        "type": "assistant",
+        "time": {"completed": 200},
+        "tokens": {"input": 200, "output": 40, "reasoning": 0, "cache": {"read": 80, "write": 0}},
+        "cost": 0.02,
+        "priorTurnUsage": {
+            "tokens": {"input": 100, "output": 20, "reasoning": 10, "cache": {"read": 50, "write": 5}},
+            "cost": 0.01
+        },
+        "content": [
+            {"type": "text", "text": "First run"},
+            {"type": "text", "text": "Second run", "partIndex": 2, "textRunOrdinal": 1},
+            {"type": "tool", "id": "t-bash", "name": "bash", "partIndex": 3, "toolOrdinal": 0, "state": {"status": "completed"}},
+            {"type": "tool", "id": "t-edit", "name": "edit", "partIndex": 5, "toolOrdinal": 2, "state": {"status": "completed"}}
+        ]
+    }))
+    .unwrap()
+    .into();
+    let blocks = crate::chat::anchors::blocks(&filtered_row, 0, true);
+    let text_ords: Vec<_> = blocks
+        .iter()
+        .filter(|b| b.marker.kind == codenomad_client::timeline::MarkerKind::Assistant)
+        .map(|b| b.marker.ordinal)
+        .collect();
+    let tool_ords: Vec<_> = blocks
+        .iter()
+        .filter(|b| b.marker.kind == codenomad_client::timeline::MarkerKind::Tool)
+        .map(|b| b.marker.ordinal)
+        .collect();
+    assert_eq!(
+        text_ords,
+        vec![0, 1],
+        "split text runs across stripped reasoning keep native ordinals"
+    );
+    assert_eq!(
+        tool_ords,
+        vec![0, 2],
+        "tools across stripped read keep native tool ordinals"
+    );
 }
 
 #[test]

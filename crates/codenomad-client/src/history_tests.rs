@@ -445,23 +445,81 @@ fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
 
 #[test]
 fn decode_preserves_native_part_index_from_filtered_window_parts() {
+    let digest = "a".repeat(64);
+    let deferred_path = format!("/api/workspaces/ws1/session-media/ses1/m_filtered/12/0/{digest}");
     let msg = history::decode_message(&json!({
         "id": "m_filtered",
         "type": "assistant",
         "time": {"created": 10, "completed": 20},
+        "tokens": {"input": 200, "output": 40, "reasoning": 0, "cache": {"read": 80, "write": 0}},
+        "cost": 0.02,
+        "priorTurnUsage": {
+            "tokens": {"input": 100, "output": 20, "reasoning": 10, "cache": {"read": 50, "write": 5}},
+            "cost": 0.01
+        },
         "content": [
-            {"type": "text", "text": "Visible answer", "partIndex": 7},
+            {"type": "text", "text": "Visible answer", "partIndex": 7, "textRunOrdinal": 2},
             {
                 "type": "tool",
                 "id": "call-live",
                 "name": "bash",
                 "partIndex": 12,
-                "state": {"status": "running", "input": {"command": "ls"}}
+                "toolOrdinal": 4,
+                "state": {
+                    "status": "completed",
+                    "input": {"command": "ls"},
+                    "content": [{"type": "file", "mime": "image/png", "uri": deferred_path}]
+                }
             }
         ]
     }))
     .unwrap();
-    assert_eq!(msg.parts.len(), 2);
-    assert!(matches!(&msg.parts[0], crate::content::Part::Text(t) if t.part_index == Some(7)));
-    assert!(matches!(&msg.parts[1], crate::content::Part::Tool(t) if t.part_index == Some(12)));
+    assert_eq!(msg.parts.len(), 3);
+    assert!(matches!(
+        &msg.parts[0],
+        crate::content::Part::Text(t) if t.part_index == Some(7) && t.text_run_ordinal == Some(2)
+    ));
+    match &msg.parts[1] {
+        crate::content::Part::Tool(t) => {
+            assert_eq!(t.part_index, Some(12));
+            assert_eq!(t.tool_ordinal, Some(4));
+            assert_eq!(t.pictures.len(), 1);
+            assert!(
+                matches!(
+                    t.pictures[0].source,
+                    crate::content::PictureSource::Deferred(_)
+                ),
+                "deferred tool image with matching native partIndex must decode as Deferred, got {:?}",
+                t.pictures[0].source
+            );
+        }
+        other => panic!("expected tool part, got {other:?}"),
+    }
+    assert!(matches!(
+        &msg.parts[2],
+        crate::content::Part::PriorUsage(u) if u.input == 100 && u.output == 20 && u.reasoning == 10
+    ));
+    // M3 filter matching helpers.
+    assert!(crate::http::filter_hides_tool(
+        Some("tools=all;reasoning=1"),
+        "bash"
+    ));
+    assert!(crate::http::filter_hides_tool(
+        Some("tools=read,bash"),
+        "shell"
+    ));
+    assert!(!crate::http::filter_hides_tool(
+        Some("tools=read,grep"),
+        "bash"
+    ));
+    assert!(crate::http::filter_hides_tool(
+        Some("tools=other"),
+        "custom_mcp"
+    ));
+    assert!(crate::http::filter_hides_task(Some(
+        "tools=task;reasoning=1"
+    )));
+    assert!(!crate::http::filter_hides_task(Some(
+        "tools=read;reasoning=1"
+    )));
 }

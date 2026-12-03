@@ -6,6 +6,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reasoning {
     pub part_index: Option<usize>,
+    pub run_ordinal: Option<usize>,
     pub ordinal: usize,
     pub text: String,
     pub units: usize,
@@ -77,6 +78,7 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
         } else {
             row.parts.push(Part::Reasoning(Reasoning {
                 part_index: None,
+                run_ordinal: None,
                 ordinal,
                 text: String::new(),
                 units: 0,
@@ -137,8 +139,13 @@ pub(super) fn decode(part: &Value, ordinal: usize, index: usize, row_completed: 
     let created = part["time"]["created"].as_u64();
     let completed = part["time"]["completed"].as_u64();
     let text = part["text"].as_str().unwrap_or_default();
+    let run_ordinal = part
+        .get("reasoningRunOrdinal")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
     Reasoning {
         part_index: Some(index),
+        run_ordinal,
         ordinal,
         text: text.into(),
         units: text.encode_utf16().count(),

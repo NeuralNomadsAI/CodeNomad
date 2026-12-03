@@ -409,5 +409,58 @@ test("filtered windows count visible messages, skip hidden tool payloads and pre
     assert.equal(around.status, "window")
     if (around.status !== "window") return
     assert(around.messages.some(m => m.id === "u-010"))
+
+    // Verify B1 (native partIndex on deferred media), M2 (native toolOrdinal/textRunOrdinal) and M4 (priorTurnUsage).
+    const bigPng = `data:image/png;base64,${"A".repeat(40 * 1024)}`
+    insert.run("u-meta", "user", seq++, JSON.stringify({ text: "Check metadata", time: { created: seq } }))
+    insert.run("a-tech-1", "assistant", seq++, JSON.stringify({
+      time: { created: seq, completed: seq + 1 },
+      tokens: { input: 100, output: 20, reasoning: 10, cache: { read: 50, write: 5 } },
+      cost: 0.01,
+      content: [
+        { type: "reasoning", text: "Step 1 thought" },
+        { type: "tool", id: "tech-1", name: "read", state: { status: "completed", content: [{ type: "text", text: "ok" }] } },
+      ],
+    }))
+    insert.run("a-final-meta", "assistant", seq++, JSON.stringify({
+      time: { created: seq, completed: seq + 1 },
+      tokens: { input: 200, output: 40, reasoning: 0, cache: { read: 80, write: 0 } },
+      cost: 0.02,
+      content: [
+        { type: "text", text: "First text run" },
+        { type: "reasoning", text: "Hidden middle thought" },
+        { type: "text", text: "Second text run" },
+        { type: "tool", id: "c-bash", name: "bash", state: { status: "completed", content: [{ type: "file", mime: "image/png", uri: bigPng }] } },
+        { type: "tool", id: "c-read", name: "read", state: { status: "completed", content: [{ type: "text", text: "hidden read" }] } },
+        { type: "tool", id: "c-edit", name: "edit", state: { status: "completed", content: [{ type: "text", text: "visible edit" }] } },
+      ],
+    }))
+    const metaWin = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, {
+      hideTools: ["read"], hideReasoning: true, hideSystem: true,
+    })
+    assert.equal(metaWin.status, "window")
+    if (metaWin.status !== "window") return
+    const finalRow = metaWin.messages.find(m => m.id === "a-final-meta") as {
+      priorTurnUsage?: { tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }; cost: number }
+      content?: Array<{ type: string; partIndex?: number; textRunOrdinal?: number; toolOrdinal?: number; state?: { content?: Array<{ uri?: string }> } }>
+    } | undefined
+    assert(finalRow && Array.isArray(finalRow.content))
+    assert.deepEqual(finalRow.priorTurnUsage, {
+      tokens: { input: 100, output: 20, reasoning: 10, cache: { read: 50, write: 5 } },
+      cost: 0.01,
+    })
+    // [text0, (stripped reasoning1), text2(run=1), bash3(tool=0), (stripped read4), edit5(tool=2)]
+    assert.equal(finalRow.content.length, 4)
+    assert.equal(finalRow.content[1].partIndex, 2)
+    assert.equal(finalRow.content[1].textRunOrdinal, 1)
+    assert.equal(finalRow.content[2].partIndex, 3)
+    assert.equal(finalRow.content[2].toolOrdinal, 0)
+    assert.equal(finalRow.content[3].partIndex, 5)
+    assert.equal(finalRow.content[3].toolOrdinal, 2)
+    // TS deferToolMedia must emit native partIndex 3 (not array index 2) for c-bash's screenshot.
+    const { deferToolMedia } = await import("../session-media")
+    deferToolMedia(metaWin.messages, { workspaceId: "ws1", sessionId: scope.sessionID! })
+    const deferredUri = finalRow.content[2].state?.content?.[0]?.uri ?? ""
+    assert(deferredUri.startsWith(`/api/workspaces/ws1/session-media/${scope.sessionID}/a-final-meta/3/0/`), `unexpected deferredUri: ${deferredUri}`)
   } finally { db.close() }
 })

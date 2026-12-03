@@ -1500,7 +1500,9 @@ pub(crate) async fn run_with_reading_fenced(
                             reader.resident.pop();
                             reader.known.remove(&row.id);
                         } else {
-                            if reader.owed_synthetics.len() < 16 {
+                            if !crate::http::filter_hides_task(backend.window_filter().as_deref())
+                                && reader.owed_synthetics.len() < 16
+                            {
                                 reader
                                     .owed_synthetics
                                     .entry(row.id.clone())
@@ -1750,7 +1752,14 @@ pub(crate) async fn run_with_reading_fenced(
                                     }
                                 }
                                 content::ToolFit::Settled(tool) => {
-                                    if history::valid_id(id) && reader.owed_tools.len() < 64 {
+                                    let hidden = crate::http::filter_hides_tool(
+                                        backend.window_filter().as_deref(),
+                                        &tool.name,
+                                    );
+                                    if !hidden
+                                        && history::valid_id(id)
+                                        && reader.owed_tools.len() < 64
+                                    {
                                         reader
                                             .owed_tools
                                             .entry((id.into(), tool.id.clone()))
@@ -1766,7 +1775,7 @@ pub(crate) async fn run_with_reading_fenced(
                                         )
                                         .await;
                                     }
-                                    if !reader.dirty {
+                                    if !hidden && !reader.dirty {
                                         reader.dirty = true;
                                         reader.quiet = Instant::now() + Duration::from_millis(100);
                                     }

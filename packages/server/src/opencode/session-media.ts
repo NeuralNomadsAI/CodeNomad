@@ -46,12 +46,16 @@ export function deferToolMedia(messages: unknown, scope: { workspaceId: string; 
   if (!Array.isArray(messages)) return
   for (const message of messages) {
     if (message?.type !== "assistant" || typeof message.id !== "string" || !Array.isArray(message.content)) continue
-    message.content.forEach((tool: { type?: unknown; state?: { content?: unknown } } | null, part: number) => {
+    message.content.forEach((tool: { type?: unknown; partIndex?: unknown; state?: { content?: unknown } } | null, part: number) => {
       if (tool?.type !== "tool" || !Array.isArray(tool.state?.content)) return
+      const nativePart =
+        typeof tool.partIndex === "number" && Number.isInteger(tool.partIndex) && tool.partIndex >= 0
+          ? tool.partIndex
+          : part
       tool.state.content.forEach((file: unknown, index: number) => {
         if (!isRenderableToolImage(file) || file.uri.length <= INLINE_MEDIA_LIMIT) return
         try {
-          const reference = sessionMediaPath({ ...scope, messageId: message.id, part, index, digest: mediaDigest(file.uri) })
+          const reference = sessionMediaPath({ ...scope, messageId: message.id, part: nativePart, index, digest: mediaDigest(file.uri) })
           if (parseSessionMediaPath(reference)) file.uri = reference
         } catch (error) { if (!(error instanceof URIError)) throw error }
       })

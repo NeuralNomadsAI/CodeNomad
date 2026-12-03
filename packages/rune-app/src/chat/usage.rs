@@ -33,6 +33,16 @@ pub(super) fn last_text(row: &Message) -> Option<usize> {
         .flatten()
 }
 
+fn prior_turn_usage(row: &crate::history::Row) -> Option<Usage> {
+    let mut total: Option<Usage> = None;
+    for part in &row.parts {
+        if let Part::PriorUsage(prior) = part {
+            total = Some(total.map_or(*prior, |acc| acc.plus(*prior)));
+        }
+    }
+    total
+}
+
 fn response_total_in(
     s: &State,
     rows: &[crate::history::Row],
@@ -76,11 +86,17 @@ fn response_total_in(
             }
             technical |= matches!(part, Part::Tool(_) | Part::Reasoning(_));
         }
-        if technical
-            && i != index
-            && let Some(previous) = row.usage
-        {
-            usage = usage.plus(previous);
+        if i == index {
+            if !stop && let Some(prior) = prior_turn_usage(row) {
+                usage = usage.plus(prior);
+            }
+        } else if technical {
+            if let Some(previous) = row.usage {
+                usage = usage.plus(previous);
+            }
+            if !stop && let Some(prior) = prior_turn_usage(row) {
+                usage = usage.plus(prior);
+            }
         }
         if stop {
             break;

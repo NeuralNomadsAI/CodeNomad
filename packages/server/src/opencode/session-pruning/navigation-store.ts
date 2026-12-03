@@ -83,34 +83,160 @@ function buildKeepSql(filter: WindowFilter): string {
     WHEN type IN ('user','compaction','shell') THEN 1
     WHEN type='system' THEN ${filter.hideSystem ? 0 : 1}
     WHEN type='synthetic' THEN ${hideTask ? 0 : 1}
+    WHEN type='idle' THEN CASE WHEN coalesce(json_type(data,'$.error'),'null')<>'null' THEN 1 ELSE 0 END
     WHEN type='assistant' THEN CASE WHEN ${assistantKeep} THEN 1 ELSE 0 END
     ELSE 0
   END`
+}
+
+function isNonBlankText(value: unknown): boolean {
+  return typeof value === "string" && value.replace(/^[\s\ufeff]+|[\s\ufeff]+$/g, "").length > 0
+}
+
+function isBoundaryPart(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false
+  const part = item as Record<string, unknown>
+  if (part.type === "text") return isNonBlankText(part.text)
+  if (part.type === "file") return typeof part.name === "string" && part.name.length > 0
+  return false
+}
+
+function addUsageFromRow(
+  acc: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; any: boolean },
+  data: Record<string, unknown>,
+): void {
+  const tokens = data.tokens as Record<string, unknown> | undefined
+  if (!tokens || typeof tokens !== "object") return
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
+  const cache = (tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}) as Record<string, unknown>
+  acc.input += num(tokens.input)
+  acc.output += num(tokens.output)
+  acc.reasoning += num(tokens.reasoning)
+  acc.cacheRead += num(cache.read)
+  acc.cacheWrite += num(cache.write)
+  acc.cost += num(data.cost)
+  acc.any = true
+}
+
+function computePriorTurnUsage(
+  db: DatabaseSync,
+  table: string,
+  where: string,
+  params: SQLInputValue[],
+  afterSeq: number | undefined,
+  beforeSeq: number,
+): Record<string, unknown> | undefined {
+  const gapClause = afterSeq === undefined ? "AND seq < ?" : "AND seq > ? AND seq < ?"
+  const gapArgs: SQLInputValue[] = afterSeq === undefined ? [beforeSeq] : [afterSeq, beforeSeq]
+  const skipped = db.prepare(
+    `SELECT type,data FROM ${table} WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
+  ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown }>
+  if (skipped.length === 0) return undefined
+  const acc = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, any: false }
+  for (const row of skipped) {
+    if (row.type === "user" || row.type === "compaction" || row.type === "shell") break
+    if (row.type !== "assistant" || typeof row.data !== "string") continue
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(row.data) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const content = Array.isArray(parsed.content) ? parsed.content : []
+    if (content.length === 0 && isNonBlankText(parsed.text)) break
+    let hasTechnical = false
+    let hitBoundary = false
+    for (const part of content) {
+      if (isBoundaryPart(part)) {
+        hitBoundary = true
+        break
+      }
+      if (part && typeof part === "object") {
+        const kind = (part as Record<string, unknown>).type
+        if (kind === "tool" || kind === "reasoning") hasTechnical = true
+      }
+    }
+    if (hitBoundary) break
+    if (hasTechnical) addUsageFromRow(acc, parsed)
+  }
+  if (!acc.any) return undefined
+  return {
+    tokens: {
+      input: acc.input,
+      output: acc.output,
+      reasoning: acc.reasoning,
+      cache: { read: acc.cacheRead, write: acc.cacheWrite },
+    },
+    cost: acc.cost,
+  }
 }
 
 function stripHiddenAssistantParts(data: Record<string, unknown>, filter: WindowFilter): Record<string, unknown> {
   const time = data.time as Record<string, unknown> | undefined
   if (time?.completed == null || !Array.isArray(data.content)) return data
   let stripped = false
+  let nativeToolOrd = 0
+  let textRuns = 0
+  let reasoningRuns = 0
+  let currentFamily: "text" | "reasoning" | null = null
   const kept: unknown[] = []
   for (let i = 0; i < data.content.length; i++) {
     const item = data.content[i]
     if (item && typeof item === "object") {
       const part = item as Record<string, unknown>
-      if (part.type === "reasoning" && filter.hideReasoning) {
-        stripped = true
+      if (part.type === "reasoning") {
+        const visible = isNonBlankText(part.text)
+        let runOrd: number | undefined
+        if (visible) {
+          if (currentFamily !== "reasoning") {
+            reasoningRuns++
+            currentFamily = "reasoning"
+          }
+          runOrd = reasoningRuns - 1
+        }
+        if (filter.hideReasoning) {
+          stripped = true
+          continue
+        }
+        if (stripped) {
+          kept.push(runOrd !== undefined ? { ...part, partIndex: i, reasoningRunOrdinal: runOrd } : { ...part, partIndex: i })
+        } else {
+          kept.push(part)
+        }
         continue
       }
       if (part.type === "tool") {
+        const toolOrd = nativeToolOrd++
+        currentFamily = null
         const status = (part.state as Record<string, unknown> | undefined)?.status
         const active = status == null || status === "pending" || status === "running" || status === "streaming"
         if (!active && isToolHidden(part.name ?? part.tool, filter)) {
           stripped = true
           continue
         }
+        kept.push(stripped ? { ...part, partIndex: i, toolOrdinal: toolOrd } : part)
+        continue
       }
+      if (part.type === "text") {
+        let runOrd: number | undefined
+        if (isNonBlankText(part.text)) {
+          if (currentFamily !== "text") {
+            textRuns++
+            currentFamily = "text"
+          }
+          runOrd = textRuns - 1
+        }
+        if (stripped) {
+          kept.push(runOrd !== undefined ? { ...part, partIndex: i, textRunOrdinal: runOrd } : { ...part, partIndex: i })
+        } else {
+          kept.push(part)
+        }
+        continue
+      }
+      currentFamily = null
       kept.push(stripped ? { ...part, partIndex: i } : part)
     } else {
+      currentFamily = null
       kept.push(item)
     }
   }
@@ -285,7 +411,8 @@ export async function readNavigationWindow(
     const messages = []
     const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
     let windowBytes = 0
-    for (const row of rows) {
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx]!
       signal.throwIfAborted()
       let data: Record<string, unknown>
       let minimumBytes = 0
@@ -297,11 +424,21 @@ export async function readNavigationWindow(
         const stored = read.get(scope.sessionID!, String(row.id))
         if (typeof stored?.data !== "string") return { status: "blocked", reason: "conflict" }
         const parsed = JSON.parse(stored.data) as Record<string, unknown>
-        const stripped = activeFilter && row.type === "assistant"
+        let prepared = activeFilter && row.type === "assistant"
           ? stripHiddenAssistantParts(parsed, activeFilter)
           : parsed
-        const measuredBytes = stripped === parsed ? Number(row.bytes) : Buffer.byteLength(JSON.stringify(stripped))
-        const projection = projectStoredMedia(db, stripped, measuredBytes, MESSAGE_BYTES)
+        if (activeFilter && row.type === "assistant") {
+          const rowSeq = Number(row.seq)
+          const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
+          if (prevSeq === undefined || rowSeq > prevSeq + 1) {
+            const priorTurnUsage = computePriorTurnUsage(db, storage.table, where, params, prevSeq, rowSeq)
+            if (priorTurnUsage) {
+              prepared = { ...prepared, priorTurnUsage }
+            }
+          }
+        }
+        const measuredBytes = prepared === parsed ? Number(row.bytes) : Buffer.byteLength(JSON.stringify(prepared))
+        const projection = projectStoredMedia(db, prepared, measuredBytes, MESSAGE_BYTES)
         if (projection.status !== "ok") return { status: "blocked", reason: "unsupported_storage" }
         data = projection.data
         minimumBytes = projection.bytes

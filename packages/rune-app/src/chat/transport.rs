@@ -103,6 +103,7 @@ fn launch(
     let reading = match &startup {
         Startup::Bound(backend) => {
             let (mut reader, mut lane) = super::reader::Reader::open();
+            reader.set_requested_filter(crate::settings::window_filter_header(s));
             if placement.is_some() {
                 reader.cold_start();
             }
@@ -125,6 +126,7 @@ fn launch(
         Startup::Configured { bootstrap } => {
             if crate::platform::setting("RUNE_BACKEND").is_some() && !crate::local_stress() {
                 let (mut reader, lane) = super::reader::Reader::open();
+                reader.set_requested_filter(crate::settings::window_filter_header(s));
                 if !(*bootstrap
                     && crate::platform::setting("RUNE_EMPTY_SESSION").as_deref() == Some("1"))
                 {

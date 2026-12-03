@@ -234,3 +234,42 @@ fn rejects_invalid_utf8_in_json_strings_and_caps_nodes() {
     );
     assert!(parse_bounded_image_uri(&valid_uri, 32).is_none());
 }
+
+#[test]
+fn projects_filtered_tool_image_using_native_part_index() {
+    let large = format!("data:image/png;base64,{}", "A".repeat(40 * 1024));
+    let item = json!({
+        "id": "msg_filtered",
+        "type": "assistant",
+        "content": [
+            {
+                "type": "tool",
+                "partIndex": 3,
+                "state": {
+                    "content": [
+                        {"type": "file", "mime": "image/png", "uri": large}
+                    ]
+                }
+            }
+        ]
+    });
+    let item_str = item.to_string();
+    let patches = collect_item_patches("ws_1", "ses_1", &item_str).expect("expected deferred media patch");
+    assert_eq!(patches.len(), 1);
+    let patched_uri: String = serde_json::from_str(&patches[0].2).unwrap();
+    assert!(
+        patched_uri.starts_with("/api/workspaces/ws_1/session-media/ses_1/msg_filtered/3/0/"),
+        "expected native partIndex 3 in collect_item_patches URI, got {patched_uri}"
+    );
+
+    let payload = json!({ "data": [item] });
+    let raw = serde_json::to_vec(&payload).unwrap();
+    let (out, changed) = run_stream("ws_1", "ses_1", &raw, 17);
+    assert!(changed);
+    let parsed: Value = serde_json::from_slice(&out).unwrap();
+    let uri = parsed["data"][0]["content"][0]["state"]["content"][0]["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("/api/workspaces/ws_1/session-media/ses_1/msg_filtered/3/0/"),
+        "expected native partIndex 3 in deferred media URI, got {uri}"
+    );
+}

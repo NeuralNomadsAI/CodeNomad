@@ -458,9 +458,10 @@ pub(crate) fn collect_item_patches(
         if !may_contain_image_uri(part_raw.as_bytes()) {
             return;
         }
-        let (mut part_type, mut state_raw) = (None, None);
+        let (mut part_type, mut part_index_raw, mut state_raw) = (None, None, None);
         if for_each_json_object_field(part_raw, |k, v| match k {
             "type" => part_type = Some(v),
+            "partIndex" => part_index_raw = Some(v),
             "state" => state_raw = Some(v),
             _ => {}
         })
@@ -471,6 +472,7 @@ pub(crate) fn collect_item_patches(
         if part_type.and_then(|v| parse_short_string(v, 128)).as_deref() != Some("tool") {
             return;
         }
+        let native_part_idx = part_index_raw.and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(part_idx);
         let Some(state_raw) = state_raw else {
             return;
         };
@@ -523,9 +525,16 @@ pub(crate) fn collect_item_patches(
             let Some(uri) = parse_bounded_image_uri(uri_raw, media::URI_LIMIT) else {
                 return;
             };
-            if let Some(reference) =
-                media::defer_uri(workspace_enc, session_enc, &id_enc, part_idx, item_idx, &file_type, &mime, &uri)
-                && let Ok(encoded) = serde_json::to_string(&reference)
+            if let Some(reference) = media::defer_uri(
+                workspace_enc,
+                session_enc,
+                &id_enc,
+                native_part_idx,
+                item_idx,
+                &file_type,
+                &mime,
+                &uri,
+            ) && let Ok(encoded) = serde_json::to_string(&reference)
             {
                 let start = uri_raw.as_ptr() as usize - base;
                 let end = start + uri_raw.len();

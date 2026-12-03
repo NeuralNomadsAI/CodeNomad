@@ -140,7 +140,39 @@ impl Http {
     pub fn relayed(&self) -> bool {
         self.8.is_some()
     }
+}
 
+pub(crate) fn filter_hides_tool(filter: Option<&str>, name: &str) -> bool {
+    let Some(header) = filter else {
+        return false;
+    };
+    let bucket = match name {
+        "shell" => "bash",
+        "subagent" => "task",
+        "read" | "edit" | "write" | "bash" | "grep" | "glob" | "list" | "patch" | "todowrite"
+        | "todoread" | "task" | "webfetch" | "websearch" | "question" | "apply_patch" | "skill" => {
+            name
+        }
+        _ => "other",
+    };
+    for segment in header.split(';') {
+        if let Some(tools) = segment.strip_prefix("tools=") {
+            if tools == "all" {
+                return true;
+            }
+            if tools.split(',').any(|entry| entry == bucket) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn filter_hides_task(filter: Option<&str>) -> bool {
+    filter_hides_tool(filter, "task")
+}
+
+impl Http {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn relay_authority(&self, url: &reqwest::Url) -> Option<&str> {
         let relay = self.8.as_ref()?;

@@ -786,6 +786,7 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
     // Truncated reasoning with a stripped title preserves the exact unretained tail count.
     let truncated = Reasoning {
         part_index: Some(0),
+        run_ordinal: None,
         ordinal: 0,
         text: "**Title**\n\nBody".into(),
         units: 1015,
@@ -905,6 +906,7 @@ fn reasoning_card_claims_single_search_anchor_and_stops_live_timer_when_ready() 
             let claimed = std::cell::Cell::new(true);
             let part = Reasoning {
                 part_index: Some(0),
+                run_ordinal: None,
                 ordinal: 0,
                 text: "**Plan**\n\nPlan details".into(),
                 units: 22,

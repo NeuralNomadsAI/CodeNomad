@@ -177,6 +177,7 @@ impl Shell {
         let output_bytes = md_b + error.len() + output.len();
         Tool {
             part_index: None,
+            tool_ordinal: None,
             id: id.into(),
             name: "shell".into(),
             status: status.into(),
@@ -204,6 +205,7 @@ pub enum Part {
     Tool(Arc<Tool>),
     Skill(Skill),
     File(File),
+    PriorUsage(Usage),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextProvenance {
@@ -216,6 +218,7 @@ pub(crate) const LIVE_TEXT_BUDGET: usize = 256 * 1024;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     pub part_index: Option<usize>,
+    pub text_run_ordinal: Option<usize>,
     pub text: String,
     pub provenance: TextProvenance,
     pub(crate) bounded: bool,
@@ -224,6 +227,7 @@ impl Text {
     pub fn new(part_index: Option<usize>, text: String, provenance: TextProvenance) -> Self {
         Self {
             part_index,
+            text_run_ordinal: None,
             text,
             provenance,
             bounded: false,
@@ -307,6 +311,7 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
         let exhausted = row.body.len().saturating_add(usize::from(count > 0)) > LIVE_TEXT_BUDGET;
         row.parts.push(Part::Text(Text {
             part_index: None,
+            text_run_ordinal: None,
             text: String::new(),
             provenance: if exhausted {
                 TextProvenance::Partial
@@ -390,8 +395,10 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
         TextEvent::Start { .. } => unreachable!(),
     };
     let part_index = prior.part_index;
+    let text_run_ordinal = prior.text_run_ordinal;
     row.parts[index] = Part::Text(Text {
         part_index,
+        text_run_ordinal,
         text,
         provenance,
         bounded,
@@ -520,12 +527,14 @@ fn part_keys(parts: &[Part]) -> Vec<String> {
             Part::Shell(_) => "shell".into(),
             Part::Skill(s) => format!("skill:{}", s.id),
             Part::File(f) => format!("file:{}", f.id),
+            Part::PriorUsage(_) => "prior_usage".into(),
         })
         .collect()
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
     pub part_index: Option<usize>,
+    pub tool_ordinal: Option<usize>,
     pub id: String,
     pub name: String,
     pub status: String,
@@ -568,6 +577,7 @@ impl Tool {
             bounded_tool_json(&self.input, &self.metadata, rem, usize::MAX);
         Self {
             part_index: self.part_index,
+            tool_ordinal: self.tool_ordinal,
             id: self.id.clone(),
             name: self.name.clone(),
             status: self.status.clone(),
@@ -629,6 +639,7 @@ impl Tool {
         let (md_n, md_b) = resident_json(&metadata);
         Self {
             part_index: self.part_index,
+            tool_ordinal: self.tool_ordinal,
             id: self.id.clone(),
             name: self.name.clone(),
             status,
@@ -706,8 +717,13 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 let closed = !v["time"]["completed"].is_null()
                     || !part["native"].is_null()
                     || !part["state"].is_null();
+                let text_run_ordinal = part
+                    .get("textRunOrdinal")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
                 result.push(Part::Text(Text {
                     part_index: Some(native_index),
+                    text_run_ordinal,
                     text: text.into(),
                     provenance: if closed {
                         TextProvenance::Closed
@@ -773,8 +789,13 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
             if tool_text > crate::history::MAX_TOOL_TEXT_BYTES {
                 return Err("resident tool text limit reached".into());
             }
+            let tool_ordinal = part
+                .get("toolOrdinal")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok());
             result.push(Part::Tool(Arc::new(Tool {
                 part_index: Some(native_index),
+                tool_ordinal,
                 id: id.into(),
                 name: name.into(),
                 status: status.into(),
@@ -799,6 +820,9 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 output_bytes,
             })));
         }
+    }
+    if let Some(prior) = v.get("priorTurnUsage").and_then(Usage::decode) {
+        result.push(Part::PriorUsage(prior));
     }
     Ok(result)
 }
@@ -862,8 +886,13 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                 let closed = !v["time"]["completed"].is_null()
                     || !part["native"].is_null()
                     || !part["state"].is_null();
+                let text_run_ordinal = part
+                    .get("textRunOrdinal")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
                 result.push(Part::Text(Text {
                     part_index: Some(native_index),
+                    text_run_ordinal,
                     text: kept.into(),
                     provenance: if closed {
                         TextProvenance::Closed
@@ -948,8 +977,13 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
             let output_bytes = md_b + error.len() + output.len();
             resident = resident.saturating_add(size_of::<Part>() + bytes);
             tool_text = tool_text.saturating_add(output_bytes);
+            let tool_ordinal = part
+                .get("toolOrdinal")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok());
             result.push(Part::Tool(Arc::new(Tool {
                 part_index: Some(native_index),
+                tool_ordinal,
                 id: id.into(),
                 name: name.into(),
                 status: status.into(),
@@ -974,6 +1008,9 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                 output_bytes,
             })));
         }
+    }
+    if let Some(prior) = v.get("priorTurnUsage").and_then(Usage::decode) {
+        result.push(Part::PriorUsage(prior));
     }
     Ok(result)
 }
@@ -1098,6 +1135,7 @@ pub fn bytes(parts: &[Part]) -> usize {
                 Part::Tool(t) => t.bytes,
                 Part::Skill(s) => s.id.len() + s.skill_id.len() + s.name.len(),
                 Part::File(f) => file_bytes(f),
+                Part::PriorUsage(_) => 0,
             })
             .sum::<usize>()
 }

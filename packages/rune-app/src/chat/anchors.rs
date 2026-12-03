@@ -96,13 +96,14 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
     let (head, tail) = super::transcript::part_window(row.parts.len(), steps);
     let mut text = 0;
     let mut runs = [0, 0];
+    let mut active_run_ord = [None, None];
     let mut tool = 0;
     let mut current = None;
     let mut segment = None;
     let mut first_at = 0;
     for (i, part) in row.parts.iter().enumerate() {
         let omitted = i >= head && i < tail;
-        let (kind, family, key, source) = match part {
+        let (kind, family, native_run_ord, key, source) = match part {
             Part::Text(part) => {
                 let fragment = text;
                 text += 1;
@@ -112,6 +113,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                 (
                     Assistant,
                     0,
+                    part.text_run_ordinal,
                     format!("fragment-{}:{fragment}", row.id),
                     part.text.as_str(),
                 )
@@ -119,16 +121,18 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
             Part::Reasoning(part) if part.visible() => (
                 Reasoning,
                 1,
+                part.run_ordinal,
                 super::reasoning::block_key(&row.id, part.ordinal),
                 part.text.as_str(),
             ),
-            Part::Reasoning(_) => continue,
+            Part::Reasoning(_) | Part::PriorUsage(_) => continue,
             Part::Tool(call) => {
                 current = None;
+                let ord = call.tool_ordinal.unwrap_or(tool);
                 if !omitted || hidden {
                     push(
                         Tool,
-                        tool,
+                        ord as u64,
                         false,
                         super::tools::tool_key(&row.id, &call.id),
                         if omitted { extra_steps(i) } else { 0 },
@@ -137,7 +141,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                         Some(i),
                     );
                 }
-                tool += 1;
+                tool = ord + 1;
                 continue;
             }
             _ => {
@@ -145,18 +149,24 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                 continue;
             }
         };
-        if current != Some(kind) {
-            runs[family] += 1;
+        let split_by_native = native_run_ord.is_some()
+            && active_run_ord[family].is_some_and(|prev| Some(prev) != native_run_ord);
+        if current != Some(kind) || split_by_native {
+            let next_ord = native_run_ord.unwrap_or(runs[family]);
+            runs[family] = next_ord + 1;
+            active_run_ord[family] = Some(next_ord);
             current = Some(kind);
             segment = None;
             first_at = i;
         }
         let back = head < tail && i >= tail;
         let hidden_start = (head..tail).contains(&first_at);
+        let run_ord =
+            active_run_ord[family].unwrap_or_else(|| runs[family].saturating_sub(1)) as u64;
         if !omitted && segment != Some(back) {
             push(
                 kind,
-                runs[family] - 1,
+                run_ord,
                 segment.is_some(),
                 key,
                 if hidden_start {
@@ -172,7 +182,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
         } else if omitted && hidden && first_at == i {
             push(
                 kind,
-                runs[family] - 1,
+                run_ord,
                 false,
                 key,
                 extra_steps(i),

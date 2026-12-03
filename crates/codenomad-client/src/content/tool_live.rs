@@ -134,6 +134,7 @@ pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u
         }
         let mut tool = Tool {
             part_index: None,
+            tool_ordinal: None,
             id: id.into(),
             name: name.into(),
             status: "streaming".into(),

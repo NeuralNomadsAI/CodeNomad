@@ -605,8 +605,7 @@ pub(crate) fn transcript_visibility_mask(s: &State) -> u32 {
     mask
 }
 
-pub(crate) fn window_filter_header(s: &State) -> Option<String> {
-    let shared = s.settings.shared.borrow();
+fn window_filter_from_shared(shared: &Preferences) -> Option<String> {
     let mut hidden_tools = Vec::new();
     for &tool in transcript_preset::TOOLS {
         if shared.transcript_mode(TranscriptRow::Tool(tool), false) == "hidden" {
@@ -628,8 +627,16 @@ pub(crate) fn window_filter_header(s: &State) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(";"))
 }
 
-pub(crate) fn sync_window_filter(s: &State) {
+pub(crate) fn window_filter_header(s: &State) -> Option<String> {
+    let shared = s.settings.shared.borrow();
+    window_filter_from_shared(&shared)
+}
+
+pub(crate) fn sync_window_filter(s: &mut State) {
     let filter = window_filter_header(s);
+    if let Some(reader) = &mut s.reader {
+        reader.set_requested_filter(filter.clone());
+    }
     if let Some(backend) = s.transcript_display.messages.backend() {
         backend.set_window_filter(filter.clone());
     }
@@ -1089,27 +1096,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.settings.last_transcript = transcript;
         s.revision += 1;
     }
-    let window_filter = {
-        let mut hidden_tools = Vec::new();
-        for &tool in transcript_preset::TOOLS {
-            if shared.transcript_mode(TranscriptRow::Tool(tool), false) == "hidden" {
-                hidden_tools.push(tool);
-            }
-        }
-        let mut parts = Vec::with_capacity(3);
-        if hidden_tools.len() == transcript_preset::TOOLS.len() {
-            parts.push("tools=all".to_owned());
-        } else if !hidden_tools.is_empty() {
-            parts.push(format!("tools={}", hidden_tools.join(",")));
-        }
-        if shared.transcript_mode(TranscriptRow::Thinking, false) == "hidden" {
-            parts.push("reasoning=1".to_owned());
-        }
-        if shared.transcript_mode(TranscriptRow::System, false) == "hidden" {
-            parts.push("system=1".to_owned());
-        }
-        (!parts.is_empty()).then(|| parts.join(";"))
-    };
+    let window_filter = window_filter_from_shared(&shared);
     let window_filter_changed = s
         .settings
         .last_window_filter

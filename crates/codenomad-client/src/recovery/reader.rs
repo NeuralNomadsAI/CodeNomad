@@ -1417,6 +1417,7 @@ mod diagnostic_tests {
         assert!(super::can_restart(&row));
         row.parts.push(Part::Text(Text {
             part_index: None,
+            text_run_ordinal: None,
             text: String::new(),
             provenance: TextProvenance::Live,
             bounded: false,
@@ -1427,6 +1428,7 @@ mod diagnostic_tests {
         row.completed = false;
         row.parts[0] = Part::Text(Text {
             part_index: None,
+            text_run_ordinal: None,
             text: "already painted".into(),
             provenance: TextProvenance::Live,
             bounded: false,

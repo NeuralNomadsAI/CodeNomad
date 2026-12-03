@@ -61,6 +61,17 @@ challenge as history queries. Never expose generic RPC or SQL access through the
    its owned blobs, then confirms that the requested digest is current before
    publication. Queued files are readable once the message is stored; external
    files remain unavailable.
+- `X-CodeNomad-Window-Filter` (`tools=all|<csv>;reasoning=1;system=1`) opts a
+  window read into server-side visibility filtering through the versioned
+  `windowFilteredV1` RPC (falling back to `windowUserFilesV1`/`window` on
+  `rpc.method_not_found`). The plugin scans bounded SQL batches
+  (`FILTER_SCAN_BATCH=256`, `FILTER_MAX_SCAN=16384`) so each page holds up to
+  200 visible rows, preserves active tools, error rows and anchors, strips
+  hidden completed tool/reasoning parts before media projection while tagging
+  kept parts with their native `partIndex`, `toolOrdinal`, `textRunOrdinal` and
+  `reasoningRunOrdinal`, and attaches `priorTurnUsage` for skipped technical
+  assistant steps. Both servers resolve deferred tool media paths using the
+  native `partIndex`.
 - Ownership includes directory, project and legacy workspace identity. Staged
   undo hides the same message-ID tail as the transcript. Missing/deleted targets
   return `anchor_missing` (distinct from ownership/revert conflicts); the broker rechecks location, project, revert and workspace

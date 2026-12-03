@@ -89,7 +89,10 @@ pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
                     Part::Skill(_) | Part::File(_) => true,
                     Part::Tool(tool) => tools::visible(s, &row.id, tool),
                     Part::Reasoning(fragment) => show_reasoning && fragment.visible(),
-                    Part::SubagentReport(_) | Part::System(_) | Part::Shell(_) => false,
+                    Part::SubagentReport(_)
+                    | Part::System(_)
+                    | Part::Shell(_)
+                    | Part::PriorUsage(_) => false,
                 }
             })
         }
@@ -1214,7 +1217,8 @@ fn build_message_with_groups(
             | Part::System(_)
             | Part::Shell(_)
             | Part::Skill(_)
-            | Part::File(_) => {}
+            | Part::File(_)
+            | Part::PriorUsage(_) => {}
         }
     }
     flush_content(&mut items, &mut pending_content, &mut streaming_segment);

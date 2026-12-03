@@ -107,6 +107,8 @@ pub(crate) struct Reader {
     settling: bool,
     settled_inbox: Vec<String>,
     settled_confirmations: Vec<String>,
+    requested_filter: Option<String>,
+    installed_filter: Option<Option<String>>,
 }
 
 struct PrefetchedWindow {
@@ -192,6 +194,8 @@ impl Reader {
                 settling: false,
                 settled_inbox: Vec::new(),
                 settled_confirmations: Vec::new(),
+                requested_filter: None,
+                installed_filter: None,
             },
             ReadingLane {
                 demand,
@@ -207,6 +211,23 @@ impl Reader {
     pub(crate) fn revoke(&self) {
         self.revoked
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_requested_filter(&mut self, filter: Option<String>) {
+        self.requested_filter = filter;
+    }
+
+    pub(crate) fn note_filter_installed(&mut self) {
+        self.installed_filter = Some(self.requested_filter.clone());
+    }
+
+    pub(crate) fn installed_filter(&self) -> Option<Option<String>> {
+        self.installed_filter.clone()
+    }
+
+    pub(crate) fn clear_prefetched(&mut self) {
+        self.prefetched = None;
+        self.fast_tail = None;
     }
 
     pub(crate) fn is_resuming(&self) -> bool {

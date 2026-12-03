@@ -102,8 +102,10 @@ pub(super) async fn business(
         let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, &g.server);
         for name in [
             "accept",
+            "accept-language",
             "content-type",
             "range",
+            "if-match",
             "if-none-match",
             "if-modified-since",
             "last-event-id",
@@ -115,6 +117,10 @@ pub(super) async fn business(
             "x-codenomad-session-directory",
             "x-codenomad-user-files",
             "x-codenomad-window-filter",
+            "x-codenomad-pending-reconciliation",
+            "x-codenomad-human-answer",
+            "x-opencode-directory",
+            "x-opencode-workspace",
         ] {
             if let Some(value) = parts.headers.get(name) {
                 request = request.header(name, value);

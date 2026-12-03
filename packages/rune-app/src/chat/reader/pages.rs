@@ -175,6 +175,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
         if let Some(reader) = &mut s.reader {
             reader.clear_sync_undo();
             reader.install(s.history_detached);
+            reader.note_filter_installed();
             if let Some(bookmark) = bookmark {
                 reader.bookmark = bookmark;
                 reader.pending_scroll = true;
@@ -232,6 +233,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
         reader.resume_pending = false;
         reader.pending_scroll = false;
         reader.install(s.history_detached);
+        reader.note_filter_installed();
         reader.sync_activity(false, false);
     }
     s.composer.clear_optimistic(None);
