@@ -389,7 +389,7 @@ impl VoiceConversation {
 
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
         let status = if cfg!(mobile) {
-            t("settings.voice.android.unavailable")
+            t(crate::platform::VOICE_UNAVAILABLE)
         } else if unavailable {
             t("settings.voice.conversation.loadError")
         } else if !self.engine_loaded || speech.cap_state() == CapState::Loading {

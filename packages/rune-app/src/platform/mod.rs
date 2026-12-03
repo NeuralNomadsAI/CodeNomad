@@ -480,10 +480,18 @@ pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bo
         )
     }
 }
+/// The note a phone shows where voice is unavailable.
+pub(crate) const VOICE_UNAVAILABLE: &str = if cfg!(target_os = "android") {
+    "settings.voice.android.unavailable"
+} else {
+    "settings.voice.unavailable"
+};
+
 pub fn attachment_export_available() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        true
+        // Limit: Rune's iOS host has no save dialog yet.
+        !cfg!(target_os = "ios")
     }
     #[cfg(target_arch = "wasm32")]
     {

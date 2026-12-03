@@ -170,7 +170,9 @@ impl Info {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
-            let enabled = !cfg!(test) && !rune_theme_codenomad::shell::is_headless();
+            // iOS installs come from outside the app: no update check or status there.
+            let enabled =
+                !cfg!(any(test, target_os = "ios")) && !rune_theme_codenomad::shell::is_headless();
             changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
         changed

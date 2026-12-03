@@ -497,7 +497,7 @@ fn live_unavailable_key(s: &State, engine: LiveVoiceEngine) -> Option<(&'static 
 
 pub(crate) fn conversation_unavailable_reason(s: &State) -> Option<(&'static str, bool)> {
     if cfg!(mobile) {
-        return Some(("settings.voice.android.unavailable", false));
+        return Some((crate::platform::VOICE_UNAVAILABLE, false));
     }
     match LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
         Some(engine) => live_unavailable_key(s, engine),

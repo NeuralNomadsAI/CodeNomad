@@ -67,11 +67,7 @@ impl Speech {
 
     fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
         if cfg!(mobile) {
-            return t(if cfg!(target_os = "android") {
-                "settings.voice.android.unavailable"
-            } else {
-                "settings.voice.unavailable"
-            });
+            return t(crate::platform::VOICE_UNAVAILABLE);
         }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
@@ -123,11 +119,7 @@ impl Speech {
         server_failed: bool,
     ) -> &'static str {
         if cfg!(mobile) {
-            return t(if cfg!(target_os = "android") {
-                "settings.voice.android.unavailable"
-            } else {
-                "settings.voice.unavailable"
-            });
+            return t(crate::platform::VOICE_UNAVAILABLE);
         }
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");
