@@ -826,11 +826,14 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
 
     // 2. Bumping voice capabilities change epoch (as Settings → Voice does on save/retry)
     // invalidates the composer's cached capabilities in the same session so it reloads from backend.
-    // The mock guards hold a serialising lock: release the missing-hardware ones first.
-    drop(_mic);
+    // The mock guards hold serialising locks: release in reverse acquisition order
+    // (live_audio -> playback -> capture) before re-acquiring to prevent AB-BA deadlock.
+    drop(_audio_guard);
     drop(_pb);
+    drop(_mic);
     let _mic_ok = mock_capture(true, None);
     let _pb_ok = mock_playback(true);
+    let (_audio_guard_ok, _mock_audio_ok) = live_audio::test_mock::install_mock();
     let unconfigured = parse_speech_capabilities(&json!({
         "available": false,
         "configured": false,

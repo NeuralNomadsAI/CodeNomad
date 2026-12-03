@@ -1151,11 +1151,14 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             desktop_live_voice_consent_openai: None,
         });
         speech.device.loaded = true;
-        assert_eq!(
-            crate::strings::with_locale("en", || speech.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.voice.unavailable")),
-            "dictation status must report Unavailable when microphone is unavailable"
-        );
+        {
+            let _mic = platform::speech::capture::mock_capture(false, None);
+            assert_eq!(
+                crate::strings::with_locale("en", || speech.dictation_status(true)),
+                crate::strings::with_locale("en", || t("settings.voice.unavailable")),
+                "dictation status must report Unavailable when microphone is unavailable"
+            );
+        }
         {
             let _mic = platform::speech::capture::mock_capture(true, None);
             assert_eq!(
@@ -1171,6 +1174,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
                 "Hex dictation status must report Ready when microphone and Hex are ready"
             );
         }
+        let _mic_absent = platform::speech::capture::mock_capture(false, None);
         let mut hex_missing = Speech::default();
         hex_missing.device.fixture_hex_ready();
         hex_missing.device.hex_ready = false;
