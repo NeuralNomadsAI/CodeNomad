@@ -2,7 +2,9 @@ use crate::{backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::{
-        LegacyReplacement, OpenCodeStatus, install_opencode, opencode_offer, opencode_status,
+        InstallError, LegacyReplacement, OpenCodeStatus, install_opencode_checked, opencode_offer,
+        opencode_status,
+        servers::{RemoteAdmissionError, relay_error},
     },
 };
 
@@ -14,19 +16,27 @@ pub(in crate::settings) struct Install {
     write: Option<(String, Receiver<Completion>)>,
     #[cfg(target_os = "android")]
     unconfirmed: bool,
-    completion: Option<(String, Option<&'static str>, Option<Diagnostic>)>,
+    completion: Option<RecordedCompletion>,
+}
+
+struct RecordedCompletion {
+    owner: String,
+    error: Option<&'static str>,
+    status: Option<Diagnostic>,
+    relay_failure: Option<RemoteAdmissionError>,
 }
 
 struct Check {
     owner: String,
     _cancel: Sender<()>,
-    reply: Receiver<Option<OpenCodeStatus>>,
+    reply: Receiver<std::result::Result<OpenCodeStatus, Option<RemoteAdmissionError>>>,
     expected: Offer,
 }
 
 struct Completion {
     error: Option<&'static str>,
     status: Option<OpenCodeStatus>,
+    relay_failure: Option<RemoteAdmissionError>,
 }
 
 pub(in crate::settings) struct Diagnostic(pub Option<OpenCodeStatus>);
@@ -79,12 +89,15 @@ impl Install {
             expected,
         });
         let backend = backend.clone();
+        let relayed = backend.client.relayed();
         platform::spawn(async move {
-            if let Some(status) =
+            if let Some(result) =
                 platform::reads::cancellable(&cancelled, opencode_offer(&backend)).await
-                && out.send(status.ok()).await.is_ok()
             {
-                wake();
+                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+                if out.send(mapped).await.is_ok() {
+                    wake();
+                }
             }
         });
     }
@@ -113,16 +126,29 @@ impl Install {
     }
 
     pub fn error(&self, backend: Option<&Backend>) -> Option<&'static str> {
-        let (owner, error, _) = self.completion.as_ref()?;
-        (backend?.client_id == *owner).then_some(*error).flatten()
+        let completion = self.completion.as_ref()?;
+        (backend?.client_id == completion.owner)
+            .then_some(completion.error)
+            .flatten()
     }
 
     pub fn take_status(&mut self, backend: Option<&Backend>) -> Option<Diagnostic> {
-        let (owner, _, status) = self.completion.as_mut()?;
-        if backend?.client_id != *owner {
+        let completion = self.completion.as_mut()?;
+        if backend?.client_id != completion.owner {
             return None;
         }
-        status.take()
+        completion.status.take()
+    }
+
+    pub fn take_relay_failure(
+        &mut self,
+        backend: Option<&Backend>,
+    ) -> Option<RemoteAdmissionError> {
+        let completion = self.completion.as_mut()?;
+        if backend?.client_id != completion.owner {
+            return None;
+        }
+        completion.relay_failure.take()
     }
 
     // Only the live OpenCode view may turn a checked offer into a POST.
@@ -139,24 +165,40 @@ impl Install {
             self.cancel_check();
             return true;
         };
-        let status = match check.reply.try_recv() {
-            Ok(status) => status,
-            Err(_) if check.reply.is_closed() => None,
+        let result = match check.reply.try_recv() {
+            Ok(result) => result,
+            Err(_) if check.reply.is_closed() => Err(None),
             Err(_) => return false,
         };
         let expected = self.check.take().unwrap().expected;
-        if status.as_ref().and_then(Offer::read).as_ref() != Some(&expected) {
-            self.record(
-                backend.client_id.clone(),
-                Completion {
-                    error: Some(FAILED),
-                    status,
-                },
-            );
-            return true;
+        match result {
+            Err(relay_failure) => {
+                self.record(
+                    backend.client_id.clone(),
+                    Completion {
+                        error: Some(FAILED),
+                        status: None,
+                        relay_failure,
+                    },
+                );
+                return true;
+            }
+            Ok(status) if Offer::read(&status).as_ref() != Some(&expected) => {
+                self.record(
+                    backend.client_id.clone(),
+                    Completion {
+                        error: Some(FAILED),
+                        status: Some(status),
+                        relay_failure: None,
+                    },
+                );
+                return true;
+            }
+            Ok(_) => {}
         }
         let (out, input) = bounded(1);
         let backend = backend.clone();
+        let relayed = backend.client.relayed();
         let replace_legacy = expected.legacy;
         self.write = Some((backend.client_id.clone(), input));
         #[cfg(target_os = "android")]
@@ -169,16 +211,41 @@ impl Install {
                     .is_ok();
             #[cfg(not(target_os = "android"))]
             let marker_ok = true;
-            let (error, status) = if !marker_ok {
-                (Some(FAILED), None)
+            let completion = if !marker_ok {
+                Completion {
+                    error: Some(FAILED),
+                    status: None,
+                    relay_failure: None,
+                }
             } else {
-                let error = install_opencode(&backend, replace_legacy.as_ref())
-                    .await
-                    .err();
-                let status = opencode_status(&backend, true).await.ok();
-                (error, status)
+                match install_opencode_checked(&backend, replace_legacy.as_ref()).await {
+                    Err(InstallError::Relay(relay)) => Completion {
+                        error: Some(FAILED),
+                        status: None,
+                        relay_failure: Some(relay),
+                    },
+                    install_result => {
+                        let error = match install_result {
+                            Ok(()) => None,
+                            Err(InstallError::Message(key)) => Some(key),
+                            Err(InstallError::Relay(_)) => Some(FAILED),
+                        };
+                        match opencode_status(&backend, true).await {
+                            Ok(status) => Completion {
+                                error,
+                                status: Some(status),
+                                relay_failure: None,
+                            },
+                            Err(err) => Completion {
+                                error,
+                                status: None,
+                                relay_failure: relayed.then(|| relay_error(&err)).flatten(),
+                            },
+                        }
+                    }
+                }
             };
-            let _ = out.send(Completion { error, status }).await;
+            let _ = out.send(completion).await;
             for wake in main.into_iter().chain([window]) {
                 wake();
             }
@@ -195,19 +262,27 @@ impl Install {
             Err(_) if reply.is_closed() => Completion {
                 error: Some(FAILED),
                 status: None,
+                relay_failure: None,
             },
             Err(_) => return false,
         };
         let (owner, _) = self.write.take().unwrap();
         #[cfg(target_os = "android")]
         {
-            self.unconfirmed = completion.error.is_some() && completion.status.is_none();
+            self.unconfirmed = completion.error.is_some()
+                && completion.status.is_none()
+                && completion.relay_failure.is_none();
         }
         self.record(owner, completion);
         true
     }
 
     fn record(&mut self, owner: String, completion: Completion) {
-        self.completion = Some((owner, completion.error, Some(Diagnostic(completion.status))));
+        self.completion = Some(RecordedCompletion {
+            owner,
+            error: completion.error,
+            status: Some(Diagnostic(completion.status)),
+            relay_failure: completion.relay_failure,
+        });
     }
 }

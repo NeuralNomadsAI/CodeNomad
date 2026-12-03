@@ -13,6 +13,14 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::settings) enum ServersSupport {
+    Usable,
+    Pending,
+    Unsupported,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -40,6 +48,7 @@ pub(super) struct State {
     selected: Target,
     picker_open: bool,
     host_authority: Option<String>,
+    servers_confirmed: bool,
     admitted_profile: Option<RemoteServerProfile>,
     admission: Option<Admission>,
     backend: Option<Backend>,
@@ -112,24 +121,70 @@ impl State {
         true
     }
 
-    fn clear_remote(&mut self) {
+    fn invalidate_remote(&mut self, keep_profile: bool) {
         #[cfg(target_os = "android")]
         if self.install.has_unresolved_write() {
             self.install_unconfirmed = true;
         }
         self.generation = self.generation.wrapping_add(1);
         self.admit_flight = None;
-        self.admitted_profile = None;
+        if !keep_profile {
+            self.admitted_profile = None;
+        }
         self.admission = None;
         self.backend = None;
         self.install.cancel_check();
         self.install = super::install::Install::default();
     }
 
+    fn clear_remote(&mut self) {
+        self.invalidate_remote(false);
+    }
+
+    pub(super) fn note_failure(&mut self, error: RemoteAdmissionError) -> bool {
+        if self.is_local() {
+            return false;
+        }
+        // Keep `admitted_profile` so `sync` does not auto-loop; Retry clears it to re-bootstrap.
+        self.invalidate_remote(true);
+        self.admission = Some(match error {
+            RemoteAdmissionError::Refused => Admission::Refused,
+            RemoteAdmissionError::Unauthorized => Admission::Unauthorized,
+            RemoteAdmissionError::Unreachable => Admission::Unreachable,
+        });
+        true
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn cancel_in_flight(&mut self, transport_lost: bool) -> bool {
+        self.install.cancel_check();
+        if transport_lost
+            && !self.is_local()
+            && matches!(
+                self.admission,
+                Some(Admission::Compatible | Admission::Admitting)
+            )
+        {
+            self.clear_remote();
+            self.admission = Some(Admission::Unreachable);
+            return true;
+        }
+        if self.admit_flight.take().is_some() {
+            if self.admission == Some(Admission::Admitting) {
+                self.admitted_profile = None;
+            }
+            return true;
+        }
+        false
+    }
+
     pub(super) fn select(&mut self, target: Target) -> bool {
         self.picker_open = false;
         if self.selected == target {
             return false;
+        }
+        if target != Target::Local {
+            self.servers_confirmed = true;
         }
         self.selected = target;
         self.clear_remote();
@@ -150,10 +205,16 @@ impl State {
     }
 
     pub(super) fn available_servers(
+        &self,
         prefs: &Preferences,
-        servers_usable: bool,
+        support: ServersSupport,
     ) -> Vec<RemoteServerProfile> {
-        if prefs.multi_backend() && servers_usable {
+        let usable = match support {
+            ServersSupport::Usable => true,
+            ServersSupport::Pending => self.servers_confirmed,
+            ServersSupport::Unsupported => false,
+        };
+        if usable && prefs.multi_backend() {
             prefs.remote_servers()
         } else {
             Vec::new()
@@ -163,7 +224,7 @@ impl State {
     pub(super) fn sync(
         &mut self,
         prefs: &Preferences,
-        servers_usable: bool,
+        support: ServersSupport,
         wake: &rune::Waker,
     ) -> bool {
         let host = prefs.backend.as_ref().filter(|_| prefs.can_retry());
@@ -172,6 +233,7 @@ impl State {
 
         if host_authority != self.host_authority.as_deref() {
             self.host_authority = host_authority.map(str::to_owned);
+            self.servers_confirmed = false;
             if !self.is_local()
                 || self.picker_open
                 || self.admit_flight.is_some()
@@ -184,7 +246,28 @@ impl State {
             }
         }
 
-        let servers = Self::available_servers(prefs, servers_usable);
+        let effective_support = if !prefs.multi_backend() {
+            ServersSupport::Unsupported
+        } else {
+            support
+        };
+        match effective_support {
+            ServersSupport::Usable => {
+                if !self.servers_confirmed {
+                    self.servers_confirmed = true;
+                    changed = true;
+                }
+            }
+            ServersSupport::Unsupported => {
+                if self.servers_confirmed {
+                    self.servers_confirmed = false;
+                    changed = true;
+                }
+            }
+            ServersSupport::Pending => {}
+        }
+
+        let servers = self.available_servers(prefs, effective_support);
         if servers.is_empty() && self.picker_open {
             self.picker_open = false;
             changed = true;
@@ -202,11 +285,23 @@ impl State {
             return changed;
         };
 
-        let Some(profile) = servers.iter().find(|server| server.id == *selected_id) else {
+        if effective_support == ServersSupport::Unsupported {
             self.selected = Target::Local;
             self.picker_open = false;
             self.clear_remote();
             return true;
+        }
+
+        let profile = if prefs.state_loaded() {
+            let Some(profile) = servers.iter().find(|server| server.id == *selected_id) else {
+                self.selected = Target::Local;
+                self.picker_open = false;
+                self.clear_remote();
+                return true;
+            };
+            Some(profile.clone())
+        } else {
+            self.admitted_profile.clone()
         };
 
         // Poll any in-flight admission before checking whether a new admission is needed.
@@ -245,13 +340,27 @@ impl State {
             }
         }
 
+        let Some(profile) = profile else {
+            if (host.is_none() || prefs.is_transport_lost())
+                && (self.admission != Some(Admission::Unreachable)
+                    || self.backend.is_some()
+                    || self.admit_flight.is_some())
+            {
+                self.clear_remote();
+                self.admission = Some(Admission::Unreachable);
+                changed = true;
+            }
+            return changed;
+        };
+
         let same_target = self
             .admitted_profile
             .as_ref()
-            .is_some_and(|current| same_destination(current, profile));
+            .is_some_and(|current| same_destination(current, &profile));
         if !same_target {
-            let host_online = host.filter(|_| !prefs.is_transport_lost());
-            if let Some(host_backend) = host_online {
+            if let Some(host_backend) = host.filter(|_| {
+                !prefs.is_transport_lost() && effective_support == ServersSupport::Usable
+            }) {
                 self.clear_remote();
                 self.admitted_profile = Some(profile.clone());
                 self.admission = Some(Admission::Admitting);
@@ -260,7 +369,6 @@ impl State {
                 let (out, rx) = bounded(1);
                 self.admit_flight = Some((gen_id, cancel, rx));
                 let host_backend = host_backend.clone();
-                let profile = profile.clone();
                 let wake = wake.clone();
                 platform::spawn(async move {
                     if let Some(result) = platform::reads::cancellable(
@@ -274,17 +382,28 @@ impl State {
                     }
                 });
                 changed = true;
-            } else if self.admission != Some(Admission::Unreachable)
-                || self.backend.is_some()
+            } else if host.is_none() || prefs.is_transport_lost() {
+                if self.admission != Some(Admission::Unreachable)
+                    || self.backend.is_some()
+                    || self.admit_flight.is_some()
+                    || self.admitted_profile.is_some()
+                {
+                    self.clear_remote();
+                    self.admission = Some(Admission::Unreachable);
+                    changed = true;
+                }
+            } else if self.backend.is_some()
                 || self.admit_flight.is_some()
                 || self.admitted_profile.is_some()
             {
                 self.clear_remote();
-                self.admission = Some(Admission::Unreachable);
+                self.admission = Some(Admission::Admitting);
                 changed = true;
             }
-        } else if self.admission == Some(Admission::Compatible)
-            && (host.is_none() || prefs.is_transport_lost())
+        } else if matches!(
+            self.admission,
+            Some(Admission::Compatible | Admission::Admitting)
+        ) && (host.is_none() || prefs.is_transport_lost())
         {
             self.clear_remote();
             self.admission = Some(Admission::Unreachable);
@@ -297,12 +416,13 @@ impl State {
     pub(super) fn selector_view<S: 'static>(
         &self,
         prefs: &Preferences,
-        servers_usable: bool,
+        support: ServersSupport,
+        shared: &Rc<RefCell<Preferences>>,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut super::Status,
     ) -> Option<El> {
         const KEY: &str = "opencode-server";
-        let servers = Self::available_servers(prefs, servers_usable);
+        let servers = self.available_servers(prefs, support);
         if servers.is_empty() {
             return None;
         }
@@ -330,6 +450,7 @@ impl State {
         };
         let press = toggle;
         let targets_for_choose = targets;
+        let shared = shared.clone();
         let trigger = chrome::build_stacked_picker(
             chrome::stepping_picker(KEY, title, &label_refs)
                 .selected_index(Some(selected_index))
@@ -342,7 +463,7 @@ impl State {
                 })
                 .on_choose_index(move |s, index, _, _| {
                     if let Some(target) = targets_for_choose.get(index).cloned() {
-                        access(s).select_target(target);
+                        access(s).select_target(&mut shared.borrow_mut(), target);
                     }
                 }),
             layers,

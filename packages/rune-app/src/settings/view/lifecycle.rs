@@ -151,14 +151,14 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         || t("settings.title"),
                     ));
                 }
-                let servers_usable = s.servers_usable(&prefs);
+                let servers_support = s.servers_support(&prefs);
                 let status_changed = s.section == Section::OpenCode
                     && s.confirm_close.is_none()
                     && !s.closing
                     && prefs.window_wake.clone().is_some_and(|wake| {
                         prefs.show_opencode()
                             | s.opencode
-                                .step_with_servers(&mut prefs, servers_usable, &wake)
+                                .step_with_servers(&mut prefs, servers_support, &wake)
                     });
                 let remote_changed = s.section == Section::Remote
                     && s.confirm_close.is_none()

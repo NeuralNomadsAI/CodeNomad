@@ -237,3 +237,20 @@ pub fn is_loopback_http_url(raw: &str) -> bool {
         })
     })
 }
+
+/// Return the ASCII origin for strict loopback HTTP(S) endpoints (`localhost`, `127.0.0.0/8`, `[::1]`),
+/// excluding wildcard addresses such as `0.0.0.0`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn strict_loopback_origin(base: &str) -> Option<String> {
+    let url = reqwest::Url::parse(base).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?;
+    let is_loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    is_loopback.then(|| url.origin().ascii_serialization())
+}

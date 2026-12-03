@@ -21,9 +21,10 @@ use crate::{
     runtime, stream,
 };
 pub use opencode_actions::{
-    BinaryValidation, LoginStartError, LoginStartState, OpenCodeLogs, install_opencode,
-    local_opencode_offer, opencode_local, opencode_login_start, opencode_logs, opencode_offer,
-    set_opencode_login_start, validate_opencode_binary,
+    BinaryValidation, InstallError, LoginStartError, LoginStartState, OpenCodeLogs,
+    install_opencode, install_opencode_checked, local_opencode_offer, opencode_local,
+    opencode_login_start, opencode_logs, opencode_offer, set_opencode_login_start,
+    validate_opencode_binary,
 };
 pub use providers::{Provider, providers};
 pub(crate) use providers::{mission_catalog_change, provider_change};

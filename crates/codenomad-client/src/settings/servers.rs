@@ -329,29 +329,37 @@ pub fn id_ok(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn loopback_origin(base: &str) -> Option<String> {
-    let url = Url::parse(base).ok()?;
-    let host = url.host_str()?;
-    let is_loopback = host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_matches(|c| c == '[' || c == ']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    is_loopback.then(|| url.origin().ascii_serialization())
-}
-
 fn with_local_origin(
     builder: reqwest::RequestBuilder,
     backend: &Backend,
 ) -> reqwest::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(origin) = loopback_origin(&backend.base) {
+    if let Some(origin) = crate::http::strict_loopback_origin(&backend.base) {
         return builder.header(reqwest::header::ORIGIN, origin);
     }
     #[cfg(target_arch = "wasm32")]
     let _ = backend;
     builder
+}
+
+/// Classify a post-admission HTTP status from a host-relayed remote request.
+pub fn relay_status_failure(status: reqwest::StatusCode) -> Option<RemoteAdmissionError> {
+    match status {
+        reqwest::StatusCode::UNAUTHORIZED => Some(RemoteAdmissionError::Unauthorized),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::UPGRADE_REQUIRED => {
+            Some(RemoteAdmissionError::Refused)
+        }
+        reqwest::StatusCode::FORBIDDEN => Some(RemoteAdmissionError::Unreachable),
+        _ => None,
+    }
+}
+
+/// Extract a post-admission relay failure from a client error returned by a relayed backend.
+pub fn relay_error(error: &crate::history::Error) -> Option<RemoteAdmissionError> {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .and_then(relay_status_failure)
 }
 
 pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
@@ -846,5 +854,56 @@ mod tests {
 
             server.await.unwrap();
         });
+    }
+
+    #[test]
+    fn relay_status_failure_and_strict_loopback_origin_classify_accurately() {
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::UNAUTHORIZED),
+            Some(RemoteAdmissionError::Unauthorized)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::NOT_FOUND),
+            Some(RemoteAdmissionError::Refused)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::UPGRADE_REQUIRED),
+            Some(RemoteAdmissionError::Refused)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::FORBIDDEN),
+            Some(RemoteAdmissionError::Unreachable)
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+            None
+        );
+        assert_eq!(
+            relay_status_failure(reqwest::StatusCode::SERVICE_UNAVAILABLE),
+            None
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://127.0.0.1:9899/api/backends/a/"),
+                Some("http://127.0.0.1:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://localhost:9899/"),
+                Some("http://localhost:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://[::1]:9899/"),
+                Some("http://[::1]:9899".into())
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("http://0.0.0.0:9899/"),
+                None
+            );
+            assert_eq!(
+                crate::http::strict_loopback_origin("https://remote.example.com:9899/"),
+                None
+            );
+        }
     }
 }

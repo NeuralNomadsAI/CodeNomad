@@ -2,7 +2,11 @@ use super::super::Preferences;
 use crate::{backend::Backend, history::Result, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
-    settings::{LoginStartError, LoginStartState, opencode_login_start, set_opencode_login_start},
+    settings::{
+        LoginStartError, LoginStartState, opencode_login_start,
+        servers::{RemoteAdmissionError, relay_error},
+        set_opencode_login_start,
+    },
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
@@ -33,7 +37,7 @@ impl From<LoginStartError> for Failure {
     fn from(error: LoginStartError) -> Self {
         match error {
             LoginStartError::UnsupportedBinary => Self::UnsupportedBinary,
-            LoginStartError::Failed => Self::Failed,
+            LoginStartError::Failed | LoginStartError::Relay(_) => Self::Failed,
         }
     }
 }
@@ -41,9 +45,11 @@ impl From<LoginStartError> for Failure {
 #[derive(Default)]
 pub(super) struct State {
     authority: Option<String>,
+    relayed: bool,
     transport_epoch: Option<u64>,
     status: Option<LoginStartState>,
     failure: Option<Failure>,
+    relay_failure: Option<RemoteAdmissionError>,
     sequence: u64,
     read_flight: Option<(u64, Sender<()>, Receiver<Result<LoginStartState>>)>,
     write_flight: Option<(
@@ -58,6 +64,20 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn take_relay_failure(&mut self) -> Option<RemoteAdmissionError> {
+        self.relay_failure.take()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn cancel_read(&mut self) -> bool {
+        if self.read_flight.take().is_some() {
+            self.sequence = self.sequence.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
     #[cfg(target_os = "android")]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.write_flight.is_some() || self.pending_write_error.is_some() || self.unconfirmed
@@ -89,6 +109,7 @@ impl State {
             let unconfirmed = self.unconfirmed || self.write_flight.is_some();
             *self = Self {
                 authority: authority.map(str::to_owned),
+                relayed: backend.is_some_and(|backend| backend.client.relayed()),
                 transport_epoch: epoch,
                 #[cfg(target_os = "android")]
                 unconfirmed,
@@ -131,6 +152,17 @@ impl State {
                             {
                                 self.unconfirmed = false;
                             }
+                            self.needs_reload = false;
+                        }
+                        Err(LoginStartError::Relay(relay)) if self.relayed => {
+                            #[cfg(target_os = "android")]
+                            {
+                                self.unconfirmed = false;
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            let _ = dispatched;
+                            self.relay_failure = Some(relay);
+                            self.pending_write_error = None;
                             self.needs_reload = false;
                         }
                         Err(error) => {
@@ -185,14 +217,21 @@ impl State {
                         }
                         self.failure = write_error.map(Failure::from);
                     }
-                    Err(_) => {
-                        self.failure = Some(Failure::Read);
+                    Err(err) => {
+                        if self.relayed
+                            && let Some(relay) = relay_error(&err)
+                        {
+                            self.relay_failure = Some(relay);
+                        } else {
+                            self.failure = Some(Failure::Read);
+                        }
                     }
                 }
             }
         }
 
         if transport.is_some()
+            && self.relay_failure.is_none()
             && !self.busy()
             && self.read_flight.is_none()
             && (self.needs_reload || (self.status.is_none() && self.failure.is_none()))

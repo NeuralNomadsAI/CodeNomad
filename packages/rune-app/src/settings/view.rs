@@ -381,15 +381,25 @@ impl Window {
         }
     }
 
-    fn servers_usable(&self, prefs: &Preferences) -> bool {
+    fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
         if !prefs.multi_backend() {
-            return false;
+            return opencode::ServersSupport::Unsupported;
         }
         #[cfg(any(test, feature = "test-support"))]
         if self.servers.fixture_enabled() {
-            return true;
+            return opencode::ServersSupport::Usable;
         }
-        self.host_support.servers_usable(prefs)
+        if self.host_support.servers_usable(prefs) {
+            opencode::ServersSupport::Usable
+        } else if self.host_support.servers_unsupported(prefs) {
+            opencode::ServersSupport::Unsupported
+        } else {
+            opencode::ServersSupport::Pending
+        }
+    }
+
+    fn servers_usable(&self, prefs: &Preferences) -> bool {
+        self.servers_support(prefs) == opencode::ServersSupport::Usable
     }
 
     fn can_open_section(&self, prefs: &Preferences, section: Section) -> bool {
@@ -657,11 +667,12 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::OpenCode => {
                     let wake = prefs.window_wake.clone();
-                    let servers_usable = s.servers_usable(&prefs);
+                    let servers_support = s.servers_support(&prefs);
                     let selector = opencode::server_selector_view(
                         &s.opencode,
                         &prefs,
-                        servers_usable,
+                        servers_support,
+                        &s.shared,
                         &mut layers,
                         |s: &mut Window| &mut *s.opencode,
                     );

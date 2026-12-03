@@ -265,6 +265,11 @@ impl Preferences {
         self.authority.fetch_add(1, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
+    pub(in crate::settings) fn clear_transport_lost_for_test(&mut self) {
+        self.transport_lost = false;
+    }
+
     pub(in crate::settings) fn mark_transport_lost(&mut self) {
         self.revoke_send_authority();
         if let Some(backend) = self.backend.clone() {

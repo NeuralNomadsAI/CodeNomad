@@ -12,22 +12,22 @@ use tokio::{
 };
 
 #[derive(Clone, Debug)]
-struct RecordedRequest {
-    method: String,
-    path: String,
-    authority: Option<String>,
-    origin: Option<String>,
-    body: Value,
+pub(super) struct RecordedRequest {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) authority: Option<String>,
+    pub(super) origin: Option<String>,
+    pub(super) body: Value,
 }
 
-struct MockReply {
-    status: u16,
-    proof: Option<String>,
-    body: Value,
+pub(super) struct MockReply {
+    pub(super) status: u16,
+    pub(super) proof: Option<String>,
+    pub(super) body: Value,
 }
 
 impl MockReply {
-    fn json(status: u16, body: Value) -> Self {
+    pub(super) fn json(status: u16, body: Value) -> Self {
         Self {
             status,
             proof: None,
@@ -35,13 +35,15 @@ impl MockReply {
         }
     }
 
-    fn with_proof(mut self, proof: impl Into<String>) -> Self {
+    pub(super) fn with_proof(mut self, proof: impl Into<String>) -> Self {
         self.proof = Some(proof.into());
         self
     }
 }
 
-async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<RecordedRequest> {
+pub(super) async fn read_http_request(
+    stream: &mut tokio::net::TcpStream,
+) -> Option<RecordedRequest> {
     let mut raw = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {
@@ -100,10 +102,11 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<Recorde
     })
 }
 
-async fn send_http_reply(stream: &mut tokio::net::TcpStream, reply: MockReply) {
+pub(super) async fn send_http_reply(stream: &mut tokio::net::TcpStream, reply: MockReply) {
     let reason = match reply.status {
         200 => "OK",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         426 => "Upgrade Required",
         503 => "Service Unavailable",
@@ -121,15 +124,15 @@ async fn send_http_reply(stream: &mut tokio::net::TcpStream, reply: MockReply) {
     let _ = stream.write_all(payload.as_bytes()).await;
 }
 
-struct Harness {
-    status: Status,
-    logging: logging::Logging,
-    shared: Rc<RefCell<Preferences>>,
-    servers_usable: bool,
-    wake: rune::Waker,
+pub(super) struct Harness {
+    pub(super) status: Status,
+    pub(super) logging: logging::Logging,
+    pub(super) shared: Rc<RefCell<Preferences>>,
+    pub(super) servers_support: ServersSupport,
+    pub(super) wake: rune::Waker,
 }
 
-fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
+pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
     rune_theme_codenomad::settings::render(cx, false, None, |_| {
         crate::strings::with_locale("en", || {
             let prefs = h.shared.borrow();
@@ -137,7 +140,8 @@ fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
             let selector = server_selector_view(
                 &h.status,
                 &prefs,
-                h.servers_usable,
+                h.servers_support,
+                &h.shared,
                 &mut layers,
                 |h: &mut Harness| &mut h.status,
             );
@@ -217,7 +221,7 @@ fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
     })
 }
 
-fn click(rt: &mut rune::Runtime<Harness>, key: &str) {
+pub(super) fn click(rt: &mut rune::Runtime<Harness>, key: &str) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("expected key `{key}` in runtime"));
@@ -226,7 +230,11 @@ fn click(rt: &mut rune::Runtime<Harness>, key: &str) {
     rt.frame(0.02);
 }
 
-fn seed_prefs(backend: Backend, multi_backend: bool, remote_servers: Value) -> Preferences {
+pub(super) fn seed_prefs(
+    backend: Backend,
+    multi_backend: bool,
+    remote_servers: Value,
+) -> Preferences {
     let mut prefs = Preferences::default();
     prefs.fixture_config_doc(json!({
         "settings": {
@@ -247,7 +255,7 @@ fn seed_prefs(backend: Backend, multi_backend: bool, remote_servers: Value) -> P
     prefs
 }
 
-async fn pump_until(
+pub(super) async fn pump_until(
     rt: &mut rune::Runtime<Harness>,
     mut predicate: impl FnMut(&Harness, &serde_json::Value) -> bool,
 ) {
@@ -257,7 +265,7 @@ async fn pump_until(
             let mut prefs = h.shared.borrow_mut();
             let _ = h
                 .status
-                .step_with_servers(&mut prefs, h.servers_usable, &h.wake);
+                .step_with_servers(&mut prefs, h.servers_support, &h.wake);
         });
         rt.frame(0.02);
         let a11y = rt.accessibility_json();
@@ -321,7 +329,7 @@ fn hides_server_selector_when_disabled_or_no_remotes_and_never_probes_unselected
                 status: Status::default(),
                 logging: logging::Logging::default(),
                 shared: Rc::new(RefCell::new(prefs)),
-                servers_usable: true,
+                servers_support: ServersSupport::Usable,
                 wake: wake.clone(),
             },
             render_harness,
@@ -343,14 +351,14 @@ fn hides_server_selector_when_disabled_or_no_remotes_and_never_probes_unselected
                     "skipTlsVerify": false
                 }]
             }));
-            h.servers_usable = false;
+            h.servers_support = ServersSupport::Unsupported;
         });
         rt.frame(0.02);
         assert!(rt.find("opencode-server-trigger").is_none());
 
         // Case 3: servers_usable is true -> Server selector appears, host-only controls stay
         // visible, and NO requests are sent to /api/backends/a!
-        rt.update(|h, _| h.servers_usable = true);
+        rt.update(|h, _| h.servers_support = ServersSupport::Usable);
         rt.frame(0.02);
         assert!(rt.find("opencode-server-trigger").is_some());
         assert!(rt.find("opencode-logs-open").is_some());
@@ -556,7 +564,7 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
                 status: Status::default(),
                 logging: logging::Logging::default(),
                 shared: Rc::new(RefCell::new(prefs)),
-                servers_usable: true,
+                servers_support: ServersSupport::Usable,
                 wake: wake.clone(),
             },
             render_harness,
@@ -728,7 +736,7 @@ fn shows_actionable_admission_states_and_recovers_on_retry() {
                 status: Status::default(),
                 logging: logging::Logging::default(),
                 shared: Rc::new(RefCell::new(prefs)),
-                servers_usable: true,
+                servers_support: ServersSupport::Usable,
                 wake,
             },
             render_harness,
@@ -878,7 +886,7 @@ fn cancels_and_fences_in_flight_remote_reads_on_backend_switch_and_profile_remov
                 status: Status::default(),
                 logging: logging::Logging::default(),
                 shared: Rc::new(RefCell::new(prefs)),
-                servers_usable: true,
+                servers_support: ServersSupport::Usable,
                 wake,
             },
             render_harness,
@@ -897,7 +905,7 @@ fn cancels_and_fences_in_flight_remote_reads_on_backend_switch_and_profile_remov
                 let mut prefs = h.shared.borrow_mut();
                 let _ = h
                     .status
-                    .step_with_servers(&mut prefs, h.servers_usable, &h.wake);
+                    .step_with_servers(&mut prefs, h.servers_support, &h.wake);
             });
             rt.frame(0.02);
             assert!(

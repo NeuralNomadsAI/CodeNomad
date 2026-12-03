@@ -282,6 +282,10 @@ impl Panel {
         if !paired {
             self.general.close();
             self.behavior.close();
+            if self.section == Section::OpenCode {
+                prefs.hide_opencode();
+                self.opencode.suspend();
+            }
             picker_closed = self.transcript_picker.take().is_some();
         } else if !prefs.transcript_ready() {
             picker_closed = self.transcript_picker.take().is_some();
@@ -291,13 +295,23 @@ impl Panel {
             prefs,
             self.shown && paired && self.section == Section::Advanced,
         );
-        let opencode = if self.shown
-            && paired
-            && self.section == Section::OpenCode
-            && self.opencode_ready(prefs)
-        {
-            let servers_usable = prefs.multi_backend() && self.scope.servers_usable(prefs);
-            prefs.show_opencode() | self.opencode.step_with_servers(prefs, servers_usable, wake)
+        let opencode = if self.shown && paired && self.section == Section::OpenCode {
+            if self.opencode_ready(prefs) {
+                let servers_support = self.servers_support(prefs);
+                prefs.show_opencode()
+                    | self
+                        .opencode
+                        .step_with_servers(prefs, servers_support, wake)
+            } else {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.opencode.suspend_in_flight(prefs)
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    false
+                }
+            }
         } else {
             false
         };
@@ -458,6 +472,18 @@ impl Panel {
 
     fn local(&self, prefs: &Preferences) -> bool {
         self.scope.local(prefs)
+    }
+
+    fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
+        if !prefs.multi_backend() {
+            opencode::ServersSupport::Unsupported
+        } else if self.scope.servers_usable(prefs) {
+            opencode::ServersSupport::Usable
+        } else if self.scope.servers_unsupported(prefs) {
+            opencode::ServersSupport::Unsupported
+        } else {
+            opencode::ServersSupport::Pending
+        }
     }
 
     fn opencode_ready(&self, prefs: &Preferences) -> bool {
@@ -1087,12 +1113,12 @@ pub(super) fn view(
                     .as_ref()
                     .is_some_and(|b| !super::ServerOwner::backend_verified(b));
             let wake = Some(s.wake.clone());
-            let servers_usable =
-                opencode_ready && prefs.multi_backend() && panel.scope.servers_usable(prefs);
+            let servers_support = panel.servers_support(prefs);
             let selector = opencode::server_selector_view(
                 &panel.opencode,
                 prefs,
-                servers_usable,
+                servers_support,
+                &s.settings.shared,
                 &mut layers,
                 |s: &mut State| &mut s.settings.web.opencode,
             );
@@ -1116,7 +1142,7 @@ pub(super) fn view(
                     ),
                 )
                 .children(selector);
-            if !opencode_ready || panel.opencode.is_local() || panel.opencode.remote_ready() {
+            if panel.opencode.is_local() || panel.opencode.remote_ready() {
                 body = body.child(opencode::view(
                     &panel.opencode,
                     prefs,

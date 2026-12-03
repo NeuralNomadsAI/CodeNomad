@@ -6,10 +6,19 @@ mod login_start;
 mod logs;
 mod remote;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod remote_recovery_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod remote_tests;
 mod service;
 use crate::{backend::Backend, platform, strings::t};
-use codenomad_client::{Receiver, Sender, bounded, settings::OpenCodeStatus};
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    settings::{
+        OpenCodeStatus,
+        servers::{RemoteAdmissionError, relay_error},
+    },
+};
+pub(super) use remote::ServersSupport;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -18,6 +27,8 @@ use rune_theme_codenomad::{
 };
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
 use std::{cell::RefCell, rc::Rc};
+
+type StatusReply = std::result::Result<ParsedStatus, Option<RemoteAdmissionError>>;
 
 struct ConfirmState {
     kind: ConfirmKind,
@@ -28,14 +39,14 @@ struct ConfirmState {
 struct ServiceFlight {
     action: ServiceAction,
     _cancel: Sender<()>,
-    reply: Receiver<Option<ParsedStatus>>,
+    reply: Receiver<StatusReply>,
 }
 
 #[derive(Default)]
 pub(super) struct Status {
     value: Option<OpenCodeStatus>,
     extras: Option<SetupExtras>,
-    flight: Option<(bool, Sender<()>, Receiver<Option<ParsedStatus>>)>,
+    flight: Option<(bool, Sender<()>, Receiver<StatusReply>)>,
     service_flight: Option<ServiceFlight>,
     #[cfg(target_os = "android")]
     service_unconfirmed: bool,
@@ -173,10 +184,38 @@ impl Status {
         }
     }
 
-    fn select_target(&mut self, target: remote::Target) {
+    fn select_target(&mut self, prefs: &mut Preferences, target: remote::Target) {
         if self.remote.select(target) {
+            if !self.is_local() {
+                prefs.opencode_install.cancel_check();
+            }
             self.reset_runtime(None);
         }
+    }
+
+    fn note_remote_failure(&mut self, error: RemoteAdmissionError) {
+        if self.remote.note_failure(error) {
+            self.reset_runtime(None);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn suspend_in_flight(&mut self, prefs: &mut Preferences) -> bool {
+        let mut changed = false;
+        prefs.opencode_install.cancel_check();
+        if self.flight.take().is_some() {
+            changed = true;
+        }
+        if self.login_start.cancel_read() {
+            changed = true;
+        }
+        if self.remote.cancel_in_flight(prefs.is_transport_lost()) {
+            if !self.is_local() && !self.remote.ready() {
+                self.reset_runtime(None);
+            }
+            changed = true;
+        }
+        changed
     }
 
     fn retry_remote(&mut self) {
@@ -279,13 +318,16 @@ impl Status {
         let (sender, receiver) = bounded(1);
         let (cancel, cancelled) = bounded(1);
         self.flight = Some((recheck, cancel, receiver));
+        let relayed = backend.client.relayed();
         platform::spawn(async move {
             if let Some(result) =
                 platform::reads::cancellable(&cancelled, service::fetch_status(&backend, recheck))
                     .await
-                && sender.send(result.ok()).await.is_ok()
             {
-                wake();
+                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+                if sender.send(mapped).await.is_ok() {
+                    wake();
+                }
             }
         });
         true
@@ -298,7 +340,14 @@ impl Status {
         {
             let recheck = *recheck;
             self.flight = None;
-            self.set_parsed_status(result, recheck);
+            match result {
+                Ok(parsed) => self.set_parsed_status(Some(parsed), recheck),
+                Err(Some(admission)) => {
+                    self.note_remote_failure(admission);
+                    return true;
+                }
+                Err(None) => self.set_parsed_status(None, recheck),
+            }
             changed = true;
         }
         if let Some(flight) = &self.service_flight
@@ -307,7 +356,7 @@ impl Status {
             let action = flight.action;
             self.service_flight = None;
             match result {
-                Some(parsed) => {
+                Ok(parsed) => {
                     self.action_error = false;
                     let reloaded = action == ServiceAction::Reload && parsed.extras.is_connected();
                     self.set_parsed_status(Some(parsed), false);
@@ -315,7 +364,11 @@ impl Status {
                         self.feedback = Some(Feedback::Reloaded);
                     }
                 }
-                None => {
+                Err(Some(admission)) => {
+                    self.note_remote_failure(admission);
+                    return true;
+                }
+                Err(None) => {
                     #[cfg(target_os = "android")]
                     {
                         self.service_unconfirmed = true;
@@ -430,6 +483,7 @@ impl Status {
             reply: receiver,
         });
         let backend = backend.clone();
+        let relayed = backend.client.relayed();
         let wake = wake.clone();
         #[cfg(target_os = "android")]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -439,7 +493,7 @@ impl Status {
                 .await
                 .is_err()
             {
-                if sender.send(None).await.is_ok() {
+                if sender.send(Err(None)).await.is_ok() {
                     wake();
                 }
                 return;
@@ -449,9 +503,11 @@ impl Status {
                 service::run_service_action(&backend, action),
             )
             .await
-                && sender.send(result.ok()).await.is_ok()
             {
-                wake();
+                let mapped = result.map_err(|err| relayed.then(|| relay_error(&err)).flatten());
+                if sender.send(mapped).await.is_ok() {
+                    wake();
+                }
             }
         });
         true
@@ -459,16 +515,16 @@ impl Status {
 
     #[cfg(test)]
     pub fn step(&mut self, prefs: &mut Preferences, wake: &rune::Waker) -> bool {
-        self.step_with_servers(prefs, false, wake)
+        self.step_with_servers(prefs, ServersSupport::Unsupported, wake)
     }
 
     pub fn step_with_servers(
         &mut self,
         prefs: &mut Preferences,
-        servers_usable: bool,
+        servers_support: ServersSupport,
         wake: &rune::Waker,
     ) -> bool {
-        let remote_synced = self.remote.sync(prefs, servers_usable, wake);
+        let remote_synced = self.remote.sync(prefs, servers_support, wake);
         let remote_install_polled = self.remote.install_mut().poll();
         let active_backend = self.active_backend(prefs).cloned();
         let authority = active_backend
@@ -486,10 +542,20 @@ impl Status {
                 wake.clone(),
             )
         } else {
+            prefs.opencode_install.cancel_check();
             self.remote
                 .install_mut()
                 .admit(active_backend.as_ref(), None, wake.clone())
         };
+        if !self.is_local()
+            && let Some(admission) = self
+                .remote
+                .install_mut()
+                .take_relay_failure(active_backend.as_ref())
+        {
+            self.note_remote_failure(admission);
+            return true;
+        }
         if self.is_local() && self.executable.binary_will_change(prefs) {
             let cleared_service = self.service_flight.take().is_some();
             let cleared_queued = self.queued_action.take().is_some();
@@ -503,6 +569,9 @@ impl Status {
                 | cleared_feedback;
         }
         changed |= self.poll();
+        if !self.is_local() && !self.remote.ready() {
+            return changed | admitted;
+        }
         let confirm_fenced = self.fence_confirm(prefs);
         let action_started = self.dispatch_queued_action(prefs, wake);
         let (busy_changed, exec_changed, binary_changed, logs_changed) = if self.is_local() {
@@ -520,6 +589,12 @@ impl Status {
         let login_changed = self
             .login_start
             .poll_target(active_backend.as_ref(), transport, wake);
+        if !self.is_local()
+            && let Some(admission) = self.login_start.take_relay_failure()
+        {
+            self.note_remote_failure(admission);
+            return true;
+        }
         let refresh = binary_changed.then_some(false);
         let changed = changed
             | admitted
@@ -1041,13 +1116,14 @@ fn version(label: &str, value: Option<&str>) -> El {
 pub(super) fn server_selector_view<S: 'static>(
     status: &Status,
     prefs: &Preferences,
-    servers_usable: bool,
+    servers_support: ServersSupport,
+    shared: &Rc<RefCell<Preferences>>,
     layers: &mut Vec<El>,
     access: fn(&mut S) -> &mut Status,
 ) -> Option<El> {
     status
         .remote
-        .selector_view(prefs, servers_usable, layers, access)
+        .selector_view(prefs, servers_support, shared, layers, access)
 }
 
 pub(super) fn remote_status_view<S: 'static>(

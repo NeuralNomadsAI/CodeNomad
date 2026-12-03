@@ -49,10 +49,16 @@ fn install_error_key(code: Option<&str>) -> &'static str {
     }
 }
 
-pub async fn install_opencode(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallError {
+    Message(&'static str),
+    Relay(super::servers::RemoteAdmissionError),
+}
+
+pub async fn install_opencode_checked(
     backend: &Backend,
     replace_legacy: Option<&super::LegacyReplacement>,
-) -> Result<(), &'static str> {
+) -> Result<(), InstallError> {
     let body = match replace_legacy {
         Some(legacy) => serde_json::json!({
             "replaceLegacy": {
@@ -69,11 +75,17 @@ pub async fn install_opencode(
         .json(&body)
         .send()
         .await
-        .map_err(|_| FAILED)?;
-    let success = response.status().is_success();
+        .map_err(|_| InstallError::Message(FAILED))?;
+    let status = response.status();
+    if backend.client.relayed()
+        && let Some(err) = super::servers::relay_status_failure(status)
+    {
+        return Err(InstallError::Relay(err));
+    }
+    let success = status.is_success();
     let value = read_json_limited(response, 4096)
         .await
-        .map_err(|_| FAILED)?;
+        .map_err(|_| InstallError::Message(FAILED))?;
     if success
         && value["success"] == true
         && value["version"]
@@ -82,7 +94,21 @@ pub async fn install_opencode(
     {
         return Ok(());
     }
-    Err(install_error_key(value["error"].as_str()))
+    Err(InstallError::Message(install_error_key(
+        value["error"].as_str(),
+    )))
+}
+
+pub async fn install_opencode(
+    backend: &Backend,
+    replace_legacy: Option<&super::LegacyReplacement>,
+) -> Result<(), &'static str> {
+    install_opencode_checked(backend, replace_legacy)
+        .await
+        .map_err(|err| match err {
+            InstallError::Message(key) => key,
+            InstallError::Relay(_) => FAILED,
+        })
 }
 
 const MAX_VALIDATION_BYTES: usize = 16 * 1024;
@@ -109,6 +135,7 @@ pub enum LoginStartState {
 pub enum LoginStartError {
     UnsupportedBinary,
     Failed,
+    Relay(super::servers::RemoteAdmissionError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +266,13 @@ pub async fn set_opencode_login_start(
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(30));
     let response = request.send().await.map_err(|_| LoginStartError::Failed)?;
-    let success = response.status().is_success();
+    let status = response.status();
+    if backend.client.relayed()
+        && let Some(err) = super::servers::relay_status_failure(status)
+    {
+        return Err(LoginStartError::Relay(err));
+    }
+    let success = status.is_success();
     let value = read_json_limited(response, MAX_LOGIN_START_BYTES)
         .await
         .map_err(|_| LoginStartError::Failed)?;

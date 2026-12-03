@@ -22,6 +22,8 @@ pub(crate) use session_cache::PendingScanState;
 pub use session_cache::{ChildSession, MessageAgentMeta, SessionArchiveRead, SessionMeta};
 #[cfg(target_arch = "wasm32")]
 pub use url::pairing_required;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use url::strict_loopback_origin;
 pub use url::{
     authentication_expired, client_id, endpoint, external_http_url, file_url_parts,
     is_loopback_http_url, is_unauthorized, random_uuid_v4,
@@ -106,12 +108,8 @@ impl Http {
             self.6.cookies.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]
-        let local_origin = is_loopback_http_url(&base)
-            .then(|| reqwest::Url::parse(&base).ok())
-            .flatten()
-            .and_then(|url| {
-                reqwest::header::HeaderValue::from_str(&url.origin().ascii_serialization()).ok()
-            });
+        let local_origin = strict_loopback_origin(&base)
+            .and_then(|origin| reqwest::header::HeaderValue::from_str(&origin).ok());
         relay.8 = Some(Arc::new(RelayAuthority {
             base,
             proof,
