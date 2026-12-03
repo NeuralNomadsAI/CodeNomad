@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(windows)]
 use codenomad_desktop_webview::{ViewKind, resolve_storage};
 use std::{fs::FileTimes, time::SystemTime};
 

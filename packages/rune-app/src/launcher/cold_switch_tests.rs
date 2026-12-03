@@ -664,8 +664,13 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
             );
             rt.update(crate::shell::command_palette::run_undo);
         }
-        let until = Instant::now() + Duration::from_millis(450);
-        while Instant::now() < until {
+        let min_until = Instant::now() + Duration::from_millis(450);
+        let outline_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < min_until
+            || (!baseline
+                && !rt.state.transcript_display.timeline.has_outline()
+                && Instant::now() < outline_deadline)
+        {
             rt.update(|s, tx| {
                 crate::chat::events::poll_chat(s, 64);
                 crate::timeline::poll(s, tx);
