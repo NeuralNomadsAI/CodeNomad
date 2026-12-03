@@ -355,19 +355,19 @@ pub fn rail_wrap_button<S: 'static>(
     k.elevation.button_neutral = Vec::new();
     k.c.icon_muted = t.color("text-secondary");
     k.c.icon_base = t.color("text-primary");
-    k.c.hover = Color::TRANSPARENT;
     k.c.pressed = Color::TRANSPARENT;
     let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
     let on_press = action.clone();
+    // A toggle: the shared hover fill, the accent icon on hover, the full-strength icon when on.
     IconButton::new(&git_panel::WRAP_TEXT)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(label)
         .help(label)
+        .pressed(active)
         .state(State::Rest)
         .on_press_tx(move |s, tx| on_press(s, tx))
         .build(&k)
-        .checked(active)
         .on_key(layout::enter_action(action))
 }
 

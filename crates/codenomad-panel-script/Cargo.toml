@@ -8,7 +8,7 @@ description = "Right-panel extensions written in Luau: the manifest, the permiss
 
 [dependencies]
 rune = { workspace = true }
-rune-luau = { git = "https://github.com/NeuralNomadsAI/rune", rev = "4aec78769c9db8229f9a982b755aa90b48bd0acc", default-features = false, features = ["serde"] }
+rune-luau = { git = "https://github.com/NeuralNomadsAI/rune", rev = "6e2cbe8cafb1f3281faf3767989aea7933a7406d", default-features = false, features = ["serde"] }
 rune-theme-codenomad = { workspace = true }
 serde_json = { workspace = true }
 
