@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 
 // Triggers a pruning write may fire, matched verbatim (whitespace aside) against sqlite_schema:
@@ -47,15 +48,58 @@ const SEARCH_TRIGGERS = [
   `CREATE TRIGGER session_search_session_update AFTER UPDATE OF title ON session_v2 WHEN NEW.title IS NOT OLD.title BEGIN ${refresh("NEW.id", "NEW.id")}`,
 ]
 
-const canonical = (sql: string) => sql.replace(/\s+/g, " ").trim()
-const AUDITED = new Set([...SEARCH_TRIGGERS, ...MISSION_HEAD_TRIGGERS].map(canonical))
-const DERIVED_TABLES = ["session_search", "session_search_document", "codenomad_mission_head_v1"]
+// The objects those triggers use. The source view (4 KB of accent folding) is held by digest.
+const DERIVED_OBJECTS = new Map([
+  ["session_search_document", "CREATE TABLE session_search_document (id INTEGER PRIMARY KEY, source_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL)"],
+  ["session_search", "CREATE VIRTUAL TABLE session_search USING fts5(title, summary, user_text, assistant_text, content='', contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2')"],
+  ["codenomad_mission_head_v1", "CREATE TABLE codenomad_mission_head_v1(range TEXT PRIMARY KEY,stamp BLOB NOT NULL,prior BLOB,tail TEXT,schema_cookie INTEGER) WITHOUT ROWID"],
+])
+const SOURCE_VIEW = "session_search_source"
+const SOURCE_VIEW_SHA256 = "b3b3f87a26a1ef9251be423bc9245c172b94845ea38cf2ed735ec277de578499"
 
-/** Whether pruning could fire a trigger, or a foreign-key action, beyond the audited derived tables. */
+/**
+ * Collapses SQLite's own token separators outside quoted literals and identifiers. Other
+ * Unicode spaces stay: SQLite reads them as identifier characters.
+ */
+export function canonicalSQL(sql: string) {
+  let out = "", quote = ""
+  for (let i = 0; i < sql.length; i++) {
+    const char = sql[i]!
+    if (quote) {
+      out += char
+      if (char !== quote) continue
+      // A doubled quote is an escaped one and keeps the literal open.
+      if (quote !== "]" && sql[i + 1] === quote) out += sql[++i]
+      else quote = ""
+    } else if (" \t\n\f\r".includes(char)) {
+      if (!out.endsWith(" ")) out += " "
+    } else {
+      out += char
+      if ("'\"`[".includes(char)) quote = char === "[" ? "]" : char
+    }
+  }
+  return out.trim()
+}
+
+const AUDITED = new Set([...SEARCH_TRIGGERS, ...MISSION_HEAD_TRIGGERS].map(canonicalSQL))
+const audited = (name: string, sql: string) => name === SOURCE_VIEW
+  ? createHash("sha256").update(canonicalSQL(sql)).digest("hex") === SOURCE_VIEW_SHA256
+  : canonicalSQL(sql) === canonicalSQL(DERIVED_OBJECTS.get(name) ?? "")
+
+/**
+ * Whether pruning could fire a trigger, write through a replaced derived object or cascade a
+ * foreign key beyond the audited derived tables. A database without them passes.
+ */
 export function hasUnknownTrigger(db: DatabaseSync) {
   const triggers = db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger'").all()
-  if (triggers.some(({ sql }) => typeof sql !== "string" || !AUDITED.has(canonical(sql)))) return true
-  // A row the audited triggers delete must not cascade into another table.
+  if (triggers.some(({ sql }) => typeof sql !== "string" || !AUDITED.has(canonicalSQL(sql)))) return true
+  // SQLite resolves names without regard to case.
+  const names = [...DERIVED_OBJECTS.keys(), SOURCE_VIEW]
+  const objects = db.prepare(`SELECT name, sql FROM sqlite_schema WHERE type IN ('table','view')
+    AND name COLLATE NOCASE IN (${names.map(() => "?").join(",")})`).all(...names)
+  if (objects.some(({ name, sql }) => typeof name !== "string" || typeof sql !== "string" || !audited(name, sql))) return true
+  // A row the audited triggers delete, including FTS5 shadow rows, must not cascade elsewhere.
   return Boolean(db.prepare(`SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f
-    WHERE s.type='table' AND f."table" IN (${DERIVED_TABLES.map(() => "?").join(",")}) LIMIT 1`).get(...DERIVED_TABLES))
+    WHERE s.type='table' AND (f."table" LIKE 'session\\_search%' ESCAPE '\\' OR f."table" LIKE 'codenomad\\_mission\\_head\\_v1')
+    LIMIT 1`).get())
 }

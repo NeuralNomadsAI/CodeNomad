@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
-import { hasUnknownTrigger } from "./derived-triggers"
+import { canonicalSQL, hasUnknownTrigger } from "./derived-triggers"
 import { previewContent } from "./planner"
 import { pruneTransaction } from "./transaction"
 import { SEARCH_INDEX_AND_JOURNAL_HEAD } from "./search-index.fixture"
@@ -44,15 +44,23 @@ function fixture(t: test.TestContext) {
   return { db, prune, state, matches }
 }
 
-test("pruning a mixed inline and split message passes the audited triggers and keeps the search index in step", t => {
+test("pruning a mixed inline and split message passes the audited triggers and reindexes it", t => {
   const f = fixture(t)
   assert.equal(hasUnknownTrigger(f.db), false)
-  assert.deepEqual(f.matches("needle"), ["m"])
+  // A missing index entry shows the prune's own update rebuilt it.
+  f.db.exec("DELETE FROM session_search WHERE rowid=(SELECT id FROM session_search_document WHERE source_id='m')")
+  assert.deepEqual(f.matches("needle"), [])
   assert.equal(f.prune().status, "pruned")
   assert.deepEqual(f.state().parts, [0])
   assert.equal(f.state().receipts, 1)
   assert.deepEqual(f.matches("needle"), ["m"])
   assert.deepEqual(f.matches("tail"), ["m"])
+})
+
+test("canonical SQL collapses separators between tokens only", () => {
+  assert.equal(canonicalSQL(" SELECT\t'a  b',\n\"x  y\" ,[p  q]  FROM `t  u`\r\n"), "SELECT 'a  b', \"x  y\" ,[p  q] FROM `t  u`")
+  assert.equal(canonicalSQL("SELECT 'it''s  here'  , x"), "SELECT 'it''s  here' , x")
+  assert.notEqual(canonicalSQL("DELETE FROM t  WHERE 1"), canonicalSQL("DELETE FROM t WHERE 1"))
 })
 
 test("a failing index write rolls back the content and the receipt together", t => {
@@ -78,6 +86,16 @@ for (const [label, sql] of [
     CREATE TRIGGER session_search_message_update AFTER UPDATE OF type, data ON session_message BEGIN INSERT INTO mirror VALUES(NEW.id); END`],
   ["an unaudited trigger quoting an audited one", "CREATE TRIGGER other AFTER UPDATE ON session_message BEGIN SELECT 'DELETE FROM session_search_document'; END"],
   ["a cascade from a derived table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_document(id) ON DELETE CASCADE)"],
+  ["a cascade from a derived table named in another case", "CREATE TABLE mirror(id INTEGER REFERENCES Session_Search_Document(id) ON DELETE CASCADE)"],
+  ["a cascade from an FTS5 shadow table", "CREATE TABLE mirror(id INTEGER REFERENCES session_search_docsize(id) ON DELETE CASCADE)"],
+  ["a source view that indexes nothing", `DROP VIEW session_search_source;
+    CREATE VIEW session_search_source AS SELECT NULL AS source_id, NULL AS session_id, NULL AS title, NULL AS summary, NULL AS user_text, NULL AS assistant_text WHERE 0`],
+  ["a replaced document table", `DROP TABLE session_search_document;
+    CREATE TABLE session_search_document (id INTEGER PRIMARY KEY, source_id TEXT NOT NULL, session_id TEXT NOT NULL)`],
+  // SQLite reads U+00A0 as an identifier character: this writes the table "session_search_document ".
+  ["an audited trigger whose target carries a non-ASCII space", `DROP TRIGGER session_search_message_delete;
+    CREATE TRIGGER session_search_message_delete AFTER DELETE ON session_message WHEN OLD.type IN ('user', 'assistant', 'compaction') BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = OLD.id);
+       DELETE FROM session_search_document  WHERE source_id = OLD.id; END`],
 ] as const) test(`refuses ${label}`, t => {
   const f = fixture(t)
   f.db.exec(sql)

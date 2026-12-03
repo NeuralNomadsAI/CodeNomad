@@ -9,6 +9,7 @@ import { projectMissionCleanups } from "../../missions/cleanup-projection"
 import { foldJournalRange } from "../../missions/journal-range-view"
 import { stableToken } from "../../missions/receipt-identity"
 import { acquireNativeJournalRange } from "./native-journal-range"
+import { hasUnknownTrigger } from "../session-pruning/derived-triggers"
 
 const tag = Context.Service<never, unknown>("@opencode/storage/Database")
 const project = { id: "project", canonical: "/fixture" }
@@ -200,6 +201,7 @@ test("missing and wrong definitions use exact replay with stable damage counts u
     const f = fixture(db)
     const b = await f.acquire()
     const indexed = await b.readOrdered(missionID, () => {})
+    assert.equal(hasUnknownTrigger(db), false, "session pruning accepts the installed journal head")
     const trigger = db.prepare("SELECT sql FROM sqlite_schema WHERE name='codenomad_mission_head_v1_update'").get()?.sql
     assert.equal(typeof trigger, "string")
     db.exec("DROP TRIGGER codenomad_mission_head_v1_update")

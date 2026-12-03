@@ -1,7 +1,7 @@
 import { journalHeadSQL } from "../missions/native-journal-head"
 
-// OpenCode's session search index as a real database stores it (triggers verbatim from
-// sqlite_schema), with the source view reduced to assistant text, and the Missions journal head.
+// OpenCode's session search index as a real database stores it (verbatim from sqlite_schema),
+// and the Missions journal head.
 const SEARCH_TRIGGERS = `CREATE TRIGGER session_search_message_delete AFTER DELETE ON session_message WHEN OLD.type IN ('user', 'assistant', 'compaction') BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = OLD.id);
        DELETE FROM session_search_document WHERE source_id = OLD.id; END;
 CREATE TRIGGER session_search_message_insert AFTER INSERT ON session_message WHEN NEW.type IN ('user', 'assistant', 'compaction') AND (NEW.type <> 'assistant' OR NOT json_valid(NEW.data) OR json_extract(NEW.data, '$.time.completed') IS NOT NULL) BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = NEW.id);
@@ -58,11 +58,28 @@ CREATE TRIGGER session_search_session_update AFTER UPDATE OF title ON session_v2
 
 const SEARCH_TABLES = `CREATE TABLE session_search_document (id INTEGER PRIMARY KEY, source_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL);
 CREATE VIRTUAL TABLE session_search USING fts5(title, summary, user_text, assistant_text, content='', contentless_delete=1, tokenize='porter unicode61 remove_diacritics 2');
-CREATE VIEW session_search_source AS SELECT m.id AS source_id, m.session_id, NULL AS title, NULL AS summary, NULL AS user_text,
-  (SELECT group_concat(t, char(10)) FROM (
-    SELECT json_extract(p.data, '$.text') AS t FROM session_part AS p WHERE p.message_id = m.id AND p.type = 'text'
-    UNION ALL SELECT json_extract(c.value, '$.text') FROM json_each(m.data, '$.content') AS c WHERE json_extract(c.value, '$.type') = 'text')) AS assistant_text
-  FROM session_message AS m WHERE m.type = 'assistant' AND json_extract(m.data, '$.time.completed') IS NOT NULL;`
+CREATE VIEW session_search_source AS
+SELECT source_id, session_id, replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(title, 'đ', 'd'), 'Đ', 'D'), 'ð', 'd'), 'Ð', 'D'), 'ł', 'l'), 'Ł', 'L'), 'ø', 'o'), 'Ø', 'O'), 'ħ', 'h'), 'Ħ', 'H'), 'ı', 'i'), 'ŋ', 'n'), 'Ŋ', 'N'), 'ß', 'ss'), 'æ', 'ae'), 'Æ', 'AE'), 'œ', 'oe'), 'Œ', 'OE'), 'þ', 'th'), 'Þ', 'TH') AS title, replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(summary, 'đ', 'd'), 'Đ', 'D'), 'ð', 'd'), 'Ð', 'D'), 'ł', 'l'), 'Ł', 'L'), 'ø', 'o'), 'Ø', 'O'), 'ħ', 'h'), 'Ħ', 'H'), 'ı', 'i'), 'ŋ', 'n'), 'Ŋ', 'N'), 'ß', 'ss'), 'æ', 'ae'), 'Æ', 'AE'), 'œ', 'oe'), 'Œ', 'OE'), 'þ', 'th'), 'Þ', 'TH') AS summary, replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(user_text, 'đ', 'd'), 'Đ', 'D'), 'ð', 'd'), 'Ð', 'D'), 'ł', 'l'), 'Ł', 'L'), 'ø', 'o'), 'Ø', 'O'), 'ħ', 'h'), 'Ħ', 'H'), 'ı', 'i'), 'ŋ', 'n'), 'Ŋ', 'N'), 'ß', 'ss'), 'æ', 'ae'), 'Æ', 'AE'), 'œ', 'oe'), 'Œ', 'OE'), 'þ', 'th'), 'Þ', 'TH') AS user_text, replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(assistant_text, 'đ', 'd'), 'Đ', 'D'), 'ð', 'd'), 'Ð', 'D'), 'ł', 'l'), 'Ł', 'L'), 'ø', 'o'), 'Ø', 'O'), 'ħ', 'h'), 'Ħ', 'H'), 'ı', 'i'), 'ŋ', 'n'), 'Ŋ', 'N'), 'ß', 'ss'), 'æ', 'ae'), 'Æ', 'AE'), 'œ', 'oe'), 'Œ', 'OE'), 'þ', 'th'), 'Þ', 'TH') AS assistant_text FROM (
+  SELECT id AS source_id, id AS session_id, substr(title, 1, 65536) AS title, NULL AS summary, NULL AS user_text, NULL AS assistant_text
+  FROM session_v2 WHERE trim(coalesce(title, '')) <> ''
+  UNION ALL
+  SELECT m.id, m.session_id, NULL,
+    CASE WHEN m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'
+      THEN nullif(substr(json_extract(m.data, '$.summary'), 1, 65536), '') END,
+    CASE WHEN m.type = 'user' THEN nullif(substr(json_extract(m.data, '$.text'), 1, 65536), '') END,
+    CASE WHEN m.type = 'assistant' AND json_extract(m.data, '$.time.completed') IS NOT NULL THEN substr((
+      SELECT group_concat(t, char(10) || char(10)) FROM (
+        SELECT 0 AS o, p.ordinal AS k, substr(json_extract(p.data, '$.text'), 1, 65536) AS t
+        FROM session_part AS p WHERE p.message_id = m.id AND p.type = 'text' AND json_valid(p.data)
+        UNION ALL
+        SELECT 1, c.key, substr(json_extract(m.data, c.fullkey || '.text'), 1, 65536)
+        FROM json_each(m.data, '$.content') AS c WHERE json_extract(m.data, c.fullkey || '.type') = 'text'
+        ORDER BY 1, 2
+      ) WHERE trim(t) <> ''
+    ), 1, 65536) END
+  FROM session_message AS m
+  WHERE m.type IN ('user', 'assistant', 'compaction') AND json_valid(m.data) AND json_type(m.data) = 'object'
+) WHERE coalesce(title, summary, user_text, assistant_text) IS NOT NULL;`
 
 // The Missions journal root as a real database's head triggers spell it.
 const missionsRoot = "plugin:0063006f00640065006e006f006d00610064002e006d0069007300730069006f006e0073:codenomad-missions/v2/"
