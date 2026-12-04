@@ -574,6 +574,32 @@ fn home_view_open_badge_switches_tab_and_recent_menu_renames_and_removes() {
         !crate::shell::launcher_replaces_project(&rt.state),
         "Home view must give way to the selected open project tab"
     );
+
+    // Opening a fresh blank tab and clicking the alpha recent ROW (not its OPEN badge)
+    // must open a second independent occurrence instead of switching back to tab-0.
+    rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 3);
+    assert!(workspace::active_workspace(&rt.state).is_none());
+    let alpha_row_key = "project-p-alpha";
+    let (rx, ry) = rt.find(alpha_row_key).expect("alpha recent row");
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    rt.frame(0.02);
+    assert!(
+        workspace::active_workspace(&rt.state).is_none(),
+        "clicking the recent row must stay on the blank tab to open an independent occurrence"
+    );
+    assert_eq!(
+        rt.state.screen.launcher().map(|l| l.folder.text.as_str()),
+        Some("/Users/alice/work/alpha")
+    );
+    assert!(
+        rt.state.screen.launcher().is_some_and(|l| l.pending),
+        "clicking the recent row for an already-open project must start opening a second tab"
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

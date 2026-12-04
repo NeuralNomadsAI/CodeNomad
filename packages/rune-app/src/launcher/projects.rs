@@ -11,13 +11,19 @@ pub(crate) fn set_project(l: &mut Launcher, project: Option<Project>) {
 }
 
 pub fn choose_project(s: &mut State, path: &str, tx: &mut Tx) {
-    let Some(l) = s.screen.launcher_mut() else {
-        return;
-    };
-    l.folder = TextEdit::new(path);
-    open(s, tx);
+    open_path(s, path.trim().to_owned(), tx);
 }
 pub fn open(s: &mut State, tx: &mut Tx) {
+    let Some(folder) = s
+        .screen
+        .launcher()
+        .map(|l| l.folder.text.trim().to_string())
+    else {
+        return;
+    };
+    open_path(s, folder, tx);
+}
+fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
     if !crate::workspace::input_ready(s) {
         return;
     }
@@ -41,6 +47,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     if l.pending {
         return;
     }
+    l.folder = TextEdit::new(&folder);
     let pending = match l.openings.begin(b.clone(), &intent) {
         Ok(pending) => pending,
         Err(_) => {
@@ -48,7 +55,6 @@ pub fn open(s: &mut State, tx: &mut Tx) {
             return;
         }
     };
-    let folder = l.folder.text.trim().to_string();
     l.saved_server_connecting = l.saved_server.is_some() && l.project.is_none();
     l.job("rune.open_error", async move {
         let opening = pending.create(&folder).await?;

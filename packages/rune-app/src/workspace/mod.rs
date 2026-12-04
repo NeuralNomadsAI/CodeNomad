@@ -56,7 +56,7 @@ pub(crate) use state::{
     detach_stopped_temporary, draft_changed, file_draft_status, file_wrap, files_tab,
     finish_discarded, finish_saved_command, has_conversation_stream_for, has_temporary_tabs,
     has_unconfirmed, input_ready, matches_saved_command, new_tab,
-    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed, open_project_tab,
+    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
     open_tab_for_folder, opened, panel_width, pasted_draft_admissible, pending_prompt_ids, poll,
     poll_file_drafts, prepare_open, prompt_receipts_full, reconcile_saved_shells,
     reconcile_temporary_folders, recover_missing_session_draft, remove_cleaned_session,

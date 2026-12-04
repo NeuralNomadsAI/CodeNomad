@@ -181,7 +181,7 @@ fn workspace_runtime(with_temporary_capability: bool) -> Runtime<State> {
 }
 
 #[test]
-fn keyboard_opens_sidecar_picker_and_only_running_sidecars_open_tabs() {
+fn running_sidecars_appear_in_recents_and_open_tabs() {
     let mut rt = workspace_runtime(false);
     rt.update(|s, tx| {
         s.screen.launcher_mut().unwrap().connection = Some(attested_backend(r#"["sidecars"]"#));
@@ -189,10 +189,14 @@ fn keyboard_opens_sidecar_picker_and_only_running_sidecars_open_tabs() {
         crate::settings::poll(s, tx);
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while rt.find(SIDECAR_BUTTON).is_none() {
+    while !filtered_entries(&rt.state)
+        .0
+        .iter()
+        .any(|e| e.kind == RecentKind::SideCar && e.path == "docs")
+    {
         assert!(
             Instant::now() < deadline,
-            "SideCar action did not become available"
+            "running SideCar did not appear in recent tabs"
         );
         rt.update(|s, tx| {
             crate::settings::poll(s, tx);
@@ -200,38 +204,19 @@ fn keyboard_opens_sidecar_picker_and_only_running_sidecars_open_tabs() {
         settle(&mut rt);
         thread::yield_now();
     }
-    rt.update(|_, tx| tx.focus(SIDECAR_BUTTON, true));
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
-    assert!(rt.find("sidecar-picker-dialog").is_some());
-
-    send_key(&mut rt, Key::Escape, Mods::default());
-    assert!(rt.find("sidecar-picker-dialog").is_none());
+    let (entries, _) = filtered_entries(&rt.state);
     assert!(
-        rt.elements()
+        !entries
             .iter()
-            .any(|el| { el.focused && el.key.as_deref() == Some(SIDECAR_BUTTON) })
+            .any(|e| e.kind == RecentKind::SideCar && e.path == "paused"),
+        "stopped SideCar must not appear in quick recents"
     );
-    send_key(&mut rt, Key::Enter, Mods::default());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while rt.find("sidecar-picker-open-docs").is_none() {
-        assert!(Instant::now() < deadline, "SideCar catalogue did not load");
-        rt.update(|s, tx| {
-            crate::settings::poll(s, tx);
-        });
-        settle(&mut rt);
-        thread::yield_now();
-    }
-
+    let docs_index = entries
+        .iter()
+        .position(|e| e.kind == RecentKind::SideCar && e.path == "docs")
+        .expect("docs sidecar row");
     let tab_count = rt.state.workspace.as_ref().unwrap().snapshot().tabs.len();
-    click(&mut rt, "sidecar-picker-open-paused");
-    assert!(rt.find("sidecar-picker-dialog").is_some());
-    assert_eq!(
-        rt.state.workspace.as_ref().unwrap().snapshot().tabs.len(),
-        tab_count
-    );
-
-    click(&mut rt, "sidecar-picker-open-docs");
+    click(&mut rt, &item_key(docs_index));
     assert!(!is_open(&rt.state));
     let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
     assert_eq!(snapshot.tabs.len(), tab_count + 1);
@@ -313,7 +298,7 @@ fn secondary_click_and_keyboard_on_new_tab_button_open_menu_and_restore_focus() 
 }
 
 #[test]
-fn lists_deduplicated_recents_filters_and_switches_to_open_tab() {
+fn lists_deduplicated_recents_filters_joins_via_open_badge_and_opens_second_tab_on_row() {
     let mut rt = workspace_runtime(false);
     rt.update(|s, tx| {
         assert!(open(s, tx));
@@ -342,41 +327,80 @@ fn lists_deduplicated_recents_filters_and_switches_to_open_tab() {
     assert!(has_any);
     assert!(none.is_empty());
 
-    // Filtering for "beta" and pressing Enter switches to existing tab 1 without creating a 3rd tab.
+    // Filtering for "beta" and clicking its OPEN badge switches to existing tab 1 without creating a 3rd tab.
     rt.update(|s, _| set_query_for_test(s, "beta"));
     settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, &open_badge_key(0));
     assert!(!is_open(&rt.state));
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 1);
     assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 2);
+
+    // Reopening the launcher, filtering for "beta", and pressing Enter opens a 2nd independent tab for "/repos/beta".
+    rt.update(|s, tx| {
+        assert!(open(s, tx));
+        set_query_for_test(s, "beta");
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(!is_open(&rt.state));
+    assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 3);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 2);
+    assert_eq!(
+        rt.state.screen.launcher().map(|l| l.folder.text.as_str()),
+        Some("/repos/beta")
+    );
+    assert!(
+        rt.state.screen.launcher().is_some_and(|l| l.pending),
+        "selecting an already-open recent row must open an independent occurrence"
+    );
 }
 
 #[test]
-fn browse_action_hands_off_to_directory_browser_and_temporary_button_respects_capability() {
+fn popover_anchors_below_new_tab_button_dismisses_outside_and_gates_temporary_action() {
     let mut rt_without_temp = workspace_runtime(false);
     rt_without_temp.update(|s, tx| {
         assert!(open_with_return_focus(s, Some(NEW_TAB_KEY.into()), tx));
     });
     settle(&mut rt_without_temp);
-    assert!(rt_without_temp.find(BROWSE_BUTTON).is_some());
     assert!(rt_without_temp.find(TEMPORARY_BUTTON).is_none());
+    assert!(
+        rt_without_temp.find("close").is_none(),
+        "transient Recent tabs popover must not render a close button"
+    );
 
-    // Clicking Browse closes NewInstanceLauncher and opens DirectoryBrowserDialog.
-    click(&mut rt_without_temp, BROWSE_BUTTON);
-    assert!(!is_open(&rt_without_temp.state));
-    assert!(shell::directory_browser::is_open(&rt_without_temp.state));
-
-    // Escape from DirectoryBrowserDialog returns focus to `+`.
-    send_key(&mut rt_without_temp, Key::Escape, Mods::default());
-    assert!(!shell::directory_browser::is_open(&rt_without_temp.state));
-    let focused = rt_without_temp
+    let new_tab_rect = rt_without_temp
         .elements()
         .into_iter()
-        .find(|el| el.focused)
-        .and_then(|el| el.key);
-    assert_eq!(focused.as_deref(), Some(NEW_TAB_KEY));
+        .find(|el| el.key.as_deref() == Some(NEW_TAB_KEY))
+        .expect("new tab button rect")
+        .rect;
+    let popover_rect = rt_without_temp
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(DIALOG_KEY))
+        .expect("popover rect")
+        .rect;
+    assert!(
+        (popover_rect[0] - new_tab_rect[0]).abs() <= 2.0,
+        "popover left ({}) should align with `+` left ({})",
+        popover_rect[0],
+        new_tab_rect[0]
+    );
+    assert!(
+        popover_rect[1] >= new_tab_rect[1] + new_tab_rect[3] - 1.0
+            && popover_rect[1] <= new_tab_rect[1] + new_tab_rect[3] + 16.0,
+        "popover top ({}) should sit directly under `+` bottom ({})",
+        popover_rect[1],
+        new_tab_rect[1] + new_tab_rect[3]
+    );
 
-    // When backend advertises temporary-workspaces, temporary button is shown and enabled.
+    // Clicking outside the popover dismisses it.
+    rt_without_temp.pointer_down(1200.0, 600.0);
+    rt_without_temp.pointer_up(1200.0, 600.0);
+    settle(&mut rt_without_temp);
+    assert!(!is_open(&rt_without_temp.state));
+
+    // When backend advertises temporary-workspaces, the header hourglass button is shown and focusable.
     let mut rt_with_temp = workspace_runtime(true);
     rt_with_temp.update(|s, tx| {
         assert!(open(s, tx));

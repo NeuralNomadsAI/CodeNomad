@@ -425,7 +425,7 @@ fn drives_root_disables_open_and_connection_change_closes_dialog() {
 }
 
 #[test]
-fn confirming_already_open_folder_switches_to_existing_tab() {
+fn confirming_already_open_folder_opens_second_tab() {
     let base = spawn_filesystem_server(|_| {
         fs_reply(
             "/work/beta",
@@ -462,8 +462,17 @@ fn confirming_already_open_folder_switches_to_existing_tab() {
     });
     click(&mut rt, OPEN_BUTTON);
     assert!(!is_open(&rt.state));
-    assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 1);
-    assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 2);
+    // Confirming an already-open folder creates a new independent tab instead of switching to tab 1.
+    assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 3);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 2);
+    assert_eq!(
+        rt.state.screen.launcher().map(|l| l.folder.text.as_str()),
+        Some("/work/beta")
+    );
+    assert!(
+        rt.state.screen.launcher().is_some_and(|l| l.pending),
+        "opening an already-open folder must start an independent open request"
+    );
 }
 
 #[test]
