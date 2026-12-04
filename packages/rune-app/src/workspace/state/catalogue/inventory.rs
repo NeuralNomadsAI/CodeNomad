@@ -25,16 +25,6 @@ pub(super) async fn load(
     cancelled: &Receiver<()>,
     presence_epoch: &AtomicU64,
 ) -> Result<Option<InventorySnapshot>> {
-    let native = {
-        let _permit = reads
-            .background(cancelled)
-            .await
-            .ok_or("catalogue closed")?;
-        backend.native_project(project).await?
-    };
-    let Some(native) = native else {
-        return Ok(None);
-    };
     let trees = {
         let _permit = reads
             .background(cancelled)
@@ -47,24 +37,41 @@ pub(super) async fn load(
     if trees.repository == Repository::Unknown {
         return Err("worktree ownership unavailable".into());
     }
-    if trees.repository != Repository::Git {
-        return Ok(None);
-    }
-
+    let git = trees.repository == Repository::Git;
+    let native = if git {
+        let _permit = reads
+            .background(cancelled)
+            .await
+            .ok_or("catalogue closed")?;
+        let Some(native) = backend.native_project(project).await? else {
+            return Ok(None);
+        };
+        Some(native)
+    } else {
+        None
+    };
     let root = trees
         .trees
         .iter()
         .find(|tree| tree.slug == "root")
         .ok_or("worktree root missing")?;
     let directory = root.service_directory.as_deref().unwrap_or(&project.path);
+    let mut scopes = VecDeque::new();
+    match &native {
+        Some(native) => {
+            scopes.push_back(InventoryScope::NativeProject(native));
+            if native != "global" {
+                scopes.push_back(InventoryScope::GlobalDirectory(directory));
+            }
+        }
+        // A folder without Git has no project-wide scan: its own directory, child sessions
+        // included, is the whole inventory.
+        None => scopes.push_back(InventoryScope::Directory(directory)),
+    }
     let mut members = Vec::<Member>::new();
     let mut ids = HashSet::new();
     let mut id_epochs = HashMap::<String, u64>::new();
     let mut bytes = 0;
-    let mut scopes = VecDeque::from([InventoryScope::NativeProject(&native)]);
-    if native != "global" {
-        scopes.push_back(InventoryScope::GlobalDirectory(directory));
-    }
     while let Some(initial_scope) = scopes.pop_front() {
         let is_global_directory = matches!(initial_scope, InventoryScope::GlobalDirectory(_));
         let mut scope = initial_scope;
@@ -120,4 +127,67 @@ pub(super) async fn load(
         .filter_map(|row| Some((row.id.clone(), *id_epochs.get(&row.id)?)))
         .collect();
     Ok(Some((Sessions { rows, next: None }, proofs, children)))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_folder_without_git_inventories_its_own_directory_with_subagent_sessions() {
+        crate::platform::block_on(async {
+            let http = std::sync::Arc::new(crate::files::test_http::Http::new().await);
+            let backend = http.backend.clone();
+            let project = Project {
+                id: "owned".into(),
+                path: "/plain".into(),
+                temporary: false,
+            };
+            let (reads, epoch) = (Reads::default(), AtomicU64::new(0));
+            let (_alive, cancelled) = codenomad_client::bounded(1);
+            let session = |id: &str, parent: Option<&str>| {
+                json!({"id":id,"title":id,"parentID":parent,"location":{"directory":"/plain"},
+                    "time":{"created":1,"updated":2}})
+            };
+            // A failed check drops the connection, and the read below fails with it.
+            crate::platform::spawn(async move {
+                let request = http.accept().await;
+                assert!(request.header.contains("/worktrees"), "{}", request.header);
+                request
+                    .reply(
+                        200,
+                        json!({"gitAvailable":true,"isGitRepo":false,"worktrees":[{"slug":"root","directory":"/plain"}]}),
+                    )
+                    .await;
+                let request = http.accept().await;
+                let line = request.header.lines().next().unwrap().to_owned();
+                assert!(line.contains("/instance/api/session?"), "{line}");
+                assert!(line.contains("directory=%2Fplain"), "{line}");
+                assert!(
+                    !line.contains("project=") && !line.contains("parentID"),
+                    "{line}"
+                );
+                let rows = [
+                    session("ses-root", None),
+                    session("ses-sub", Some("ses-root")),
+                ];
+                request.reply(200, json!({"data":rows,"cursor":null})).await;
+            });
+            let (sessions, _, children) =
+                load(&backend, &project, None, &reads, &cancelled, &epoch)
+                    .await
+                    .unwrap()
+                    .expect("inventory without Git");
+            let ids = |ids: Vec<&str>| ids.join(",");
+            assert_eq!(
+                ids(sessions.rows.iter().map(|r| r.id.as_str()).collect()),
+                "ses-root"
+            );
+            assert_eq!(
+                ids(children.iter().map(|c| c.id.as_str()).collect()),
+                "ses-sub"
+            );
+        });
+    }
 }
