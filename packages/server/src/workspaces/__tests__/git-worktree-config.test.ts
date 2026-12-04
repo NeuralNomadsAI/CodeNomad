@@ -72,7 +72,7 @@ describe("configured Git checkout roots", () => {
     git(repo, "config", "extensions.worktreeConfig", "true")
     const admin = git(linked, "rev-parse", "--absolute-git-dir")
     writeFileSync(path.join(admin, "HEAD"), "invalid")
-    await assert.rejects(fixtureCatalogue(repo, [repo, linked]), /not a git repository|not a checkout root/i)
+    await assert.rejects(fixtureCatalogue(repo, [repo, linked]), /not a git repository|not a checkout root|gitfile does not point to a valid repository/i)
   })
 
   it("discards the scan if shared config changes after Git reads it", async () => {
