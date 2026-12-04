@@ -16,7 +16,7 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 3. Verbinden Sie sich, indem Sie einen Kopplungslink oder eine vertrauenswürdige HTTPS-Serveradresse in **Serveradresse oder -link** eingeben.
 
-Die iPhone-App hängt keine Gerätedateien an, speichert keine Downloads, zeigt keine eingebetteten Vorschauen, scannt keine QR-Codes und aktualisiert sich nicht selbst; Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar.
+Zum Anhängen einer Gerätedatei oder Speichern eines Downloads oder Berichts öffnet sich die Dateiauswahl des Systems. Die iPhone-App zeigt keine eingebetteten Vorschauen, scannt keine QR-Codes und aktualisiert sich nicht selbst; Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar.
 
 ## Mit Telefon oder Tablet verbinden {#connect}
 
