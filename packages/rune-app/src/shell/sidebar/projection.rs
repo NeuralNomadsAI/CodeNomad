@@ -363,6 +363,26 @@ fn collect_filter_candidates(
     }
 }
 
+/// Moves each row with known family activity above the rows just before it whose known activity
+/// is older. A row of unknown activity holds the listing's place: the server lists newest first,
+/// and its rows' activity can still be loading.
+fn lift_by_activity(rows: &mut [&crate::catalog::Session], activity: &HashMap<String, u64>) {
+    for i in 1..rows.len() {
+        let Some(&latest) = activity.get(&rows[i].id) else {
+            continue;
+        };
+        let mut j = i;
+        while j > 0
+            && activity
+                .get(&rows[j - 1].id)
+                .is_some_and(|&above| above < latest)
+        {
+            rows.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 fn visible_rows(s: &State, l: &launcher::Launcher) -> (Vec<VisibleRow>, usize) {
     let worktree_options = if l.show_search {
         worktree_filter_options(s)
@@ -397,16 +417,13 @@ pub(super) fn visible_rows_with_options(
         }
         // Families order by their latest activity, descendants included, as the web app does: a
         // conversation whose subagent worked last comes first from the first listing, before its
-        // own row changes. Unknown activity keeps the listing's order at the end.
+        // own row changes.
         if let Some(activity) = backend
             .zip(project)
             .map(|(b, p)| b.cached_session_activity_map(p))
         {
-            let latest = |row: &&crate::catalog::Session| {
-                std::cmp::Reverse(activity.get(&row.id).copied().unwrap_or(0))
-            };
-            favorites.sort_by_key(latest);
-            others.sort_by_key(latest);
+            lift_by_activity(&mut favorites, &activity);
+            lift_by_activity(&mut others, &activity);
         }
         let mut emitted = HashSet::new();
         let mut active_path = HashSet::new();
