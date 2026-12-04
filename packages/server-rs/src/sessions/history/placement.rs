@@ -72,11 +72,58 @@ pub(in crate::sessions) struct Placement {
     strict_media: bool,
 }
 
+/// Serializes a JSON value with lexicographically sorted object keys so the
+/// stamp matches regardless of whether `serde_json/preserve_order` is enabled.
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            out.push_str(&value.to_string());
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&str, &Value)> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_unstable_by_key(|(a, _)| *a);
+            out.push('{');
+            for (index, (key, item)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                write_canonical_json(item, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn history_stamp_for_row(row: &Value) -> String {
+    let mut canonical = String::new();
+    canonical.push('[');
+    for (index, field) in
+        [&row["id"], &row["projectID"], &row["location"]["directory"], &row["revert"]].into_iter().enumerate()
+    {
+        if index > 0 {
+            canonical.push(',');
+        }
+        write_canonical_json(field, &mut canonical);
+    }
+    canonical.push(']');
+    super::user_files::digest(canonical.as_bytes())
+}
+
 impl Placement {
     pub(super) fn history_stamp(&self) -> String {
-        let row = &self.source;
-        let fields = serde_json::json!([row["id"], row["projectID"], row["location"]["directory"], row["revert"]]);
-        super::user_files::digest(fields.to_string().as_bytes())
+        history_stamp_for_row(&self.source)
     }
 
     pub(super) async fn capture(app: &Shared, id: &str, session: &str, references: bool) -> Result<Self, Error> {
@@ -550,4 +597,28 @@ async fn overlapping_routes_share_one_capture_and_later_routes_recapture() {
     );
     assert!(std::ptr::eq(one, two));
     assert!(!Arc::ptr_eq(&window, &flights.flight("workspace", "session")));
+}
+
+#[test]
+fn history_stamp_is_invariant_to_revert_object_key_order() {
+    let insertion_order: Value = serde_json::from_str(
+        r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"messageID":"msg_1","snapshot":"snap_1","files":[{"z":1,"a":2}]}}"#,
+    )
+    .unwrap();
+    let sorted_order: Value = serde_json::from_str(
+        r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"files":[{"a":2,"z":1}],"messageID":"msg_1","snapshot":"snap_1"}}"#,
+    )
+    .unwrap();
+    let expected = super::user_files::digest(
+        br#"["ses_1","proj_1","/repo",{"files":[{"a":2,"z":1}],"messageID":"msg_1","snapshot":"snap_1"}]"#,
+    );
+    assert_eq!(history_stamp_for_row(&insertion_order), expected);
+    assert_eq!(history_stamp_for_row(&sorted_order), expected);
+
+    let unreverted = serde_json::json!({
+        "id": "ses_1",
+        "projectID": "proj_1",
+        "location": { "directory": "/repo" }
+    });
+    assert_eq!(history_stamp_for_row(&unreverted), super::user_files::digest(br#"["ses_1","proj_1","/repo",null]"#));
 }
