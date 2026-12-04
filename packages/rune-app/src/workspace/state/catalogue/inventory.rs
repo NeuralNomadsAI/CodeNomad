@@ -47,16 +47,18 @@ pub(super) async fn load(
     if trees.repository == Repository::Unknown {
         return Err("worktree ownership unavailable".into());
     }
-    if trees.repository != Repository::Git {
-        return Ok(None);
-    }
-
-    let root = trees
-        .trees
-        .iter()
-        .find(|tree| tree.slug == "root")
-        .ok_or("worktree root missing")?;
-    let directory = root.service_directory.as_deref().unwrap_or(&project.path);
+    // A folder without Git has no worktrees: the opened folder alone serves its sessions.
+    let git = trees.repository == Repository::Git;
+    let trees = if git { trees.trees } else { Vec::new() };
+    let directory = if git {
+        let root = trees
+            .iter()
+            .find(|tree| tree.slug == "root")
+            .ok_or("worktree root missing")?;
+        root.service_directory.as_deref().unwrap_or(&project.path)
+    } else {
+        &project.path
+    };
     let mut members = Vec::<Member>::new();
     let mut ids = HashSet::new();
     let mut id_epochs = HashMap::<String, u64>::new();
@@ -114,7 +116,7 @@ pub(super) async fn load(
             scope = InventoryScope::Continue(&cursor);
         }
     }
-    let (rows, children) = super::families::project(members, &project.path, &trees.trees, selected);
+    let (rows, children) = super::families::project(members, &project.path, &trees, selected);
     let proofs: Vec<(String, u64)> = rows
         .iter()
         .filter_map(|row| Some((row.id.clone(), *id_epochs.get(&row.id)?)))
