@@ -1,10 +1,10 @@
 use super::{COMPACT_ICON_BTN, SETTINGS_2};
 use crate::{
-    Length, Space, kit,
+    Length, Space,
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
@@ -82,8 +82,6 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, t
 const CUSTOMIZE_WIDTH: f32 = 288.0;
 /// Solid's `.right-panel-customization-row-indent` (`1.5rem`).
 const CUSTOMIZE_INDENT: f32 = 24.0;
-/// A native checkbox, as Solid's popover shows it.
-const CUSTOMIZE_CHECK: f32 = 13.0;
 
 pub(super) static DISCLOSURE_CLOSED: Icon = Icon {
     name: "disclosure-closed",
@@ -128,34 +126,9 @@ pub(super) fn customize_paragraph(message: &str, color: &str) -> El {
         .min_w(0.0)
 }
 
+/// The app's own checkbox, as in Settings, rather than the browser's that Solid shows here.
 pub(super) fn customize_check(checked: bool) -> El {
-    let dark = layout::dark();
-    let k = &*kit(dark);
-    // Solid leaves these boxes to the browser: Chromium's own checkbox colours, per scheme.
-    let (on, off, edge, tick) = if dark {
-        (0x99C8FF, 0x3B3B3B, 0x858585, 0x3B3B3B)
-    } else {
-        (0x0075FF, 0xFFFFFF, 0x767676, 0xFFFFFF)
-    };
-    let mut mark = el()
-        .size(CUSTOMIZE_CHECK, CUSTOMIZE_CHECK)
-        .center()
-        .radius(2.0)
-        .fill(crate::tool_card::srgb_hex(if checked { on } else { off }))
-        .border(
-            1.0,
-            crate::tool_card::srgb_hex(if checked { on } else { edge }),
-        )
-        .border_layout()
-        .a11y_hidden();
-    if checked {
-        mark = mark.child(
-            icon(k.glyph.check_small, 10.0)
-                .color(crate::tool_card::srgb_hex(tick))
-                .a11y_hidden(),
-        );
-    }
-    mark
+    crate::settings::checkbox_box(checked, false).a11y_hidden()
 }
 
 /// Solid's `.window-action`: a small bordered text button.
