@@ -33,7 +33,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender, session_actions::SessionFavoritesSnapshot};
 use rune::{Tx, edit::TextEdit};
 use std::{
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
 };
@@ -189,6 +189,9 @@ pub(crate) struct Host {
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
     expanded: HashSet<String>,
+    /// Each other project's expanded rows and the active session it last opened the path of,
+    /// kept while another project's list shows.
+    expanded_by_project: HashMap<(String, String), (HashSet<String>, Option<String>)>,
     filters: FilterBarState,
     collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
     selected_sessions: HashSet<String>,
@@ -204,6 +207,23 @@ pub(crate) struct Host {
 
 impl Host {
     fn reset_scope(&mut self, next: Option<(String, String, u64)>) {
+        // Switching projects keeps each one's expanded rows, as the web app does, and the active
+        // session whose path it already opened, so a row the user folded since stays folded.
+        if let Some((backend, project, _)) = self.scope_key.take() {
+            let expanded = std::mem::take(&mut self.expanded);
+            let last_active = self.last_active_session.take();
+            if !expanded.is_empty() || last_active.is_some() {
+                self.expanded_by_project
+                    .insert((backend, project), (expanded, last_active));
+            }
+        }
+        let (restored, last_active) = next
+            .as_ref()
+            .and_then(|(backend, project, _)| {
+                self.expanded_by_project
+                    .remove(&(backend.clone(), project.clone()))
+            })
+            .unwrap_or_default();
         self.scope_key = next;
         self.favorites.clear();
         self.favorites_ready = false;
@@ -220,11 +240,11 @@ impl Host {
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
-        self.expanded.clear();
+        self.expanded = restored;
         self.filters = FilterBarState::default();
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
-        self.last_active_session = None;
+        self.last_active_session = last_active;
         self.auto_page = None;
         self.auto_page_epoch = 0;
         self.auto_page_seen_cursors.clear();
