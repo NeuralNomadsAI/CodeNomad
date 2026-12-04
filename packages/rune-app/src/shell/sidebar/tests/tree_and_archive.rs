@@ -741,3 +741,49 @@ fn expand_chevron_mounts_only_for_sessions_with_visible_children() {
         "leaf session with no children must NOT render an expand chevron"
     );
 }
+
+#[test]
+fn families_order_by_their_latest_activity_from_the_first_listing() {
+    let mut state = ready_project_state();
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "own-recent");
+    // The listing puts the conversation updated last first; the other one's subagent worked later.
+    backend.client.record_session_meta(
+        &project.id,
+        [
+            ("own-recent".into(), "/project".into(), 500),
+            ("subagent-busy".into(), "/project".into(), 100),
+        ],
+    );
+    backend.replace_session_children(
+        &project,
+        [codenomad_client::http::ChildSession {
+            id: "subagent-busy-child".into(),
+            title: "Worker".into(),
+            parent_id: "subagent-busy".into(),
+            updated: 900,
+        }],
+    );
+    {
+        let l = state.screen.launcher_mut().unwrap();
+        l.connection = Some(backend);
+        l.sessions = vec![
+            Session {
+                id: "own-recent".into(),
+                title: "Own recent".into(),
+            },
+            Session {
+                id: "subagent-busy".into(),
+                title: "Subagent busy".into(),
+            },
+        ];
+    }
+    let l = state.screen.launcher().unwrap();
+    let (rows, _) = super::super::projection::visible_rows_with_options(&state, l, &[]);
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|r| r.depth == 0)
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(ids, ["subagent-busy", "own-recent"]);
+}

@@ -395,6 +395,19 @@ pub(super) fn visible_rows_with_options(
                 others.push(row);
             }
         }
+        // Families order by their latest activity, descendants included, as the web app does: a
+        // conversation whose subagent worked last comes first from the first listing, before its
+        // own row changes. Unknown activity keeps the listing's order at the end.
+        if let Some(activity) = backend
+            .zip(project)
+            .map(|(b, p)| b.cached_session_activity_map(p))
+        {
+            let latest = |row: &&crate::catalog::Session| {
+                std::cmp::Reverse(activity.get(&row.id).copied().unwrap_or(0))
+            };
+            favorites.sort_by_key(latest);
+            others.sort_by_key(latest);
+        }
         let mut emitted = HashSet::new();
         let mut active_path = HashSet::new();
         let mut rows = Vec::with_capacity(favorites.len() + others.len());
