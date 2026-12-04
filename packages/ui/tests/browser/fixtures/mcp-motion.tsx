@@ -14,10 +14,11 @@ import "../../../src/index.css"
 const names = ["dnd-5e", "dnd-rules", "fastctx", "foundry", "open5e", "qmd", "remoteshell", "serena"]
 const calls: unknown[] = []
 let settle: ((fail: boolean) => void) | undefined
-const client = { mcp: {
+const mcp = {
   connect: (input: any) => mutate(input, "connected"),
   disconnect: (input: any) => mutate(input, "disabled"),
-} }
+}
+const client = { mcp, experimental: { mcp } }
 ;(sdkManager as any).clients.set("mcp-motion:/workspaces/mcp-motion/instance", client)
 const [instance, setInstance] = createSignal<Instance>({
   id: "mcp-motion", folder: "/fixture", port: 0, pid: 0, proxyPath: "/fixture", status: "ready", client: client as any,

@@ -190,7 +190,8 @@ test("real A/B project memory retains destination ownership, revisions and clean
     }
     for (const destination of destinations) for (const headers of destination.requests) {
       assert.equal(headers[AUTHORITY], undefined)
-      assert.equal(headers.origin, undefined)
+      assert.equal(headers.origin, `http://${destination.surface.local}`)
+      assert.notEqual(headers.origin, caller.headers.origin)
       assert.notEqual(headers.cookie, caller.headers.cookie)
       assert.ok(headers.cookie, "the destination requires its privately authenticated session")
     }

@@ -209,6 +209,8 @@ function createDataEntry(instanceId: string, directory: string): DataEntry {
   const operation = captureBackendOperation(instanceId, controller.signal)
   const listeners = new Set<(event: { name: OpenCodeEvent["type"]; details: OpenCodeEvent }) => void>()
   const messageSnapshots = new Map<string, SessionMessageInfo[]>()
+  const pendingSnapshots = new Map<string, unknown[]>()
+  const pendingRestore = new Map<string, unknown[]>()
   // Fragments the latest authoritative page installed, per session.
   const pageFragments = new Map<string, PageFragments>()
   // Bumped only by events that make a fetched page obsolete.
@@ -247,6 +249,23 @@ function createDataEntry(instanceId: string, directory: string): DataEntry {
       const client = fence(getRootClient(instanceId))
       return new Proxy(client, {
         get(target, property, receiver) {
+          if (property === "session" && pendingSnapshots.size > 0) {
+            return new Proxy(client.session, {
+              get(sessionTarget, sessionProperty, sessionReceiver) {
+                if (sessionProperty !== "inbox") return Reflect.get(sessionTarget, sessionProperty, sessionReceiver)
+                return new Proxy(client.session.inbox, {
+                  get(inboxTarget, inboxProperty, inboxReceiver) {
+                    if (inboxProperty !== "list") return Reflect.get(inboxTarget, inboxProperty, inboxReceiver)
+                    return async (input: { sessionID: string }, options?: unknown) => {
+                      const snapshot = pendingSnapshots.get(input.sessionID)
+                      if (snapshot) return [...snapshot]
+                      return (client.session.inbox.list as any)(input, options)
+                    }
+                  },
+                })
+              },
+            })
+          }
           if (property !== "message") return Reflect.get(target, property, receiver)
           return new Proxy(client.message, {
             get(messageTarget, messageProperty, messageReceiver) {
@@ -280,6 +299,16 @@ function createDataEntry(instanceId: string, directory: string): DataEntry {
                   const live = data.session.message.list(input.sessionID)
                   const merged = mergePageWithSnapshot(live, response.data, since, owedFragmentsOf(instanceId, input.sessionID, data))
                   pageFragments.set(input.sessionID, recordPageFragments(response.data, merged))
+                  // Clear SDK anchor stitching (@opencode/client 2.4.3+) right
+                  // before returning the merged single page so sync installs it
+                  // verbatim instead of prepending evicted or pre-reorder rows.
+                  if (live.length > 0) {
+                    const mergedIds = new Set(merged.map((message: SessionMessageInfo) => message.id))
+                    const remaining = data.session.pending.list(input.sessionID).filter((item) => !mergedIds.has(item.id))
+                    if (remaining.length > 0) pendingRestore.set(input.sessionID, remaining)
+                    else pendingRestore.delete(input.sessionID)
+                    data.session.evict(input.sessionID)
+                  }
                   return { ...response, data: merged }
                 }
               }
@@ -298,6 +327,26 @@ function createDataEntry(instanceId: string, directory: string): DataEntry {
       onError: (error) => log.warn("Failed to refresh OpenCode projection", { instanceId, error }),
     })
     dataAuthorities.set(data, operation)
+    const syncWrappers = new WeakMap<Promise<void>, Promise<void>>()
+    const originalMessageSync = data.session.message.sync.bind(data.session.message)
+    data.session.message.sync = (sessionId: string) => {
+      const raw = originalMessageSync(sessionId)
+      const existing = syncWrappers.get(raw)
+      if (existing) return existing
+      const wrapped = raw.then(async () => {
+        const pending = pendingRestore.get(sessionId)
+        if (!pending || !operation.current() || disposed) return
+        pendingRestore.delete(sessionId)
+        pendingSnapshots.set(sessionId, pending)
+        try {
+          await data.session.pending.sync(sessionId)
+        } finally {
+          pendingSnapshots.delete(sessionId)
+        }
+      })
+      syncWrappers.set(raw, wrapped)
+      return wrapped
+    }
     const emit = (details: OpenCodeEvent) => {
       if (!operation.current()) return
       // Isolated fresh-entry resyncs already fence their entire transaction.
@@ -337,13 +386,22 @@ function createDataEntry(instanceId: string, directory: string): DataEntry {
         // Only an authoritative page records provenance; a rotation replays the
         // reducer's own rows and keeps the record it had.
         if (fetched) pageFragments.set(sessionId, recordPageFragments(fetched, messages))
+        const pending = [...data.session.pending.list(sessionId)]
         messageSnapshots.set(sessionId, messages)
         try {
-          data.session.message.invalidate(sessionId)
+          // Clear SDK anchor stitching (@opencode/client 2.4.3+) so a bounded
+          // rotation or reconciled window replaces the reducer's single page
+          // instead of prepending evicted or pre-reorder rows.
+          data.session.evict(sessionId)
           await data.session.message.sync(sessionId)
+          if (pending.length && operation.current() && isCurrent()) {
+            pendingSnapshots.set(sessionId, pending)
+            await data.session.pending.sync(sessionId)
+          }
           return operation.current() && isCurrent()
         } finally {
           messageSnapshots.delete(sessionId)
+          pendingSnapshots.delete(sessionId)
         }
       },
       async syncAuthoritative(sessionId: string, isCurrent: () => boolean) {

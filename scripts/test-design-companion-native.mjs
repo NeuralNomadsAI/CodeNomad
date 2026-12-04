@@ -143,7 +143,13 @@ function respond(res, body) {
     const saved = [...messages.filter(message => message.role === "user").map(message => text(message.content)).join("\n").matchAll(/Saved image: (.+?) \(/g)].map(match => match[1])
     const read = new Set(calls.filter(entry => entry.name === "read").map(entry => path.resolve(project, Object.values(entry.args)[0] ?? "")))
     const unread = [...new Set(saved)].filter(file => !read.has(path.resolve(project, file)))
-    const generations = calls.filter(entry => entry.name === imageTool).length
+    const generations = calls.reduce((count, entry) => {
+      if (entry.name === imageTool) return count + 1
+      if (entry.name === "execute" && typeof entry.args?.code === "string") {
+        return count + (entry.args.code.match(/\btools\.generate_image\(/g)?.length ?? 0)
+      }
+      return count
+    }, 0)
     if (!state.readBack || saved.length < generations || !unread.length) return say(res, "Noted.")
     return call(res, unread.map(file => ({ tool: "read", args: { [pathKey("read")]: file } })))
   }
