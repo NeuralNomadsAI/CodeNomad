@@ -38,6 +38,11 @@
             android:name=".ApkInstallReceiver"
             android:exported="false" />
         <provider
+            android:name=".ApkUpdateProvider"
+            android:authorities="${applicationId}.update.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <provider
             android:name=".QrResultProvider"
             android:authorities="${applicationId}.qr.result"
             android:exported="false" />

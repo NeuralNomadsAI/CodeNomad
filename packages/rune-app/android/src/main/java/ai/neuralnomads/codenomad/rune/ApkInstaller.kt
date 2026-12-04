@@ -26,7 +26,9 @@ import java.security.MessageDigest
  * Replaces the running app with an update APK the native updater has downloaded and verified,
  * through [PackageInstaller]. From Android 12 an app updating itself usually installs without a
  * confirmation once the user has allowed it to install apps; the first time, Android's settings
- * page asks for that and the install goes on when the user comes back.
+ * page asks for that and the install goes on when the user comes back. Where the system aborts
+ * that session before any confirmation (HyperOS), the verified APK goes to the system package
+ * installer instead, through [ApkUpdateProvider], and the user confirms there.
  *
  * An attempt belongs to the process, not to the activity that started it: the activity in front
  * only opens Android's settings or confirmation page. Its state lives on the main thread.
@@ -45,6 +47,12 @@ object ApkInstaller {
     private var session = -1
     private var waiting: Waiting? = null
     private var confirm: Intent? = null
+    /** The verified APK of the committed attempt, kept for the system installer fallback. */
+    private var staged: Waiting? = null
+    private var confirmShown = false
+    /** The system installer's page, to open once the activity is in front. */
+    private var handoff: Intent? = null
+    private var handedOff = false
 
     fun onCreate(activity: Activity) {
         this.activity = WeakReference(activity)
@@ -62,6 +70,12 @@ object ApkInstaller {
     fun onResume(activity: Activity) {
         this.activity = WeakReference(activity)
         resumed = true
+        if (handedOff) {
+            // Back from the system installer with this process still running: nothing was installed.
+            handedOff = false
+            fail("The update was not installed")
+            return
+        }
         proceed(activity)
     }
 
@@ -83,6 +97,10 @@ object ApkInstaller {
             this.attempt = attempt
             session = -1
             confirm = null
+            confirmShown = false
+            handoff = null
+            handedOff = false
+            staged = null
             waiting = Waiting(path, sha256, asked = false)
             val current = activity?.get()
             if (resumed && current != null) proceed(current)
@@ -108,14 +126,51 @@ object ApkInstaller {
                 if (resumed && current != null) proceed(current)
             }
             PackageInstaller.STATUS_SUCCESS -> session = -1
+            // HyperOS aborts an app's own install session before any confirmation
+            // ("INSTALL_FAILED_ABORTED: Permission denied"); its package installer still takes the APK.
+            // An abort after the confirmation page showed is the user's cancel.
+            PackageInstaller.STATUS_FAILURE_ABORTED -> if (confirmShown) {
+                fail(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install cancelled")
+            } else {
+                session = -1
+                handOff()
+            }
             else -> fail(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed ($status)")
         }
+    }
+
+    /** Gives the staged APK, checked again, to the system package installer. */
+    private fun handOff() {
+        val pending = staged ?: return fail("The update APK is gone")
+        val context = app ?: return fail("The update APK is gone")
+        val ofAttempt = attempt
+        Thread {
+            val apk = File(pending.path)
+            val same = runCatching { sha256(apk).equals(pending.sha256, ignoreCase = true) }.getOrDefault(false)
+            main.post {
+                if (attempt != ofAttempt) return@post
+                if (!same) return@post fail("The update APK changed after verification")
+                val uri = ApkUpdateProvider.publish(context, apk)
+                handoff = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val current = activity?.get()
+                if (resumed && current != null) proceed(current)
+            }
+        }.start()
     }
 
     /** Opens what the attempt waits for, now that [activity] is in front. */
     private fun proceed(activity: Activity) {
         confirm?.let { intent ->
             confirm = null
+            confirmShown = true
+            launch(activity, intent)
+            return
+        }
+        handoff?.let { intent ->
+            handoff = null
+            handedOff = true
             launch(activity, intent)
             return
         }
@@ -123,6 +178,7 @@ object ApkInstaller {
         when {
             activity.packageManager.canRequestPackageInstalls() -> {
                 waiting = null
+                staged = pending
                 commit(activity.applicationContext, pending)
             }
             !pending.asked -> {
@@ -171,7 +227,8 @@ object ApkInstaller {
                     if (!written.equals(pending.sha256, ignoreCase = true)) {
                         throw IOException("The update APK changed after verification")
                     }
-                    apk.delete()
+                    // The APK stays staged until the attempt ends: the system installer fallback
+                    // reads it, and the next start clears the staging folder.
                     val sessionId = id
                     main.post { if (attempt == ofAttempt) this.session = sessionId }
                     val status = Intent(context, ApkInstallReceiver::class.java)
@@ -218,7 +275,26 @@ object ApkInstaller {
         session = -1
         waiting = null
         confirm = null
+        confirmShown = false
+        handoff = null
+        handedOff = false
+        ApkUpdateProvider.withdraw()
+        staged?.let { runCatching { File(it.path).delete() } }
+        staged = null
         if (attached) nativeOnFailed(attempt, message)
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** The cache folder the native updater stages updates in. */
