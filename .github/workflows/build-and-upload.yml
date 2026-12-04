@@ -541,8 +541,8 @@ jobs:
             mv "${debs[0]}" "$artifact"
           fi
           # electron-builder writes prerelease dashes as "~", which dpkg sorts before
-          # the release. Dev builds (<stable>-dev-<date>-<sha>[-<rust sha>]) follow their stable
-          # base, so they become <stable>+dev.<date>.<commit time>.<sha>[.<rust sha>] to install
+          # the release. Dev builds (<stable>-dev-<date>-<sha>[-<run>]) follow their stable
+          # base, so they become <stable>+dev.<date>.<commit time>.<sha>[.<run>] to install
           # as upgrades, in order even for several builds on the same day.
           case "$VERSION_TO_USE" in
             *-dev-*)
