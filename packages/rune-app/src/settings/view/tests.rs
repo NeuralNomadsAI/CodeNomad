@@ -1165,14 +1165,21 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         rt.state.shared.borrow().transcript_error(),
         Some("remoteRestore.unreachable")
     );
-    let offline_tree = rt.accessibility_json().to_string();
+    let offline_tree = rt.accessibility_json();
+    let offline_text = offline_tree.to_string();
     assert!(
-        offline_tree.contains("\"role\":\"alert\"") && offline_tree.contains("Server unavailable"),
-        "transport_lost must render the connection error alert in Chat: {offline_tree}"
+        offline_text.contains("\"role\":\"alert\"") && offline_text.contains("Server unavailable"),
+        "transport_lost must render the connection error alert in Chat: {offline_text}"
     );
+    fn has_button(node: &Value, name: &str) -> bool {
+        (node["role"] == "button" && node["name"] == name)
+            || node["children"]
+                .as_array()
+                .is_some_and(|children| children.iter().any(|child| has_button(child, name)))
+    }
     assert!(
-        offline_tree.contains("\"name\":\"Retry\",\"role\":\"button\""),
-        "transport_lost must render the Retry button in Chat: {offline_tree}"
+        has_button(&offline_tree, "Retry"),
+        "transport_lost must render the Retry button in Chat: {offline_text}"
     );
 
     // BA79: preset grid places all preset tiles on a single row at wide desktop widths (>= 672 px
