@@ -140,13 +140,10 @@ mod tests {
     use crate::Phase;
     use rune::{Env, Mods, Runtime};
 
+    /// Rune's synthetic primary modifier: Command on macOS and iOS, Ctrl elsewhere.
     fn primary_mods() -> Mods {
-        // Rune's edit commands take Command on macOS and iOS, Ctrl elsewhere.
-        let apple = cfg!(any(target_os = "macos", target_os = "ios"));
         Mods {
-            ctrl: !apple,
             cmd: true,
-            logo: apple,
             ..Mods::default()
         }
     }
