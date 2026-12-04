@@ -15,7 +15,7 @@ function detectDownloadPlatform(nav) {
       : /^Mac/.test(legacy) || /Macintosh/.test(agent) ? 'macos'
         : /Linux/.test(legacy) || /Linux/.test(agent) ? 'linux' : null
   if (typeof desktop !== 'string') return null
-  // Windows on ARM runs the x64 build; no ChromeOS or ARM Linux build is offered.
+  // Windows on ARM runs the x64 build; ChromeOS and ARM Linux use the static table below.
   if (desktop === 'linux' && (/CrOS/.test(agent) || /\b(?:aarch64|arm\w*)\b/i.test(`${legacy} ${agent}`))) return null
   return desktop
 }

@@ -4610,6 +4610,12 @@
       "resolution": "external-dependency-requires-installed-contract"
     },
     {
+      "specifier": "solid-js",
+      "file": "packages/ui/src/components/workspace-html-preview.tsx",
+      "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
       "specifier": "@kobalte/core/select",
       "file": "packages/ui/src/components/worktree-selector.tsx",
       "line": 1,
@@ -6663,6 +6669,18 @@
     },
     {
       "specifier": "node:assert/strict",
+      "file": "packages/ui/src/lib/offline-html-frame.test.ts",
+      "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:test",
+      "file": "packages/ui/src/lib/offline-html-frame.test.ts",
+      "line": 2,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:assert/strict",
       "file": "packages/ui/src/lib/opencode-api.test.ts",
       "line": 1,
       "resolution": "external-dependency-requires-installed-contract"
@@ -7295,6 +7313,18 @@
       "specifier": "@opencode/client",
       "file": "packages/ui/src/lib/websearch-form.ts",
       "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:assert/strict",
+      "file": "packages/ui/src/lib/workspace-html-preview-document.test.ts",
+      "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:test",
+      "file": "packages/ui/src/lib/workspace-html-preview-document.test.ts",
+      "line": 2,
       "resolution": "external-dependency-requires-installed-contract"
     },
     {
@@ -14960,6 +14990,18 @@
       "resolution": "external-dependency-requires-installed-contract"
     },
     {
+      "specifier": "solid-js",
+      "file": "packages/ui/tests/browser/fixtures/workspace-html.tsx",
+      "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "solid-js/web",
+      "file": "packages/ui/tests/browser/fixtures/workspace-html.tsx",
+      "line": 2,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
       "specifier": "solid-js/web",
       "file": "packages/ui/tests/browser/fixtures/worktrees.tsx",
       "line": 1,
@@ -20415,6 +20457,36 @@
     },
     {
       "specifier": "node:assert/strict",
+      "file": "packages/ui/tests/browser/workspace-html-preview.test.ts",
+      "line": 1,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:test",
+      "file": "packages/ui/tests/browser/workspace-html-preview.test.ts",
+      "line": 2,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "playwright",
+      "file": "packages/ui/tests/browser/workspace-html-preview.test.ts",
+      "line": 3,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:path",
+      "file": "packages/ui/tests/browser/workspace-html-preview.test.ts",
+      "line": 8,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:url",
+      "file": "packages/ui/tests/browser/workspace-html-preview.test.ts",
+      "line": 9,
+      "resolution": "external-dependency-requires-installed-contract"
+    },
+    {
+      "specifier": "node:assert/strict",
       "file": "packages/ui/tests/browser/worktrees.test.ts",
       "line": 1,
       "resolution": "external-dependency-requires-installed-contract"
@@ -20742,7 +20814,7 @@
     "packages/ui/src/components/message-content-icons.ts": "a0abe0f586f52b62ec12209cfd4cdc9558b4e7ea14b82c4154b1affa43bf7ef6",
     "packages/ui/src/components/message-history-pagination.test.ts": "0792d49aea611b001a551d2ae0bd9688f5f4886f9b56598d064e477b72eed55b",
     "packages/ui/src/components/message-history-pagination.ts": "4ddeabf53474185930b4fa0af6d352f4ea0fabc4828477cb5dc418204a136e45",
-    "packages/ui/src/components/message-item.tsx": "ce118f1a9d45f74728914e8655b2d357073f048bc4e9b5b49df5dd36b38bae53",
+    "packages/ui/src/components/message-item.tsx": "7eae6633c26971cd7c1b0438005a22737b5489e31ee535b037ee5260844ba201",
     "packages/ui/src/components/message-part.tsx": "219462b6df7e30db707a846548ea6c3e4b4d723530f6febe9e6a3f8cebe31a3b",
     "packages/ui/src/components/message-section.tsx": "f9498f0d5f10836a7ed7b2a74946481870a897ac3561604727b0a756809ee2ad",
     "packages/ui/src/components/message-timeline-projection.test.ts": "4c72f0a4e628ce382efd6c816d5587e1a338f63bbf5f5a5a504ddf4fcd9c0ede",
@@ -20855,8 +20927,8 @@
     "packages/ui/src/components/panel-extensions/extension-manager-lifetime.test.ts": "377be8ae4c797c86b687883e9f9843c5ac64e27a8fa5ec3073176c5ab6cfc42f",
     "packages/ui/src/components/panel-extensions/extension-manager.tsx": "94a2ddfc368dd7dea63c13cb56666086e005f58edec9d8dec02c342abe7a8252",
     "packages/ui/src/components/panel-extensions/extension-name.tsx": "55d58f900623a79bd8ce1188cfd31cbff6562c815a624f9b7380f2109f473c62",
-    "packages/ui/src/components/panel-extensions/extension-panel.tsx": "49d3de41e28c54d436252d4c784bfe0d77bb0c844a68c529022521f7af8f3fd4",
-    "packages/ui/src/components/panel-extensions/frame-document.ts": "7da297c99147926bf84197ee376c3cf386e85cdbe23421bdb83145fc5ae0a360",
+    "packages/ui/src/components/panel-extensions/extension-panel.tsx": "3835b72b40f70dc11eca5d6fc15f91fb6d6a0264ad77d75889f058598ab8947f",
+    "packages/ui/src/components/panel-extensions/frame-document.ts": "c4f04479d27cd3c43896d04790c683e0752bd4d535e1465af5f00aefd56c0989",
     "packages/ui/src/components/panel-extensions/image-bounds.test.ts": "cee99c9eddb9489ef2001fce68692e2de42019cf2f8a1b1801ed12c058232474",
     "packages/ui/src/components/panel-extensions/image-bounds.ts": "d0184e793cc55911aefcf495ce95b76f68f3ef95cf7007ab2d6ab1470dabf316",
     "packages/ui/src/components/panel-extensions/use-panel-extensions.ts": "095d39e9fb1cd0c2ec0c40e70ccfd01e1ed24d1c70cc8fa05561386d1ea57aee",
@@ -21106,7 +21178,8 @@
     "packages/ui/src/components/window-close-button.tsx": "6792be8fec95b690ee496c89f29d4ec150644c5c377b55c9f84edb83f8a908c0",
     "packages/ui/src/components/workspace-file-editor.test.ts": "ad779aa4349328d98e57f92a0ebdb561735565ed470f0596fed97208ccbc59b4",
     "packages/ui/src/components/workspace-file-editor.ts": "3870f92068c5130f9ac9a794f6922eede3ed865daeefa785f5dcb822abd13386",
-    "packages/ui/src/components/workspace-file-view.tsx": "27482a19163ed5d98314327c985477bc275cdd2d02fa0d62415eadab2249d317",
+    "packages/ui/src/components/workspace-file-view.tsx": "484aa24dddccfdd2818ee0dc709d49a07f57ec718dc930628d5b4871f4521527",
+    "packages/ui/src/components/workspace-html-preview.tsx": "2dc9565db1841f6366b39f2b23d6d3c2a4c909116d530f0caf3f9390aca4e337",
     "packages/ui/src/components/worktree-selector.tsx": "2aba4328ee28cf0b17fb4492de1607564aea369f220c31c8f41bfeea784556b7",
     "packages/ui/src/images/CodeNomad-Icon.png": "0e39f5dd78b47af532c371a03a29196ffe89a83e8de0d4ab18c25ba1a51ba4b4",
     "packages/ui/src/images/CodeNomad-Logo-OnDark.svg": "d13801f7f9305a48ac4598dbeeb03ad2933b447c6c72150e1de39034525ae1c5",
@@ -21253,7 +21326,7 @@
     "packages/ui/src/lib/i18n/messages/de/folderSelection.ts": "a0cc56f970792e9e3f8e32afdf35099691ef26624c61969d41320ee217e9d2cd",
     "packages/ui/src/lib/i18n/messages/de/hotkeys.ts": "6f016872d6c507d53a6fd5f16e0497a6c24a65df5707cda31bf74710fd9c7d85",
     "packages/ui/src/lib/i18n/messages/de/index.ts": "97abe998a815f7a7753908e60a9df56b966cd6fe13c1e483def2dae05853189c",
-    "packages/ui/src/lib/i18n/messages/de/instance.ts": "7b90b4c5ffd43a4c41d2f32510e5da411827c447642f0a2cf341a98ec2cd863c",
+    "packages/ui/src/lib/i18n/messages/de/instance.ts": "6f9028cd49315f38230792dbf3a0c660a05c813396b293b12d8d429a6cd6f579",
     "packages/ui/src/lib/i18n/messages/de/integrations.ts": "8dcdb2c5d157827b40f1135521d1296d679c39c6d75528e3f67da6793b8450aa",
     "packages/ui/src/lib/i18n/messages/de/loadingScreen.ts": "ec5be186b59e635eac1071f57fe6a03004a9f8f333d9e97ed40f385cf249ee4a",
     "packages/ui/src/lib/i18n/messages/de/logs.ts": "99c4d9dd684ee71c7a9942ad63faf2042f643f12073131ee625838be8f796c47",
@@ -21283,7 +21356,7 @@
     "packages/ui/src/lib/i18n/messages/en/folderSelection.ts": "ec20b2053c1376c8b11ca6b5e135e490f8f2031de15e09be64c1575ebf6860ac",
     "packages/ui/src/lib/i18n/messages/en/hotkeys.ts": "53f8442243dabb1f0a30dc1ceccd58dd346d1ec02d65f96b3481210a61608b29",
     "packages/ui/src/lib/i18n/messages/en/index.ts": "f351c3274b4b35f946ac082aa9c9b28028e801aa268f55aa9068f05dae761dc2",
-    "packages/ui/src/lib/i18n/messages/en/instance.ts": "2ecbf87d0ca5ad5e7f46dbe3b8a6e5d35421fffdc17f48f696be7c83a897b36d",
+    "packages/ui/src/lib/i18n/messages/en/instance.ts": "bfdee3154fbec920fc7d001c312bae50d9a97d20ca1486b33b2d9ce2ffc4accc",
     "packages/ui/src/lib/i18n/messages/en/integrations.ts": "1f0308092447c0ad697e2a5d0a30a34baa0cb75e564a4c72295a1a5350ed572c",
     "packages/ui/src/lib/i18n/messages/en/loadingScreen.ts": "3c6465e9c38c5624a1c88cd59a30bbcb0b539e6801d8e743f3ef44e7f1fbd2b9",
     "packages/ui/src/lib/i18n/messages/en/logs.ts": "c2f8bf44ff1c1cfdbaa4ae8ac444d641d627b5572282416948808080068a7a3e",
@@ -21313,7 +21386,7 @@
     "packages/ui/src/lib/i18n/messages/es/folderSelection.ts": "7cab86f4e0a2dbfab601c46a8adaaf65b9f7e8a2e75227184fd46b9b4d221829",
     "packages/ui/src/lib/i18n/messages/es/hotkeys.ts": "42a5e5040c95b7ea735829d99c1ac1874883ea23b0a7114baea48fd712ddc4f3",
     "packages/ui/src/lib/i18n/messages/es/index.ts": "1fd06977f99be2fe7dcbdbe971cad0ce43830adecaee83c280ca789e8ac94260",
-    "packages/ui/src/lib/i18n/messages/es/instance.ts": "a0a511baa7a60ea60dc7410d05a80a69300e73aa289f8fe6bfec49bb40eec205",
+    "packages/ui/src/lib/i18n/messages/es/instance.ts": "08742d28892d9aae8c4f62b3be126c63f4f328b3d45bfcda679aa2574635f04b",
     "packages/ui/src/lib/i18n/messages/es/integrations.ts": "68495cdf97657e22ac1bcb3d5963eb9fed885bcacf8e252f3ae20e6982c2a560",
     "packages/ui/src/lib/i18n/messages/es/loadingScreen.ts": "b7693d859a736c32abcbc9dc0c32a264da512c6d3e5f8de2489559a1bdc264e1",
     "packages/ui/src/lib/i18n/messages/es/logs.ts": "b573b1a156ca0d7dfb950b7294770eb119b0845d16b7eea6547256e8d98b3bd7",
@@ -21343,7 +21416,7 @@
     "packages/ui/src/lib/i18n/messages/fr/folderSelection.ts": "800b198dfdf1389d99af188d2a1cbda91a7365455185a21822192c27820053b6",
     "packages/ui/src/lib/i18n/messages/fr/hotkeys.ts": "f555c7c43092212ca3815cb9c6c9a2aacdd3134af36fd0c539599addd1a5099d",
     "packages/ui/src/lib/i18n/messages/fr/index.ts": "801d453af143de43f9703f764b4a47d90757c3fd7511aceb7c8d6f2b98db52de",
-    "packages/ui/src/lib/i18n/messages/fr/instance.ts": "77ebb70d655d745015815c6f084f7b503d6806a46e1a7911c5c77fd403438e4b",
+    "packages/ui/src/lib/i18n/messages/fr/instance.ts": "d845ea4e35684aa3413b5c009977b00991239146b315835251ad7a39729e11d0",
     "packages/ui/src/lib/i18n/messages/fr/integrations.ts": "ee8719f4af022b9ae148a61769805e4e8723292747cd4d9b40ee1be231452c2e",
     "packages/ui/src/lib/i18n/messages/fr/loadingScreen.ts": "d9534a17b1f0a342c42352565701970892c4c8c1928469aa0f0b43c91a233ee1",
     "packages/ui/src/lib/i18n/messages/fr/logs.ts": "fbf08ac0ec1716fb73493fa308cbb4e289b0dc68cd2c0962b49b1f2394d283c8",
@@ -21373,7 +21446,7 @@
     "packages/ui/src/lib/i18n/messages/he/folderSelection.ts": "77f345de5a576d00773ff63341f5f1a8a34813197216526e0b5d1686a9e92fe0",
     "packages/ui/src/lib/i18n/messages/he/hotkeys.ts": "9ec50aa9ea2b4edbb77826b7bd026275bea1d36f9c64a9c39059c8d1e86acabe",
     "packages/ui/src/lib/i18n/messages/he/index.ts": "07d064a99978164fed1ba3b06d1d8d0acccdcc7af59b77482d69515f0b061289",
-    "packages/ui/src/lib/i18n/messages/he/instance.ts": "f9988cee270f4ee10a514daa9b0cc5e705236c833e139cee0ababe367a38f0b4",
+    "packages/ui/src/lib/i18n/messages/he/instance.ts": "2d36bcc186165b7550c900c0a39ba9847ee83c7768534f0c2ff74ff334596205",
     "packages/ui/src/lib/i18n/messages/he/integrations.ts": "de220ec1380f9ebc0071f22603dce57099bc1b3927a24be51938c12db4580cf2",
     "packages/ui/src/lib/i18n/messages/he/loadingScreen.ts": "d474bf35b5b736c58e65fa424337c732f127542b06b177d3ac16fb0c317b522e",
     "packages/ui/src/lib/i18n/messages/he/logs.ts": "f40fbe476cce03c65719b7f4a10bcb0fba1f0ff75cb56871f21fa9e6d3bf24d9",
@@ -21404,7 +21477,7 @@
     "packages/ui/src/lib/i18n/messages/ja/folderSelection.ts": "65aed57b37c6ca330f68ba3b0c85789cfff5420a5e732bd2227f63c6dc824d17",
     "packages/ui/src/lib/i18n/messages/ja/hotkeys.ts": "13ce9ac462b112d72242440f95cef5665c1ff668d1ebf973f2eb13c5613070fb",
     "packages/ui/src/lib/i18n/messages/ja/index.ts": "6254381ac0643d89326a53b18ba696bd2ea59dc2f479765eba77aeb2ef167314",
-    "packages/ui/src/lib/i18n/messages/ja/instance.ts": "b965581da6c3bb23af549711726b1e73b04f493af3b53b4ff7ba0b168bef4c32",
+    "packages/ui/src/lib/i18n/messages/ja/instance.ts": "c3ce8543a708432e00dc97777c3946f3b408213cd168b8cd373cca19fd0e1095",
     "packages/ui/src/lib/i18n/messages/ja/integrations.ts": "b2c37ff3d733bfbbb3b16a9efe2ca728992aeabf605e186857c4b4471134113b",
     "packages/ui/src/lib/i18n/messages/ja/loadingScreen.ts": "c9c072694cd64f78b2d3e53dd3df329d621488d9867febdc50084837e50809c3",
     "packages/ui/src/lib/i18n/messages/ja/logs.ts": "19cd71f31e25e2e5e27eeaa69cff4861bd3feb39c96fe2a4e35b11f65da0d8a4",
@@ -21438,7 +21511,7 @@
     "packages/ui/src/lib/i18n/messages/ne/folderSelection.ts": "54b0799130e5b218e5ac466a09495dc109ce5fc3894fa0bfeaacf1a5604627d8",
     "packages/ui/src/lib/i18n/messages/ne/hotkeys.ts": "71f759bed743746b1c0d53dac61ff484fb2f7e31788b04b320dc68ae370394e7",
     "packages/ui/src/lib/i18n/messages/ne/index.ts": "aaff33164d6460dd7fbb02b2413984417cc4061e475f7813fcd2ee7ca49c223f",
-    "packages/ui/src/lib/i18n/messages/ne/instance.ts": "45338413847010d648d8176cdaa0e1e6ae61ae78be342ba392be7045f37638d1",
+    "packages/ui/src/lib/i18n/messages/ne/instance.ts": "914979263a99fff9c97d1a62368b280c746d8f4807ed1200a82fb227a12554bb",
     "packages/ui/src/lib/i18n/messages/ne/integrations.ts": "52489cc1b5b03a9d5de50bb2b9387013130008f22ade0fe7af4265836505396a",
     "packages/ui/src/lib/i18n/messages/ne/loadingScreen.ts": "2cd3e3cab986a544c1eeefb15fd7062f5a2c8b56e94814744e5b5471fcbbe250",
     "packages/ui/src/lib/i18n/messages/ne/logs.ts": "ebad18b56d58f9c3caa73c8705be048ee6e72a40588b231f245af0f219269938",
@@ -21469,7 +21542,7 @@
     "packages/ui/src/lib/i18n/messages/ru/folderSelection.ts": "10c78dd5b211fd11b9c7b2654be9c469c675828ed41d112026140688121bcfac",
     "packages/ui/src/lib/i18n/messages/ru/hotkeys.ts": "ddf99ae53fe626b86e919e3a013949481dcb2954007dc91ad005aa1bd74316c8",
     "packages/ui/src/lib/i18n/messages/ru/index.ts": "ae69b59d829719b5b3d113c0f32114ae394f3ee796fc38c4f4d113163d273f8a",
-    "packages/ui/src/lib/i18n/messages/ru/instance.ts": "0eb5c1f05fcf31ae7bba768e7a93d784a0c101ffd65f9c6d16194db132a76fe1",
+    "packages/ui/src/lib/i18n/messages/ru/instance.ts": "de215ffc347a2ffafbed8dc55d265667bcc5148db91b132fbe392ae7a4c9f513",
     "packages/ui/src/lib/i18n/messages/ru/integrations.ts": "5f1db552f0d8ee7efe9a68fdce92995aa1273aa024fe7bb7ff17e7de5872d261",
     "packages/ui/src/lib/i18n/messages/ru/loadingScreen.ts": "449dd9e2e8e509443bbf8bf592d81457777cbcdc4073e53b9f95520db16736f2",
     "packages/ui/src/lib/i18n/messages/ru/logs.ts": "2757c603749c541e484f66a3be413954775016e6860ffcd5da3d1abc10dff292",
@@ -21499,7 +21572,7 @@
     "packages/ui/src/lib/i18n/messages/tr/folderSelection.ts": "6700303b29c9e5a2491c900366a6802c264abdd9b5dacf9520ea53dcb920be06",
     "packages/ui/src/lib/i18n/messages/tr/hotkeys.ts": "876f87158fe09befc6b45ce36a95d3875682b98057e71ae58091f4caafc59169",
     "packages/ui/src/lib/i18n/messages/tr/index.ts": "dd879a8454893d2b25b1fbbf09b7bcc46e917cc8784f3097a9c64d628b0b4878",
-    "packages/ui/src/lib/i18n/messages/tr/instance.ts": "9335251d35f933b2856e1bd3939052e59dbedc39efa2405871601a602a366e63",
+    "packages/ui/src/lib/i18n/messages/tr/instance.ts": "0cc2d95f7383a3a28ba48de1c27abe223716884071c36f973a876cefbdef89b7",
     "packages/ui/src/lib/i18n/messages/tr/integrations.ts": "7b780b1069cb4c7b1e1c8a1aaec17a1a66129f086e494a9dc0ef0087c4599182",
     "packages/ui/src/lib/i18n/messages/tr/loadingScreen.ts": "956fefee128ee4754df8b8fcc8a2df4f5a1c5f313b9eb462b9285107eb53c49f",
     "packages/ui/src/lib/i18n/messages/tr/logs.ts": "d1f15ff7485838591fd75ab312da33f0e0881f8b3af4d09169c67bf3649e227c",
@@ -21530,7 +21603,7 @@
     "packages/ui/src/lib/i18n/messages/zh-Hans/folderSelection.ts": "c3541be7e4ef54b183b558bac859499531acb1c2b0e9efed5ea17ef88a6d4d4e",
     "packages/ui/src/lib/i18n/messages/zh-Hans/hotkeys.ts": "fa5db8f489de9454543225f97dd09b59d5812301557f5b91e267665bd099fe4d",
     "packages/ui/src/lib/i18n/messages/zh-Hans/index.ts": "ce29fa71314af919e95275cf68026e9a97c6eae307f20266703a640e07307660",
-    "packages/ui/src/lib/i18n/messages/zh-Hans/instance.ts": "647054d11bdcd07963f614a6b3c95fde100bd8eb496b90b5a86066f91f3e4085",
+    "packages/ui/src/lib/i18n/messages/zh-Hans/instance.ts": "5da68930fd4cfcf70444eb3729f80e43fe2507798a87a79d07066b21325e56d8",
     "packages/ui/src/lib/i18n/messages/zh-Hans/integrations.ts": "7914b613f59c5440a65352771dcc3c0d48b0dae87cf1a5ca1213c2661923aaab",
     "packages/ui/src/lib/i18n/messages/zh-Hans/loadingScreen.ts": "a7a7a3c4b7adeca9b365dfdff37007bbc6cb44e453f2f5744655868fbefd8baa",
     "packages/ui/src/lib/i18n/messages/zh-Hans/logs.ts": "b079d4d1e99578139dae4ab67091fd5892bb06d4338ec75eb97bfb747a782232",
@@ -21695,6 +21768,8 @@
     "packages/ui/src/lib/notification-routing.test.ts": "19f3b69b774ed31ec54cc781838d4fd973a17bcec4c6aebd225d660a2fd9d14f",
     "packages/ui/src/lib/notification-routing.ts": "2dfceef57b13db18adc558553a65ac31f1ea73c0d35084fa74e92df76c042bb9",
     "packages/ui/src/lib/notifications.tsx": "453cb39e3a037c3b1e050cb9a96b85963f1de7bc4c7c685e8051918c249c0b05",
+    "packages/ui/src/lib/offline-html-frame.test.ts": "6c9a910388676d509fffff0909229717d618813d576c68a598ea4939e496edb3",
+    "packages/ui/src/lib/offline-html-frame.ts": "16a5770ee77d7af82cfc0b43ec40a7ca66d5ad07bbe5dabda89d235a8fa8973d",
     "packages/ui/src/lib/opencode-api.test.ts": "d8646fcebfe87d8d809f13c7cf415e885a499263edbbb43755b0e004a173ce77",
     "packages/ui/src/lib/opencode-api.ts": "103e9abbedf9a6eb709dd2b33096c9d62d207959423dbfeaf90d7f4678e79225",
     "packages/ui/src/lib/os-notifications.test.ts": "6fab148a42147e33c82fc301205ee0255eb88efbb3928f0daaa83b610a5664e4",
@@ -21797,6 +21872,8 @@
     "packages/ui/src/lib/web-tab-title.ts": "8cf9c04f6f7730e9f6c9b8791e6232a7381e0834f41b9de3a20835a114354265",
     "packages/ui/src/lib/websearch-form.test.ts": "b4ecd436f4bea2ee36fc2a0b8cfb5b510cd9699aba88e3215e6dc354124f4f88",
     "packages/ui/src/lib/websearch-form.ts": "c3e980eaad771637b1aa27be8305687c870d0c7ab51b55b018434a347cb83bf4",
+    "packages/ui/src/lib/workspace-html-preview-document.test.ts": "802fccbcab35819a8db07565a187ad8118c70f7db4ef715b8400a8afa8027dc2",
+    "packages/ui/src/lib/workspace-html-preview-document.ts": "e34d33662a5bd8df7e3c32e008212e88ab62a06d46c8fc6e7c654c1d78b30ae4",
     "packages/ui/src/lib/workspace-open.ts": "948fb5a5f2f53f19b9abb6534e65293631c3c1296dc5967b3b50b64ae1d4d41f",
     "packages/ui/src/main.tsx": "b622af753a3dd2d22605b66d93307ecd7a763257501ecad4baf4232baaee1482",
     "packages/ui/src/renderer/index.html": "f0eab9846af49ede982223802b24c60329c8a47d8e14d7c0f9211db3727d7663",
@@ -21924,8 +22001,8 @@
     "packages/ui/src/stores/message-v2/instance-store.ts": "988330038fd5c70da9cd9303f9e48526286065839f73e3036d47618d1222cf8c",
     "packages/ui/src/stores/message-v2/message-hydration-authority.test.ts": "65369d32b12344a433100682e411092a060c5e83bdbb62acf258da1454b03cff",
     "packages/ui/src/stores/message-v2/message-hydration-authority.ts": "a1b9ebb32dda1d1c6044a695aa82b12bfe99af46062227205a650e1abf533004",
-    "packages/ui/src/stores/message-v2/message-status.test.ts": "707cef4f84c0af4b8ad2ed1b27a80e4bdcae4072fb151040d591e85d6ad9d135",
-    "packages/ui/src/stores/message-v2/message-status.ts": "1e1c51c461eefab6301fe95dce1db862227e4e49b2b18aa254aced87486c4afe",
+    "packages/ui/src/stores/message-v2/message-status.test.ts": "fe87c6760e3c03c178bfec6e13066b49418fe6fd0af4bd7b52ea639b43663fff",
+    "packages/ui/src/stores/message-v2/message-status.ts": "201e2ea4c83bbada626d6fbb9f05ec608c83a6a0a3b7405fefcaadddda788d1c",
     "packages/ui/src/stores/message-v2/message-window.test.ts": "bdfd9a83b9a63ee525411ef26729384644de7ee22e0aa7046dbed9e3294a36ec",
     "packages/ui/src/stores/message-v2/message-window.ts": "afa4747a14955deb2b9b7850dc2dae3ab1930ca3021b84b414eae6b6835398df",
     "packages/ui/src/stores/message-v2/normalizers.test.ts": "3e37555a5853730405a5387e2ce74d4d2b421eb89c906f4e8ce2865b3868d7f9",
@@ -22308,7 +22385,7 @@
     "packages/ui/src/styles/panels/status-shells.css": "47dd94c0702cd12634119d2596881e88296c0aca649c8561e0f254b43b72413a",
     "packages/ui/src/styles/panels/status-tokens.css": "177f64aaa5be66dfef35586bca529d22738b26ecfaa2434159d1b1d082e194c7",
     "packages/ui/src/styles/panels/tabs.css": "72652cbfdf935c4294223f69a1c87e618d66d44b861fa1c997d3e0c130a25412",
-    "packages/ui/src/styles/panels/workspace-tree.css": "3edb1ba0706a75e0b896345f50fdf74757a1a0588f29860d52813efb83b7b65e",
+    "packages/ui/src/styles/panels/workspace-tree.css": "2ce83f811d164c3159e872ce88b2906ff0066b274e1c93c0b7a1fdbafb743366",
     "packages/ui/src/styles/tokens.css": "f8571dff5e168851bf3547d6ddae3884ef056f5e5f21f3e5d9bfd6b818fdd467",
     "packages/ui/src/styles/utilities.css": "fd1429c622d217121e5b8839a129f505d51251ca5ceb56c00dfdaaa0c5712ee5",
     "packages/ui/src/types/attachment.ts": "f724f6fd2540cba0125e911572fcd6b56ec61170108751a6d11060019c07ed9d",
@@ -22614,6 +22691,7 @@
     "packages/ui/tests/browser/fixtures/websearch.tsx": "a9e03e8344dcc6caee92024581c445c90c81d0d536668abbe3249b72264a34f6",
     "packages/ui/tests/browser/fixtures/window-zoom-electron.cjs": "a25bd884f71cb4b2a4e0c0e66247adb393644c5a8c0557d8eca614433e45fa17",
     "packages/ui/tests/browser/fixtures/workspace-file-refresh.tsx": "9bd85df94dd9d7363fbb56b158b09138ab6dc67a6ce9685c71211700f91692d0",
+    "packages/ui/tests/browser/fixtures/workspace-html.tsx": "f0994a30a28294a88d04277203a0f4402fc963dae7e2973997d072c0ef161cf2",
     "packages/ui/tests/browser/fixtures/worktrees.tsx": "6aaa681026961e35493b919019a65381601af258ac55ea835f045d3eabdfa47f",
     "packages/ui/tests/browser/full-source-copy.test.ts": "ad29cde29fee357be621672ef06cbae7beffb7face69a28634947ca804df1890",
     "packages/ui/tests/browser/git-changes-scale.test.ts": "cb00fd06c0124270cacb679a554c2707bd1ed3eb06bfb53432c283a44fe35dbf",
@@ -22776,7 +22854,7 @@
     "packages/ui/tests/browser/session-fork.test.ts": "732d57607680e84d3cb31899ce4c38650f150ea2ef7cea1b1d4493e888f79004",
     "packages/ui/tests/browser/session-goal.test.ts": "c5e09a8bdcc3d858ea210cab3229f88bc85627a45b78a5a74bc2312c0678f8ed",
     "packages/ui/tests/browser/session-interrupt.test.ts": "9bd7ae166f26ff2eee9a7cd57f72671ad98ee0c250b1ea7b041edb896199b275",
-    "packages/ui/tests/browser/session-rendering.test.ts": "73baf30e6b88a1530dfa5b535eda12abbb2e1c2d0676737f335711792265a9c1",
+    "packages/ui/tests/browser/session-rendering.test.ts": "e4e344ca91dc114660e1331d67d012d4aa69d4db1f1bf7a32d851fab8369782f",
     "packages/ui/tests/browser/session-retention-accounting.test.ts": "7c5a55ca7cb50cf5963c6976c8715a27dd69eabe29281be1d421cd3ddbcc0b1d",
     "packages/ui/tests/browser/session-search.test.ts": "ed12591ccd5497cc8c7e04161516f3b82d7d4869a46d88577b131b9a3130cb10",
     "packages/ui/tests/browser/session-status-clear.test.ts": "95e96e9718da81a2159ccc3887f0cee158e76b7ff9f762d21c10b57a7e373b92",
@@ -22812,6 +22890,7 @@
     "packages/ui/tests/browser/websearch-settings.test.ts": "848f6468d876d4374f25b501750fa7006d629fb5b19080dd5fe69046cca60d22",
     "packages/ui/tests/browser/websearch.test.ts": "50b45d7a3d6c580270438602a397d679bd3db33e0dbdd4891029ff5808633b1e",
     "packages/ui/tests/browser/workspace-file-refresh.test.ts": "1b73d4884a6346f28cdc74643fb3b3c73f3bf861772313cb7af11d305f2152c4",
+    "packages/ui/tests/browser/workspace-html-preview.test.ts": "a4b7b8990cae6adba90a63bb1bed067adb7fe71b5cf435a399f83ce4a82fbb17",
     "packages/ui/tests/browser/worktrees.test.ts": "bc2757db67033303ac3fbafa311c060698c7a87e123fb920004623b85e6bc98a",
     "packages/ui/tests/contracts/agent-memory-types.test.ts": "4b97090d6e1e4cf4abd917e61d2fbe6de85302fb1d16c2e9cc71b5ab8092bfa1",
     "packages/ui/tests/contracts/backend-async-inventory.ts": "9955974c5133c4985355e5d5f45704f4bdd5a241a32203ba45955454664e30cd",
@@ -22827,7 +22906,7 @@
     "scripts/rune/component-inventory-ast.mjs": "6f02aacf3502eb10a7e5118be3d50051df793df720451d134fc1479afc71148c",
     "scripts/rune/component-inventory.mjs": "4b66f9fbeb8a8b5b78731aa4cec8953261f243b2fa0a67754b073de0dd645078"
   },
-  "componentCount": 309,
+  "componentCount": 310,
   "modules": [
     {
       "source": "packages/ui/src/App.tsx",
@@ -22845,7 +22924,7 @@
     {
       "source": "packages/ui/src/components/action-overflow-menu.tsx",
       "sheet": "target/rune-inventory/components__action-overflow-menu.json",
-      "sheetSha256": "c671aa256680d5591de133b3a99a9ea507410e04de00c2cfd00ac6e2c0458927",
+      "sheetSha256": "11332660c9bc3a023c4c1bb5d69eb2fdbe173ccfa32fcf2b372ed62d5b98d82f",
       "components": [
         {
           "id": "packages/ui/src/components/action-overflow-menu.tsx#ActionOverflowMenu",
@@ -22998,7 +23077,7 @@
     {
       "source": "packages/ui/src/components/browser-frame.tsx",
       "sheet": "target/rune-inventory/components__browser-frame.json",
-      "sheetSha256": "f5c40f50e4f0528959ae0dbec5636ea6f1fc62273ab980d80de11ec5c9cbb07b",
+      "sheetSha256": "c87e8d07f6cbc555a186749380f2d78ad9157b00af33b9162b6806697736fba5",
       "components": [
         {
           "id": "packages/ui/src/components/browser-frame.tsx#BrowserFrame",
@@ -23006,7 +23085,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 308
+      "testReferenceCount": 309
     },
     {
       "source": "packages/ui/src/components/command-palette.tsx",
@@ -23211,7 +23290,7 @@
     {
       "source": "packages/ui/src/components/hidden-text.tsx",
       "sheet": "target/rune-inventory/components__hidden-text.json",
-      "sheetSha256": "e204eface066307ff23d28bdaf0f64db6fa448717368a9eb2d72062f34e8f2bd",
+      "sheetSha256": "97b0977b7e32c5c56789b957ca17a287246de883737e5d51b15faf9d5aa301e2",
       "components": [
         {
           "id": "packages/ui/src/components/hidden-text.tsx#HiddenTextNotice",
@@ -23224,7 +23303,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 130
+      "testReferenceCount": 131
     },
     {
       "source": "packages/ui/src/components/history-message-preview.tsx",
@@ -23495,7 +23574,7 @@
     {
       "source": "packages/ui/src/components/instance/shell/right-panel/tabs/FilesPanel.tsx",
       "sheet": "target/rune-inventory/components__instance__shell__right-panel__tabs__FilesPanel.json",
-      "sheetSha256": "e00fe5711acd42fe2234aec04e10744e31d8a4cd47ead40b95ecd80371e7ae08",
+      "sheetSha256": "05d4b9f073065c830ec36c473096b7714ad55d160c85c14089a4792c8c47b050",
       "components": [
         {
           "id": "packages/ui/src/components/instance/shell/right-panel/tabs/FilesPanel.tsx#FilesPanel",
@@ -23644,7 +23723,7 @@
     {
       "source": "packages/ui/src/components/load-error-state.tsx",
       "sheet": "target/rune-inventory/components__load-error-state.json",
-      "sheetSha256": "3d6494ac5281802cf40b6783d80a8dc9a0da1078cc9ef0cda3bd1dc3f1614f57",
+      "sheetSha256": "2689d607bf209e513a1310053e0d6aa0e5288300aaf7488d851d7ba334d332a5",
       "components": [
         {
           "id": "packages/ui/src/components/load-error-state.tsx#LoadErrorState",
@@ -23652,7 +23731,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 139
+      "testReferenceCount": 140
     },
     {
       "source": "packages/ui/src/components/locale-selector.tsx",
@@ -23670,7 +23749,7 @@
     {
       "source": "packages/ui/src/components/markdown.tsx",
       "sheet": "target/rune-inventory/components__markdown.json",
-      "sheetSha256": "c93b6dd83b136962bedb851bec2fc530641eb284408d165fcf63f799d23c0de5",
+      "sheetSha256": "fc671ea0fc68b9ff61cf74bf55cddd308dd5bf770e588712a8f9f67627d65dca",
       "components": [
         {
           "id": "packages/ui/src/components/markdown.tsx#Markdown",
@@ -23678,12 +23757,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 97
+      "testReferenceCount": 98
     },
     {
       "source": "packages/ui/src/components/mermaid-diagram.tsx",
       "sheet": "target/rune-inventory/components__mermaid-diagram.json",
-      "sheetSha256": "9d51fd30749e2b540d6687ef0d82b51fd463dff145828d9558590b6bb6e223ad",
+      "sheetSha256": "dc2ab1efc3a50afe84013d56f450dfa6c6d92e0342f925f30b1a2bd293d557b4",
       "components": [
         {
           "id": "packages/ui/src/components/mermaid-diagram.tsx#MermaidDiagram",
@@ -23691,7 +23770,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 97
+      "testReferenceCount": 98
     },
     {
       "source": "packages/ui/src/components/message-block.tsx",
@@ -23749,7 +23828,7 @@
     {
       "source": "packages/ui/src/components/message-item.tsx",
       "sheet": "target/rune-inventory/components__message-item.json",
-      "sheetSha256": "06709873d37c8c336a875d6a92dbdcf38201d82991b26d3c9e731c2f5f7ec1bc",
+      "sheetSha256": "7d90e2786b3f0bfabb706ed0c7ad8009082b90b44e3fb258c4a73b7e81c40d15",
       "components": [
         {
           "id": "packages/ui/src/components/message-item.tsx#MessageItem",
@@ -23762,7 +23841,7 @@
     {
       "source": "packages/ui/src/components/message-part.tsx",
       "sheet": "target/rune-inventory/components__message-part.json",
-      "sheetSha256": "56f3f1a3ab2349a88279363e5621723b642d2022f52ea7017a98e50f19bf8554",
+      "sheetSha256": "3293afed7ab2bd1e1587e7eaa2158a82e1ae748cd706bcacb4ac47f74b5441ad",
       "components": [
         {
           "id": "packages/ui/src/components/message-part.tsx#MessagePart",
@@ -24505,7 +24584,7 @@
     {
       "source": "packages/ui/src/components/panel-extensions/extension-panel.tsx",
       "sheet": "target/rune-inventory/components__panel-extensions__extension-panel.json",
-      "sheetSha256": "a0d1224347f6b1bf585b5aee0b4734ccc688c65102b37457c3139c9a5d513e00",
+      "sheetSha256": "c5d74555a81aca144e6afc2a82ba6fad252df21c6cafe2ea956077f41d04234c",
       "components": [
         {
           "id": "packages/ui/src/components/panel-extensions/extension-panel.tsx#ExtensionPanel",
@@ -25859,7 +25938,7 @@
     {
       "source": "packages/ui/src/components/speech-action-button.tsx",
       "sheet": "target/rune-inventory/components__speech-action-button.json",
-      "sheetSha256": "7ebb1e21b8a6c2066a085fac57477702e15ddaf70a8bfcd6a7c4e34d5dbf333c",
+      "sheetSha256": "71d23108ca1b561c967344ffa503daea926354dd5d056f7d320ead2c18126031",
       "components": [
         {
           "id": "packages/ui/src/components/speech-action-button.tsx#SpeechActionButton",
@@ -25960,7 +26039,7 @@
     {
       "source": "packages/ui/src/components/tool-call/diagnostics-section.tsx",
       "sheet": "target/rune-inventory/components__tool-call__diagnostics-section.json",
-      "sheetSha256": "434610fdb5d33b3ca63193635498964ab9793427883555756f823255b5a82abf",
+      "sheetSha256": "0167c44c03bb07ebe15a6eaff975e0abce99759078ccbd918e2937f6c7231eea",
       "components": [
         {
           "id": "packages/ui/src/components/tool-call/diagnostics-section.tsx#DiagnosticsPayloadAccess",
@@ -25968,7 +26047,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 131
+      "testReferenceCount": 132
     },
     {
       "source": "packages/ui/src/components/tool-call/diff-render.tsx",
@@ -26017,7 +26096,7 @@
     {
       "source": "packages/ui/src/components/tool-call/renderers/apply-patch.tsx",
       "sheet": "target/rune-inventory/components__tool-call__renderers__apply-patch.json",
-      "sheetSha256": "7fb4fec5648481a4950b3e28aecbda6fda73ce2979e7bb249f2587eeb077e941",
+      "sheetSha256": "0916764e337beefd168139836e82dd96c0ab1dcdbdb4cf44ec99ff9ca8f3991a",
       "components": [
         {
           "id": "packages/ui/src/components/tool-call/renderers/apply-patch.tsx#DiagnosticsInline",
@@ -26025,12 +26104,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 131
+      "testReferenceCount": 132
     },
     {
       "source": "packages/ui/src/components/tool-call/renderers/bash.tsx",
       "sheet": "target/rune-inventory/components__tool-call__renderers__bash.json",
-      "sheetSha256": "8a6b08e2434f0da74d8f07cbce726cf6efd302a2515761ee0c4e7f3ad4c7d808",
+      "sheetSha256": "fb18b089dd655cbf5661b37e0cf5048084287006fad667512cf8c582778efaad",
       "components": [
         {
           "id": "packages/ui/src/components/tool-call/renderers/bash.tsx#OutputReveal",
@@ -26053,12 +26132,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 130
+      "testReferenceCount": 131
     },
     {
       "source": "packages/ui/src/components/tool-call/renderers/task.tsx",
       "sheet": "target/rune-inventory/components__tool-call__renderers__task.json",
-      "sheetSha256": "7bd0db03a38a1a3f23c40711c89905f18ea90b4f1dae282bd17628f849a88474",
+      "sheetSha256": "ca2349f17f8c7febb432a5c6ceca48bc4d7d9ba7ead857971e3d41042b521de3",
       "components": [
         {
           "id": "packages/ui/src/components/tool-call/renderers/task.tsx#TaskToolCallRow",
@@ -26071,12 +26150,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 131
+      "testReferenceCount": 132
     },
     {
       "source": "packages/ui/src/components/tool-call/renderers/todo.tsx",
       "sheet": "target/rune-inventory/components__tool-call__renderers__todo.json",
-      "sheetSha256": "696ee56e021daa801750b84373ff52fd50cef0de75acf2e98c9eed698aaf885e",
+      "sheetSha256": "8e1c75295732923aede1bc2ff265d306f9ef14e18efc41f00b5bf1fc25feba31",
       "components": [
         {
           "id": "packages/ui/src/components/tool-call/renderers/todo.tsx#TodoStatusIcon",
@@ -26089,7 +26168,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 130
+      "testReferenceCount": 131
     },
     {
       "source": "packages/ui/src/components/transcript-filters.tsx",
@@ -26159,7 +26238,7 @@
     {
       "source": "packages/ui/src/components/window-close-button.tsx",
       "sheet": "target/rune-inventory/components__window-close-button.json",
-      "sheetSha256": "944559f0f6567521d05a60a74179785c94793c1643cd6cbde3c79d9c93c4e33c",
+      "sheetSha256": "02aa11557d11a0239716c478e02572bf8fd08e6d2a71437d7233a1f91cbde202",
       "components": [
         {
           "id": "packages/ui/src/components/window-close-button.tsx#WindowCloseButton",
@@ -26167,12 +26246,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 311
+      "testReferenceCount": 312
     },
     {
       "source": "packages/ui/src/components/workspace-file-view.tsx",
       "sheet": "target/rune-inventory/components__workspace-file-view.json",
-      "sheetSha256": "6b04b4f1fdcd379b4941cc6ea5c542a8229e7274923d8cc46f6546b6f9f09ffe",
+      "sheetSha256": "5db455a99507ad8566b106653fa1721854bbd33cc58344af6f70d56c4da0b7cb",
       "components": [
         {
           "id": "packages/ui/src/components/workspace-file-view.tsx#WorkspaceFileView",
@@ -26180,7 +26259,20 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 45
+      "testReferenceCount": 46
+    },
+    {
+      "source": "packages/ui/src/components/workspace-html-preview.tsx",
+      "sheet": "target/rune-inventory/components__workspace-html-preview.json",
+      "sheetSha256": "315f2f98123af23984c18de33a7eb3cd315d57a5532fb760386a05dadf19b634",
+      "components": [
+        {
+          "id": "packages/ui/src/components/workspace-html-preview.tsx#WorkspaceHtmlPreview",
+          "name": "WorkspaceHtmlPreview",
+          "status": "not-converted"
+        }
+      ],
+      "testReferenceCount": 46
     },
     {
       "source": "packages/ui/src/components/worktree-selector.tsx",
@@ -26211,7 +26303,7 @@
     {
       "source": "packages/ui/src/lib/i18n/index.tsx",
       "sheet": "target/rune-inventory/lib__i18n__index.json",
-      "sheetSha256": "8e3896eaa6ae7ce353282f99d0cf7b0617eb842a3fbe816fa4dafd9f09336e85",
+      "sheetSha256": "3517a2b36a3fd8f68fb082f170250bf7348121f5cc8dc730a0e5795e754a4c39",
       "components": [
         {
           "id": "packages/ui/src/lib/i18n/index.tsx#I18nProvider",
@@ -26219,12 +26311,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 356
+      "testReferenceCount": 357
     },
     {
       "source": "packages/ui/src/lib/theme.tsx",
       "sheet": "target/rune-inventory/lib__theme.json",
-      "sheetSha256": "f0bba76d1e2335ecd653f2ead37615d7cff845bd42a1e5e0f9ab6f4229d3aa76",
+      "sheetSha256": "e76c8066b41d06cfe88f1d37702bc313934831340a56dcb8a7e49ef8717b8b16",
       "components": [
         {
           "id": "packages/ui/src/lib/theme.tsx#ThemeProvider",
@@ -26232,7 +26324,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 134
+      "testReferenceCount": 135
     },
     {
       "source": "packages/ui/src/renderer/loading/main.tsx",
@@ -26263,7 +26355,7 @@
     {
       "source": "packages/ui/src/stores/instance-config.tsx",
       "sheet": "target/rune-inventory/stores__instance-config.json",
-      "sheetSha256": "75d54633181a572a3df6b93aa59ae34d7e79b9a7d9d0829e0be2c42a3c29d4e2",
+      "sheetSha256": "e3c1b9ca30cef90699d4ea09b9e9abc8e8b5c293d6642c2269dc64494fae955e",
       "components": [
         {
           "id": "packages/ui/src/stores/instance-config.tsx#InstanceConfigProvider",
@@ -26271,12 +26363,12 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 356
+      "testReferenceCount": 357
     },
     {
       "source": "packages/ui/src/stores/preferences.tsx",
       "sheet": "target/rune-inventory/stores__preferences.json",
-      "sheetSha256": "d07fe9dcbb6f6a20b768da58f79f39f3e2762f89b113d67e3dbe828f991ed7b3",
+      "sheetSha256": "94f86de840c4af3666e9c44d45a35bd8af055c9c35b42e630ae8ee85d415af4d",
       "components": [
         {
           "id": "packages/ui/src/stores/preferences.tsx#ConfigProvider",
@@ -26284,7 +26376,7 @@
           "status": "not-converted"
         }
       ],
-      "testReferenceCount": 356
+      "testReferenceCount": 357
     }
   ]
 }

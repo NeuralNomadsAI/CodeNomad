@@ -1,7 +1,7 @@
 {
   "language": "English",
   "search": { "label": "Search help", "clear": "Clear", "empty": "Search articles and headings.", "noResults": "No results for '{query}'. Try another term.", "failure": "Search could not load. Reload this page to retry, or use Help topics.", "loading": "Loading search…", "count": "{count} results" },
-  "release": { "published": "Version {version}, published {date}", "unavailable": "Version details are on the latest release page." },
+  "release": { "published": "Version {version}, published {date}", "publishedRune": "CodeNomad Rune {version}, published {date}", "unavailable": "Version details are on the latest release page." },
   "siteTitle": "CodeNomad help",
   "brand": "Help",
   "tagline": "An OpenCode workspace, across projects, sessions, and worktrees.",

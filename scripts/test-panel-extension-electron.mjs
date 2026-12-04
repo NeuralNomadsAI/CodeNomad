@@ -2,12 +2,13 @@
 // of createWindow (read from main.ts). No CodeNomad backend, profile or daemon is involved.
 import assert from "node:assert/strict"
 import { spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
+import { randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { runProbe } from "./panel-extension-native-probe.mjs"
+import { runProbe, runPreviewProbe } from "./panel-extension-native-probe.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const electronApp = path.join(root, "packages/electron-app")
@@ -43,6 +44,7 @@ function createWindowPreferences(source) {
   const preferences = {}
   for (const entry of topLevelEntries(source.slice(open + 1, close))) {
     if (entry === "...(saved ? { zoomFactor: saved.zoomFactor } : {})") continue // persisted zoom only
+    if (entry === "...(connectOnly ? { backgroundThrottling: false } : {})") continue // launch connections only
     const [, key, value] = /^(\w+):\s*([\s\S]+)$/.exec(entry) ?? []
     if (value === "true" || value === "false") preferences[key] = value === "true"
     else if (value === "!isMac") preferences[key] = process.platform !== "darwin"
@@ -50,8 +52,8 @@ function createWindowPreferences(source) {
     else if (key === "additionalArguments" && /^\[[\s\S]*\]$/.test(value)) {
       preferences.additionalArguments = topLevelEntries(value.slice(1, -1)).map(item => {
         if (/^"[^"]*"$/.test(item)) return JSON.parse(item)
-        assert.match(item, /^`[^`$]*\$\{windowId\}[^`$]*`$/, `Unrecognized createWindow additional argument: ${item}`)
-        return item.slice(1, -1).replace("${windowId}", windowId)
+        assert.match(item, /^`[^`$]*\$\{(windowId|automationInstance)\}[^`$]*`$/, `Unrecognized createWindow additional argument: ${item}`)
+        return item.slice(1, -1).replace("${windowId}", windowId).replace("${automationInstance}", automationInstance)
       })
     } else assert.fail(`Unrecognized createWindow webPreferences entry: ${entry}`)
   }
@@ -59,6 +61,7 @@ function createWindowPreferences(source) {
   return preferences
 }
 
+const automationInstance = randomUUID()
 const webPreferences = createWindowPreferences(await readFile(path.join(electronApp, "electron/main/main.ts"), "utf8"))
 const channels = [...new Set([...(await readFile(preload, "utf8")).matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map(match => match[1]))]
 assert.ok(channels.includes("cli:getStatus"), "The preload no longer exposes the positive control")
@@ -87,7 +90,7 @@ void app.whenReady().then(() => {
   delete env.NODE_OPTIONS
   // Some Linux test hosts disable unprivileged user namespaces; opt-in only.
   const sandboxArgs = process.platform === "linux" && process.argv.includes("--no-sandbox") ? ["--no-sandbox"] : []
-  const summary = await runProbe({ host: "Electron", apiVersion: 4, launch: async (url, mode) => {
+  const launch = async (url, mode) => {
     const config = path.join(directory, `${mode}.json`)
     await writeFile(config, JSON.stringify({ url, seconds: 8, channels, webPreferences }))
     const child = spawn(require("electron"), [entry, "--probe-config", config, `--user-data-dir=${path.join(directory, `profile-${mode}`)}`, ...sandboxArgs],
@@ -99,8 +102,10 @@ void app.whenReady().then(() => {
     const status = await new Promise((resolve, reject) => { child.on("error", reject); child.on("exit", resolve) }).finally(() => clearTimeout(timeout))
     assert.equal(status, 0, output)
     return output
-  } })
-  console.log(JSON.stringify({ webPreferences: { ...webPreferences, preload: path.relative(root, preload) }, ...summary }, null, 2))
+  }
+  const summary = await runProbe({ host: "Electron", apiVersion: 4, launch })
+  const preview = await runPreviewProbe({ host: "Electron", launch })
+  console.log(JSON.stringify({ webPreferences: { ...webPreferences, preload: path.relative(root, preload) }, ...summary, preview }, null, 2))
 } finally {
   await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 }

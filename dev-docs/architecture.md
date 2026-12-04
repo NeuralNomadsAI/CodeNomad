@@ -110,6 +110,18 @@ through `/api/workspaces/:id/sessions/:sessionId/permission-mode`. `ui/remote-ui
 before downloading: older servers keep their cached or bundled interface and expose
 the server-upgrade status. `ui/__tests__/remote-ui.test.ts` covers both sides of this boundary.
 
+A newer interface downloads and installs before the listeners start. The download
+is bounded to 30 seconds in total, and the install reports progress for every
+downloaded, hashed or extracted chunk and for every archive entry: 30 seconds
+without progress abandon it (`installIdleTimeoutMs`), remove the partial bundle
+and keep the cached or bundled interface with a warning. Each entry is read in
+full and a deflated entry inflates in one step bounded by the size the archive
+declares; a mismatched size rejects the install. The idle timer is referenced, so
+a step that lost its wake-up holds the process open until the install gives up.
+`shutdown.ts` `guardIncompleteStartup` covers the rest of startup: a drained event
+loop before `main` completes logs the interrupted phase and exits with status 1,
+where a clean stop exits with status 0.
+
 ## Client And Events
 
 `packages/ui/src/lib/sdk-manager.ts` uses `OpenCode.make()` and caches generated Promise clients by instance proxy path. `packages/ui/src/stores/opencode-client.ts` is the root-client authority; native directory/location fields select the worktree.

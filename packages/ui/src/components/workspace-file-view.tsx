@@ -13,6 +13,7 @@ import { createDebouncedRefresh, filesystemInvalidationVersion } from "../lib/fi
 import type { FilePreviewTarget } from "../stores/files-preview"
 import { Markdown } from "./markdown"
 import { MermaidDiagram } from "./mermaid-diagram"
+import { WorkspaceHtmlPreview } from "./workspace-html-preview"
 import { writeClientLayoutValue } from "../stores/client-state"
 import { readStoredEnum, RIGHT_PANEL_FILES_WORD_WRAP_KEY } from "./instance/shell/storage"
 import { decodeWorkspaceText, useWorkspaceFileEditor, workspaceFileFingerprint } from "./workspace-file-editor"
@@ -36,7 +37,8 @@ export function WorkspaceFileView(props: { instanceId: string; target: FilePrevi
   let pending = false
   const markdown = () => /\.(md|markdown)$/i.test(props.target.path)
   const mermaid = () => /\.mmd$/i.test(props.target.path)
-  const previewable = () => markdown() || mermaid()
+  const html = () => /\.(html|htm)$/i.test(props.target.path)
+  const previewable = () => markdown() || mermaid() || html()
   async function load() {
     if (!props.active || recovering() || (editor.dirty() && !editor.needsVerification()) || editor.saving()) return
     if (loading()) { pending = true; return }
@@ -131,7 +133,7 @@ export function WorkspaceFileView(props: { instanceId: string; target: FilePrevi
         <span title={props.target.directory}>{props.target.directory}<Show when={editor.dirty()}> · ●</Show><Show when={content()?.text === undefined || !editor.editable()}> · {t("filesPanel.readOnly")}</Show></span></div>
       <button class="file-viewer-toolbar-button" disabled={recovering() || loading() || editor.saving()} onClick={() => void explicitRefresh()}>{t("instanceShell.rightPanel.actions.refresh")}</button>
       <Show when={previewable() && content()?.text !== undefined}>
-        <button class="file-viewer-toolbar-button" onClick={() => setSource(!source())}>{t(source() ? mermaid() ? "markdown.mermaid.preview" : "instanceShell.filesShell.previewMarkdown" : "instanceShell.filesShell.showSource")}</button>
+        <button class="file-viewer-toolbar-button" onClick={() => setSource(!source())}>{t(source() ? mermaid() ? "markdown.mermaid.preview" : html() ? "instanceShell.filesShell.previewHtml" : "instanceShell.filesShell.previewMarkdown" : "instanceShell.filesShell.showSource")}</button>
       </Show>
       <Show when={content()?.text !== undefined && (!previewable() || source())}>
         <Show when={editor.editable()}>
@@ -152,12 +154,14 @@ export function WorkspaceFileView(props: { instanceId: string; target: FilePrevi
         <Show when={previewable() && !source()} fallback={<div class="git-diff-content"><Suspense>
           <MonacoFileViewer scopeKey={`${props.instanceId}:${props.target.directory}:workspace-editor`} path={props.target.path} content={editor.text()} wordWrap={wrap() ? "on" : "off"} readOnly={!editor.editable()} onContentChange={editor.change} onSave={value => { setError(null); void editor.save(value) }} />
         </Suspense></div>}>
-          <Show when={mermaid()} fallback={<div class="workspace-markdown" ref={element => {
+          <Show when={html()} fallback={<Show when={mermaid()} fallback={<div class="workspace-markdown" ref={element => {
             queueMicrotask(() => { if (element.isConnected) element.scrollTop = views.get(props.target)?.scrollTop ?? 0 })
           }} onScroll={event => views.set(props.target, { source: source(), scrollTop: event.currentTarget.scrollTop })}>
             <Markdown instanceId={props.instanceId} part={{ type: "text", text: editor.text() }} isDark={isDark()} escapeRawHtml />
           </div>}>
             <div class="workspace-mermaid"><MermaidDiagram code={editor.text()} isDark={isDark()} showSourceOnError /></div>
+          </Show>}>
+            <WorkspaceHtmlPreview html={editor.text()} title={props.target.path} onNavigate={() => setSource(true)} />
           </Show>
         </Show>
       </Show>
