@@ -46,7 +46,7 @@ impl Reader {
             return None;
         }
         let pending = self.fast_tail.as_ref()?;
-        if !pending.fence.preview_current() {
+        if !pending.fence.boundary().is_current() {
             self.fast_tail = None;
             return None;
         }
@@ -65,7 +65,10 @@ impl Reader {
             return None;
         }
         self.provisional = Some(pending.fence.boundary());
-        self.provisional_window = Some(Box::new(pending.fence));
+        // Keep the Stage-1 tail preview visible across normal streaming deltas until the live
+        // reader installs the authoritative window; HistoryFence still expires it on revert,
+        // prune, move or disconnect.
+        self.provisional_window = None;
         self.cached_preview = false;
         self.provisional_empty = false;
         self.fast_tail_preview = true;

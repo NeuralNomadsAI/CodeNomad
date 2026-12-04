@@ -880,3 +880,204 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
         .expect("historical around resume test timed out");
     });
 }
+
+#[test]
+fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_on_finish() {
+    use std::sync::atomic::AtomicUsize;
+
+    async fn send_frame(stream: &mut BufReader<tokio::net::TcpStream>, frame: &serde_json::Value) {
+        stream
+            .get_mut()
+            .write_all(format!("data: {frame}\n\n").as_bytes())
+            .await
+            .unwrap();
+        stream.get_mut().flush().await.unwrap();
+    }
+
+    run(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut backend =
+                Backend::unauthenticated(&format!("http://{}", listener.local_addr().unwrap()))
+                    .unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let (out, events) = bounded(64);
+            let (commands, input) = bounded(4);
+            let (demand_tx, observer) = demand::open();
+            let (content, snapshots) = bounded(32);
+            demand_tx.publish(None);
+            let task = tokio::spawn(crate::transport::run_backend_reading(
+                backend,
+                out,
+                input,
+                Arc::new(|| {}),
+                ReadingLane {
+                    demand: observer,
+                    events: content,
+                    connection: Default::default(),
+                    on_session_deleted: None,
+                    revoked: Default::default(),
+                },
+            ));
+
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut sse = BufReader::new(socket);
+            read_request_with_body(&mut sse).await.unwrap();
+            sse.get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                .await
+                .unwrap();
+            send_frame(
+                &mut sse,
+                &serde_json::json!({
+                    "type": "instance.eventStatus",
+                    "instanceId": "workspace",
+                    "status": "connected"
+                }),
+            )
+            .await;
+            while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
+
+            // Switch to a hot session (Target::Latest) while deltas arrive every 20 ms during a
+            // 100 ms window read — previously Fence::Live aborted this request repeatedly (499).
+            let generation = demand_tx.publish(Some(demand::Target::Latest));
+            let window_requests = Arc::new(AtomicUsize::new(0));
+            let (mut window_sock, route, body) = accept_window(&listener).await;
+            window_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert!(
+                route.contains("session-history/window") && body.contains("\"kind\":\"latest\""),
+                "unexpected request: {route} {body}"
+            );
+
+            // Stream 4 deltas while the HTTP window read is in flight (~100 ms total).
+            for (idx, chunk) in ["B", "C", "D", "E"].iter().enumerate() {
+                send_frame(
+                    &mut sse,
+                    &serde_json::json!({
+                        "type": "instance.event",
+                        "instanceId": "workspace",
+                        "event": {
+                            "id": format!("evt_overlap_{idx}"),
+                            "type": "session.text.delta",
+                            "data": {
+                                "sessionID": "session",
+                                "assistantMessageID": "msg_live",
+                                "delta": chunk
+                            }
+                        }
+                    }),
+                )
+                .await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+
+            // Answer the SAME in-flight HTTP request (proving it was NOT cancelled by deltas)
+            // and its accompanying session status read.
+            write_json(
+                &mut window_sock,
+                r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"msg_user","type":"user","text":"hello"},{"id":"msg_live","type":"assistant","content":[{"type":"text","text":"ABCDE"}]}]}"#,
+            )
+            .await;
+            let (mut status_sock, req, _) = accept_window(&listener).await;
+            assert!(
+                req.starts_with("GET /workspaces/workspace/instance/api/session/session"),
+                "unexpected status request: {req}"
+            );
+            write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
+
+            // Reader must immediately install the full window via ReaderSync without looping.
+            let sync_page = loop {
+                let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
+                if matches!(ev, Event::Inbox { .. }) {
+                    continue;
+                }
+                assert_eq!(seen_gen, generation);
+                match ev {
+                    Event::ReaderSync { page, .. } => break page,
+                    other => panic!("expected immediate ReaderSync on hot session, got {other:?}"),
+                }
+            };
+            assert_eq!(sync_page.rows.len(), 2);
+            assert_eq!(sync_page.rows[1].body, "ABCDE");
+            assert_eq!(window_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+            // A post-install live delta must flow immediately without duplicating the overlap
+            // deltas ("B".."E") that were already present in the SQLite snapshot.
+            send_frame(
+                &mut sse,
+                &serde_json::json!({
+                    "type": "instance.event",
+                    "instanceId": "workspace",
+                    "event": {
+                        "id": "evt_after_1",
+                        "type": "session.text.delta",
+                        "data": {
+                            "sessionID": "session",
+                            "assistantMessageID": "msg_live",
+                            "delta": "F"
+                        }
+                    }
+                }),
+            )
+            .await;
+            loop {
+                let (_, _, ev) = snapshots.recv().await.unwrap();
+                if matches!(ev, Event::Inbox { .. }) {
+                    continue;
+                }
+                match ev {
+                    Event::Text(id, crate::content::TextEvent::Delta { text, .. }) => {
+                        assert_eq!(id, "msg_live");
+                        assert_eq!(text, "F");
+                        break;
+                    }
+                    other => panic!("expected live post-install delta 'F', got {other:?}"),
+                }
+            }
+
+            // When execution finishes, a single quiescent reconcile runs and settles cleanly.
+            send_frame(
+                &mut sse,
+                &serde_json::json!({
+                    "type": "instance.event",
+                    "instanceId": "workspace",
+                    "event": {
+                        "id": "evt_done",
+                        "type": "session.execution.succeeded",
+                        "data": { "sessionID": "session" }
+                    }
+                }),
+            )
+            .await;
+            let (mut final_window, req, _) = accept_window(&listener).await;
+            assert!(req.contains("session-history/window"));
+            write_json(
+                &mut final_window,
+                r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"msg_user","type":"user","text":"hello"},{"id":"msg_live","type":"assistant","time":{"completed":20},"content":[{"type":"text","text":"ABCDEF"}]}]}"#,
+            )
+            .await;
+            let (mut final_status, _, _) = accept_window(&listener).await;
+            write_json(
+                &mut final_status,
+                r#"{"id":"session","time":{"busy":10,"idle":20}}"#,
+            )
+            .await;
+            loop {
+                let (_, _, ev) = snapshots.recv().await.unwrap();
+                if let Event::ReaderSync { page, .. } = ev {
+                    assert_eq!(page.rows[1].body, "ABCDEF");
+                    assert!(!page.running);
+                    break;
+                }
+            }
+
+            drop(demand_tx);
+            commands.send(Command::Close).await.unwrap();
+            task.await.unwrap().unwrap();
+            drop(sse);
+        })
+        .await
+        .expect("hot streaming session test timed out");
+    });
+}

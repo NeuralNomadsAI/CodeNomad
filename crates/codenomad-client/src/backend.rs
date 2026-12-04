@@ -546,37 +546,35 @@ impl Backend {
     /// authoritative window in parallel. Never claims emptiness; returns `None` when empty or
     /// invalidated.
     pub async fn prefetch_fast_tail(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
-        if !fence.placement.is_current() || fence.was_observed() && !fence.is_current() {
+        // Fence only on the structural HistoryFence (revert/prune/move/disconnect), not on
+        // live streaming deltas: Stage-1 fast_tail paints the bottom rows immediately while
+        // the live reader synchronizes the full authoritative window.
+        if !fence.placement.is_current() {
             return None;
         }
-        let read = async {
-            let response = self
-                .client
-                .get(format!(
-                    "{}workspaces/{}/instance/api/session/{}/message",
-                    self.base, self.workspace, self.session
-                ))
-                .query(&[
-                    ("limit", FAST_TAIL_LIMIT.to_string()),
-                    ("order", "desc".into()),
-                ])
-                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
-                .send()
-                .await
-                .ok()?
-                .error_for_status()
-                .ok()?;
-            let value = read_json_limited(response, history::WINDOW_BYTES)
-                .await
-                .ok()?;
-            PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
-        };
-        futures_lite::future::race(read, async {
-            fence.changed().await;
-            None
-        })
-        .await
-        .filter(|_| fence.placement.is_current())
+        let response = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/session/{}/message",
+                self.base, self.workspace, self.session
+            ))
+            .query(&[
+                ("limit", FAST_TAIL_LIMIT.to_string()),
+                ("order", "desc".into()),
+            ])
+            .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let value = read_json_limited(response, history::WINDOW_BYTES)
+            .await
+            .ok()?;
+        if !fence.placement.is_current() {
+            return None;
+        }
+        PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {

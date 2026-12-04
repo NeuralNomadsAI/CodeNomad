@@ -56,7 +56,7 @@ export function messageStorage(db: DatabaseSync) {
     }
     cache.set(db, known)
   }
-  return { table: known.table, bytes: (alias = "") => known!.split
+  return { table: known.table, split: known.split, bytes: (alias = "") => known!.split
     ? `${alias ? `${alias}.` : ""}codenomad_stored_bytes` : `length(CAST(${alias ? `${alias}.` : ""}data AS BLOB))` }
 }
 

@@ -441,6 +441,9 @@ pub(crate) async fn run_with_reading_fenced(
             connection_closed = false;
             epoch += 1;
             reader.fence = 0;
+            reader.overlap_fence = None;
+            reader.overlap_snapshot_ids.clear();
+            reader.streaming_reconcile = false;
             reader.repairs = 0;
             reader.settlement_reads = 0;
             wire = make_wire();
@@ -1525,6 +1528,34 @@ pub(crate) async fn run_with_reading_fenced(
                     let id = native["data"]["assistantMessageID"]
                         .as_str()
                         .unwrap_or_default();
+                    let in_overlap = match reader.overlap_fence {
+                        Some(cap) if v <= cap => true,
+                        Some(_) => {
+                            reader.overlap_fence = None;
+                            reader.overlap_snapshot_ids.clear();
+                            false
+                        }
+                        None => false,
+                    };
+                    if in_overlap
+                        && matches!(kind, "session.text.delta" | "session.reasoning.delta")
+                        && reader.overlap_snapshot_ids.contains(id)
+                    {
+                        continue;
+                    }
+                    if reader.streaming_reconcile
+                        && reader.dirty
+                        && reader.owed_tools.is_empty()
+                        && reader.owed_synthetics.is_empty()
+                        && reader.owed.is_empty()
+                        && reader.execution_settlement == 0
+                        && (kind.starts_with("session.text.")
+                            || kind.starts_with("session.reasoning.")
+                            || kind.starts_with("session.tool.")
+                            || kind.starts_with("session.step."))
+                    {
+                        reader.quiet = Instant::now() + Duration::from_millis(1500);
+                    }
                     match kind {
                         "session.step.started" => {
                             reader.execution_settlement = 0;
@@ -1563,7 +1594,7 @@ pub(crate) async fn run_with_reading_fenced(
                             }
                             if let Some(prior) = reader.resident.iter().find(|row| row.id == id) {
                                 if !can_restart(prior) {
-                                    if !reader.dirty && reader.repairs < 3 {
+                                    if !in_overlap && !reader.dirty && reader.repairs < 3 {
                                         reader.repairs += 1;
                                         reader.dirty = true;
                                         reader.quiet = Instant::now() + Duration::from_millis(100);
