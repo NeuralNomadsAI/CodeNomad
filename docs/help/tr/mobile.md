@@ -16,7 +16,7 @@ Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
 3. **Sunucu adresi veya bağlantısı** alanına bir eşleştirme bağlantısı veya güvenilir HTTPS sunucu URL'si girerek bağlanın.
 
-Dosya eklemek veya kaydetmek sistemin dosya seçicisini açar. iPhone uygulaması gömülü önizlemeleri göstermez, QR kodu taramaz ve kendini güncellemez; ses özellikleri ve sistem bildirimleri kullanılamaz.
+Cihazdan dosya eklemek veya bir indirmeyi ya da raporu kaydetmek sistemin dosya seçicisini açar. iPhone uygulaması gömülü önizlemeleri göstermez, QR kodu taramaz ve kendini güncellemez; ses özellikleri ve sistem bildirimleri kullanılamaz.
 
 ## Bir telefon veya tabletten bağlanın {#connect}
 
