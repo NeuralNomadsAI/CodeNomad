@@ -258,7 +258,7 @@ pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
         .children(cells.map(|cell| col().role("cell").w(108.0).center().child(cell)))
 }
 
-pub(super) fn checkbox_box(checked: bool, disabled: bool) -> El {
+pub(crate) fn checkbox_box(checked: bool, disabled: bool) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);

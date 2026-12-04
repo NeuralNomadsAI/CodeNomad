@@ -75,7 +75,7 @@ pub use shell::{
     narrow_frame, narrow_pane, pane, render, save_warning_spec, spec, stacked_controls,
     with_legacy_scale, with_stacked,
 };
-use tables::checkbox_box;
+pub(crate) use tables::checkbox_box;
 pub use tables::{
     checkbox_cell, checkbox_leading, checkbox_table_header_with_info, checkbox_table_row,
     setting_table_frame, setting_table_header, setting_table_row_with_icon, shortcut_row,
