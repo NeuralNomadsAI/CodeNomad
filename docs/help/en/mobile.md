@@ -6,7 +6,7 @@ Continue work on your CodeNomad backend host from a phone or tablet using either
 
 1. Download and install the signed Android `arm64` APK from CodeNomad releases.
 2. Connect using the built-in QR scanner next to **Server address or link** (which handles both initial pairing and re-pairing), or paste a pairing link or trusted HTTPS server URL.
-3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. The app closes once the update is installed; open it again.
+3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. Some phones, such as Xiaomi with HyperOS, open Android's installer instead, which asks you to confirm each update. The app closes once the update is installed; open it again.
 
 Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.
 

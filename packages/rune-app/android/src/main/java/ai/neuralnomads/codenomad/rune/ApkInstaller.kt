@@ -5,7 +5,9 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -52,7 +54,8 @@ object ApkInstaller {
     private var confirmShown = false
     /** The system installer's page, to open once the activity is in front. */
     private var handoff: Intent? = null
-    private var handedOff = false
+    /** The attempt whose APK the system installer has; its result settles it. */
+    private var handedOff = -1L
 
     fun onCreate(activity: Activity) {
         this.activity = WeakReference(activity)
@@ -70,13 +73,17 @@ object ApkInstaller {
     fun onResume(activity: Activity) {
         this.activity = WeakReference(activity)
         resumed = true
-        if (handedOff) {
-            // Back from the system installer with this process still running: nothing was installed.
-            handedOff = false
-            fail("The update was not installed")
-            return
-        }
         proceed(activity)
+    }
+
+    /**
+     * The system installer's answer for [REQUEST_CODE], from the activity that opened it. An
+     * installed update ends this process first, so any answer that arrives means it was not.
+     */
+    fun onInstallResult(resultCode: Int) {
+        if (handedOff != attempt) return
+        handedOff = -1L
+        fail(if (resultCode == Activity.RESULT_CANCELED) "Install cancelled" else "The update was not installed ($resultCode)")
     }
 
     fun onPause(activity: Activity) {
@@ -99,7 +106,7 @@ object ApkInstaller {
             confirm = null
             confirmShown = false
             handoff = null
-            handedOff = false
+            handedOff = -1L
             staged = null
             waiting = Waiting(path, sha256, asked = false)
             val current = activity?.get()
@@ -125,17 +132,23 @@ object ApkInstaller {
                 val current = activity?.get()
                 if (resumed && current != null) proceed(current)
             }
-            PackageInstaller.STATUS_SUCCESS -> session = -1
-            // HyperOS aborts an app's own install session before any confirmation
-            // ("INSTALL_FAILED_ABORTED: Permission denied"); its package installer still takes the APK.
-            // An abort after the confirmation page showed is the user's cancel.
-            PackageInstaller.STATUS_FAILURE_ABORTED -> if (confirmShown) {
-                fail(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install cancelled")
-            } else {
+            PackageInstaller.STATUS_SUCCESS -> {
                 session = -1
-                handOff()
+                confirm = null
             }
-            else -> fail(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed ($status)")
+            else -> {
+                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                // HyperOS refuses an app's own install session before any confirmation with this
+                // exact abort; its package installer still takes the APK. Any other end, a user's
+                // cancel on the confirmation page included, ends the attempt.
+                if (status == PackageInstaller.STATUS_FAILURE_ABORTED && !confirmShown && message == HYPEROS_REFUSAL) {
+                    session = -1
+                    confirm = null
+                    handOff()
+                } else {
+                    fail(message ?: "Install failed ($status)")
+                }
+            }
         }
     }
 
@@ -151,9 +164,18 @@ object ApkInstaller {
                 if (attempt != ofAttempt) return@post
                 if (!same) return@post fail("The update APK changed after verification")
                 val uri = ApkUpdateProvider.publish(context, apk)
-                handoff = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                @Suppress("DEPRECATION")
+                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+                    .setDataAndType(uri, MIME_APK)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                // Only a system app may receive the APK: no third-party handler gets the grant.
+                val installer = context.packageManager
+                    .queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
+                    .firstOrNull { it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+                    ?.activityInfo
+                    ?: return@post fail("No system package installer")
+                handoff = intent.setClassName(installer.packageName, installer.name)
                 val current = activity?.get()
                 if (resumed && current != null) proceed(current)
             }
@@ -170,8 +192,14 @@ object ApkInstaller {
         }
         handoff?.let { intent ->
             handoff = null
-            handedOff = true
-            launch(activity, intent)
+            handedOff = attempt
+            try {
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent, REQUEST_CODE)
+            } catch (e: RuntimeException) {
+                handedOff = -1L
+                fail(e.message ?: e.javaClass.simpleName)
+            }
             return
         }
         val pending = waiting ?: return
@@ -277,7 +305,7 @@ object ApkInstaller {
         confirm = null
         confirmShown = false
         handoff = null
-        handedOff = false
+        handedOff = -1L
         ApkUpdateProvider.withdraw()
         staged?.let { runCatching { File(it.path).delete() } }
         staged = null
@@ -299,6 +327,11 @@ object ApkInstaller {
 
     /** The cache folder the native updater stages updates in. */
     private const val STAGING = "codenomad-rune-updates"
+
+    /** [CodeNomadActivity.onActivityResult] request code of the system installer's page. */
+    const val REQUEST_CODE = 0x5258
+    private const val MIME_APK = "application/vnd.android.package-archive"
+    private const val HYPEROS_REFUSAL = "INSTALL_FAILED_ABORTED: Permission denied"
 
     private external fun nativeAttach(cacheDir: String)
     private external fun nativeOnFailed(attempt: Long, message: String)

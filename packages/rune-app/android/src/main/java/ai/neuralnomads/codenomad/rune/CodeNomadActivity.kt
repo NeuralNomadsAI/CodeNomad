@@ -135,6 +135,10 @@ class CodeNomadActivity : RuneActivity() {
     @Suppress("DEPRECATION")
     @Deprecated("Matches RuneActivity.onActivityResult to stay free of AndroidX.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == ApkInstaller.REQUEST_CODE) {
+            ApkInstaller.onInstallResult(resultCode)
+            return
+        }
         if (requestCode == REQUEST_CODE_QR_SCAN) {
             val requestId = pendingQrRequestId
             pendingQrRequestId = null
