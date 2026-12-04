@@ -20883,7 +20883,7 @@
     "packages/ui/src/components/mission-reader-body.tsx": "e664525c644458b10e9725d378239265f34419a23687cfdc8107cef2b01674c7",
     "packages/ui/src/components/mission-reader-locales.test.ts": "a71dc844a52ff80898cd0cca0ccd903874a190d471644fc67ffc9e9409fab76b",
     "packages/ui/src/components/mission-reader-number.tsx": "d6a6d73025660f58e7d5c702401547f707fd5386cde1e17e9bb6d5888802095e",
-    "packages/ui/src/components/mission-reader.tsx": "e5e9c3f2074c9966cc79e87e6b64e3d4c61e69678b1d78fce7acf10baa8b378f",
+    "packages/ui/src/components/mission-reader.tsx": "c45cab0a7598a54b8a25f9655b547152e9443352b98a1f91831cf14a46856cd2",
     "packages/ui/src/components/mission-recovery-button.tsx": "91f6642b8318d5244283039bcc4db55cd9bd1c01829fb220be6d29019229c351",
     "packages/ui/src/components/mission-report-prose.tsx": "fda058a7d274e217bd806ccbad1544a8b24260b51c70c9d4e986ae7d0be4e1a1",
     "packages/ui/src/components/mission-repository-fields.tsx": "210c70d58b5ed09ef69399d2d1ae29c2eb28fc30f04af4d7b0141315941d86e6",
@@ -21304,7 +21304,7 @@
     "packages/ui/src/lib/hooks/use-foreground-refresh.ts": "6bec521b3d3d433d682396a24007baffc435953abe71fc5412551bb6130df327",
     "packages/ui/src/lib/hooks/use-global-cache.ts": "e9dc6dd7102000bd726ffb06983a91be0046d0bf24d022d80f332fb481f2fb6e",
     "packages/ui/src/lib/hooks/use-instance-metadata.test.ts": "2b508ebdda8c4a5fcd8d46fcf22f6aad8cc7bd66494e82a050b47afd62675788",
-    "packages/ui/src/lib/hooks/use-instance-metadata.ts": "9c9e01e92be61e3430ee390b492144b54583aa72fc56a692ca22ab0a31f2869f",
+    "packages/ui/src/lib/hooks/use-instance-metadata.ts": "479b27a662b795b88772b20af3987591ec61bbac5e328aa9a2e605c153a802b3",
     "packages/ui/src/lib/hooks/use-live-voice-conversation.ts": "3eae91d007dc00068da8e3f10a216c53300ad576e9877bd6a2c45a979fabf087",
     "packages/ui/src/lib/hooks/use-remote-server-profiles.ts": "7b0dcb3757348450be551287d985cc940d1543de0dac735850c477f797ebfefe",
     "packages/ui/src/lib/hooks/use-speech.ts": "f25e4d22c034b218fe109fc897204f3d1102cb3a58bec17b4a4a026813beb38d",
@@ -21824,7 +21824,7 @@
     "packages/ui/src/lib/sdk-manager.test.ts": "9697afb61e16f81b0ce2ebab4ff5fe735d1613cec93ccfe32064bc5e8d4e0623",
     "packages/ui/src/lib/sdk-manager.ts": "827ec12be6a66815038d06ad0b2c9cf10e469b3e94155a07aa1c4db983ca1147",
     "packages/ui/src/lib/server-events-lifecycle.test.ts": "eec246beec53caadb72ad15e1b147bd6b407bc5c0c4c74a68a635479a8adfccb",
-    "packages/ui/src/lib/server-events.ts": "55b39152b38f0346db4d26033e67ca28301dbea65b7f59de8a4a4d75a61e3cf2",
+    "packages/ui/src/lib/server-events.ts": "1432c3e4871605c9761b56d59e19680a38d72d38480d67fa74ccc1e85fef11a4",
     "packages/ui/src/lib/server-meta.test.ts": "f5d25cff155d30842c938f5ebd82502c217df8e8a828471b8d62a1031b53f786",
     "packages/ui/src/lib/server-meta.ts": "db7bd3a3f6667110fae25d05831495d74ed34ccc4801b511ca027cbf533bef2b",
     "packages/ui/src/lib/session-search.ts": "4ee29519c8e7b06b59e73a4ef983091c093d0024a02e5502169a6ebe71216cca",
@@ -22062,8 +22062,8 @@
     "packages/ui/src/stores/opencode-data-round-boundary.test.ts": "3f9130fcc0e3166da43edf5aad2c619642df4d715ae7154f54ddfb7a351e1f39",
     "packages/ui/src/stores/opencode-data-settlement.test.ts": "488accd4f7f9ec70fb106ba1dceb4057785b38686c1a6e10801f2e43d9a6f0eb",
     "packages/ui/src/stores/opencode-data-trailing-read.test.ts": "b1dbd109b05903719b8aa8be7b9b28c51403dbdf455cac89e47b73ade38d87f6",
-    "packages/ui/src/stores/opencode-data.test.ts": "5855cb013ad664917b6986b80c2b20c6646c89c0348fc20316b97cc4036ac5dc",
-    "packages/ui/src/stores/opencode-data.ts": "e16c4eec0df049d947f52b9c3701cf9b22b03eee6711e43d8ad2711ff2be3d70",
+    "packages/ui/src/stores/opencode-data.test.ts": "3ab5a9cb92b11e3558e0ba7c008907611e8b402dc2659b104f5861e36e93e8fc",
+    "packages/ui/src/stores/opencode-data.ts": "4e8a337e5a8bf25ed8c3d9fbc1d8134b9c3906089275904b15e77d2dffafd46d",
     "packages/ui/src/stores/opencode-inbox-rebinding.test.ts": "4effe667dab83e03048810ae3877f4ef750d439ecfc6e0b6d5e1fe10522418c9",
     "packages/ui/src/stores/opencode-projection-frame.test.ts": "a9a7177d63b89112b3004100a27af8a3be88da99aba92e9f9f25d2e436a80b82",
     "packages/ui/src/stores/opencode-projection-frame.ts": "9acd8c24776e11c76e995763450a0a231d5893c402bcf9e0c86aea3149aab9c6",
@@ -22312,14 +22312,14 @@
     "packages/ui/src/styles/components/tab-scroll.css": "889149af00b063b4902301a5dfffae93b2f6a8f32649e2ad425a97932b8571ee",
     "packages/ui/src/styles/components/theme-scheme-settings.css": "a2b08b28baf73292e89729376b5e0a83f4b96eb921b4f995cb497d8a107ae1fd",
     "packages/ui/src/styles/components/theme-scheme-swatches.css": "b87dae0cd852168f31f654b44a7e5efff48bbadcaf424a8307bc57e8bbd8c5c1",
-    "packages/ui/src/styles/components/toast-history.css": "2a0b96bf1fa33b6fbde0ed37d12d32f2b2fbdb3c030af5f1d2f44f9b72975656",
+    "packages/ui/src/styles/components/toast-history.css": "84e838012af286970c9a51cf2600e50e92be170f781731e6e6cb33593deccb34",
     "packages/ui/src/styles/components/transcript-filters.css": "3dc4eff91046767f23c9a579e535fca5529b63cf6f99b4bb2778bce60360ae6d",
     "packages/ui/src/styles/components/usage-dashboard.css": "be5ae40e1d46dbb0d85440146d3905f2665ebba7a14e435a6a82adc632abd0f7",
     "packages/ui/src/styles/components/usage-metrics.css": "df551e69ed9dddd46fd61f0237b70dff10be0361d63aa60fbaf89768f87bf734",
     "packages/ui/src/styles/components/websearch-settings.css": "e90b18ca3cb0bd6a30a27ff3f331a936808b86b9596370906a682423d84c26d1",
     "packages/ui/src/styles/components/window.css": "8822d4ca58809457be862473895d96f41fb5ff66509eee8e613785e950999026",
     "packages/ui/src/styles/controls.css": "dec22749dcd99face0a0f540946006dec6ff0556d0185d7472fc8815e3f14008",
-    "packages/ui/src/styles/markdown.css": "2b5c5a6b33ec437951d8acf7c1da1f231287905cc60022851c0557fbadc554f2",
+    "packages/ui/src/styles/markdown.css": "d39b93960e24326770cb3c74b75bc121cfc08d7818169adebf817b04cf299fd5",
     "packages/ui/src/styles/messaging.css": "827ce7714f2c374baf200445406488c3aba5488810de61a30ea8ef08c87245d8",
     "packages/ui/src/styles/messaging/delete-overlays.css": "ec2f533cff61dd85f871884e5ff4195b6e1be87337cc2aa44557602a5a8600bb",
     "packages/ui/src/styles/messaging/hidden-message-parts.css": "e8a9026b16b1a4d4bf895debeeef14d8537e081a3aa60433a3eef618d4a1d123",
@@ -22424,7 +22424,7 @@
     "packages/ui/tests/browser/backend-parity.test.ts": "35c90334483bf64d11eddbb9e9d1eb402dcedc8deff57e13e0303fc0d190cd65",
     "packages/ui/tests/browser/backend-preferences.test.ts": "9f178014446626a3c552e438817b92165f17a598afe5ea247f41ccb2f8e7173e",
     "packages/ui/tests/browser/backend-preview-routing.test.ts": "0fb94eeac33e2a475ba5dd59e85cd4bc3f8500dae45b78ce1faff133e5c3f752",
-    "packages/ui/tests/browser/backend-registry.test.ts": "e23ce832cdba31ca0de3ec8085c54b8e72102a87571591f553023cb61749a72c",
+    "packages/ui/tests/browser/backend-registry.test.ts": "8675b077c0729f9f5345bea9940dbcb3db33662101d43a8a2dc976a54981f666",
     "packages/ui/tests/browser/backend-relay-eventsource.test.ts": "c8a4ac9df763295ca2bdbc6759e99855a8de711420c1ecb68b8dd1b39bc032a2",
     "packages/ui/tests/browser/backend-usage-routing.test.ts": "55cc82e5a3208700b4cf3d97b6350ef2331c556b285822b5283883ef8d139daf",
     "packages/ui/tests/browser/background-shells.test.ts": "3da8eb7ced76037e2d7a51d0ba8faeab0ef7950cf016da4e1aac3a56e9d762b9",
@@ -22557,8 +22557,8 @@
     "packages/ui/tests/browser/fixtures/markdown-latest-request.tsx": "08a4aae09beb79074bae510f09bff2775ac6c1f2e3d4b1dce4ad749f1671fae0",
     "packages/ui/tests/browser/fixtures/markdown-loopback-link.tsx": "c617bba06abb0238f479e14c3aefdb0c60cbb620ef08afc78afa1ba72b780a7e",
     "packages/ui/tests/browser/fixtures/markdown-session-links.tsx": "5b41a4ac5de7992e9d124cce2a8b03f5b39675ebd40b349d035a4c444ea8ec57",
-    "packages/ui/tests/browser/fixtures/mcp-motion.tsx": "501dbdceda9f6914a9836d3666c407056ee45f08d91c668afdf8a7eca99f6373",
-    "packages/ui/tests/browser/fixtures/mermaid.tsx": "901c021d493c8819b2756c94276ea50df7e1ba6863ee8ece87864a8b287d0be0",
+    "packages/ui/tests/browser/fixtures/mcp-motion.tsx": "fbed73b4067d75caa58dcc1f531d6148a668557b2cc0a86562089ea04a8ef796",
+    "packages/ui/tests/browser/fixtures/mermaid.tsx": "2b38dddbb7452ea36acc4ccc404698ff327c005c2c61ca4a8991bfcde4dd9b35",
     "packages/ui/tests/browser/fixtures/message-scroll-switch.tsx": "be4a34200274c45190cb21434458f8a5fd88ae290321da5e3f68722ac1ff0f9c",
     "packages/ui/tests/browser/fixtures/message-scroll.tsx": "40273ed4ec07e41e1758b8ce94669f3977f3c2e09410b28cb62c75d8b7096e48",
     "packages/ui/tests/browser/fixtures/mission-cleanup-backend.ts": "79d18b5d6e917d0db15ec3de50fcc4a2fe3f666cf3b5147f6c8a8111c0f0011f",
@@ -22682,7 +22682,7 @@
     "packages/ui/tests/browser/fixtures/tool-images.tsx": "2eac684424eee7ed275001ecb453203eafb78cc789276eaea9f3600821a484b2",
     "packages/ui/tests/browser/fixtures/tool-reprojection.tsx": "c1ae270c0615bb9658b7b3df24489a4a13efd073f139f3cab3e8744cf380bd9f",
     "packages/ui/tests/browser/fixtures/ui-settings.ts": "94b1ea6b9420fe4359252531dab4b1009a2fe14771244af90a50d4ababcf6873",
-    "packages/ui/tests/browser/fixtures/undo.tsx": "3634c45d419f2f033aac6eece7f8526904464aca4a7fda75499c15cf526d96ed",
+    "packages/ui/tests/browser/fixtures/undo.tsx": "28e2eb46fa2597bc2241b783679827ed6196726c7fba1600bada37658376e66a",
     "packages/ui/tests/browser/fixtures/usage-metrics.tsx": "27f084f06734a408501ed011e840b07ffaf1eec8d6d2d4c97d1f3653139b4fcf",
     "packages/ui/tests/browser/fixtures/user-html.tsx": "f4b38eb16892209b2ec7ee0787e44a6ce6e4e76977cce025340e8ab0608d892c",
     "packages/ui/tests/browser/fixtures/view-menu-electron.cjs": "83d6ad7e2e5253c37226f54c0fac651aae588ab5de2501713424d7b684a875c7",
@@ -22725,7 +22725,7 @@
     "packages/ui/tests/browser/markdown-latest-request.test.ts": "81fc22f32fcc0eca17102597ee1b1a3e466fda7e4b7cc5ed07052ff638740b0c",
     "packages/ui/tests/browser/markdown-loopback-link.test.ts": "d80a2a83e796e0a35079e1417096091903a7e6d62b5a7effb5cb0e318dbc272b",
     "packages/ui/tests/browser/markdown-session-links.test.ts": "03bcbe6ed40ef09647a73f4fb1ab1ff83e7551ea333ceeaf7fed651136f9f84e",
-    "packages/ui/tests/browser/mcp-motion.test.ts": "7516545678d8d4e3338dda1931def7a7ba03e295d20dd35400ce0ff1ccdb39cf",
+    "packages/ui/tests/browser/mcp-motion.test.ts": "721248b1b1625fe4772c87c26e2cdbbc94cec86a458c5c7b9eaf5f6059559b55",
     "packages/ui/tests/browser/mermaid.test.ts": "6479f09dcb43b1319cbba0faf78010896dfbf9fa068f628b2855ddabc90e9215",
     "packages/ui/tests/browser/message-scroll.test.ts": "e3e70ede91607bfd87a30411b3660fc488b45fc9cd684c0a375e105935cc18eb",
     "packages/ui/tests/browser/mission-actions.ts": "947141dde4719d18bd56fa0b22043bbc66aa99a45174696568df42a9e97ca765",
@@ -22747,7 +22747,7 @@
     "packages/ui/tests/browser/mission-lifecycle-navigation.test.ts": "8edf78448a8b86c7c03ab1e084a6beae1df239d619271484b651fbb3f91799cd",
     "packages/ui/tests/browser/mission-lifecycle-revision.test.ts": "4b00964de5308f3b5129deb5e30c9b7e7870c6a199165f61d83eb7d689f6fb22",
     "packages/ui/tests/browser/mission-list-item.test.ts": "9902039252fcd919bdd1870df6894a68f5dfa4b81c4e3ac21224bfd181744355",
-    "packages/ui/tests/browser/mission-native-family.test.ts": "866d2c736d6af505b5b52139b26189161acb934e222434187da078311e7f6ace",
+    "packages/ui/tests/browser/mission-native-family.test.ts": "fdcc42664a5c50ccc84bfe2b61e99aee3236bc2b731ac37976f58d2d03600b25",
     "packages/ui/tests/browser/mission-navigation.test.ts": "70cf288ab21c8ee1a0021d82992e31e4604ce36b5fb65ffcff41075382ec3a16",
     "packages/ui/tests/browser/mission-panel-focus.test.ts": "d4f0767ba0851bf24ed3c9d82ffdff42e61b8f2e10973dde50746a7b050d593f",
     "packages/ui/tests/browser/mission-panel-geometry.test.ts": "d0afbbe0316127eb471d1572a4a695ed380c77714dc847c8422cf1bc28abba8b",
@@ -22897,7 +22897,7 @@
     "packages/ui/tests/contracts/local-backend-fixture.ts": "94a32625dfb1534c8c5c82a16fac2f8b9648d883cceb17ef190d75bfb6b8ddc5",
     "packages/ui/tests/contracts/mission-defaults.test.ts": "a699ffa8604f0414282c16eb694ab4fe53466456984ebd06a1ca85ae979833f9",
     "packages/ui/tests/contracts/mission-panel-field-lifetime.test.ts": "6f14bbe0e0be60d05ce013c032dcee5315b8a42d0dd79f892ff0da72348436bb",
-    "packages/ui/tests/contracts/mission-panel-inventory.test.ts": "9ce7eb31ad23c1a805328b98719eb10e32c2d8c2324c0a12373cf438f649441f",
+    "packages/ui/tests/contracts/mission-panel-inventory.test.ts": "0af63857ee90df0207279706591d7c666773119b6f7c347bf62ad65d9cd84c01",
     "packages/ui/tests/contracts/mission-task-page-read.test.ts": "dce69750c09120ba3f57978406bca6fd44e0492e7347683063e4f4afca371653",
     "packages/ui/tests/test-support/backend.ts": "aa09863a0927917c3d5ac5006b174131f9dc374ea2556e03dd44ab83da50526b",
     "packages/ui/tests/test-support/deferred.ts": "6a560081cca4ce04d235dd637ff02efe107cc0b2a34e6143574ec9b88a0aba1c",
@@ -23615,7 +23615,7 @@
     {
       "source": "packages/ui/src/components/instance/shell/right-panel/tabs/StatusTab.tsx",
       "sheet": "target/rune-inventory/components__instance__shell__right-panel__tabs__StatusTab.json",
-      "sheetSha256": "4134956f09860c0f88dcae68630ce1cf1369aad9601701aea88ed778f73a4169",
+      "sheetSha256": "bca230aff95177f6a9d8c6001717af0185aaecf85179c1d84f23059b834417fe",
       "components": [
         {
           "id": "packages/ui/src/components/instance/shell/right-panel/tabs/StatusTab.tsx#SortableStatusSection",
@@ -23749,7 +23749,7 @@
     {
       "source": "packages/ui/src/components/markdown.tsx",
       "sheet": "target/rune-inventory/components__markdown.json",
-      "sheetSha256": "fc671ea0fc68b9ff61cf74bf55cddd308dd5bf770e588712a8f9f67627d65dca",
+      "sheetSha256": "feee904bbfbc917ce56639ee0e09bd999afab6ca3475226917f1d374775efd5c",
       "components": [
         {
           "id": "packages/ui/src/components/markdown.tsx#Markdown",
@@ -23929,7 +23929,7 @@
     {
       "source": "packages/ui/src/components/mission-comparison-report.tsx",
       "sheet": "target/rune-inventory/components__mission-comparison-report.json",
-      "sheetSha256": "93b4ab5aa5cb95841cf6a0d0a481c3278a25357ac21b7df3a164525ae23029ca",
+      "sheetSha256": "eaa6fb3fad326955f89673c24a13609078373c0dc65d9c11dd6bbf8d2379aab0",
       "components": [
         {
           "id": "packages/ui/src/components/mission-comparison-report.tsx#MissionComparisonVerdict",
@@ -23947,7 +23947,7 @@
     {
       "source": "packages/ui/src/components/mission-decision-report.tsx",
       "sheet": "target/rune-inventory/components__mission-decision-report.json",
-      "sheetSha256": "3ebe690ea86ef77895f3ce5b5f95e4e5aedfcc1a47c80c3f130d6a72ddfc646c",
+      "sheetSha256": "e78b2a7156a3182cc80f0286f24b7652babd0eeabf2ea42559bb357c3741707f",
       "components": [
         {
           "id": "packages/ui/src/components/mission-decision-report.tsx#MissionDecisionReport",
@@ -24061,7 +24061,7 @@
     {
       "source": "packages/ui/src/components/mission-native-execution.tsx",
       "sheet": "target/rune-inventory/components__mission-native-execution.json",
-      "sheetSha256": "c5339fcaadc53943b16b40b12862936c9087fec57f6e966058dc994ddae2c88c",
+      "sheetSha256": "e78259fe0fff1d0ca28c12c4dd99cc1a07e00f5d6ef8c64c76ccebf3c7ee546b",
       "components": [
         {
           "id": "packages/ui/src/components/mission-native-execution.tsx#MissionReportNotification",
@@ -24079,7 +24079,7 @@
     {
       "source": "packages/ui/src/components/mission-overview-details.tsx",
       "sheet": "target/rune-inventory/components__mission-overview-details.json",
-      "sheetSha256": "ee4b9a42b798ab16b49c1586d67adbeb7c679919ba91c69dfdef3dc71250a512",
+      "sheetSha256": "b649005a61f9548b8d2d3e02cdb917f5fe99d43661319181f9e8c2450ef28d9f",
       "components": [
         {
           "id": "packages/ui/src/components/mission-overview-details.tsx#MissionOverviewDetails",
@@ -24115,7 +24115,7 @@
     {
       "source": "packages/ui/src/components/mission-panel-paging.tsx",
       "sheet": "target/rune-inventory/components__mission-panel-paging.json",
-      "sheetSha256": "8241b516561ca6384cb5a966d5f62a53d35bca98297a0fa2fdf2f201163f883b",
+      "sheetSha256": "87d3c1ff16fe75b631e3b483bb64bb28912604ad1d831d41f7b7d1385d96f756",
       "components": [
         {
           "id": "packages/ui/src/components/mission-panel-paging.tsx#MissionPanelPaging",
@@ -24146,7 +24146,7 @@
     {
       "source": "packages/ui/src/components/mission-playbook-reader.tsx",
       "sheet": "target/rune-inventory/components__mission-playbook-reader.json",
-      "sheetSha256": "501ace594bdcb4c9b443dea2e9ff2b4a930c04d23e5b6f65efccc0e543e0f336",
+      "sheetSha256": "52c52f018d485221a04e203fecd6d0a19b1c8891fe555433941a7eab75e246f5",
       "components": [
         {
           "id": "packages/ui/src/components/mission-playbook-reader.tsx#MissionPlaybookReader",
@@ -24211,7 +24211,7 @@
     {
       "source": "packages/ui/src/components/mission-reader-body.tsx",
       "sheet": "target/rune-inventory/components__mission-reader-body.json",
-      "sheetSha256": "874007abfa71d3c81e910cf1e193eda544a5ccaf0a6ec7065d4872e62d58b158",
+      "sheetSha256": "6a9669eddcbf0db81b37915e730e00b128b0fb6b371b21c7006c5e0dfc52f78a",
       "components": [
         {
           "id": "packages/ui/src/components/mission-reader-body.tsx#MissionBodyPending",
@@ -24237,7 +24237,7 @@
     {
       "source": "packages/ui/src/components/mission-reader.tsx",
       "sheet": "target/rune-inventory/components__mission-reader.json",
-      "sheetSha256": "bac8c9bacdca25b5d266a815e8e6f4ab3a0d58ae5494b9a2f45b6b967642b953",
+      "sheetSha256": "bf433b9935271ec85ada97725fd26484c6eb1a3bfea6184976dd91b0e3700f7f",
       "components": [
         {
           "id": "packages/ui/src/components/mission-reader.tsx#MissionReaderSection",
@@ -24418,7 +24418,7 @@
     {
       "source": "packages/ui/src/components/mission-task-reader.tsx",
       "sheet": "target/rune-inventory/components__mission-task-reader.json",
-      "sheetSha256": "47abe2a20b6f6a738ce0a057aecb1da05a8b977c3818b8f7c7134f5ae6fc6ba6",
+      "sheetSha256": "f28ce7d8269e5fb4144b6148aba496f43c6abc2a4cf98ad77af9559d7c360811",
       "components": [
         {
           "id": "packages/ui/src/components/mission-task-reader.tsx#MissionTaskReader",
@@ -25237,7 +25237,7 @@
     {
       "source": "packages/ui/src/components/session/session-goal-line.tsx",
       "sheet": "target/rune-inventory/components__session__session-goal-line.json",
-      "sheetSha256": "ce82ff4c71841bf8fecf3bacc2496aeb1c71abad08e1d08dbb5058d25c1639cc",
+      "sheetSha256": "5b45cf096383ecdf46c553f3d34e8666edb6e32c9f89491da84a0946fdbc4048",
       "components": [
         {
           "id": "packages/ui/src/components/session/session-goal-line.tsx#SessionGoalLine",
@@ -25250,7 +25250,7 @@
     {
       "source": "packages/ui/src/components/session/session-view.tsx",
       "sheet": "target/rune-inventory/components__session__session-view.json",
-      "sheetSha256": "46e0c877704427b868e3e986f15bdf2af365cb700f1a4ccbc19244e3f00aabcb",
+      "sheetSha256": "3d7d33f2a6c0cfac6cbc7547ca6c3d301a62fe07e5383439ccb9f262698efd4c",
       "components": [
         {
           "id": "packages/ui/src/components/session/session-view.tsx#SessionView",
@@ -26003,7 +26003,7 @@
     {
       "source": "packages/ui/src/components/toast-history-panel.tsx",
       "sheet": "target/rune-inventory/components__toast-history-panel.json",
-      "sheetSha256": "800a352abb9c43666d4ecfe2a8c7558c1c4d0202ca7f1827307fc122fa377479",
+      "sheetSha256": "e5077aeabd5e120b8c11fcb9f41818a794e7660405e9f5fdd27754050218896c",
       "components": [
         {
           "id": "packages/ui/src/components/toast-history-panel.tsx#ToastHistoryPanel",
@@ -26251,7 +26251,7 @@
     {
       "source": "packages/ui/src/components/workspace-file-view.tsx",
       "sheet": "target/rune-inventory/components__workspace-file-view.json",
-      "sheetSha256": "5db455a99507ad8566b106653fa1721854bbd33cc58344af6f70d56c4da0b7cb",
+      "sheetSha256": "82de35b1a86a475f7db349986b49aed768484562f61e23915eaa67da2436d45b",
       "components": [
         {
           "id": "packages/ui/src/components/workspace-file-view.tsx#WorkspaceFileView",
@@ -26303,7 +26303,7 @@
     {
       "source": "packages/ui/src/lib/i18n/index.tsx",
       "sheet": "target/rune-inventory/lib__i18n__index.json",
-      "sheetSha256": "3517a2b36a3fd8f68fb082f170250bf7348121f5cc8dc730a0e5795e754a4c39",
+      "sheetSha256": "44779c96d709e1c4e2eebff688173a505027dbe97f22a2928a896c273f1f37f6",
       "components": [
         {
           "id": "packages/ui/src/lib/i18n/index.tsx#I18nProvider",
@@ -26316,7 +26316,7 @@
     {
       "source": "packages/ui/src/lib/theme.tsx",
       "sheet": "target/rune-inventory/lib__theme.json",
-      "sheetSha256": "e76c8066b41d06cfe88f1d37702bc313934831340a56dcb8a7e49ef8717b8b16",
+      "sheetSha256": "e8a5ff36f32a49b5cce37162076d7784174e74ccf4576fb56f72eb53de99d86b",
       "components": [
         {
           "id": "packages/ui/src/lib/theme.tsx#ThemeProvider",
@@ -26368,7 +26368,7 @@
     {
       "source": "packages/ui/src/stores/preferences.tsx",
       "sheet": "target/rune-inventory/stores__preferences.json",
-      "sheetSha256": "94f86de840c4af3666e9c44d45a35bd8af055c9c35b42e630ae8ee85d415af4d",
+      "sheetSha256": "a107752d7349c0b1f3b4cb458f50e0e100bd95449b299f475121f62dbdd205c8",
       "components": [
         {
           "id": "packages/ui/src/stores/preferences.tsx#ConfigProvider",
