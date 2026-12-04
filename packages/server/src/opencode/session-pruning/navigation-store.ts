@@ -16,7 +16,6 @@ const YIELD_EVERY = 16
 const FILTER_SCAN_BATCH = 256
 const FILTER_MAX_SCAN = 16384
 const KNOWN_CONCRETE_TOOLS = new Set<string>(WINDOW_FILTER_TOOLS.filter(t => t !== "other"))
-const VISIBLE_TEXT_SQL = "length(trim(coalesce(json_extract(value,'$.text'),''),char(32,9,10,13)))>0"
 
 function toolBucket(name: unknown): string {
   if (typeof name !== "string") return "other"
@@ -42,43 +41,53 @@ function expandConcreteToolNames(buckets: Iterable<string>): string[] {
   return names
 }
 
-function buildKeepSql(filter: WindowFilter): string {
+function buildVisiblePartPredicates(filter: WindowFilter, jsonCol: string, typeExpr: string): string[] {
   const hiddenSet = new Set<string>(filter.hideTools ?? [])
   const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
+  const visibleText = `length(trim(coalesce(json_extract(${jsonCol},'$.text'),''),char(32,9,10,13)))>0`
   const visibleParts: string[] = [
-    `(json_extract(value,'$.type')='text' AND coalesce(json_extract(value,'$.synthetic'),0)=0 AND coalesce(json_extract(value,'$.ignored'),0)=0 AND ${VISIBLE_TEXT_SQL})`,
+    `(${typeExpr}='text' AND coalesce(json_extract(${jsonCol},'$.synthetic'),0)=0 AND coalesce(json_extract(${jsonCol},'$.ignored'),0)=0 AND ${visibleText})`,
     hideTask
-      ? "json_extract(value,'$.type') IN ('file','skill','shell')"
-      : "json_extract(value,'$.type') IN ('file','skill','shell','subagent_report')",
+      ? `${typeExpr} IN ('file','skill','shell')`
+      : `${typeExpr} IN ('file','skill','shell','subagent_report')`,
   ]
   if (!filter.hideReasoning) {
-    visibleParts.push(`(json_extract(value,'$.type')='reasoning' AND ${VISIBLE_TEXT_SQL})`)
+    visibleParts.push(`(${typeExpr}='reasoning' AND ${visibleText})`)
   }
   visibleParts.push(
-    "(json_extract(value,'$.type')='tool' AND (json_extract(value,'$.state.status') IS NULL OR json_extract(value,'$.state.status') IN ('pending','running','streaming')))",
+    `(${typeExpr}='tool' AND (json_extract(${jsonCol},'$.state.status') IS NULL OR json_extract(${jsonCol},'$.state.status') IN ('pending','running','streaming')))`,
   )
   if (!filter.hideAllTools) {
-    const rawName = "coalesce(json_extract(value,'$.name'),json_extract(value,'$.tool'),'')"
+    const rawName = `coalesce(json_extract(${jsonCol},'$.name'),json_extract(${jsonCol},'$.tool'),'')`
     if (hiddenSet.size === 0) {
-      visibleParts.push("json_extract(value,'$.type')='tool'")
+      visibleParts.push(`${typeExpr}='tool'`)
     } else if (hiddenSet.has("other")) {
       const visibleBuckets = WINDOW_FILTER_TOOLS.filter(t => t !== "other" && !hiddenSet.has(t))
       const visibleNames = expandConcreteToolNames(visibleBuckets)
       if (visibleNames.length > 0) {
         const list = visibleNames.map(n => `'${n}'`).join(",")
-        visibleParts.push(`(json_extract(value,'$.type')='tool' AND ${rawName} IN (${list}))`)
+        visibleParts.push(`(${typeExpr}='tool' AND ${rawName} IN (${list}))`)
       }
     } else {
       const hiddenNames = expandConcreteToolNames(hiddenSet)
       if (hiddenNames.length > 0) {
         const list = hiddenNames.map(n => `'${n}'`).join(",")
-        visibleParts.push(`(json_extract(value,'$.type')='tool' AND ${rawName} NOT IN (${list}))`)
+        visibleParts.push(`(${typeExpr}='tool' AND ${rawName} NOT IN (${list}))`)
       } else {
-        visibleParts.push("json_extract(value,'$.type')='tool'")
+        visibleParts.push(`${typeExpr}='tool'`)
       }
     }
   }
-  const assistantKeep = `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${visibleParts.join(" OR ")}))`
+  return visibleParts
+}
+
+function buildKeepSql(filter: WindowFilter, split = false): string {
+  const hiddenSet = new Set<string>(filter.hideTools ?? [])
+  const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
+  const inlineParts = buildVisiblePartPredicates(filter, "value", "json_extract(value,'$.type')")
+  const assistantKeep = split
+    ? `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (${buildVisiblePartPredicates(filter, "p.data", "p.type").join(" OR ")})) OR (coalesce(json_array_length(data,'$.content'),0)>0 AND EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")})))`
+    : `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")}))`
   return `CASE
     WHEN type IN ('user','compaction','shell') THEN 1
     WHEN type='system' THEN ${filter.hideSystem ? 0 : 1}
@@ -121,6 +130,7 @@ function addUsageFromRow(
 function computePriorTurnUsage(
   db: DatabaseSync,
   table: string,
+  split: boolean,
   where: string,
   params: SQLInputValue[],
   afterSeq: number | undefined,
@@ -128,14 +138,26 @@ function computePriorTurnUsage(
 ): Record<string, unknown> | undefined {
   const gapClause = afterSeq === undefined ? "AND seq < ?" : "AND seq > ? AND seq < ?"
   const gapArgs: SQLInputValue[] = afterSeq === undefined ? [beforeSeq] : [afterSeq, beforeSeq]
-  const skipped = db.prepare(
-    `SELECT type,data FROM ${table} WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
-  ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown }>
+  const skipped = split
+    ? db.prepare(
+      `SELECT type,data,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (
+          (p.type='text' AND length(trim(coalesce(json_extract(p.data,'$.text'),''),char(32,9,10,13)))>0)
+          OR (p.type='file' AND json_type(p.data,'$.name')='text' AND length(json_extract(p.data,'$.name'))>0)
+        )) AS split_boundary,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id) AS has_split_parts,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND p.type IN ('tool','reasoning')) AS split_technical
+      FROM session_message WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
+    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
+    : db.prepare(
+      `SELECT type,data FROM ${table} WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
+    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
   if (skipped.length === 0) return undefined
   const acc = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, any: false }
   for (const row of skipped) {
     if (row.type === "user" || row.type === "compaction" || row.type === "shell") break
     if (row.type !== "assistant" || typeof row.data !== "string") continue
+    if (Number(row.split_boundary) === 1) break
     let parsed: Record<string, unknown>
     try {
       parsed = JSON.parse(row.data) as Record<string, unknown>
@@ -143,8 +165,9 @@ function computePriorTurnUsage(
       continue
     }
     const content = Array.isArray(parsed.content) ? parsed.content : []
-    if (content.length === 0 && isNonBlankText(parsed.text)) break
-    let hasTechnical = false
+    const hasSplitTechnical = Number(row.split_technical) === 1
+    if (content.length === 0 && Number(row.has_split_parts) !== 1 && isNonBlankText(parsed.text)) break
+    let hasTechnical = hasSplitTechnical
     let hitBoundary = false
     for (const part of content) {
       if (isBoundaryPart(part)) {
@@ -281,7 +304,9 @@ export async function readNavigationWindow(
               ? [...select("AND seq < ?", [sequence!], false, 184).reverse(), ...select("AND seq >= ?", [sequence!], true, 16)]
               : [...select("AND seq <= ?", [sequence!], false, 16).reverse(), ...select("AND seq > ?", [sequence!], true, 184)]
     } else {
-      const keepSql = buildKeepSql(activeFilter)
+      const keepSql = buildKeepSql(activeFilter, storage.split)
+      const scanTable = storage.split ? "session_message" : storage.table
+      const scanBytes = storage.split ? "octet_length(data)" : storage.bytes()
       const scanFiltered = async (
         startSeq: number | undefined,
         inclusive: boolean,
@@ -304,7 +329,7 @@ export async function readNavigationWindow(
           }
           firstBatch = false
           const batch = db.prepare(
-            `SELECT id,type,seq,${storage.bytes()} AS bytes,${keepSql} AS keep FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+            `SELECT id,type,seq,${scanBytes} AS bytes,${keepSql} AS keep FROM ${scanTable} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
           ).all(...params, ...args, FILTER_SCAN_BATCH)
           if (batch.length === 0) return { rows: kept, hasMore: false }
           for (const row of batch) {
@@ -362,6 +387,14 @@ export async function readNavigationWindow(
         rows = [...prev.rows.reverse(), ...next.rows]
         filteredHasOlder = prev.hasMore
         filteredHasNewer = next.hasMore
+      }
+      if (storage.split && rows.length > 0) {
+        const placeholders = rows.map(() => "?").join(",")
+        const byteRows = db.prepare(
+          `SELECT id,${storage.bytes()} AS bytes FROM ${storage.table} WHERE session_id=? AND id IN (${placeholders})`,
+        ).all(scope.sessionID!, ...rows.map(row => String(row.id))) as Array<{ id?: unknown; bytes?: unknown }>
+        const byId = new Map(byteRows.map(item => [String(item.id), item.bytes]))
+        rows = rows.map(row => ({ ...row, bytes: byId.get(String(row.id)) ?? row.bytes }))
       }
     }
     if (referenceFiles) {
@@ -431,7 +464,7 @@ export async function readNavigationWindow(
           const rowSeq = Number(row.seq)
           const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
           if (prevSeq === undefined || rowSeq > prevSeq + 1) {
-            const priorTurnUsage = computePriorTurnUsage(db, storage.table, where, params, prevSeq, rowSeq)
+            const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevSeq, rowSeq)
             if (priorTurnUsage) {
               prepared = { ...prepared, priorTurnUsage }
             }

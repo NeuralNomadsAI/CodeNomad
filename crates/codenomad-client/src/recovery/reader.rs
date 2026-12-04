@@ -56,6 +56,9 @@ pub(super) struct Reader {
     pub(super) busy: bool,
     pub(super) terminal: bool,
     pub(super) fence: u64,
+    pub(super) overlap_fence: Option<u64>,
+    pub(super) overlap_snapshot_ids: HashSet<String>,
+    pub(super) streaming_reconcile: bool,
     pub(super) inbox: Vec<crate::inbox::QueuedPrompt>,
     pub(super) inbox_dirty: bool,
     pub(super) inbox_supported: bool,
@@ -107,6 +110,9 @@ impl Reader {
             busy: false,
             terminal: false,
             fence: 0,
+            overlap_fence: None,
+            overlap_snapshot_ids: HashSet::new(),
+            streaming_reconcile: false,
             inbox: Vec::new(),
             inbox_dirty: true,
             inbox_supported: true,
@@ -202,6 +208,9 @@ impl Reader {
                 self.dirty = self.active_reader;
                 self.parked = false;
                 self.quiet = Instant::now();
+                self.overlap_fence = None;
+                self.overlap_snapshot_ids.clear();
+                self.streaming_reconcile = false;
                 self.inbox.clear();
                 self.invalidate_inbox_flight();
                 self.inbox_published = false;
@@ -232,6 +241,9 @@ impl Reader {
         self.frozen_tools.clear();
         self.execution_settlement = 0;
         self.execution_ended_at = None;
+        self.overlap_fence = None;
+        self.overlap_snapshot_ids.clear();
+        self.streaming_reconcile = false;
     }
 
     pub(super) fn clear_window_on_revert(&mut self) {
@@ -249,6 +261,9 @@ impl Reader {
         self.frozen_tools.clear();
         self.execution_settlement = 0;
         self.execution_ended_at = None;
+        self.overlap_fence = None;
+        self.overlap_snapshot_ids.clear();
+        self.streaming_reconcile = false;
         self.schedule_inbox_sync(Duration::ZERO);
     }
 
@@ -393,15 +408,9 @@ impl Reader {
                 if preview_tail {
                     Fence::Navigation(revision, interruption)
                 } else if let Some(boundary) = &cold_boundary {
-                    Fence::Cold {
-                        revision,
-                        execution_revision,
-                        boundary,
-                    }
-                } else if historical_target || initial_window.is_some() {
-                    Fence::History(revision)
+                    Fence::Cold { revision, boundary }
                 } else {
-                    Fence::Live(stamp)
+                    Fence::History(revision)
                 },
                 snapshot,
             )
@@ -413,7 +422,7 @@ impl Reader {
                 expire_reading(reading, wire, out).await;
                 return Ok(Turn::AuthenticationExpired);
             }
-            let admitted = |page: &history::Page| {
+            let quiescent = |page: &history::Page| {
                 if reused || cold_fence.is_some() {
                     let fence = if reused {
                         initial_window.as_ref().map(|window| &window.fence)
@@ -432,8 +441,17 @@ impl Reader {
                         && cold_fence.as_ref().is_none_or(|fence| fence.is_current())
                 }
             };
+            let streaming_admitted = |page: &history::Page| {
+                !historical_target
+                    && !preview_tail
+                    && !status_cancelled
+                    && wire.history_current(revision)
+                    && cold_boundary.as_ref().is_none_or(HistoryFence::is_current)
+                    && page.newer.is_none()
+            };
             match snapshot {
-                Ok((mut page, errors)) if admitted(&page) => {
+                Ok((mut page, errors)) if quiescent(&page) || streaming_admitted(&page) => {
+                    let is_quiescent = quiescent(&page);
                     // Check server HTTP settlement on raw rows before merging SSE terminal state.
                     self.owed_tools
                         .retain(|(id, call), _| !tool_settled(&page.rows, id, call));
@@ -565,9 +583,9 @@ impl Reader {
                     });
                     self.fence = stamp;
                     *connection_lost = false;
-                    self.dirty = false;
                     self.read_retries = 0;
                     self.initial = false;
+                    self.cold_start = false;
                     self.historical = self.anchored.is_some() && page.newer.is_some();
                     self.anchored = None;
                     self.first = page.rows.first().map(|r| r.id.clone());
@@ -575,6 +593,24 @@ impl Reader {
                     self.newer = page.newer.clone();
                     self.known = page.rows.iter().map(|r| r.id.clone()).collect();
                     self.resident = page.rows.clone();
+                    if is_quiescent {
+                        self.dirty = false;
+                        self.overlap_fence = None;
+                        self.overlap_snapshot_ids.clear();
+                        self.streaming_reconcile = false;
+                    } else {
+                        let live_version = wire.version.load(SeqCst);
+                        self.overlap_fence = (live_version > stamp).then_some(live_version);
+                        self.overlap_snapshot_ids = page
+                            .rows
+                            .iter()
+                            .filter(|row| row.role == "assistant" && !row.completed)
+                            .map(|row| row.id.clone())
+                            .collect();
+                        self.streaming_reconcile = true;
+                        self.dirty = true;
+                        self.quiet = Instant::now() + Duration::from_millis(1500);
+                    }
                     if self.historical {
                         self.owed_tools.retain(|(id, _), _| self.known.contains(id));
                         self.owed_synthetics.clear();
@@ -622,7 +658,7 @@ impl Reader {
                             }
                         }
                     }
-                    let done = (self.terminal || self.busy) && !page.running;
+                    let done = is_quiescent && (self.terminal || self.busy) && !page.running;
                     if done && !self.historical && !self.owed.is_empty() {
                         self.settlement_reads += 1;
                         if self.settlement_reads > 3 {
@@ -634,13 +670,19 @@ impl Reader {
                     }
                     errors.publish(backend);
                     self.busy = page.running;
-                    self.terminal = false;
+                    if is_quiescent {
+                        self.terminal = false;
+                    }
                     let event = if reading.is_some() {
-                        let guard = initial_window
-                            .as_ref()
-                            .filter(|_| reused)
-                            .map(|window| window.fence.clone())
-                            .or(cold_fence);
+                        let guard = is_quiescent
+                            .then(|| {
+                                initial_window
+                                    .as_ref()
+                                    .filter(|_| reused)
+                                    .map(|window| window.fence.clone())
+                                    .or(cold_fence)
+                            })
+                            .flatten();
                         if guard.is_none()
                             && !publish(
                                 out,
@@ -1152,12 +1194,12 @@ enum PageFailure {
 
 #[derive(Clone, Copy)]
 enum Fence<'a> {
+    #[cfg_attr(not(test), allow(dead_code))]
     Live(u64),
     History(u64),
     Navigation(u64, u64),
     Cold {
         revision: u64,
-        execution_revision: u64,
         boundary: &'a HistoryFence,
     },
 }
@@ -1171,14 +1213,8 @@ impl Fence<'_> {
                 wire.history_current(revision)
                     && wire.interruption_revision.load(SeqCst) == interruption
             }
-            Self::Cold {
-                revision,
-                execution_revision,
-                boundary,
-            } => {
-                wire.history_current(revision)
-                    && wire.execution_revision.load(SeqCst) == execution_revision
-                    && boundary.is_current()
+            Self::Cold { revision, boundary } => {
+                wire.history_current(revision) && boundary.is_current()
             }
         }
     }
