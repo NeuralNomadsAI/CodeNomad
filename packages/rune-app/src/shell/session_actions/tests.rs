@@ -375,3 +375,23 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
         "in-flight active-session deletion during streaming must detach and switch to neighbor"
     );
 }
+
+#[test]
+fn switching_projects_keeps_each_projects_expanded_rows() {
+    let mut host = Host::default();
+    let a = ("http://a".to_owned(), "project-a".to_owned());
+    let b = ("http://a".to_owned(), "project-b".to_owned());
+    host.reset_scope(Some((a.0.clone(), a.1.clone(), 1)));
+    host.expanded.insert("ses_parent".into());
+    host.reset_scope(Some((b.0.clone(), b.1.clone(), 1)));
+    assert!(
+        host.expanded.is_empty(),
+        "another project starts with its own rows"
+    );
+    host.expanded.insert("ses_other".into());
+    // A reconnection bumps the generation; the project's rows stay.
+    host.reset_scope(Some((a.0.clone(), a.1.clone(), 2)));
+    assert_eq!(host.expanded, HashSet::from(["ses_parent".to_owned()]));
+    host.reset_scope(Some((b.0, b.1, 2)));
+    assert_eq!(host.expanded, HashSet::from(["ses_other".to_owned()]));
+}

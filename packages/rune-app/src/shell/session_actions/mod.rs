@@ -33,7 +33,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender, session_actions::SessionFavoritesSnapshot};
 use rune::{Tx, edit::TextEdit};
 use std::{
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
 };
@@ -189,6 +189,8 @@ pub(crate) struct Host {
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
     expanded: HashSet<String>,
+    /// Each other project's expanded rows, kept while another project's list shows.
+    expanded_by_project: HashMap<(String, String), HashSet<String>>,
     filters: FilterBarState,
     collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
     selected_sessions: HashSet<String>,
@@ -204,6 +206,18 @@ pub(crate) struct Host {
 
 impl Host {
     fn reset_scope(&mut self, next: Option<(String, String, u64)>) {
+        // Switching projects keeps each one's expanded rows, as the web app does.
+        if let Some((backend, project, _)) = self.scope_key.take() {
+            let expanded = std::mem::take(&mut self.expanded);
+            if !expanded.is_empty() {
+                self.expanded_by_project
+                    .insert((backend, project), expanded);
+            }
+        }
+        let restored = next.as_ref().and_then(|(backend, project, _)| {
+            self.expanded_by_project
+                .remove(&(backend.clone(), project.clone()))
+        });
         self.scope_key = next;
         self.favorites.clear();
         self.favorites_ready = false;
@@ -220,7 +234,7 @@ impl Host {
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
-        self.expanded.clear();
+        self.expanded = restored.unwrap_or_default();
         self.filters = FilterBarState::default();
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
