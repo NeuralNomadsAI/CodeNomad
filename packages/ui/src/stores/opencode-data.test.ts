@@ -23,11 +23,14 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-async function waitForReplay(done: () => boolean): Promise<void> {
+async function waitForReplay(done: () => boolean, minMs = 0): Promise<void> {
   // Replay now crosses macrotask boundaries; a single setImmediate only
   // observes an intermediate chunk, not necessarily the settled projection.
-  for (let turn = 0; turn < 500 && !done(); turn++) {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  // Callers waiting on a wall-clock timer (e.g. the 1 s reconnect quiet delay)
+  // pass minMs so fast 1 ms Linux timers do not exhaust the turn loop early.
+  const deadline = minMs ? Date.now() + minMs : 0
+  for (let turn = 0; (turn < 500 || Date.now() < deadline) && !done(); turn++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, minMs ? 10 : 0))
   }
   assert.ok(done(), "cooperative transcript replay did not settle")
 }
@@ -1717,7 +1720,7 @@ describe("OpenCode data projection", () => {
       store.setMessageWindow(sessionId, emptyLatestWindow())
       // Trigger same-source reconnect resync on a reducer seeded without an onResynced callback.
       applyOpenCodeDataEvent(instanceId, "/work", { id: "connected-2", type: "server.connected", created: 10, data: { daemon: "daemon-1" } } as any)
-      await waitForReplay(() => store.getSessionMessageIds(sessionId).includes("assistant-1"))
+      await waitForReplay(() => store.getSessionMessageIds(sessionId).includes("assistant-1"), 3000)
       const part = Object.values(store.getMessage("assistant-1")?.parts ?? {})[0]?.data as any
       assert.equal(part?.text, "resynced reply")
     } finally {
