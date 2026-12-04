@@ -564,3 +564,35 @@ fn th2_light_override_with_saved_light_slot_and_porcelain_override_resolves_ligh
         );
     });
 }
+
+#[test]
+fn classic_dark_saved_with_its_previous_agent_orange_follows_the_current_palette() {
+    let saved = |agent: &str, muted: &str| {
+        let mut prefs = Preferences::default();
+        prefs.config.snapshot = Some(json!({ "theme": "dark" }));
+        prefs.state.snapshot = Some(json!({
+            "appearancePreferences": {
+                "mode": "dark",
+                "dark": { "scheme": { "id": "classic", "appearance": "dark", "colors": {
+                    "surfaceBase": "#1A1A1A", "surfaceSecondary": "#2A2A2A", "surfaceMuted": "#212529",
+                    "borderBase": "#3A3A3A", "textPrimary": "#CFD4DC", "textMuted": muted,
+                    "accentPrimary": "#4D7AFE", "statusSuccess": "#4CAF50", "statusWarning": "#FF9800",
+                    "statusError": "#F44336", "userAccent": "#2196F3", "agentAccent": agent,
+                    "compactionAccent": "#C084FC"
+                } } }
+            }
+        }));
+        prefs.palette_slot(true).expect("dark slot must resolve")
+    };
+    let previous = saved("#D97706", "#999999");
+    assert_eq!(previous.builtin_id, Some("classic"));
+    assert_eq!(
+        previous.colors, None,
+        "unedited Classic Dark follows its current agent orange"
+    );
+    let edited = saved("#D97706", "#9A9A9A");
+    assert!(
+        edited.colors.is_some(),
+        "an edited Classic Dark keeps its colors"
+    );
+}

@@ -1293,7 +1293,7 @@
     "packages/ui/src/lib/color-contrast.ts": "21deae73e3e46940ce06dd0b3a530058fbaeb468818ad745c602da7d77f557b7",
     "packages/ui/src/lib/high-contrast.ts": "004e105a138e9b4c0b6c631f69a65818f7d39b743e4fbf89e6dc613e019870f0",
     "packages/ui/src/lib/soft-color-schemes.ts": "299f45e7064127a6e59a8dc73a5ca069551e4916d6f8b34552ae1db77eded992",
-    "packages/ui/src/lib/theme-scheme.ts": "e17f32a4b38baa233819f36eaa2bad34aaef78a224f410437ae133638e1fb399",
+    "packages/ui/src/lib/theme-scheme.ts": "a9191677d958c5ccd1fd9f3c823db3fa79d6049463913d1feed3871844c567ba",
     "packages/ui/src/styles/components/agent-memory.css": "18ab270707d67c71a56ff15ead52eea1c74e542e824142881f8ac53ba0bc357c",
     "packages/ui/src/styles/components/alert-dialog.css": "7c6cb4526b6f3ab280842f36e830ec1c93c4da5fde83b2c6ded73325c8d1fd43",
     "packages/ui/src/styles/components/auth-recovery.css": "f731804f5c81d2c924a268d4ecef662892b4cea742e1e6f2d4521cd226da967a",

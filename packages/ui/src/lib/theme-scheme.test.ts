@@ -250,3 +250,14 @@ describe("custom color validation", () => {
     }), false)
   })
 })
+
+describe("Classic Dark saved with its previous agent orange", () => {
+  const previous = { ...BUILT_IN_COLOR_SCHEMES.find((scheme) => scheme.id === "classic")!.colors!, agentAccent: "#D97706" }
+  it("follows the current palette when unedited", () => {
+    assert.equal(normalizeColorScheme({ id: "classic", colors: previous }).colors?.agentAccent, "#D96906")
+  })
+  it("keeps an edited palette", () => {
+    const edited = { ...previous, textMuted: "#9A9A9A" }
+    assert.deepEqual(normalizeColorScheme({ id: "classic", colors: edited }).colors, edited)
+  })
+})
