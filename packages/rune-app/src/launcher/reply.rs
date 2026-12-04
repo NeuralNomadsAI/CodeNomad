@@ -240,9 +240,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     if l.next.is_none() {
                         l.check_omitted_visits();
                     }
-                } else if cfg!(target_os = "windows")
-                    || l.creation_uncertain_linked.is_some() && cfg!(not(target_arch = "wasm32"))
-                {
+                } else if cfg!(not(target_arch = "wasm32")) {
                     l.apply_directory_refresh_preserving(rows, selected.as_deref(), &protected_ids);
                     crate::workspace::schedule_catalogue(s);
                 } else {

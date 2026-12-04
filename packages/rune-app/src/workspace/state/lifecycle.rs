@@ -505,7 +505,7 @@ pub fn opened(s: &mut State, project: &Project) {
     let item = &mut ui.entries[ui.active];
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
-    if cfg!(target_os = "windows") {
+    if cfg!(not(target_arch = "wasm32")) {
         item.catalogue.schedule(ui.clock);
     }
     ui.changed();
@@ -514,12 +514,9 @@ pub fn opened(s: &mut State, project: &Project) {
 }
 
 pub fn schedule_catalogue(s: &mut State) {
-    let allow = cfg!(target_os = "windows")
-        || cfg!(not(target_arch = "wasm32"))
-            && s.screen
-                .launcher()
-                .is_some_and(|l| l.creation_uncertain_linked.is_some());
-    if allow && let Some(ui) = &mut s.workspace {
+    if cfg!(not(target_arch = "wasm32"))
+        && let Some(ui) = &mut s.workspace
+    {
         ui.entries[ui.active].catalogue.schedule(ui.clock);
     }
 }

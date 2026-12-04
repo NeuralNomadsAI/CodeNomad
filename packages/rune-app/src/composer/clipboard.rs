@@ -331,4 +331,25 @@ mod tests {
         assert_eq!(rt.state.draft.text, "PASTED_CLIPBOARD");
         assert!(rt.state.composer.device.clipboard.is_none());
     }
+
+    #[test]
+    fn primary_v_with_the_transcript_focused_pastes_into_the_composer() {
+        let mut rt = composer_runtime("PASTED_CLIPBOARD");
+        rt.on_key = Some(crate::shell::keys);
+        rt.update(|_, tx| tx.focus("history", false));
+        rt.frame(0.0);
+        let primary = primary_mods();
+        rt.physical_key_input(
+            key_v(primary, false),
+            KeyEvent {
+                key: Key::Command('v'),
+                mods: primary,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "PASTED_CLIPBOARD");
+        assert!(rt.state.draft.focused);
+    }
 }

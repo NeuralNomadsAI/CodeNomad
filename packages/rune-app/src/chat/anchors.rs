@@ -70,6 +70,8 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
         }
         let kind = match row.role.as_str() {
             "user" => User,
+            // The transcript draws no row for a reply whose parts the filters all removed.
+            "assistant" if row.body.trim().is_empty() => return out,
             "assistant" => Assistant,
             "compaction" => Compaction,
             "system" => System,
@@ -275,6 +277,21 @@ pub(crate) fn reveal_parts(s: &mut State, id: &str, steps: usize) {
 
 pub(crate) fn steps(s: &State, id: &str) -> usize {
     s.transcript_display.steps(&format!("parts-gap-{id}"))
+}
+
+#[cfg(test)]
+#[test]
+fn a_reply_the_filters_emptied_has_no_timeline_marker() {
+    let reply = |body: &str| crate::Message {
+        usage: None,
+        id: "emptied".into(),
+        role: "assistant".into(),
+        completed: true,
+        body: body.into(),
+        parts: vec![],
+    };
+    assert!(blocks(&reply(" \n"), 0, true).is_empty());
+    assert_eq!(blocks(&reply("Done."), 0, true)[0].marker.kind, Assistant);
 }
 
 #[cfg(test)]

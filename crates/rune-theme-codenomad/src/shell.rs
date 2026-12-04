@@ -196,7 +196,10 @@ pub fn app<S: 'static>(
     native_chrome: bool,
     locale: &'static str,
 ) -> App<S> {
+    // macOS: AppKit's Edit menu sends Cut, Copy, Paste, Undo and Select All to the focused
+    // field. The app installs its own menus, so the menu bar is never left as winit's default.
     let mut app = App::new(spec)
+        .standard_menus()
         .on_close_request(close_request)
         .on_close(closing)
         .on_quit(closing);
