@@ -344,14 +344,14 @@ impl Panel {
                 let lend = services.clone();
                 let call =
                     host.async_function(&format!("{table}.{function}"), move |ctx, args, done| {
-                        let input =
-                            args.into_iter()
-                                .next()
-                                .map_or(Ok::<Data, JsError>(Data::Nil), |value| {
-                                    let (mut nodes, mut bytes) = (0usize, 0usize);
-                                    check_js_input_budget(ctx, value, 0, &mut nodes, &mut bytes)?;
-                                    Ok(Data::from_val(ctx, value))
-                                })?;
+                        let input = args.into_iter().next().map_or(
+                            Ok::<Data, JsError>(Data::Nil),
+                            |value| {
+                                let (mut nodes, mut bytes) = (0usize, 0usize);
+                                check_js_input_budget(ctx, value, 0, &mut nodes, &mut bytes)?;
+                                Ok(Data::from_val(ctx, value))
+                            },
+                        )?;
                         lend.call(method, input, done);
                         Ok(())
                     })?;
