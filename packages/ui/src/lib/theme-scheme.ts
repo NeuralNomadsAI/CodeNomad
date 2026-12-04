@@ -137,7 +137,7 @@ export const BUILT_IN_COLOR_SCHEMES: readonly ColorSchemeDefinition[] = [
       statusWarning: "#FF9800",
       statusError: "#F44336",
       userAccent: "#2196F3",
-      agentAccent: "#D97706",
+      agentAccent: "#D96906",
       compactionAccent: "#C084FC",
     },
   },
@@ -262,6 +262,14 @@ function normalizeColors(value: unknown): ColorSchemeColors | undefined {
 
 const copyColors = (colors: Readonly<ColorSchemeColors>): ColorSchemeColors => ({ ...colors })
 
+/** Colors saved from a built-in scheme's earlier values follow its current ones: Classic Dark's
+ * agent accent was #D97706. */
+function isPreviousBuiltIn(id: ColorSchemeId, colors: Readonly<ColorSchemeColors>): boolean {
+  const current = SCHEMES_BY_ID[id].colors
+  return id === "classic" && current !== undefined
+    && COLOR_KEYS.every((key) => colors[key] === (key === "agentAccent" ? "#D97706" : current[key]))
+}
+
 function selectionFor(
   id: ColorSchemeId,
   colors?: Readonly<ColorSchemeColors>,
@@ -281,7 +289,8 @@ export function normalizeColorScheme(value: unknown, legacyTheme?: unknown): Nor
   if (typeof id === "string" && COLOR_SCHEME_IDS.includes(id as ColorSchemeId)) {
     const schemeId = id as ColorSchemeId
     if (schemeId !== "custom") {
-      const colors = isRecord(value) ? normalizeColors(value.colors) : undefined
+      const saved = isRecord(value) ? normalizeColors(value.colors) : undefined
+      const colors = saved && isPreviousBuiltIn(schemeId, saved) ? undefined : saved
       // Old System edits contain only one appearance. Preserve them as fixed
       // colors rather than applying a light canvas with dark-mode rendering.
       if (schemeId === "system" && colors) {

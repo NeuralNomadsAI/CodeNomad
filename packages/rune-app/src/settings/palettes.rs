@@ -949,7 +949,8 @@ pub(super) fn resolve_slot(
                             .and_then(|l| l.colors.clone())
                     })
                     .flatten()
-            });
+            })
+            .filter(|colors| !is_previous_builtin(palette, colors));
         return SlotSelection {
             key: format!("builtin:{}", palette.id),
             builtin_id: Some(palette.id),
@@ -966,6 +967,18 @@ pub(super) fn resolve_slot(
         dark,
         colors: None,
     }
+}
+
+/// Colors saved from a built-in palette's earlier values, which follow the palette's current ones:
+/// Classic Dark's agent accent was `#D97706`.
+fn is_previous_builtin(palette: &Palette, colors: &ColorSchemeColors) -> bool {
+    palette.dark
+        && palette.id == "classic"
+        && palette
+            .colors()
+            .with(ColorField::AgentAccent, "#D97706")
+            .as_ref()
+            == Some(colors)
 }
 
 pub(super) fn options(

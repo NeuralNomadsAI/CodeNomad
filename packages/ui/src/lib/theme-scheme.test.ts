@@ -131,7 +131,7 @@ describe("built-in color schemes", () => {
       statusWarning: "#FF9800",
       statusError: "#F44336",
       userAccent: "#2196F3",
-      agentAccent: "#D97706",
+      agentAccent: "#D96906",
       compactionAccent: "#C084FC",
     })
   })
@@ -248,5 +248,16 @@ describe("custom color validation", () => {
       statusWarning: "#FFFFFF",
       statusError: "#FFFFFF",
     }), false)
+  })
+})
+
+describe("Classic Dark saved with its previous agent orange", () => {
+  const previous = { ...BUILT_IN_COLOR_SCHEMES.find((scheme) => scheme.id === "classic")!.colors!, agentAccent: "#D97706" }
+  it("follows the current palette when unedited", () => {
+    assert.equal(normalizeColorScheme({ id: "classic", colors: previous }).colors?.agentAccent, "#D96906")
+  })
+  it("keeps an edited palette", () => {
+    const edited = { ...previous, textMuted: "#9A9A9A" }
+    assert.deepEqual(normalizeColorScheme({ id: "classic", colors: edited }).colors, edited)
   })
 })
