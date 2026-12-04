@@ -264,7 +264,7 @@
     --message-user-bg: color-mix(in oklab, var(--surface-secondary) 92%, var(--message-user-border));
     --message-user-border: #42a5f5;
     --message-assistant-bg: var(--message-tool-bg);
-    --message-assistant-border: #d97706;
+    --message-assistant-border: #d96906;
 
     --message-tool-bg: #212529;
     --message-tool-border: #adb5bd;
@@ -362,7 +362,7 @@
   --message-user-bg: color-mix(in oklab, var(--surface-secondary) 92%, var(--message-user-border));
   --message-user-border: #2196f3;
   --message-assistant-bg: var(--message-tool-bg);
-  --message-assistant-border: #d97706;
+  --message-assistant-border: #d96906;
 
   --message-tool-bg: #212529;
   --message-tool-border: #adb5bd;

@@ -131,7 +131,7 @@ describe("built-in color schemes", () => {
       statusWarning: "#FF9800",
       statusError: "#F44336",
       userAccent: "#2196F3",
-      agentAccent: "#D97706",
+      agentAccent: "#D96906",
       compactionAccent: "#C084FC",
     })
   })
