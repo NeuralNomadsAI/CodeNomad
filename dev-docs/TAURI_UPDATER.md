@@ -51,7 +51,7 @@ refuses an app's own install session), `ApkInstaller` hashes the copy again and 
 with `ACTION_INSTALL_PACKAGE` in the system package installer, resolved among system apps
 only and called explicitly, through the non-exported `ApkUpdateProvider` (read-only, one
 random-token URI, granted with the intent). The installer's activity result settles the
-attempt: any answer means nothing was installed. The non-exported `ApkInstallReceiver` takes the
+attempt: `RESULT_OK` is an installed update, any other answer ends the attempt. The non-exported `ApkInstallReceiver` takes the
 session status and ignores any other session. The first install opens Android's
 install-unknown-apps setting and resumes when the user returns (if Android ends the app
 then, as Android 11 can, the next start clears the staged APK and the update is offered

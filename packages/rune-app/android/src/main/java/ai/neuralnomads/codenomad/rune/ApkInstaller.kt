@@ -77,12 +77,13 @@ object ApkInstaller {
     }
 
     /**
-     * The system installer's answer for [REQUEST_CODE], from the activity that opened it. An
-     * installed update ends this process first, so any answer that arrives means it was not.
+     * The system installer's answer for [REQUEST_CODE], from the activity that opened it:
+     * `RESULT_OK` is an installed update, which ends this process; anything else ends the attempt.
      */
     fun onInstallResult(resultCode: Int) {
         if (handedOff != attempt) return
         handedOff = -1L
+        if (resultCode == Activity.RESULT_OK) return
         fail(if (resultCode == Activity.RESULT_CANCELED) "Install cancelled" else "The update was not installed ($resultCode)")
     }
 
@@ -171,8 +172,10 @@ object ApkInstaller {
                     .putExtra(Intent.EXTRA_RETURN_RESULT, true)
                 // Only a system app may receive the APK: no third-party handler gets the grant.
                 val installer = context.packageManager
-                    .queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
-                    .firstOrNull { it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+                    .queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY)
+                    .firstOrNull {
+                        it.activityInfo.exported && it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                    }
                     ?.activityInfo
                     ?: return@post fail("No system package installer")
                 handoff = intent.setClassName(installer.packageName, installer.name)
