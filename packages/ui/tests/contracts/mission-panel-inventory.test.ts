@@ -582,7 +582,7 @@ for (const poison of ["id", "projectID", "coordinator"] as const) test(`a correc
 })
 
 for (const status of [200, 503]) test(`actual inventory API releases deferred ${status} cleanup slots at the logical deadline`, async t => {
-  const { serverApi } = await import("../../src/lib/api-client"), { backgroundReads } = await import("../../src/lib/background-read-queue")
+  const { serverApi } = await import("../../src/lib/api-client"), { missionReads } = await import("../../src/lib/background-read-queue")
   const original = globalThis.fetch
   let reject!: (error: Error) => void, cancelled = 0, starts = 0, released = false
   const gate = new Promise<void>((_, rejectGate) => { reject = rejectGate }), keepAlive = setTimeout(() => {}, 3000), deadline = performance.now() + 150
@@ -590,7 +590,7 @@ for (const status of [200, 503]) test(`actual inventory API releases deferred ${
   globalThis.fetch = async (_input, init) => { starts++; dispatched.push({ at: performance.now(), aborted: init?.signal?.aborted === true }); return new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(65537)) }, cancel() { cancelled++; return gate } }), { status }) }
   const calls = Array.from({ length: 3 }, () => serverApi.fetchMissionPanel("fixture", { source: "summaries", window: { offset: 0 } }, { current: () => true, deadline }))
   let markerBeforeRelease = false
-  const marker = backgroundReads.run(AbortSignal.timeout(1000), async () => { markerBeforeRelease = !released && performance.now() >= deadline }).then(() => true, () => false)
+  const marker = missionReads.run(AbortSignal.timeout(1000), async () => { markerBeforeRelease = !released && performance.now() >= deadline }).then(() => true, () => false)
   try {
     const results = await Promise.allSettled(calls)
     assert.equal(await marker, true); assert.equal(markerBeforeRelease, true)
@@ -603,7 +603,7 @@ for (const status of [200, 503]) test(`actual inventory API releases deferred ${
     assert.ok(results.every(result => result.status === "rejected"))
   } finally {
     released = true; reject(new Error("Late inventory cancel rejection"))
-    await Promise.allSettled(calls); await marker; await backgroundReads.run(new AbortController().signal, async () => {})
+    await Promise.allSettled(calls); await marker; await missionReads.run(new AbortController().signal, async () => {})
     globalThis.fetch = original; clearTimeout(keepAlive)
   }
 })

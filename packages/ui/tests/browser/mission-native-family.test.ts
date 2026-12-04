@@ -445,6 +445,8 @@ test("native Chromium touch resize preserves the chosen proportion, exact draft 
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     const saved = (await page.evaluate(() => window.missionNativeFamily.snapshot())).heightPreference
     assert(saved && typeof saved === "object" && saved.ratio > 0.2 && saved.ratio < 0.4)
+    // Blur before simulating window height resizes so a drop at fixed width is not treated as a virtual keyboard.
+    await composer(page).blur()
     for (const height of [800, 390, 600]) {
       await page.setViewportSize({ width: 390, height })
       await page.waitForFunction(ratio => [...document.querySelectorAll<HTMLTextAreaElement>("textarea.prompt-input")]

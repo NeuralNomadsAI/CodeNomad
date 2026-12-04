@@ -177,6 +177,12 @@ export function MissionReader(props: { instanceId: string; scope: string }) {
     untrack(() => missionStore.want(instanceId, wantOwner, missionId, true))
     onCleanup(() => missionStore.want(instanceId, wantOwner, undefined))
   })
+  // If the store was cleared and recovered while this reader stayed open, re-assert its header demand.
+  createEffect(() => {
+    const instanceId = props.instanceId, missionId = wantedMission()
+    if (!missionId || missionStore.state(instanceId).status !== "ready" || mission() || missionStore.mapMissing(instanceId, missionId)) return
+    untrack(() => missionStore.want(instanceId, wantOwner, missionId, true))
+  })
   const taskPage = () => { const value = mission(); return value && "taskPage" in value ? value.taskPage : undefined }
   const targetRequest = createMemo(() => {
     const value = mission(), current = target(), page = taskPage()

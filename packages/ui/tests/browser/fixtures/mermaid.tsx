@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 import { render } from "solid-js/web"
 import { Markdown } from "../../../src/components/markdown"
 import { WorkspaceFileView } from "../../../src/components/workspace-file-view"
@@ -22,10 +22,11 @@ const [limit, setLimit] = createSignal<number>()
 const [mounted, setMounted] = createSignal(true)
 const [fileView, setFileView] = createSignal(false)
 const [path, setPath] = createSignal("example.mmd")
+const target = createMemo(() => ({ sessionId: "session", slug: "root", directory: "/repo", path: path() }))
 const dispose = render(() => <ConfigProvider><I18nProvider><ThemeProvider>
   <main style={{ padding: "16px", "max-width": "1000px", height: "850px", display: "flex", "flex-direction": "column" }}><Show when={mounted()}>
     <Show when={fileView()} fallback={<Markdown part={{ id: "mermaid-message", type: "text", text: text() }} isDark={dark()} streaming={streaming()} renderLimit={limit()} />}>
-      <WorkspaceFileView instanceId="mermaid" target={{ sessionId: "session", slug: "root", directory: "/repo", path: path() }} active onClose={() => setFileView(false)} />
+      <WorkspaceFileView instanceId="mermaid" target={target()} active onClose={() => setFileView(false)} />
     </Show>
   </Show></main>
 </ThemeProvider></I18nProvider></ConfigProvider>, document.getElementById("root")!)
