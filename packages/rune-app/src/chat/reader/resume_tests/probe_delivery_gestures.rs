@@ -75,7 +75,7 @@ fn horizontal_pan_does_not_undo_trimmed_sync_or_steal_gesture() {
         rt.set_viewport((844.0, 390.0), 1.0);
         rt.frame(0.02);
         assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-        rt.frame(0.02);
+        rt.frame(super::SYNC_DELIVERY_FRAME);
         assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
         assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
         assert_eq!(rt.state.messages.len(), 4);
@@ -331,7 +331,7 @@ fn probe_delivery_frame_reversal_cancels_first_delta_while_sync_undo_armed() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
     assert_eq!(rt.state.messages.len(), 20);
@@ -386,6 +386,7 @@ fn probe_delivery_frame_reversal_cancels_first_delta_while_sync_undo_armed() {
             .has_pending_restore_probe(),
         "rollback reversal on probe-delivery frame must re-arm replay probe for [-80, +80]"
     );
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..30 {
         rt.frame(0.02);
     }
@@ -470,7 +471,7 @@ fn horizontal_jitter_on_probe_delivery_frame_preserves_rebound_after_rollback() 
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -515,6 +516,7 @@ fn horizontal_jitter_on_probe_delivery_frame_preserves_rebound_after_rollback() 
             .at(wx, wy)
             .phase(rune_theme_codenomad::timeline::GesturePhase::Ended),
     );
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..30 {
         rt.frame(0.02);
     }
@@ -614,7 +616,7 @@ fn unphased_wheel_reversal_on_probe_delivery_frame_keeps_rollback() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -645,6 +647,7 @@ fn unphased_wheel_reversal_on_probe_delivery_frame_keeps_rollback() {
         36,
         "unphased upward wheel on probe-delivery frame must still restore cached rows"
     );
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..30 {
         rt.frame(0.02);
     }

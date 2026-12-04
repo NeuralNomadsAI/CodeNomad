@@ -1,12 +1,11 @@
-//! Right-panel extensions written in Luau: a script describes its panel with Rune's own
-//! elements and reaches the application only through `require("@codenomad")`, which holds
-//! what its manifest's permissions name and nothing else.
+//! Right-panel extensions written in JavaScript/TypeScript (PsychoScript): a script describes its
+//! panel with Rune's own elements and reaches the application only through `require("@codenomad")`,
+//! which holds what its manifest's permissions name and nothing else.
 
 use std::{cell::RefCell, rc::Rc};
 
-use rune_luau::mlua::FromLua;
-pub use rune_luau::{Completer, Data, Script, Sources};
-use rune_luau::{HostNode, ScriptOptions};
+pub use rune_psychoscript::{Completer, Data, Script, Sources};
+use rune_psychoscript::{HostCtx, HostNode, JsError, JsResult, ScriptOptions, Val};
 use rune_theme_codenomad::{layout, panel_script};
 
 /// One capability of the application, by the name a manifest's `permissions` gives it.
@@ -49,7 +48,7 @@ impl Permission {
     }
 }
 
-/// One call a script makes through `@codenomad`, as `codenomad.<table>.<function>(input)`.
+/// One call a script makes through `@codenomad`, as `codenomad.<namespace>.<function>(input)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
     ImagesStatus,
@@ -140,23 +139,7 @@ impl Context {
 
 /// A JSON answer as the plain value a script receives.
 pub fn data(value: &serde_json::Value) -> Data {
-    use serde_json::Value;
-    match value {
-        Value::Null => Data::Nil,
-        Value::Bool(flag) => Data::Bool(*flag),
-        Value::Number(number) => number.as_i64().map_or_else(
-            || Data::Number(number.as_f64().unwrap_or_default()),
-            Data::Integer,
-        ),
-        Value::String(text) => Data::String(text.clone()),
-        Value::Array(items) => Data::List(items.iter().map(data).collect()),
-        Value::Object(fields) => Data::Map(
-            fields
-                .iter()
-                .map(|(key, value)| (key.clone(), data(value)))
-                .collect(),
-        ),
-    }
+    Data::from_json(value)
 }
 
 fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
@@ -169,7 +152,7 @@ fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
 }
 
 /// The application's side of the permissions. A call reaches it only from a panel whose
-/// manifest holds the method's permission; a `Completer` dropped unfinished answers `nil`.
+/// manifest holds the method's permission; a `Completer` dropped unfinished answers `null`.
 pub trait Services {
     fn call(&self, method: Method, input: Data, done: Completer);
     /// `codenomad.formatTime(ms, style)` for every panel: a time in the user's language, as a
@@ -188,41 +171,59 @@ const MAX_CALL_INPUT_DEPTH: usize = 16;
 const MAX_CALL_INPUT_NODES: usize = 4_096;
 const MAX_CALL_INPUT_BYTES: usize = 256 * 1024;
 
-fn check_lua_input_budget(
-    value: &rune_luau::mlua::Value,
+fn check_js_input_budget(
+    ctx: &HostCtx<'_>,
+    value: Val,
     depth: usize,
     nodes: &mut usize,
     bytes: &mut usize,
-) -> rune_luau::mlua::Result<()> {
-    use rune_luau::mlua::{Error, Value};
+) -> JsResult<()> {
     if depth > MAX_CALL_INPUT_DEPTH {
-        return Err(Error::RuntimeError(
-            "panel call input exceeds depth limit".into(),
-        ));
+        return Err(JsError::runtime("panel call input exceeds depth limit"));
     }
     *nodes = nodes.saturating_add(1);
     if *nodes > MAX_CALL_INPUT_NODES {
-        return Err(Error::RuntimeError(
-            "panel call input exceeds value limit".into(),
-        ));
+        return Err(JsError::runtime("panel call input exceeds value limit"));
     }
-    match value {
-        Value::String(s) => {
-            *bytes = bytes.saturating_add(s.as_bytes().len());
+    if let Some(text) = ctx.as_str(value) {
+        *bytes = bytes.saturating_add(text.len());
+        if *bytes > MAX_CALL_INPUT_BYTES {
+            return Err(JsError::runtime("panel call input exceeds byte limit"));
+        }
+        return Ok(());
+    }
+    if let Some(raw) = ctx.as_bytes(value) {
+        *bytes = bytes.saturating_add(raw.len());
+        if *bytes > MAX_CALL_INPUT_BYTES {
+            return Err(JsError::runtime("panel call input exceeds byte limit"));
+        }
+        return Ok(());
+    }
+    if let Some(len) = ctx.array_len(value) {
+        for index in 0..len {
+            let item = ctx.array_get(value, index).unwrap_or(Val::UNDEFINED);
+            check_js_input_budget(ctx, item, depth + 1, nodes, bytes)?;
+        }
+        return Ok(());
+    }
+    if value.is_obj_ref() && !ctx.is_fn(value) {
+        let mut failed: Option<JsError> = None;
+        ctx.obj_for_each(value, |key, item| {
+            if failed.is_some() || item.is_undefined() || ctx.is_fn(item) {
+                return;
+            }
+            *bytes = bytes.saturating_add(key.len());
             if *bytes > MAX_CALL_INPUT_BYTES {
-                return Err(Error::RuntimeError(
-                    "panel call input exceeds byte limit".into(),
-                ));
+                failed = Some(JsError::runtime("panel call input exceeds byte limit"));
+                return;
             }
-        }
-        Value::Table(table) => {
-            for pair in table.pairs::<Value, Value>() {
-                let (key, item) = pair?;
-                check_lua_input_budget(&key, depth + 1, nodes, bytes)?;
-                check_lua_input_budget(&item, depth + 1, nodes, bytes)?;
+            if let Err(err) = check_js_input_budget(ctx, item, depth + 1, nodes, bytes) {
+                failed = Some(err);
             }
+        });
+        if let Some(err) = failed {
+            return Err(err);
         }
-        _ => {}
     }
     Ok(())
 }
@@ -236,8 +237,8 @@ pub struct Panel {
 impl Panel {
     /// Starts `sources` in an application whose state is `S`, with the services `permissions`
     /// name. Colours are the theme's roles and controls the theme's own: `ui.button(label,
-    /// { onPress, disabled })`, and with the images permission `ui.image({ target, thumbnail,
-    /// label }, fallback)`.
+    /// { onPress, disabled })`, `ui.choice({ label, options, selected, onChange })` (0-based),
+    /// and with the images permission `ui.image({ target, thumbnail, label }, fallback)`.
     pub fn new<S: 'static>(
         name: &str,
         sources: Sources,
@@ -252,8 +253,12 @@ impl Panel {
             .palette(Rc::new(panel_script::color))
             .node(
                 HostNode::new("button", |args| {
-                    let name = args.string("label");
-                    let caption = args.content().or(name.clone()).unwrap_or_default();
+                    let name = args.string("label").map(str::to_owned);
+                    let caption = args
+                        .content()
+                        .map(str::to_owned)
+                        .or(name.clone())
+                        .unwrap_or_default();
                     let press = args.press_later("onPress");
                     let button =
                         layout::button_tx::<S>(&caption, args.flag("disabled"), move |s, tx| {
@@ -280,8 +285,8 @@ impl Panel {
                 let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
                 let selected = args
                     .number("selected")
-                    .filter(|n| *n >= 1.0)
-                    .map(|n| n as usize - 1);
+                    .filter(|n| *n >= 0.0)
+                    .map(|n| n as usize);
                 let press = args.press_later("onChange");
                 Ok(panel_script::choice::<S>(
                     args.string("label").unwrap_or_default(),
@@ -289,7 +294,7 @@ impl Panel {
                     selected,
                     move |s, index, tx| {
                         if let Some(press) = &press {
-                            press.run(s, tx, vec![("index", Data::Integer(index as i64 + 1))]);
+                            press.run(s, tx, vec![("index", Data::Integer(index as i64))]);
                         }
                     },
                 ))
@@ -310,7 +315,7 @@ impl Panel {
                     let picture = rune::el()
                         .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
                         .role("img")
-                        .label(args.string("label").unwrap_or_default());
+                        .label(args.string("label").unwrap_or_default().to_owned());
                     let ratio = width as f32 / height.max(1) as f32;
                     Ok(match args.number("size") {
                         Some(side) => picture.w(side as f32).h(side as f32),
@@ -324,54 +329,84 @@ impl Panel {
             );
         }
         let options = options.setup(move |host| {
-            let lua = host.lua();
-            let module = lua.create_table()?;
-            let read = read.clone();
-            module.set(
-                "context",
-                lua.create_function(move |_, ()| Ok(read.borrow().data()))?,
-            )?;
-            module.set("contextChanged", host.signal(CONTEXT_CHANGED)?)?;
-            // A connection that does nothing: firing it runs script code, which is what makes
-            // the panel draw again when the application holds something new for a host node.
-            lua.load("(...):Connect(function() end)")
-                .call::<()>(host.signal(REDRAW)?)?;
-            let format = format.clone();
-            let format_time =
-                lua.create_function(move |_, (time, style): (f64, Option<String>)| {
-                    Ok(format.format_time(time as i64, style.as_deref().unwrap_or("medium")))
-                })?;
-            module.set("formatTime", format_time)?;
+            let context_changed = host.signal(CONTEXT_CHANGED)?;
+            let redraw_signal = host.signal(REDRAW)?;
+            let images_changed = held
+                .contains(&Permission::SessionImagesRead)
+                .then(|| host.signal(IMAGES_CHANGED))
+                .transpose()?;
+
+            let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
             for (permission, table, function, method) in METHODS {
                 if !held.contains(&permission) {
                     continue;
                 }
                 let lend = services.clone();
                 let call =
-                    host.async_function(&format!("{table}.{function}"), move |lua, args, done| {
-                        let input = args.into_iter().next().map_or(Ok(Data::Nil), |value| {
-                            let (mut nodes, mut bytes) = (0usize, 0usize);
-                            check_lua_input_budget(&value, 0, &mut nodes, &mut bytes)?;
-                            Data::from_lua(value, lua)
-                        })?;
+                    host.async_function(&format!("{table}.{function}"), move |ctx, args, done| {
+                        let input = args.into_iter().next().map_or(
+                            Ok::<Data, JsError>(Data::Nil),
+                            |value| {
+                                let (mut nodes, mut bytes) = (0usize, 0usize);
+                                check_js_input_budget(ctx, value, 0, &mut nodes, &mut bytes)?;
+                                Ok(Data::from_val(ctx, value))
+                            },
+                        )?;
                         lend.call(method, input, done);
                         Ok(())
                     })?;
-                let group = match module.get(table)? {
-                    Some(group) => group,
-                    None => {
-                        let group = lua.create_table()?;
-                        module.set(table, &group)?;
+                bound.push((table, function, call));
+            }
+
+            let ctx = host.ctx();
+            // A connection that does nothing: firing it runs script code, which is what makes
+            // the panel draw again when the application holds something new for a host node.
+            let connect = ctx
+                .obj_get_str(redraw_signal, "Connect")
+                .ok_or_else(|| JsError::runtime("redraw signal missing Connect"))?;
+            let noop = ctx.new_local_fn("redrawNoop", |_, _| Ok(Val::UNDEFINED));
+            ctx.call_fn_val(connect, redraw_signal, &[noop])
+                .map_err(|err| JsError::runtime(ctx.format_val(err)))?;
+
+            let module = ctx.new_object(8);
+            let read = read.clone();
+            let context_fn = ctx.new_local_fn("context", move |ctx, _| {
+                Ok(read.borrow().data().to_val(ctx))
+            });
+            ctx.obj_set_str(module, "context", context_fn);
+            ctx.obj_set_str(module, "contextChanged", context_changed);
+
+            let format = format.clone();
+            let format_time = ctx.new_local_fn("formatTime", move |ctx, args| {
+                let Some(time) = args.get(0).as_f64() else {
+                    return Err(ctx.type_error("formatTime expects a numeric timestamp"));
+                };
+                let style = ctx.as_str(args.get(1));
+                let formatted =
+                    format.format_time(time as i64, style.as_deref().unwrap_or("medium"));
+                Ok(ctx.new_str(&formatted))
+            });
+            ctx.obj_set_str(module, "formatTime", format_time);
+
+            for (table, function, call) in bound {
+                let group = match ctx.obj_get_str(module, table) {
+                    Some(group) if !group.is_nullish() => group,
+                    _ => {
+                        let group = ctx.new_object(4);
+                        ctx.obj_set_str(module, table, group);
                         group
                     }
                 };
-                group.set(function, call)?;
+                ctx.obj_set_str(group, function, call);
             }
-            if held.contains(&Permission::SessionImagesRead) {
-                let images: rune_luau::mlua::Table = module.get("images")?;
-                images.set("changed", host.signal(IMAGES_CHANGED)?)?;
+            if let Some(changed) = images_changed
+                && let Some(images) = ctx.obj_get_str(module, "images")
+            {
+                ctx.obj_set_str(images, "changed", changed);
             }
-            host.register_module("@codenomad", module)
+
+            host.register_module("@codenomad", module);
+            Ok(())
         });
         Panel {
             script: Script::with_options(name, sources, options),
@@ -435,33 +470,54 @@ mod tests {
     }
 
     const SOURCE: &str = r#"
-        local codenomad = require("@codenomad")
-        local page, seen = nil, {}
-        codenomad.contextChanged:Connect(function(context) table.insert(seen, context.sessionId or "none") end)
-        return {
-            load = function() page = codenomad.images.list("c1") end,
-            page = function() return page end,
-            tables = function()
-                local found = {}
-                for name, value in codenomad do
-                    if type(value) == "table" and name ~= "contextChanged" then table.insert(found, name) end
-                end
-                table.sort(found)
-                return table.concat(found, " ")
-            end,
-            session = function() return codenomad.context().sessionId end,
-            seen = function() return table.concat(seen, ",") end,
-            reach = function()
-                local found = {}
-                for _, name in { "io", "package", "dofile", "loadfile" } do
-                    if getfenv(0)[name] ~= nil then table.insert(found, name) end
-                end
-                for _, name in { "execute", "getenv", "remove", "rename", "exit", "tmpname" } do
-                    if os[name] ~= nil then table.insert(found, "os." .. name) end
-                end
-                return table.concat(found, " ")
-            end,
-        }
+        const codenomad = require("@codenomad");
+        let page = null;
+        const seen = [];
+        codenomad.contextChanged.Connect((context) => {
+            seen.push(context.sessionId ?? "none");
+        });
+        module.exports = {
+            async load() {
+                page = await codenomad.images.list("c1");
+            },
+            page() {
+                return page;
+            },
+            tables() {
+                const found = [];
+                for (const name of Object.keys(codenomad)) {
+                    const value = codenomad[name];
+                    if (value && typeof value === "object" && name !== "contextChanged") {
+                        found.push(name);
+                    }
+                }
+                found.sort();
+                return found.join(" ");
+            },
+            session() {
+                return codenomad.context().sessionId;
+            },
+            seen() {
+                return seen.join(",");
+            },
+            reach() {
+                const found = [];
+                if (typeof process !== "undefined") found.push("process");
+                if (typeof fs !== "undefined") found.push("fs");
+                if (typeof fetch !== "undefined") found.push("fetch");
+                if (typeof XMLHttpRequest !== "undefined") found.push("XMLHttpRequest");
+                if (typeof WebSocket !== "undefined") found.push("WebSocket");
+                if (typeof Deno !== "undefined") found.push("Deno");
+                if (typeof Bun !== "undefined") found.push("Bun");
+                for (const mod of ["fs", "os", "child_process", "http", "net"]) {
+                    try {
+                        require(mod);
+                        found.push("require:" + mod);
+                    } catch (_) {}
+                }
+                return found.join(" ");
+            },
+        };
     "#;
 
     fn panel(permissions: &[Permission], lent: Rc<Lent>) -> Runtime<Panel> {
@@ -515,11 +571,13 @@ mod tests {
             "design",
             Sources::single(
                 r#"
-                local ui = require("@rune/ui")
-                return { render = function()
-                    return ui.button("↻", { label = "Actualiser", onPress = function() end })
-                end }
-            "#,
+                const ui = require("@rune/ui");
+                module.exports = {
+                    render() {
+                        return ui.button("↻", { label: "Actualiser", onPress() {} });
+                    },
+                };
+                "#,
             ),
             &[Permission::SessionContext],
             Context {
@@ -612,26 +670,28 @@ mod tests {
     fn rejects_repeated_string_references_exceeding_input_byte_budget() {
         let lent = Rc::new(Lent::default());
         let src = r#"
-            local codenomad = require("@codenomad")
-            local failed = false
-            function bomb()
-                local chunk = string.rep("x", 32768)
-                local items = {}
-                for i = 1, 16 do
-                    items[i] = chunk
-                end
-                local ok = pcall(function()
-                    codenomad.images.list({ items = items })
-                end)
-                failed = not ok
-            end
-            function did_fail()
-                return failed
-            end
-            function render()
-                return {}
-            end
-            return { bomb = bomb, did_fail = did_fail, render = render }
+            const codenomad = require("@codenomad");
+            let failed = false;
+            module.exports = {
+                async bomb() {
+                    const chunk = "x".repeat(32768);
+                    const items = [];
+                    for (let i = 0; i < 16; i += 1) {
+                        items.push(chunk);
+                    }
+                    try {
+                        await codenomad.images.list({ items });
+                    } catch (_) {
+                        failed = true;
+                    }
+                },
+                did_fail() {
+                    return failed;
+                },
+                render() {
+                    return require("@rune/ui").col({});
+                },
+            };
         "#;
         let panel = Panel::new::<()>(
             "budget",

@@ -15,15 +15,15 @@ Explorar metadatos del catálogo no descarga ni ejecuta el código del panel del
 3. Verifica al editor y, cuando sea posible, compara el resumen por un canal de confianza.
 4. Solo si confías en el código, selecciona **Confío en este paquete y en su autor** y después **Instalar desactivada**.
 
-La inspección descarga/revalida el paquete seleccionado; no ejecuta el código del autor. Un resumen identifica bytes exactos, no la identidad del autor. Los paquetes del catálogo proceden del recurso exacto declarado de una versión de GitHub, no de una URL arbitraria. Los paquetes manuales son ZIP de Luau con `manifest.json`, `init.luau` y los módulos `.luau` complementarios; los paquetes inválidos o no compatibles se rechazan.
+La inspección descarga/revalida el paquete seleccionado; no ejecuta el código del autor. Un resumen identifica bytes exactos, no la identidad del autor. Los paquetes del catálogo proceden del recurso exacto declarado de una versión de GitHub, no de una URL arbitraria. Los paquetes manuales son ZIP de Rune con `manifest.json`, un módulo de entrada (`init.js`, `init.ts`, `init.jsx` o `init.tsx`) y los módulos `.js`/`.ts`/`.jsx`/`.tsx`/`.json` complementarios; los paquetes inválidos o no compatibles se rechazan.
 
 La instalación no necesita reiniciar OpenCode y nunca concede activación automáticamente.
 
-## Paquetes Luau y migración desde HTML {#rune}
+## Paquetes Rune y migración desde HTML {#rune}
 
-Las extensiones de panel se ejecutan de forma nativa como paquetes Luau (`manifest.json` e `init.luau`, además de módulos `.luau` opcionales) en las aplicaciones de escritorio y móvil. Los ZIP locales funcionan sin el catálogo en línea: elige **Instalar desde ZIP…**, revisa los permisos, confirma que confías en el paquete y elige **Instalar desactivada**. Puedes instalar una extensión Luau desde un navegador y activarla en la aplicación de escritorio o móvil.
+Las extensiones de panel se ejecutan de forma nativa como paquetes JavaScript/TypeScript (`manifest.json` e `init.js`/`init.ts`/`init.jsx`/`init.tsx`, además de módulos opcionales) en las aplicaciones de escritorio y móvil. Los ZIP locales funcionan sin el catálogo en línea: elige **Instalar desde ZIP…**, revisa los permisos, confirma que confías en el paquete y elige **Instalar desactivada**. Puedes instalar una extensión Rune desde un navegador y activarla en la aplicación de escritorio o móvil.
 
-Si este perfil de servidor conserva una extensión HTML (`panel.html`) con un equivalente Luau en el catálogo, elige **Instalar la versión Luau…** para revisarlo. Si no hay equivalente, se muestra **Sin versión Luau**. Las extensiones HTML existentes, sus ajustes y sus notas permanecen intactos.
+Si este perfil de servidor conserva una extensión HTML (`panel.html`) con un equivalente Rune en el catálogo, elige **Instalar la versión Rune…** para revisarlo. Si no hay equivalente, se muestra **Sin versión Rune**. Las extensiones HTML existentes, sus ajustes y sus notas permanecen intactos.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
@@ -72,7 +72,7 @@ Los elementos provienen del remoto `upstream` de la carpeta del proyecto o, si n
 
 Una rama vinculada es una rama que CodeNomad creó para un elemento: `issue-N` desde el commit actual, o `pr-N` en la cabeza de la pull request descargada del mismo remoto, forks incluidos. Git conserva el vínculo con la rama y lo elimina al borrarla; nunca se reutiliza una rama del mismo nombre que CodeNomad no creó. Una extensión solo puede pedirlo: CodeNomad muestra su propio diálogo con el elemento y luego crea la rama y el worktree si hace falta y mueve allí la conversación mostrada y sus conversaciones de subagentes. Una rama `pr-N` no tiene upstream; súbela con tu comando de Git habitual.
 
-El código del autor se ejecuta en un entorno Luau aislado, no con privilegios ilimitados de la aplicación. Los scripts solo acceden a CodeNomad mediante los métodos expuestos en `@codenomad` según los permisos aprobados del manifiesto, sin acceso directo al sistema de archivos, red, credenciales ni puente de OpenCode. Las extensiones son complementos de interfaz, no [plugins de OpenCode](integrations.md).
+El código del autor se ejecuta en un entorno PsychoScript (JavaScript/TypeScript) aislado, no con privilegios ilimitados de la aplicación. Los scripts solo acceden a CodeNomad mediante los métodos expuestos en `@codenomad` según los permisos aprobados del manifiesto, sin acceso directo al sistema de archivos, red, credenciales ni puente de OpenCode. Las extensiones son complementos de interfaz, no [plugins de OpenCode](integrations.md).
 
 El aislamiento no es aislamiento de proceso/CPU ni una promesa de que el código aprobado sea inocuo. Una extensión hostil puede perturbar su renderer. Instala solo autores de confianza, no proporciones secretos y desactiva/elimina un complemento si se comporta inesperadamente.
 

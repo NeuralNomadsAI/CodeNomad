@@ -1,4 +1,5 @@
-//! Panel scripts (`/api/panel-scripts`): the right-panel extensions written in Luau that the
+//! Panel scripts (`/api/panel-scripts`): the right-panel extensions written in JavaScript or
+//! TypeScript (PsychoScript) that the
 //! backend stores, their modules, the calls a running one makes and the online catalogue.
 use crate::{
     backend::{Backend, read_json_limited},
@@ -165,7 +166,7 @@ impl Backend {
         self.panel_script_rows("/catalog").await
     }
 
-    /// Solid extensions on the captured backend's profile that lack an installed Luau package.
+    /// Solid extensions on the captured backend's profile that lack an installed Rune package.
     pub async fn solid_panel_extensions(&self) -> Result<Vec<SolidExtension>> {
         let response = timed(self.client.get(self.panel_scripts_url("/solid")), 20)
             .send()

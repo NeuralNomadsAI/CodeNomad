@@ -2,10 +2,11 @@
 //!
 //! `PANEL_DIR=<folder> cargo run -p codenomad-panel-script --features preview --example panel-preview -- --size 420x900 --theme dark [--snap out.png]`
 //!
-//! The folder holds `manifest.json`, `init.luau` and its modules. Saving one reloads the panel in
-//! place. `preview.json` beside them stands in for the application: `calls` answers each method by
-//! its `table.function` name, `images` names a picture file for an image target's `digest`, and
-//! `context` sets the session, locale and appearance.
+//! The folder holds `manifest.json`, `init.js` (or `init.ts`/`init.jsx`/`init.tsx`) and its
+//! modules. Saving one reloads the panel in place. `preview.json` beside them stands in for the
+//! application: `calls` answers each method by its `namespace.function` name, `images` names a
+//! picture file for an image target's `digest`, and `context` sets the session, locale and
+//! appearance.
 
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -114,7 +115,7 @@ fn init() -> State {
         loaded: RefCell::default(),
         logged: Default::default(),
     });
-    let sources = Sources::from_dir(&dir).expect("the extension's .luau files");
+    let sources = Sources::from_dir(&dir).expect("the extension's script files");
     let panel = Panel::new::<State>(
         manifest["id"].as_str().unwrap_or("panel"),
         sources,

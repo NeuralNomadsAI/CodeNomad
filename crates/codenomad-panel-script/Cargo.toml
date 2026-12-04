@@ -4,18 +4,18 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Right-panel extensions written in Luau: the manifest, the permission-scoped host services and the script that draws the panel with Rune's own elements."
+description = "Right-panel extensions written in JavaScript/TypeScript (PsychoScript): the manifest, the permission-scoped host services and the script that draws the panel with Rune's own elements."
 
 [dependencies]
 rune = { workspace = true }
-rune-luau = { git = "https://github.com/NeuralNomadsAI/rune", rev = "6b4c4308faea9c8402be45e85283efc8641f96f8", default-features = false, features = ["serde"] }
+rune-psychoscript = { git = "https://github.com/NeuralNomadsAI/rune", rev = "b0a381afd5557b4e5e01af33a221264482b1b98d", default-features = false, features = ["serde"] }
 rune-theme-codenomad = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
 # The author's preview reloads a panel when its files are saved. Opt-in: the file watcher's
 # packages stay out of the workspace's default dependency graph, which packaging reads offline.
-preview = ["rune-luau/watch"]
+preview = ["rune-psychoscript/watch"]
 
 [[example]]
 name = "panel-preview"

@@ -67,7 +67,7 @@ La compilación de ayuda no necesita un servicio CodeNomad u OpenCode en ejecuci
 | `packages/rune-app` (`codenomad-rune-app`) | Cliente nativo de escritorio, WebAssembly y Android: espacio de trabajo, controles y adaptadores de plataforma. |
 | `packages/server-rs` (`codenomad-rs`) | Servidor Rust: controles de espacio de trabajo/API/Git, conexión OpenCode, autenticación, Control remoto, eventos y voz. |
 | `crates/rune-theme-codenomad` | Tokens de tema, componentes compartidos de interfaz, renderizado de Markdown/matemáticas y catálogos en diez idiomas. |
-| `crates/codenomad-*` | Protocolo cliente (`codenomad-client`), motor de scripts Luau (`codenomad-panel-script`), vistas web de escritorio, proceso anfitrión, actualizador, instaladores y notificaciones. |
+| `crates/codenomad-*` | Protocolo cliente (`codenomad-client`), motor de scripts PsychoScript (`codenomad-panel-script`), vistas web de escritorio, proceso anfitrión, actualizador, instaladores y notificaciones. |
 | `crates/rune-style-policy` | Comprobador en compilación de tema y política de estilo. |
 
 1. Comenta el ámbito en la incidencia correspondiente antes de implementar trabajo que se solape.

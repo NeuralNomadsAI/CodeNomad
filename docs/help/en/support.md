@@ -67,7 +67,7 @@ The help build does not need a running CodeNomad or OpenCode service. See [BUILD
 | `packages/rune-app` (`codenomad-rune-app`) | Native desktop, WebAssembly and Android client workspace, controls and platform adapters. |
 | `packages/server-rs` (`codenomad-rs`) | Rust server: workspace/API/Git controls, OpenCode connection, auth, Remote Control, events and speech. |
 | `crates/rune-theme-codenomad` | Theme tokens, shared UI components, Markdown/math rendering and ten-locale catalogues. |
-| `crates/codenomad-*` | Client protocol (`codenomad-client`), Luau panel-script runtime (`codenomad-panel-script`), desktop webviews, host process, updater, installers and notifications. |
+| `crates/codenomad-*` | Client protocol (`codenomad-client`), PsychoScript panel-script runtime (`codenomad-panel-script`), desktop webviews, host process, updater, installers and notifications. |
 | `crates/rune-style-policy` | Build-time theme and style-policy checker. |
 
 1. Discuss the scope in the relevant issue before implementing overlapping work.

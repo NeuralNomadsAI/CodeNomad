@@ -67,7 +67,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `packages/rune-app`（`codenomad-rune-app`） | ネイティブデスクトップ・WebAssembly・Android クライアントのワークスペース、操作 UI、プラットフォームアダプター。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust サーバー：ワークスペース／API／Git 制御、OpenCode 接続、認証、リモートコントロール、イベント、音声。 |
 | `crates/rune-theme-codenomad` | テーマトークン、共有 UI コンポーネント、Markdown／数式レンダリング、10 言語カタログ。 |
-| `crates/codenomad-*` | クライアントプロトコル（`codenomad-client`）、Luau パネルスクリプト実行環境（`codenomad-panel-script`）、デスクトップ WebView、ホストプロセス、アップデーター、インストーラー、通知。 |
+| `crates/codenomad-*` | クライアントプロトコル（`codenomad-client`）、PsychoScript パネルスクリプト実行環境（`codenomad-panel-script`）、デスクトップ WebView、ホストプロセス、アップデーター、インストーラー、通知。 |
 | `crates/rune-style-policy` | ビルド時のテーマおよびスタイル規約チェッカー。 |
 
 1. 重複する作業を実装する前に、関連 Issue で範囲を相談します。

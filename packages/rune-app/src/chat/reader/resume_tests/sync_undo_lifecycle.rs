@@ -533,7 +533,7 @@ fn sync_undo_survives_deferred_renderer_ready_until_probe_settles() {
         assert!(rt2.state.reader.as_ref().unwrap().has_deferred_sync());
         // Next frame consumes ReaderSync, installs [20..21], defers renderer_ready on rail
         // layout, and lays out the trimmed page (cur.seq > saved_seq, cur.max == 0.0).
-        rt2.frame(0.02);
+        rt2.frame(super::SYNC_DELIVERY_FRAME);
         assert!(
             rt2.state.reader.as_ref().unwrap().has_pending_scroll(),
             "rail layout must still defer renderer_ready after trimmed page installs"
@@ -561,6 +561,7 @@ fn sync_undo_survives_deferred_renderer_ready_until_probe_settles() {
         for &dy in deltas {
             rt2.wheel_event(rune::WheelEvent::new(0.0, dy).at(wx, wy));
         }
+        rt2.frame(super::SYNC_DELIVERY_FRAME);
         for _ in 0..30 {
             rt2.frame(0.02);
         }
@@ -648,6 +649,7 @@ fn sync_undo_survives_deferred_renderer_ready_until_probe_settles() {
         rt3.frame(0.016);
         // Queue rebound delta on the probe-delivery frame.
         rt3.wheel_event(rune::WheelEvent::new(0.0, -240.0).at(wx, wy));
+        rt3.frame(super::SYNC_DELIVERY_FRAME);
         for _ in 0..30 {
             rt3.frame(0.02);
         }
@@ -777,7 +779,7 @@ fn missing_resume_anchor_fallback_preserves_presync_bookmark_for_rollback() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.transcript_display.reading().scroll_seq() > saved_seq);
 

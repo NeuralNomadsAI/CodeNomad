@@ -64,7 +64,7 @@ fn page_down_on_replay_probe_frame_wins_over_queued_wheel_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
     let h_rect = rt
@@ -157,7 +157,7 @@ fn end_at_bottom_cancels_queued_upward_wheel_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -256,7 +256,7 @@ fn wheel_after_page_down_on_replay_frame_applies_from_page_down_landing() {
         rt.set_viewport((844.0, 390.0), 1.0);
         rt.frame(0.02);
         assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-        rt.frame(0.02);
+        rt.frame(super::SYNC_DELIVERY_FRAME);
         assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
         let h_rect = rt
             .elements()
@@ -380,7 +380,7 @@ fn paging_overflowing_sidebar_preserves_pending_transcript_wheel_replay() {
     rt.set_viewport((1100.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -493,7 +493,7 @@ fn page_down_in_overflowing_composer_preserves_pending_transcript_wheel_replay()
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     // Focus the overflowing composer while hovering over the transcript.
     rt.update(|_, tx| tx.focus("input", false));
@@ -590,7 +590,7 @@ fn end_at_bottom_with_toolbar_button_focused_cancels_upward_wheel_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let toolbar_btn = "transcript-filters-trigger";
@@ -702,7 +702,7 @@ fn end_with_pointer_on_focused_toolbar_button_and_panels_closed_cancels_upward_r
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let toolbar_btn = "transcript-filters-trigger";

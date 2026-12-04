@@ -15,15 +15,15 @@ Parcourir les métadonnées du catalogue ne télécharge ni n’exécute le code
 3. Vérifiez l’éditeur et, si possible, comparez l’empreinte par un canal de confiance.
 4. Seulement si vous faites confiance au code, sélectionnez **Je fais confiance à ce paquet et à son auteur**, puis **Installer sans activer**.
 
-L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des ZIP Luau contenant `manifest.json`, `init.luau` et les éventuels modules `.luau` associés ; les paquets invalides ou non pris en charge sont refusés.
+L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des ZIP Rune contenant `manifest.json`, un module d’entrée (`init.js`, `init.ts`, `init.jsx` ou `init.tsx`) et les éventuels modules `.js`/`.ts`/`.jsx`/`.tsx`/`.json` associés ; les paquets invalides ou non pris en charge sont refusés.
 
 L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamais automatiquement l’activation.
 
-## Paquets Luau et migration HTML {#rune}
+## Paquets Rune et migration HTML {#rune}
 
-Les extensions de panneau s’exécutent nativement sous forme de paquets Luau (`manifest.json` et `init.luau`, plus des modules `.luau` facultatifs) dans les applications de bureau et mobiles. Les ZIP locaux fonctionnent sans le catalogue en ligne : choisissez **Installer depuis un ZIP…**, examinez les permissions, confirmez votre confiance puis choisissez **Installer sans activer**. Vous pouvez installer une extension Luau depuis un navigateur et l’activer dans l’application de bureau ou mobile.
+Les extensions de panneau s’exécutent nativement sous forme de paquets JavaScript/TypeScript (`manifest.json` et `init.js`/`init.ts`/`init.jsx`/`init.tsx`, plus des modules facultatifs) dans les applications de bureau et mobiles. Les ZIP locaux fonctionnent sans le catalogue en ligne : choisissez **Installer depuis un ZIP…**, examinez les permissions, confirmez votre confiance puis choisissez **Installer sans activer**. Vous pouvez installer une extension Rune depuis un navigateur et l’activer dans l’application de bureau ou mobile.
 
-Si ce profil serveur contient une extension HTML (`panel.html`) qui a un équivalent Luau dans le catalogue, choisissez **Installer la version Luau…** pour l’examiner. **Pas de version Luau** s’affiche en l’absence d’équivalent. Les extensions HTML existantes, leurs réglages et leurs notes restent intacts.
+Si ce profil serveur contient une extension HTML (`panel.html`) qui a un équivalent Rune dans le catalogue, choisissez **Installer la version Rune…** pour l’examiner. **Pas de version Rune** s’affiche en l’absence d’équivalent. Les extensions HTML existantes, leurs réglages et leurs notes restent intacts.
 
 ## Activer et comprendre la portée {#activate-scope}
 
@@ -72,7 +72,7 @@ Les éléments viennent du remote `upstream` du dossier du projet, sinon d’`or
 
 Une branche liée est une branche créée par CodeNomad pour un élément : `issue-N` depuis le commit actuel, ou `pr-N` à la tête de la pull request récupérée depuis le même remote, forks compris. Git garde le lien avec la branche et le supprime avec elle ; une branche du même nom que CodeNomad n’a pas créée n’est jamais réutilisée. Une extension peut seulement demander : CodeNomad affiche son propre dialogue nommant l’élément, puis crée la branche et le worktree si besoin et y déplace la conversation affichée et ses conversations de sous-agents. Une branche `pr-N` n’a pas d’upstream ; poussez-la avec votre commande Git habituelle.
 
-Le code de l’auteur s’exécute dans un environnement Luau confiné, sans privilèges d’application illimités. Les scripts n’accèdent à CodeNomad que via les méthodes exposées sur `@codenomad` par les permissions approuvées du manifeste, sans accès direct au système de fichiers, au réseau, aux identifiants ni au pont OpenCode. Les extensions sont des modules d’interface, pas des [plugins OpenCode](integrations.md).
+Le code de l’auteur s’exécute dans un environnement PsychoScript (JavaScript/TypeScript) confiné, sans privilèges d’application illimités. Les scripts n’accèdent à CodeNomad que via les méthodes exposées sur `@codenomad` par les permissions approuvées du manifeste, sans accès direct au système de fichiers, au réseau, aux identifiants ni au pont OpenCode. Les extensions sont des modules d’interface, pas des [plugins OpenCode](integrations.md).
 
 Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’innocuité du code approuvé. Une extension hostile peut perturber son moteur de rendu. N’installez que des auteurs de confiance, ne fournissez pas de secrets et désactivez/supprimez un module au comportement inattendu.
 

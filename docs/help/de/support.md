@@ -67,7 +67,7 @@ Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Pake
 | `packages/rune-app` (`codenomad-rune-app`) | Nativer Desktop-, WebAssembly- und Android-Client-Arbeitsbereich, Bedienelemente und Plattformadapter. |
 | `packages/server-rs` (`codenomad-rs`) | Rust-Server: Arbeitsbereichs-/API-/Git-Steuerung, OpenCode-Verbindung, Authentifizierung, Fernsteuerung, Ereignisse und Sprache. |
 | `crates/rune-theme-codenomad` | Theme-Tokens, gemeinsame UI-Komponenten, Markdown-/Mathematik-Darstellung und Sprachkataloge in zehn Sprachen. |
-| `crates/codenomad-*` | Client-Protokoll (`codenomad-client`), Luau-Panel-Skript-Laufzeit (`codenomad-panel-script`), Desktop-WebViews, Host-Prozess, Updater, Installer und Benachrichtigungen. |
+| `crates/codenomad-*` | Client-Protokoll (`codenomad-client`), PsychoScript-Panel-Skript-Laufzeit (`codenomad-panel-script`), Desktop-WebViews, Host-Prozess, Updater, Installer und Benachrichtigungen. |
 | `crates/rune-style-policy` | Build-Zeit-Prüfung für Theme-Tokens und Stilrichtlinien. |
 
 1. Besprechen Sie den Umfang im passenden Issue vor sich überschneidender Implementierung.

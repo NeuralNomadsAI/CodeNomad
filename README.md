@@ -25,7 +25,7 @@ CodeNomad is a **native desktop, WebAssembly browser, and Android workspace for 
 - **💬 Rich conversations** — Markdown, syntax-highlighted code, diffs, Mermaid diagrams, tool-result images, configurable reasoning/tool visibility, and `/btw` for a side question.
 - **📎 Files and attachments** — Pick, paste, or drop device files; use `@` references for project files and browse or edit workspace files from the Files panel.
 - **🌐 Remote access and mobile** — Connect to a `codenomad-rs` backend from desktop, a WebAssembly browser workspace, or the native Android app with password authentication and HTTPS pairing. Or turn on **Remote Control** to pair a phone or another computer through an [OpenTunnel](https://github.com/anomalyco/opentunnel) relay without opening inbound ports; TLS terminates on your machine.
-- **🧩 Tools, SideCars, and Luau extensions** — Monitor native background shells, manage MCP connections and Global/Project plugin activation, open trusted local web tools as SideCars, and run sandboxed Luau right-panel extensions in native builds.
+- **🧩 Tools, SideCars, and panel extensions** — Monitor native background shells, manage MCP connections and Global/Project plugin activation, open trusted local web tools as SideCars, and run sandboxed JavaScript/TypeScript right-panel extensions in native builds.
 - **🔎 Agent-driven browser previews** — Let your agent open and inspect a visible embedded preview on Windows (WebView2), macOS (WKWebView), and Linux (WebKitGTK 4.1).
 - **🎙️ Voice input and speech** — Dictate prompts, listen to responses, and hold live voice conversations.
 - **⌨️ A workspace you can adapt** — Command palette, notifications, customizable panels, built-in and custom light/dark palettes, configurable keyboard shortcuts, and ten interface languages.
@@ -174,7 +174,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for generat
 | **[crates/codenomad-client](crates/codenomad-client)** | Typed asynchronous HTTP/SSE/WebSocket client shared by native and `wasm32-unknown-unknown` builds |
 | **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Generated design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
 | **[crates/codenomad-desktop-webview](crates/codenomad-desktop-webview)** | Native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
-| **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed Luau right-panel extension runtime (`rune-luau`, native builds) |
+| **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`, native builds) |
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |
 | **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision, wake locks, and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
