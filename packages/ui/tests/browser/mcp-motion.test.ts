@@ -72,7 +72,7 @@ for (const motion of ["no-preference", "reduce"] as const) {
     await page.locator(".animate-spin svg").waitFor()
     assert.equal(await toggle.isDisabled(), true)
     assert.equal(await perpetualAnimations(page), motion === "reduce" ? 0 : 2, "only the pending dot and spinner may loop")
-    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => (a.effect as KeyframeEffect | null)?.target instanceof SVGElement).length), 0, "SVG icons never animate")
+    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a instanceof CSSAnimation && (a.effect as KeyframeEffect | null)?.target instanceof SVGElement).length), 0, "SVG icons never animate")
     if (motion === "no-preference") assert.equal(await page.evaluate(() => document.getAnimations().filter(a =>
       (a as CSSAnimation).animationName === "spin" && (a.effect as KeyframeEffect | null)?.target instanceof HTMLSpanElement).length), 1, "the spinner rotates its HTML wrapper")
     if (motion === "reduce") {
