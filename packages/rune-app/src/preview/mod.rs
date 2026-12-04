@@ -20,7 +20,7 @@ pub(crate) mod comment;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod detached;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-mod native;
+pub(crate) mod native;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native_browser_bridge;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1305,7 +1305,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     match active_platform_key {
         Some((ViewKind::SideCar, key)) => apply_sidecar_events(s, &key, events, tx),
         Some((ViewKind::WebPreview, id)) => apply_session_events(s, &id, events, tx),
-        None => {}
+        Some((ViewKind::OfflineHtml, _)) | None => {}
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
@@ -1402,7 +1402,7 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
             return;
         }
         match event {
-            WebViewEvent::Ready => {}
+            WebViewEvent::Ready | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
                 sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
             }
@@ -1448,7 +1448,9 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
             comment::navigated(s, session_id);
         }
         match event {
-            WebViewEvent::Ready | WebViewEvent::NavigationStarting(_) => {}
+            WebViewEvent::Ready
+            | WebViewEvent::NavigationStarting(_)
+            | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
                 if let Some(entry) = s.preview.sessions.get_mut(session_id) {
                     entry.error = Some(strings::t(event_init_error_key(err)).to_owned());

@@ -69,7 +69,7 @@ fn error_to_i18n_key(err: WebViewError) -> &'static str {
     }
 }
 
-fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebViewError> {
+pub(crate) fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebViewError> {
     #[cfg(target_os = "windows")]
     {
         rune_theme_codenomad::web_preview::win32_hwnd(window)
@@ -128,7 +128,7 @@ fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
         .collect()
 }
 
-fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebViewError> {
+pub(crate) fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebViewError> {
     if !crate::platform::data_profiles::presence::available() {
         return Err(WebViewError::StorageInitFailed);
     }

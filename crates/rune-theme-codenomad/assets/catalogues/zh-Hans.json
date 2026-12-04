@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "此文件夹中没有文件。",
   "instanceShell.filesShell.mobileSelectorEmpty": "请选择文件",
   "instanceShell.filesShell.mobileSelectorLabel": "选择文件",
+  "instanceShell.filesShell.previewHtml": "HTML 预览",
   "instanceShell.filesShell.previewMarkdown": "Markdown 预览",
   "instanceShell.filesShell.resizeFiles": "调整文件列表大小",
   "instanceShell.filesShell.search.ariaLabel": "筛选此文件夹中的文件",

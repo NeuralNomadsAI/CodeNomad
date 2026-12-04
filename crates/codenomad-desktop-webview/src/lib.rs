@@ -150,6 +150,7 @@ pub fn set_window_owner(window: ParentWindow, owner: ParentWindow) -> Result<(),
 pub enum ViewKind {
     WebPreview,
     SideCar,
+    OfflineHtml,
 }
 
 impl ViewKind {
@@ -157,6 +158,7 @@ impl ViewKind {
         match self {
             Self::WebPreview => "browser/shared-v1",
             Self::SideCar => "sidecars/shared-v1",
+            Self::OfflineHtml => "offline-html",
         }
     }
 
@@ -164,6 +166,7 @@ impl ViewKind {
         match self {
             Self::WebPreview => "browser",
             Self::SideCar => "sidecars",
+            Self::OfflineHtml => "offline-html",
         }
     }
 }
@@ -241,19 +244,27 @@ pub enum WebViewEvent {
         can_go_forward: bool,
     },
     NewWindowRequested(String),
+    NavigationBlocked,
 }
 
 /// Latest-wins queue of operations issued before async controller/cookie initialization completes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PendingOps {
     pub navigate_url: Option<String>,
+    pub load_html: Option<String>,
     pub bounds: Option<(Bounds, f64)>,
     pub visible: bool,
 }
 
 impl PendingOps {
     pub fn queue_navigate(&mut self, url: String) {
+        self.load_html = None;
         self.navigate_url = Some(url);
+    }
+
+    pub fn queue_html(&mut self, html: String) {
+        self.navigate_url = None;
+        self.load_html = Some(html);
     }
 
     pub fn set_bounds(&mut self, bounds: Bounds, scale: f64) {
@@ -459,6 +470,84 @@ impl EmbeddedWebView {
         self.inner.stop_preview_comment();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.inner.preview_script(STOP_PREVIEW_COMMENT, |_| {});
+    }
+
+    pub fn create_offline_html(
+        parent: ParentWindow,
+        storage_directory: PathBuf,
+        initial_html: String,
+        wake: Wake,
+    ) -> Result<Self, WebViewError> {
+        #[cfg(target_os = "windows")]
+        {
+            match parent {
+                ParentWindow::Win32(hwnd) if hwnd != 0 => Ok(Self {
+                    inner: windows_impl::PlatformWebView::create_offline_html(
+                        hwnd,
+                        storage_directory,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = storage_directory;
+            match parent {
+                ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
+                    inner: macos_impl::PlatformWebView::create_offline_html(
+                        ns_view,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = storage_directory;
+            match parent {
+                ParentWindow::Wayland => Err(WebViewError::UnsupportedPlatform),
+                ParentWindow::X11(xid) if xid != 0 => Ok(Self {
+                    inner: linux_impl::PlatformWebView::create_offline_html(
+                        xid,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (parent, storage_directory, initial_html, wake);
+            Err(WebViewError::UnsupportedPlatform)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            let _ = (parent, storage_directory, initial_html, wake);
+            Err(WebViewError::UnsupportedPlatform)
+        }
+    }
+
+    pub fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            self.inner.load_html(html)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            let _ = html;
+            Err(WebViewError::UnsupportedPlatform)
+        }
     }
 
     pub fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {

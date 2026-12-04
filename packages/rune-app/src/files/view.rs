@@ -356,7 +356,12 @@ fn reader_content(s: &State) -> El {
             },
             Kind::Text(format) => {
                 let text = ui.document.edit().text.as_str();
-                if format != Format::Source {
+                let previewable = match format {
+                    Format::Source => false,
+                    Format::Html => super::html_preview::supported(),
+                    Format::Markdown | Format::Mermaid => true,
+                };
+                if previewable {
                     actions.push(reader_action(
                         s,
                         "file-source-toggle",
@@ -364,6 +369,8 @@ fn reader_content(s: &State) -> El {
                             "instanceShell.filesShell.showSource"
                         } else if format == Format::Mermaid {
                             "markdown.mermaid.preview"
+                        } else if format == Format::Html {
+                            "instanceShell.filesShell.previewHtml"
                         } else {
                             "instanceShell.filesShell.previewMarkdown"
                         }),
@@ -374,15 +381,17 @@ fn reader_content(s: &State) -> El {
                                 ui.pictures.suspend();
                             } else {
                                 ui.presentation.search.open = false;
-                                tx.scroll_to_y(
-                                    "file-rendered-scroll",
-                                    ui.presentation.rendered_scroll.get(),
-                                );
+                                if ui.document_kind() != Some(Kind::Text(Format::Html)) {
+                                    tx.scroll_to_y(
+                                        "file-rendered-scroll",
+                                        ui.presentation.rendered_scroll.get(),
+                                    );
+                                }
                             }
                         },
                     ));
                 }
-                let source = ui.presentation.source || format == Format::Source;
+                let source = ui.presentation.source || !previewable;
                 let highlights =
                     (source && ui.presentation.search.open).then(|| theme::SearchHighlights {
                         ranges: ui.presentation.search.ranges(),
@@ -484,6 +493,15 @@ fn reader_content(s: &State) -> El {
                                 )
                             },
                         )
+                    })
+                } else if format == Format::Html {
+                    theme::html_preview_viewport(
+                        dark,
+                        super::html_preview::VIEWPORT_KEY,
+                        &target.path,
+                    )
+                    .on_layout_tx(|s: &mut State, rect, tx| {
+                        super::html_preview::measure(s, rect, tx);
                     })
                 } else {
                     theme::rendered_viewport(

@@ -48,6 +48,7 @@ struct State {
     wake: codenomad_client::Wake,
     agent: Option<agent::Ui>,
     files: Option<files::Ui>,
+    html_preview: Box<files::html_preview::Host>,
     git: Box<git::Binding>,
     documents: files::document::store::Store,
     reads: platform::reads::Reads,
@@ -202,6 +203,7 @@ fn init() -> State {
         draft: TextEdit::new(""),
         composer: Default::default(),
         preview: Default::default(),
+        html_preview: Default::default(),
         pending_auto_session: None,
         prompt_history: Default::default(),
         command_receipts: Default::default(),
@@ -653,6 +655,7 @@ fn run_app() {
             #[cfg(not(target_arch = "wasm32"))]
             platform::launch::release(s);
             platform::wake_lock::release(s);
+            files::html_preview::close(s);
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);

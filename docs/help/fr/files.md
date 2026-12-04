@@ -21,6 +21,8 @@ Les actions de ligne incluent **Copier le chemin** et, lorsque le client peut ou
 
 Les fichiers `.mmd` du Workspace s’ouvrent en diagramme. **Afficher la source** permet de modifier le texte et **Afficher le diagramme** prévisualise le brouillon ; l’enregistrement reste explicite. Les mêmes [formats et limites Mermaid](conversations.md#mermaid) s’appliquent.
 
+Les fichiers `.html` et `.htm` du Workspace s’ouvrent en aperçu rendu. **Afficher la source** permet de modifier et **Aperçu HTML** affiche le brouillon en cours. L’aperçu reste hors ligne : il ne charge aucun fichier externe ou voisin, et ses liens ne quittent pas la page.
+
 ## Modifier le source et enregistrer sans risque {#edit-save}
 
 1. Ouvrez un fichier texte du Workspace avec son œil.
@@ -53,6 +55,7 @@ Dans l’aperçu Markdown rendu, sélectionnez le titre d’une section de déta
 | Contenu | Comportement disponible |
 | --- | --- |
 | Texte du Workspace, dont le source Markdown | Modifiable avec enregistrement explicite |
+| `.html` / `.htm` du Workspace | Aperçu rendu hors ligne ; **Afficher la source** pour modifier |
 | Image du Workspace | Aperçu d’image en lecture seule |
 | Autre contenu binaire | Solution de repli en lecture seule indiquant l’aperçu indisponible |
 | Diff texte Changements/Commits | Comparaison en lecture seule, pas un éditeur pour l’un ou l’autre côté |

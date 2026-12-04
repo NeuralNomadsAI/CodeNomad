@@ -173,6 +173,17 @@ pub fn viewport(content: El, wrap: bool) -> El {
 pub fn rendered_viewport(dark: bool, content: El) -> El {
     focus_scroll(dark, viewport(content, true))
 }
+pub fn html_preview_viewport(dark: bool, key: &'static str, label: &str) -> El {
+    let t = tokens(dark);
+    rune::col()
+        .key(key)
+        .role("document")
+        .label(label)
+        .full_width()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(t.color("surface-canvas"))
+}
 fn focus_scroll(dark: bool, viewport: El) -> El {
     let t = tokens(dark);
     viewport.focusable(true).focus_ring(

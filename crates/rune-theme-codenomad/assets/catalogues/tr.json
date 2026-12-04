@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "Bu klasörde dosya yok.",
   "instanceShell.filesShell.mobileSelectorEmpty": "Bir dosya seçin",
   "instanceShell.filesShell.mobileSelectorLabel": "Dosya seç",
+  "instanceShell.filesShell.previewHtml": "HTML'ı önizle",
   "instanceShell.filesShell.previewMarkdown": "Markdown'ı önizle",
   "instanceShell.filesShell.resizeFiles": "Dosya listesini yeniden boyutlandır",
   "instanceShell.filesShell.search.ariaLabel": "Bu klasördeki dosyaları filtrele",

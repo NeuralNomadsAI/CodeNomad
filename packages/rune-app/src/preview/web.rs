@@ -15,10 +15,12 @@ const WEB_PREVIEW_SANDBOX: &str = "allow-forms allow-modals allow-popups allow-s
 const SIDECAR_SANDBOX: &str =
     "allow-forms allow-modals allow-popups allow-scripts allow-same-origin";
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ViewKind {
     WebPreview,
     SideCar,
+    OfflineHtml,
 }
 
 #[allow(dead_code)]
@@ -38,6 +40,7 @@ pub(super) enum WebViewEvent {
         can_go_forward: bool,
     },
     NewWindowRequested(String),
+    NavigationBlocked,
 }
 
 pub(super) fn event_init_error_key(key: &'static str) -> &'static str {
