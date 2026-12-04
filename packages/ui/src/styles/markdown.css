@@ -148,17 +148,20 @@
     background: transparent;
   }
 
-  .markdown-body pre:not(.shiki) {
+  .markdown-body pre {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
     line-height: var(--line-height-normal);
-    background-color: var(--surface-code);
-    color: var(--text-primary);
-    border: 1px solid var(--border-base);
     border-radius: 0;
     padding: 0.75rem;
     margin: 1rem 0;
     direction: ltr;
+  }
+
+  .markdown-body pre:not(.shiki) {
+    background-color: var(--surface-code);
+    color: var(--text-primary);
+    border: 1px solid var(--border-base);
   }
 
   .markdown-body pre:not(.shiki) code,
@@ -311,6 +314,7 @@
   .markdown-code-block pre {
     margin: 0 !important;
     padding: 12px !important;
+    border: 0 !important;
     overflow-x: auto;
     background-color: transparent !important;
     border-radius: 0 !important;
