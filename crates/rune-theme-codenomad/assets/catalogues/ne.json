@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "यस फोल्डरमा कुनै फाइलहरू छैनन्।",
   "instanceShell.filesShell.mobileSelectorEmpty": "एउटा फाइल चयन गर्नुहोस्",
   "instanceShell.filesShell.mobileSelectorLabel": "फाइल चयन गर्नुहोस्",
+  "instanceShell.filesShell.previewHtml": "HTML पूर्वावलोकन",
   "instanceShell.filesShell.previewMarkdown": "Markdown पूर्वावलोकन",
   "instanceShell.filesShell.resizeFiles": "फाइल सूचीको आकार बदल्नुहोस्",
   "instanceShell.filesShell.search.ariaLabel": "यस फोल्डरमा फाइलहरू फिल्टर गर्नुहोस्",

@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "このフォルダーにファイルはありません。",
   "instanceShell.filesShell.mobileSelectorEmpty": "ファイルを選択してください",
   "instanceShell.filesShell.mobileSelectorLabel": "ファイルを選択",
+  "instanceShell.filesShell.previewHtml": "HTML プレビュー",
   "instanceShell.filesShell.previewMarkdown": "Markdown プレビュー",
   "instanceShell.filesShell.resizeFiles": "ファイル一覧のサイズを変更",
   "instanceShell.filesShell.search.ariaLabel": "このフォルダーのファイルを絞り込む",

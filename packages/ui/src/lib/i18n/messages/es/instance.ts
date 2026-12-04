@@ -354,6 +354,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "Ruta copiada",
   "instanceShell.filesShell.toast.copyPathError": "No se pudo copiar la ruta",
   "instanceShell.filesShell.previewMarkdown": "Vista previa Markdown",
+  "instanceShell.filesShell.previewHtml": "Vista previa HTML",
   "instanceShell.filesShell.showSource": "Mostrar fuente",
   "instanceShell.filesShell.enableWordWrap": "Activar ajuste de línea",
   "instanceShell.filesShell.disableWordWrap": "Desactivar ajuste de línea",

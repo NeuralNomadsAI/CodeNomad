@@ -24,11 +24,12 @@ use webview2_com::{
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
         COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT, CreateCoreWebView2EnvironmentWithOptions,
         ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2Controller,
-        ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3, ICoreWebView2Settings4,
+        ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3,
+        ICoreWebView2Settings4,
     },
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
-    take_pwstr,
+    WebMessageReceivedEventHandler, take_pwstr,
 };
 use windows::Win32::{
     Foundation::{HWND, RECT},
@@ -38,6 +39,7 @@ use windows::Win32::{
 use windows_core::{Interface, PCWSTR, PWSTR};
 
 const LOCALE_ALLOW_NEUTRAL_NAMES: u32 = 0x0800_0000;
+const MAX_OFFLINE_HTML_BYTES: usize = 1_500_000;
 
 pub(crate) fn set_window_owner(window: isize, owner: isize) -> Result<(), WebViewError> {
     use windows::Win32::{
@@ -100,6 +102,7 @@ struct Inner {
     kind: ViewKind,
     restricted: bool,
     disposed: bool,
+    allow_next_offline_load: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
     pending: PendingOps,
@@ -187,6 +190,43 @@ fn apply_visible(inner: &Rc<RefCell<Inner>>, visible: bool) {
     {
         guard.last_visible = Some(visible);
     }
+}
+
+fn apply_load_html(inner: &Rc<RefCell<Inner>>, html: &str) -> Result<(), WebViewError> {
+    if html.len() > MAX_OFFLINE_HTML_BYTES {
+        return Err(WebViewError::NavigationFailed);
+    }
+    let webview = {
+        let Ok(mut guard) = inner.try_borrow_mut() else {
+            return Err(WebViewError::NavigationFailed);
+        };
+        if guard.disposed {
+            return Ok(());
+        }
+        if guard.kind != ViewKind::OfflineHtml {
+            return Err(WebViewError::InvalidUrl);
+        }
+        match guard.webview.clone() {
+            Some(webview) => {
+                guard.allow_next_offline_load = true;
+                webview
+            }
+            None => {
+                guard.pending.queue_html(html.to_owned());
+                return Ok(());
+            }
+        }
+    };
+    let wide = CoTaskMemPWSTR::from(html);
+    // SAFETY: `webview` is a valid STA COM pointer and `wide` outlives `NavigateToString`.
+    let res = unsafe { webview.NavigateToString(*wide.as_ref().as_pcwstr()) };
+    if res.is_err() {
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.allow_next_offline_load = false;
+        }
+        return Err(WebViewError::NavigationFailed);
+    }
+    Ok(())
 }
 
 fn apply_navigate(inner: &Rc<RefCell<Inner>>, url: &str) -> Result<(), WebViewError> {
@@ -320,6 +360,46 @@ impl PlatformWebView {
         .map_err(|_| WebViewError::RuntimeInitFailed)
     }
 
+    pub(crate) fn create_offline_html(
+        parent_hwnd: isize,
+        storage_directory: std::path::PathBuf,
+        initial_html: String,
+        wake: Wake,
+    ) -> Result<Self, WebViewError> {
+        if parent_hwnd == 0 {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
+        if initial_html.len() > MAX_OFFLINE_HTML_BYTES {
+            return Err(WebViewError::NavigationFailed);
+        }
+        // SAFETY: STA COM initialization on the UI thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if fs::create_dir_all(&storage_directory).is_err() {
+            return Err(WebViewError::StorageInitFailed);
+        }
+        let mut pending = PendingOps::default();
+        pending.queue_html(initial_html);
+        let inner = Rc::new(RefCell::new(Inner {
+            kind: ViewKind::OfflineHtml,
+            restricted: true,
+            disposed: false,
+            allow_next_offline_load: false,
+            controller: None,
+            webview: None,
+            pending,
+            initial_cookies: Vec::new(),
+            allowed_sidecar_scope: None,
+            last_bounds: None,
+            last_visible: Some(false),
+            current_origin: None,
+            navigation: None,
+            diagnostics: diagnostics::Buffer::new(),
+            events: VecDeque::new(),
+            wake,
+        }));
+        Self::start_environment(parent_hwnd, &storage_directory, inner)
+    }
+
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
         let ParentWindow::Win32(parent_hwnd) = config.parent else {
             return Err(WebViewError::InvalidWindowHandle);
@@ -348,6 +428,7 @@ impl PlatformWebView {
             kind: config.kind,
             restricted: config.restricted,
             disposed: false,
+            allow_next_offline_load: false,
             controller: None,
             webview: None,
             pending,
@@ -361,11 +442,21 @@ impl PlatformWebView {
             events: VecDeque::new(),
             wake,
         }));
+        Self::start_environment(parent_hwnd, &config.storage_directory, inner)
+    }
 
+    fn start_environment(
+        parent_hwnd: isize,
+        storage_directory: &std::path::Path,
+        inner: Rc<RefCell<Inner>>,
+    ) -> Result<Self, WebViewError> {
         let parent = HWND(parent_hwnd as *mut c_void);
-        let user_data = config.storage_directory.to_string_lossy().into_owned();
+        let user_data = storage_directory.to_string_lossy().into_owned();
         let user_data_wide = CoTaskMemPWSTR::from(user_data.as_str());
         let env_options: ICoreWebView2EnvironmentOptions = build_environment_options().into();
+        let in_private = inner
+            .try_borrow()
+            .is_ok_and(|g| g.kind == ViewKind::OfflineHtml);
 
         let env_inner = Rc::clone(&inner);
         let env_handler =
@@ -397,7 +488,22 @@ impl PlatformWebView {
 
                 // SAFETY: `env` is a live WebView2 environment and `parent` is the owning Rune HWND;
                 // no RefCell borrow is held across the COM call.
-                if unsafe { env.CreateCoreWebView2Controller(parent, &ctrl_handler) }.is_err()
+                let created = if in_private
+                    && let Ok(env10) = env.cast::<ICoreWebView2Environment10>()
+                    && let Ok(options) = unsafe { env10.CreateCoreWebView2ControllerOptions() }
+                {
+                    let _ = unsafe { options.SetIsInPrivateModeEnabled(true) };
+                    unsafe {
+                        env10.CreateCoreWebView2ControllerWithOptions(
+                            parent,
+                            &options,
+                            &ctrl_handler,
+                        )
+                    }
+                } else {
+                    unsafe { env.CreateCoreWebView2Controller(parent, &ctrl_handler) }
+                };
+                if created.is_err()
                     && let Ok(mut guard) = env_inner.try_borrow_mut()
                 {
                     guard.push_event(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed));
@@ -469,6 +575,10 @@ impl PlatformWebView {
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
         apply_visible(&self.inner, visible);
+    }
+
+    pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        apply_load_html(&self.inner, html)
     }
 
     pub(crate) fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {
@@ -651,13 +761,15 @@ fn on_controller_created(
         diagnostics::install(&webview, &diag_buffer);
     }
 
-    let (pending_url, pending_bounds, pending_visible) = match inner.try_borrow_mut() {
+    let (pending_url, pending_html, pending_bounds, pending_visible) = match inner.try_borrow_mut()
+    {
         Ok(mut guard) => {
             guard.controller = Some(controller);
             guard.webview = Some(webview);
             guard.last_visible = Some(false);
             (
                 guard.pending.navigate_url.take(),
+                guard.pending.load_html.take(),
                 guard.pending.bounds.take(),
                 guard.pending.visible,
             )
@@ -671,7 +783,9 @@ fn on_controller_created(
     if pending_visible {
         apply_visible(inner, true);
     }
-    if let Some(url) = pending_url {
+    if let Some(html) = pending_html {
+        let _ = apply_load_html(inner, &html);
+    } else if let Some(url) = pending_url {
         let _ = apply_navigate(inner, &url);
     }
     if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -713,7 +827,20 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 let uri = take_pwstr(raw);
                 let allowed = match nav_start_inner.try_borrow_mut() {
                     Ok(mut guard) => {
-                        if guard.disposed || !guard.url_allowed_for_view(&uri) {
+                        if guard.disposed {
+                            false
+                        } else if guard.kind == ViewKind::OfflineHtml {
+                            let is_initial = guard.allow_next_offline_load
+                                && (uri.eq_ignore_ascii_case("about:blank")
+                                    || uri.starts_with("data:text/html"));
+                            if is_initial {
+                                guard.allow_next_offline_load = false;
+                                true
+                            } else {
+                                guard.push_event(WebViewEvent::NavigationBlocked);
+                                false
+                            }
+                        } else if !guard.url_allowed_for_view(&uri) {
                             false
                         } else {
                             if let Some(origin) = extract_origin(&uri) {
@@ -812,7 +939,11 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
     let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let _ = unsafe { args.SetHandled(true) };
-            if popup_inner.try_borrow().map(|g| g.disposed).unwrap_or(true) {
+            let (disposed, offline) = popup_inner
+                .try_borrow()
+                .map(|g| (g.disposed, g.kind == ViewKind::OfflineHtml))
+                .unwrap_or((true, true));
+            if disposed || offline {
                 return Ok(());
             }
             let mut user_initiated = windows_core::BOOL(0);
@@ -841,11 +972,17 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         let dl_inner = Rc::clone(inner);
         let dl_handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                let (disposed, origin) = dl_inner
+                let (disposed, offline, origin) = dl_inner
                     .try_borrow()
-                    .map(|g| (g.disposed, g.current_origin.clone()))
-                    .unwrap_or((true, None));
-                let allowed = if disposed {
+                    .map(|g| {
+                        (
+                            g.disposed,
+                            g.kind == ViewKind::OfflineHtml,
+                            g.current_origin.clone(),
+                        )
+                    })
+                    .unwrap_or((true, true, None));
+                let allowed = if disposed || offline {
                     false
                 } else {
                     let uri = unsafe { args.DownloadOperation() }.ok().and_then(|op| {
@@ -863,6 +1000,30 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             Ok(())
         }));
         let _ = unsafe { webview4.add_DownloadStarting(&dl_handler, &mut token) };
+    }
+
+    if inner
+        .try_borrow()
+        .is_ok_and(|g| g.kind == ViewKind::OfflineHtml)
+    {
+        let msg_inner = Rc::clone(inner);
+        let msg_handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                let mut raw = PWSTR::null();
+                // SAFETY: `args` is valid during the callback; `take_pwstr` frees the string.
+                if unsafe { args.TryGetWebMessageAsString(&mut raw) }.is_ok() {
+                    let message = take_pwstr(raw);
+                    if message == "codenomad-preview:leaving"
+                        && let Ok(mut guard) = msg_inner.try_borrow_mut()
+                        && !guard.disposed
+                    {
+                        guard.push_event(WebViewEvent::NavigationBlocked);
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let _ = unsafe { webview.add_WebMessageReceived(&msg_handler, &mut token) };
     }
 }
 

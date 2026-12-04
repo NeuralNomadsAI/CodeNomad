@@ -5,6 +5,7 @@ pub mod dialogs;
 mod header_tabs;
 pub mod icons;
 mod menu_bar;
+pub mod new_instance_launcher;
 pub mod notices;
 mod popup_fallback;
 pub mod tab_rename;

@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "No hay archivos en esta carpeta.",
   "instanceShell.filesShell.mobileSelectorEmpty": "Selecciona un archivo",
   "instanceShell.filesShell.mobileSelectorLabel": "Seleccionar archivo",
+  "instanceShell.filesShell.previewHtml": "Vista previa HTML",
   "instanceShell.filesShell.previewMarkdown": "Vista previa Markdown",
   "instanceShell.filesShell.resizeFiles": "Cambiar el tamaño de la lista de archivos",
   "instanceShell.filesShell.search.ariaLabel": "Filtrar archivos de esta carpeta",

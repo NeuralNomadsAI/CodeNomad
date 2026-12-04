@@ -333,20 +333,12 @@ pub(crate) fn finish_sidecar_open(s: &mut State) {
 }
 
 pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
-    load_sidecars(s, false)
-}
-
-pub(crate) fn retry_sidecars(s: &State) -> bool {
-    load_sidecars(s, true)
-}
-
-fn load_sidecars(s: &State, force: bool) -> bool {
     let mut prefs = s.settings.shared.borrow_mut();
     let backend = (!prefs.authentication_required())
         .then(|| sidecar_host(s))
         .flatten()
         .filter(|b| b.client.supports("sidecars"));
-    prefs.sidecars.ensure_loaded(backend, Some(&s.wake), force)
+    prefs.sidecars.ensure_loaded(backend, Some(&s.wake), false)
 }
 
 fn sidecar_host(s: &State) -> Option<&Backend> {
@@ -363,26 +355,6 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
         .zip(prefs.sidecars_backend())
         .is_some_and(|(host, owner)| host.client_id == owner.client_id)
         && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
-}
-
-pub(crate) fn can_register_sidecar(s: &State) -> bool {
-    can_pick_sidecar(s)
-        && s.settings
-            .sidecar_host_support
-            .is_local(&s.settings.shared.borrow())
-}
-
-pub(crate) fn sidecar_picker_status(s: &State) -> Option<(&'static str, bool)> {
-    let prefs = s.settings.shared.borrow();
-    if prefs.sidecars.parked() {
-        Some(("sidecars.open.errorTitle", true))
-    } else if prefs.sidecars.loading() || !prefs.sidecars.loaded() {
-        Some(("sidecars.picker.loading", false))
-    } else if prefs.sidecars.items().is_empty() {
-        Some(("sidecars.picker.empty", false))
-    } else {
-        None
-    }
 }
 
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {

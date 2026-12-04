@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "В этой папке нет файлов.",
   "instanceShell.filesShell.mobileSelectorEmpty": "Выберите файл",
   "instanceShell.filesShell.mobileSelectorLabel": "Выбрать файл",
+  "instanceShell.filesShell.previewHtml": "Предпросмотр HTML",
   "instanceShell.filesShell.previewMarkdown": "Предпросмотр Markdown",
   "instanceShell.filesShell.resizeFiles": "Изменить размер списка файлов",
   "instanceShell.filesShell.search.ariaLabel": "Фильтровать файлы в этой папке",
