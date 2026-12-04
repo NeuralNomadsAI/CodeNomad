@@ -8,21 +8,21 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137", default-features = false, features = ["embedded-fonts", "accessibility", "tooling", "segmenter-dictionaries", "svg", "avif"] }
-rune-kit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137", default-features = false, features = ["markdown", "mermaid"] }
+rune = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329", default-features = false, features = ["embedded-fonts", "accessibility", "tooling", "segmenter-dictionaries", "svg", "avif"] }
+rune-kit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329", default-features = false, features = ["markdown", "mermaid"] }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-naga = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-winit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-parley_engine = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
-sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "78d0aac6b5653a894e684d2a20719caf52d7a137" }
+wgpu-hal = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+naga = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+winit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+parley_engine = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
+sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329" }
 
 [profile.dev]
 debug = 0
