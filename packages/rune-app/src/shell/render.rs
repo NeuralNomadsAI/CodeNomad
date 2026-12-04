@@ -100,7 +100,15 @@ pub(crate) fn open_popup_fallback(
 
 /// The size the shell and its overlays are laid out in.
 fn measure(s: &mut State, bounds @ [_, _, w, h]: [f32; 4], tx: &mut Tx) {
-    let changed = chat::ToolDiffPreferences::layout(s, w)
+    // A rotation, a resize or the keyboard moves every anchor: an in-window menu closes, as the
+    // platform's own pop-ups do.
+    let resized = std::mem::replace(&mut s.shell_size, [w, h]) != [w, h];
+    let closed = resized && s.popup_fallback.take().is_some();
+    if closed {
+        tx.resolve_popup_menu(None);
+    }
+    let changed = closed
+        | chat::ToolDiffPreferences::layout(s, w)
         | crate::timeline::preview_window_layout(s, [w, h])
         | shell::notifications::measure_notices(s, bounds, tx)
         | shell::command_palette::measure(s, bounds, tx)

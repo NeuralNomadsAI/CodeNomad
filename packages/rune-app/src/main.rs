@@ -119,6 +119,8 @@ struct State {
     stream_offline: bool,
     /// A pop-up or text-field menu this platform cannot open natively, drawn in the window.
     popup_fallback: Option<rune_theme_codenomad::shell::PopupMenuRequest>,
+    /// The shell's size when it was last measured.
+    shell_size: [f32; 2],
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -221,6 +223,7 @@ fn init() -> State {
         history_detached: false,
         stream_offline: false,
         popup_fallback: None,
+        shell_size: [0.0; 2],
     }
 }
 #[cfg(feature = "test-support")]
