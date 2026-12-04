@@ -383,15 +383,19 @@ fn switching_projects_keeps_each_projects_expanded_rows() {
     let b = ("http://a".to_owned(), "project-b".to_owned());
     host.reset_scope(Some((a.0.clone(), a.1.clone(), 1)));
     host.expanded.insert("ses_parent".into());
+    // A's active session already opened its path; the user may have folded it since.
+    host.last_active_session = Some("ses_child".into());
     host.reset_scope(Some((b.0.clone(), b.1.clone(), 1)));
     assert!(
         host.expanded.is_empty(),
         "another project starts with its own rows"
     );
+    assert_eq!(host.last_active_session, None);
     host.expanded.insert("ses_other".into());
     // A reconnection bumps the generation; the project's rows stay.
     host.reset_scope(Some((a.0.clone(), a.1.clone(), 2)));
     assert_eq!(host.expanded, HashSet::from(["ses_parent".to_owned()]));
+    assert_eq!(host.last_active_session.as_deref(), Some("ses_child"));
     host.reset_scope(Some((b.0, b.1, 2)));
     assert_eq!(host.expanded, HashSet::from(["ses_other".to_owned()]));
 }
