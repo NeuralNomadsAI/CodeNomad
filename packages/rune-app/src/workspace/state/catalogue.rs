@@ -222,7 +222,9 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         for entry in ui
             .entries
             .iter_mut()
-            .filter(|_| cfg!(not(target_arch = "wasm32")))
+            // A phone rereads the full inventory only on open and refresh: each read can page
+            // through the whole project.
+            .filter(|_| cfg!(not(any(target_arch = "wasm32", mobile))))
         {
             let Some(project) = &entry.project else {
                 continue;

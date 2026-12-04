@@ -141,10 +141,12 @@ mod tests {
     use rune::{Env, Mods, Runtime};
 
     fn primary_mods() -> Mods {
+        // Rune's edit commands take Command on macOS and iOS, Ctrl elsewhere.
+        let apple = cfg!(any(target_os = "macos", target_os = "ios"));
         Mods {
-            ctrl: !cfg!(target_os = "macos"),
+            ctrl: !apple,
             cmd: true,
-            logo: cfg!(target_os = "macos"),
+            logo: apple,
             ..Mods::default()
         }
     }
