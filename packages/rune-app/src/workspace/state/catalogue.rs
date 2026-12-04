@@ -222,7 +222,9 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         for entry in ui
             .entries
             .iter_mut()
-            .filter(|_| cfg!(target_os = "windows"))
+            // A phone rereads the full inventory only on open and refresh: each read can page
+            // through the whole project.
+            .filter(|_| cfg!(not(any(target_arch = "wasm32", mobile))))
         {
             let Some(project) = &entry.project else {
                 continue;
@@ -498,8 +500,11 @@ mod tests {
                 entry.project.as_ref().map(|project| project.id.as_str()),
                 Some("second")
             );
-            // Opening already loads the directory page. Only Windows follows it with full inventory.
-            assert_eq!(entry.catalogue.due.is_some(), cfg!(target_os = "windows"));
+            // Opening loads the directory page, and a native host follows it with the full inventory.
+            assert_eq!(
+                entry.catalogue.due.is_some(),
+                cfg!(not(target_arch = "wasm32"))
+            );
             assert!(s.screen.launcher().unwrap().catalogue_watch.is_none());
         });
     }

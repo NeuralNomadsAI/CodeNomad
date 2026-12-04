@@ -252,6 +252,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     }
                     #[cfg(target_arch = "wasm32")]
                     linked::load(s);
+                    // Child sessions come only with the full inventory.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::workspace::schedule_catalogue(s);
                 }
                 if record_present && !listed_ids.is_empty() {
                     crate::workspace::note_restored_draft_sessions_present(s, &listed_ids);

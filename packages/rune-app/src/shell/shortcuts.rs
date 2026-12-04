@@ -605,6 +605,12 @@ fn printable_type_to_focus_text(event: &KeyEvent) -> Option<&str> {
 }
 
 pub(crate) fn should_type_into_composer(s: &State, event: &KeyEvent, tx: &Tx) -> bool {
+    printable_type_to_focus_text(event).is_some() && composer_takes_unfocused_input(s, event, tx)
+}
+
+/// Whether a key pressed with the transcript or nothing focused goes to the composer, as the
+/// composer keeps the keyboard in the Tauri app.
+fn composer_takes_unfocused_input(s: &State, event: &KeyEvent, tx: &Tx) -> bool {
     if s.shell.touch()
         || !s.composer_active()
         || s.composer_editing_locked()
@@ -621,13 +627,19 @@ pub(crate) fn should_type_into_composer(s: &State, event: &KeyEvent, tx: &Tx) ->
     {
         return false;
     }
-    if printable_type_to_focus_text(event).is_none() {
-        return false;
-    }
     matches!(tx.focused(), None | Some("history"))
 }
 
 pub(super) fn type_to_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // A browser pastes through its own paste event, which needs the key left alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    if event.edit_command() == Some('v') && composer_takes_unfocused_input(s, event, tx) {
+        s.draft.focused = true;
+        tx.focus("composer", false);
+        tx.scroll_into_view("composer");
+        crate::composer::clipboard::request(s, tx);
+        return true;
+    }
     if !should_type_into_composer(s, event, tx) {
         return false;
     }
