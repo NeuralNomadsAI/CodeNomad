@@ -463,12 +463,14 @@ impl PlatformWebView {
         if parent_xid == 0 {
             return Err(WebViewError::InvalidWindowHandle);
         }
-        let x11_display_gdk = ensure_gtk_x11()?;
-        let x11_display = x11_display_gdk.xdisplay();
+        let x11_gdk_display = ensure_gtk_x11()?;
+        let xlib = Xlib::open().map_err(|_| WebViewError::RuntimeInitFailed)?;
+        let raw_gdk_display = x11_gdk_display.as_ptr();
+        // SAFETY: `raw_gdk_display` is a live `GdkX11Display` owned by GTK's default display.
+        let x11_display = unsafe { gdkx11::ffi::gdk_x11_display_get_xdisplay(raw_gdk_display) };
         if x11_display.is_null() {
             return Err(WebViewError::RuntimeInitFailed);
         }
-        let xlib = Xlib::open().map_err(|_| WebViewError::RuntimeInitFailed)?;
 
         let gtk_window = gtk::Window::new(gtk::WindowType::Toplevel);
         gtk_window.set_decorated(false);
