@@ -540,8 +540,16 @@ pub fn safe_area<S>(cx: &rune::Cx<S>, body: El) -> El {
         .pb(bottom)
         .pl(left)
         .fill(tokens(dark()).color("surface-secondary"))
-        .child(body)
+        .child(
+            rune::col()
+                .key(SAFE_AREA_CONTENT)
+                .w_full()
+                .h_full()
+                .child(body),
+        )
 }
+/// The part of a phone screen [`safe_area`] leaves free of system bars and the keyboard.
+pub const SAFE_AREA_CONTENT: &str = "safe-area-content";
 /// Shared wrapping action groups follow the available native/browser width.
 pub fn action_row() -> El {
     rune::row()

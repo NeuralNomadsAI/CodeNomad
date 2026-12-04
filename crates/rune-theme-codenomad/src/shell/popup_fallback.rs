@@ -4,8 +4,9 @@ pub use rune::PopupMenuRequest;
 use rune::{El, Tx};
 
 /// Adds `request` to `layer` with the app's kit, above raised surfaces, while Rune still waits for
-/// its answer (`open`, from `Cx::popup_menu_fallback_open`). A pick or dismissal runs `close`, then
-/// answers the runtime with the picked id or `None`.
+/// its answer (`open`, from `Cx::popup_menu_fallback_open`), kept inside the part of a phone screen
+/// the system bars and keyboard leave free. A pick or dismissal runs `close`, then answers the
+/// runtime with the picked id or `None`.
 pub fn popup_fallback<S: 'static>(
     open: bool,
     request: Option<&PopupMenuRequest>,
@@ -24,6 +25,7 @@ pub fn popup_fallback<S: 'static>(
             tx.resolve_popup_menu(picked);
         },
     )
+    .boundary(crate::layout::SAFE_AREA_CONTENT)
     .build(&crate::kit(crate::layout::dark()), &mut menu);
     layer.extend(menu.into_iter().map(El::raise));
 }
