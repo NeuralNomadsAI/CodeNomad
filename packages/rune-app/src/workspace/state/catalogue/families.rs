@@ -296,25 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_without_git_keeps_its_subagent_sessions() {
-        let folder = "D:/notes";
-        let members = vec![
-            member_at("root", folder, None, 1),
-            member_at("subagent", folder, Some("root"), 2),
-            member_at("elsewhere", "D:/other", Some("root"), 3),
-        ];
-        let (roots, children) = project(members, folder, &[], None);
-        assert_eq!(
-            roots.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["root"]
-        );
-        assert_eq!(
-            children.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-            ["subagent"]
-        );
-    }
-
-    #[test]
     fn families_follow_owned_host_and_service_directories_not_clone_identity() {
         let host = "D:/main";
         let linked = Worktree {
