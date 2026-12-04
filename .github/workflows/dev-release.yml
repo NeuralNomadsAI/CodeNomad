@@ -58,26 +58,28 @@ jobs:
           # Rune comes from rust, which can move while dev doesn't: once today's prerelease of this
           # dev commit is published, this run's number names the next one. It survives reruns and
           # grows, and the longer suffix sorts after the shorter one.
-          BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${DEV_SHA}" \
-            | jq -r '.content' | base64 -d | jq -r '.version')
-          if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then
-            echo "Failed to read the base version of ${DEV_SHA}" >&2
-            exit 1
-          fi
-          # Published releases only: an unpublished draft of this tag is reused.
-          STATUS=$(curl -sS -o published.json -w '%{http_code}' \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/v${BASE_VERSION}${VERSION_SUFFIX}")
-          case "$STATUS" in
-            404) ;;
-            200) VERSION_SUFFIX="${VERSION_SUFFIX}-$(printf '%06d' "${GITHUB_RUN_NUMBER}")" ;;
-            *)
-              echo "GitHub API error (HTTP ${STATUS}) checking release v${BASE_VERSION}${VERSION_SUFFIX}" >&2
+          if [ "${UNIFIED_RUNE_RELEASE}" != "false" ]; then
+            BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${DEV_SHA}" \
+              | jq -r '.content' | base64 -d | jq -r '.version')
+            if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then
+              echo "Failed to read the base version of ${DEV_SHA}" >&2
               exit 1
-              ;;
-          esac
+            fi
+            # Published releases only: an unpublished draft of this tag is reused.
+            STATUS=$(curl -sS -o published.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/v${BASE_VERSION}${VERSION_SUFFIX}")
+            case "$STATUS" in
+              404) ;;
+              200) VERSION_SUFFIX="${VERSION_SUFFIX}-$(printf '%09d' "${GITHUB_RUN_NUMBER}")" ;;
+              *)
+                echo "GitHub API error (HTTP ${STATUS}) checking release v${BASE_VERSION}${VERSION_SUFFIX}" >&2
+                exit 1
+                ;;
+            esac
+          fi
 
           SHOULD_RUN="false"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
