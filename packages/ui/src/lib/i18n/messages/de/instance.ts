@@ -354,6 +354,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "Pfad kopiert",
   "instanceShell.filesShell.toast.copyPathError": "Pfad konnte nicht kopiert werden",
   "instanceShell.filesShell.previewMarkdown": "Markdown-Vorschau",
+  "instanceShell.filesShell.previewHtml": "HTML-Vorschau",
   "instanceShell.filesShell.showSource": "Quellcode anzeigen",
   "instanceShell.filesShell.enableWordWrap": "Zeilenumbruch aktivieren",
   "instanceShell.filesShell.disableWordWrap": "Zeilenumbruch deaktivieren",

@@ -354,6 +354,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "Путь скопирован",
   "instanceShell.filesShell.toast.copyPathError": "Не удалось скопировать путь",
   "instanceShell.filesShell.previewMarkdown": "Предпросмотр Markdown",
+  "instanceShell.filesShell.previewHtml": "Предпросмотр HTML",
   "instanceShell.filesShell.showSource": "Показать исходник",
   "instanceShell.filesShell.enableWordWrap": "Включить перенос строк",
   "instanceShell.filesShell.disableWordWrap": "Отключить перенос строк",

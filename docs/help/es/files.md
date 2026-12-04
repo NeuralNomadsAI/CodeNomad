@@ -21,6 +21,8 @@ Las acciones de fila incluyen **Copiar ruta** y, cuando el cliente permite abrir
 
 Los archivos `.mmd` del Workspace se abren como diagramas. Usa **Mostrar código fuente** para editar y **Mostrar diagrama** para previsualizar el borrador actual; Guardar sigue siendo explícito. Se aplican los mismos [formatos y límites de Mermaid](conversations.md#mermaid).
 
+Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderizada. Usa **Mostrar fuente** para editar y **Vista previa HTML** para ver el borrador actual. La vista previa permanece sin conexión: no carga archivos externos ni hermanos, y sus enlaces no abandonan la página.
+
 ## Editar código fuente y guardar con seguridad {#edit-save}
 
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.
@@ -53,6 +55,7 @@ En la vista previa Markdown renderizada, selecciona el encabezado de una secció
 | Contenido | Comportamiento disponible |
 | --- | --- |
 | Texto del espacio de trabajo, incluido el código fuente Markdown | Editable con Guardar explícito |
+| `.html` / `.htm` del Workspace | Vista previa renderizada sin conexión; **Mostrar fuente** para editar |
 | Imagen del espacio de trabajo | Vista previa de imagen de solo lectura |
 | Otro contenido binario | Alternativa de vista previa no disponible, de solo lectura |
 | Diferencia de texto de Cambios/Commits | Comparación de solo lectura, no un editor para ninguno de los lados |

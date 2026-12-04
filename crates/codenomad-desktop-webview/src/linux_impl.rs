@@ -34,6 +34,7 @@ struct Inner {
     kind: ViewKind,
     restricted: bool,
     disposed: bool,
+    allow_next_offline_load: bool,
     load_failed: bool,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
@@ -271,6 +272,7 @@ impl PlatformWebView {
             kind: config.kind,
             restricted: config.restricted,
             disposed: false,
+            allow_next_offline_load: false,
             load_failed: false,
             allowed_sidecar_scope,
             current_origin: initial_origin,
@@ -452,6 +454,119 @@ impl PlatformWebView {
         }
     }
 
+    pub(crate) fn create_offline_html(
+        parent_xid: u64,
+        initial_html: String,
+        wake: Wake,
+    ) -> Result<Self, WebViewError> {
+        let parent_xid = parent_xid as c_ulong;
+        if parent_xid == 0 {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
+        let x11_display_gdk = ensure_gtk_x11()?;
+        let x11_display = x11_display_gdk.xdisplay();
+        if x11_display.is_null() {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        let xlib = Xlib::open().map_err(|_| WebViewError::RuntimeInitFailed)?;
+
+        let gtk_window = gtk::Window::new(gtk::WindowType::Toplevel);
+        gtk_window.set_decorated(false);
+        gtk_window.set_skip_taskbar_hint(true);
+        gtk_window.set_skip_pager_hint(true);
+        gtk_window.set_default_size(1, 1);
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        gtk_window.add(&vbox);
+        gtk_window.realize();
+
+        let Some(gdk_window) = gtk_window.window() else {
+            unsafe { gtk_window.destroy() };
+            return Err(WebViewError::RuntimeInitFailed);
+        };
+        let Ok(x11_gdk_window) = gdk_window.downcast::<X11Window>() else {
+            unsafe { gtk_window.destroy() };
+            return Err(WebViewError::UnsupportedPlatform);
+        };
+        let child_window = x11_gdk_window.xid() as c_ulong;
+        if child_window == 0 {
+            unsafe { gtk_window.destroy() };
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        unsafe {
+            (xlib.XReparentWindow)(x11_display as *mut _, child_window, parent_xid, 0, 0);
+            (xlib.XSync)(x11_display as *mut _, 0);
+        }
+
+        let data_manager = WebsiteDataManager::new_ephemeral();
+        let web_context = WebContext::builder()
+            .website_data_manager(&data_manager)
+            .build();
+        let webview = WebView::with_context(&web_context);
+        if let Some(settings) = WebViewExt::settings(&webview) {
+            settings.set_enable_developer_extras(false);
+            settings.set_javascript_can_open_windows_automatically(false);
+        }
+        webview.set_has_tooltip(false);
+        vbox.pack_start(&webview, true, true, 0);
+        vbox.show_all();
+        gtk_window.hide();
+
+        let inner = Rc::new(RefCell::new(Inner {
+            kind: ViewKind::OfflineHtml,
+            restricted: true,
+            disposed: false,
+            allow_next_offline_load: true,
+            load_failed: false,
+            allowed_sidecar_scope: None,
+            current_origin: None,
+            pending_initial_url: None,
+            cookies_pending: 0,
+            last_bounds: None,
+            last_visible: Some(false),
+            events: VecDeque::new(),
+            wake,
+        }));
+        connect_signals(&inner, &web_context, &webview);
+        webview.load_html(&initial_html, None);
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.push_event(WebViewEvent::Ready);
+        }
+        pump_glib_nonblocking(16);
+
+        Ok(Self {
+            mobile: None,
+            inner,
+            webview: Some(webview),
+            x11: Some(X11Host {
+                xlib,
+                x11_display: x11_display as *mut c_void,
+                child_window,
+                gtk_window,
+            }),
+            _web_context: Some(web_context),
+        })
+    }
+
+    pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        let Some(webview) = self.webview.clone() else {
+            return Ok(());
+        };
+        {
+            let Ok(mut guard) = self.inner.try_borrow_mut() else {
+                return Err(WebViewError::NavigationFailed);
+            };
+            if guard.disposed {
+                return Ok(());
+            }
+            if guard.kind != ViewKind::OfflineHtml {
+                return Err(WebViewError::InvalidUrl);
+            }
+            guard.allow_next_offline_load = true;
+        }
+        webview.load_html(html, None);
+        Ok(())
+    }
+
     pub(crate) fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {
         let Some(webview) = self.webview.clone() else {
             return Ok(());
@@ -555,7 +670,21 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     .unwrap_or_default();
                 let allowed = match inner_rc.try_borrow_mut() {
                     Ok(mut guard) => {
-                        if guard.disposed || !guard.url_allowed_for_view(&uri) {
+                        if guard.disposed {
+                            false
+                        } else if guard.kind == ViewKind::OfflineHtml {
+                            if uri.eq_ignore_ascii_case("about:srcdoc") {
+                                true
+                            } else if guard.allow_next_offline_load
+                                && uri.eq_ignore_ascii_case("about:blank")
+                            {
+                                guard.allow_next_offline_load = false;
+                                true
+                            } else {
+                                guard.push_event(WebViewEvent::NavigationBlocked);
+                                false
+                            }
+                        } else if !guard.url_allowed_for_view(&uri) {
                             false
                         } else {
                             if let Some(origin) = extract_origin(&uri) {
@@ -583,6 +712,7 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     .unwrap_or_default();
                 if let Ok(mut guard) = inner_rc.try_borrow_mut()
                     && !guard.disposed
+                    && guard.kind != ViewKind::OfflineHtml
                     && is_allowed_navigation_url(&uri)
                     && !is_private_preview_url(&uri)
                 {
@@ -603,7 +733,9 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     let allowed = inner_rc
                         .try_borrow()
                         .map(|g| {
-                            !g.disposed && download_url_allowed(&uri, g.current_origin.as_deref())
+                            !g.disposed
+                                && g.kind != ViewKind::OfflineHtml
+                                && download_url_allowed(&uri, g.current_origin.as_deref())
                         })
                         .unwrap_or(false);
                     if !allowed {

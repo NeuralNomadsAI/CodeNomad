@@ -354,6 +354,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "Copied path",
   "instanceShell.filesShell.toast.copyPathError": "Failed to copy path",
   "instanceShell.filesShell.previewMarkdown": "Preview Markdown",
+  "instanceShell.filesShell.previewHtml": "Preview HTML",
   "instanceShell.filesShell.showSource": "Show source",
   "instanceShell.filesShell.enableWordWrap": "Enable word wrap",
   "instanceShell.filesShell.disableWordWrap": "Disable word wrap",

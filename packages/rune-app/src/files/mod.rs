@@ -1,5 +1,6 @@
 pub mod document;
 mod errors;
+pub(crate) mod html_preview;
 mod layout;
 mod markdown_images;
 mod presentation;
@@ -94,7 +95,9 @@ pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
         }
         polled || selected
     });
-    notices | changed | view::poll_actions(s, tx)
+    let actions = view::poll_actions(s, tx);
+    let html = html_preview::sync(s, tx);
+    notices | changed | actions | html
 }
 
 pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {

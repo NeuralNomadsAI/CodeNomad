@@ -3,6 +3,7 @@ pub enum Format {
     Source,
     Markdown,
     Mermaid,
+    Html,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content<'a> {
@@ -47,6 +48,7 @@ pub fn text_format(path: &str) -> Format {
     {
         Some("md" | "markdown") => Format::Markdown,
         Some("mmd") => Format::Mermaid,
+        Some("html" | "htm") => Format::Html,
         _ => Format::Source,
     }
 }
@@ -106,13 +108,18 @@ mod tests {
             ("README.MD", Format::Markdown),
             ("readme.markdown", Format::Markdown),
             ("diagram.MMD", Format::Mermaid),
+            ("page.html", Format::Html),
+            ("PAGE.HTM", Format::Html),
+            ("folder.html/file", Format::Source),
             ("folder.md/file", Format::Source),
             ("empty.", Format::Source),
             ("md", Format::Source),
             ("mmd", Format::Source),
+            ("html", Format::Source),
         ] {
             assert_eq!(content(path, b""), Content::Text { text: "", format });
         }
+        assert_eq!(content("corrupt.html", b"<h1>\0</h1>"), Content::Binary);
     }
 }
 

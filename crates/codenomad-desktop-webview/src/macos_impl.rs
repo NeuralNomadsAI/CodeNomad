@@ -37,6 +37,7 @@ use std::{
 struct Inner {
     kind: ViewKind,
     disposed: bool,
+    allow_next_offline_load: bool,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
     navigation: Option<usize>,
@@ -100,6 +101,7 @@ define_class!(
             if target_frame.is_none() {
                 if let Ok(mut guard) = inner_rc.try_borrow_mut()
                     && !guard.disposed
+                    && guard.kind != ViewKind::OfflineHtml
                     && is_allowed_navigation_url(&uri)
                     && !is_private_preview_url(&uri)
                 {
@@ -115,9 +117,15 @@ define_class!(
                 let allowed = inner_rc
                     .try_borrow()
                     .map(|g| {
-                        !g.disposed
-                            && (site_url_allowed(&uri, g.current_origin.as_deref())
-                                || (uri.len() >= 5 && uri[..5].eq_ignore_ascii_case("data:")))
+                        if g.disposed {
+                            false
+                        } else if g.kind == ViewKind::OfflineHtml {
+                            uri.eq_ignore_ascii_case("about:blank")
+                                || uri.eq_ignore_ascii_case("about:srcdoc")
+                        } else {
+                            site_url_allowed(&uri, g.current_origin.as_deref())
+                                || (uri.len() >= 5 && uri[..5].eq_ignore_ascii_case("data:"))
+                        }
                     })
                     .unwrap_or(false);
                 decision_handler.call((if allowed {
@@ -138,6 +146,19 @@ define_class!(
                 Ok(mut guard) => {
                     if guard.disposed {
                         WKNavigationActionPolicy::Cancel
+                    } else if guard.kind == ViewKind::OfflineHtml {
+                        if !should_download
+                            && guard.allow_next_offline_load
+                            && uri.eq_ignore_ascii_case("about:blank")
+                        {
+                            guard.allow_next_offline_load = false;
+                            WKNavigationActionPolicy::Allow
+                        } else {
+                            if !should_download {
+                                guard.push_event(WebViewEvent::NavigationBlocked);
+                            }
+                            WKNavigationActionPolicy::Cancel
+                        }
                     } else if should_download {
                         if download_url_allowed(&uri, guard.current_origin.as_deref()) {
                             WKNavigationActionPolicy::Allow
@@ -429,6 +450,9 @@ fn select_data_store(
     identifier: [u8; 16],
     mtm: MainThreadMarker,
 ) -> Retained<WKWebsiteDataStore> {
+    if kind == ViewKind::OfflineHtml {
+        return unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
+    }
     // SAFETY: `respondsToSelector:` checks macOS 14+ availability of `dataStoreForIdentifier:`.
     let supports_identified: bool = unsafe {
         let ok: Bool = msg_send![
@@ -584,6 +608,7 @@ impl PlatformWebView {
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
             disposed: false,
+            allow_next_offline_load: false,
             allowed_sidecar_scope,
             current_origin: initial_origin,
             navigation: None,
@@ -771,6 +796,95 @@ impl PlatformWebView {
         if let Ok(mut guard) = self.inner.try_borrow_mut() {
             guard.last_visible = Some(visible);
         }
+    }
+
+    pub(crate) fn create_offline_html(
+        ns_view_addr: usize,
+        initial_html: String,
+        wake: Wake,
+    ) -> Result<Self, WebViewError> {
+        let Some(parent_ptr) = NonNull::new(ns_view_addr as *mut NSView) else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Err(WebViewError::RuntimeInitFailed);
+        };
+        let inner = Rc::new(RefCell::new(Inner {
+            kind: ViewKind::OfflineHtml,
+            disposed: false,
+            allow_next_offline_load: true,
+            allowed_sidecar_scope: None,
+            current_origin: None,
+            navigation: None,
+            pending_initial_url: None,
+            cookies_pending: 0,
+            last_frame: None,
+            last_visible: Some(false),
+            events: VecDeque::new(),
+            wake,
+        }));
+        let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
+        let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
+        unsafe {
+            wk_config.setWebsiteDataStore(&store);
+            let prefs = wk_config.preferences();
+            #[allow(deprecated)]
+            prefs.setJavaScriptCanOpenWindowsAutomatically(false);
+        }
+        let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
+        let webview = unsafe {
+            WKWebView::initWithFrame_configuration(
+                mtm.alloc::<WKWebView>(),
+                initial_frame,
+                &wk_config,
+            )
+        };
+        let delegate = RuneWebViewDelegate::new(Rc::downgrade(&inner), mtm);
+        unsafe {
+            webview.setHidden(true);
+            webview.setAllowsBackForwardNavigationGestures(false);
+            webview.setAllowsLinkPreview(false);
+            let nav_proto: &ProtocolObject<dyn WKNavigationDelegate> =
+                ProtocolObject::from_ref(&*delegate);
+            let ui_proto: &ProtocolObject<dyn WKUIDelegate> = ProtocolObject::from_ref(&*delegate);
+            webview.setNavigationDelegate(Some(nav_proto));
+            webview.setUIDelegate(Some(ui_proto));
+            parent_ptr.as_ref().addSubview(&webview);
+            let _ = webview.loadHTMLString_baseURL(&NSString::from_str(&initial_html), None);
+        }
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.push_event(WebViewEvent::Ready);
+        }
+        Ok(Self {
+            mobile: None,
+            observed_location: None,
+            inner,
+            webview: Some(webview),
+            _delegate: Some(delegate),
+        })
+    }
+
+    pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        let Some(webview) = self.webview.clone() else {
+            return Ok(());
+        };
+        {
+            let Ok(mut guard) = self.inner.try_borrow_mut() else {
+                return Err(WebViewError::NavigationFailed);
+            };
+            if guard.disposed {
+                return Ok(());
+            }
+            if guard.kind != ViewKind::OfflineHtml {
+                return Err(WebViewError::InvalidUrl);
+            }
+            guard.allow_next_offline_load = true;
+        }
+        // SAFETY: `webview` is a live main-thread `WKWebView`.
+        unsafe {
+            let _ = webview.loadHTMLString_baseURL(&NSString::from_str(html), None);
+        }
+        Ok(())
     }
 
     pub(crate) fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {

@@ -677,6 +677,7 @@
   "instanceShell.filesShell.listEmpty": "אין קבצים בתיקייה הזו.",
   "instanceShell.filesShell.mobileSelectorEmpty": "בחר קובץ",
   "instanceShell.filesShell.mobileSelectorLabel": "בחר קובץ",
+  "instanceShell.filesShell.previewHtml": "תצוגת HTML",
   "instanceShell.filesShell.previewMarkdown": "תצוגת Markdown",
   "instanceShell.filesShell.resizeFiles": "שינוי גודל רשימת הקבצים",
   "instanceShell.filesShell.search.ariaLabel": "סנן קבצים בתיקייה הזו",

@@ -354,6 +354,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "הנתיב הועתק",
   "instanceShell.filesShell.toast.copyPathError": "העתקת הנתיב נכשלה",
   "instanceShell.filesShell.previewMarkdown": "תצוגת Markdown",
+  "instanceShell.filesShell.previewHtml": "תצוגת HTML",
   "instanceShell.filesShell.showSource": "הצג מקור",
   "instanceShell.filesShell.enableWordWrap": "הפעל גלישת מילים",
   "instanceShell.filesShell.disableWordWrap": "כבה גלישת מילים",

@@ -174,3 +174,53 @@ fn return_to_following_bottom_includes_native_arrivals() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn html_file_opens_in_preview_mode_toggles_source_and_drops_to_source_on_find() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "reader-html-preview"));
+        open(&mut rt, &http, "demo.html", "PGgxPkhlbGxvPC9oMT4=").await;
+        frames(&mut rt);
+
+        // Opens rendered by default with the HTML preview viewport and "Show source" toggle.
+        assert!(
+            rt.find(crate::files::html_preview::VIEWPORT_KEY).is_some(),
+            "HTML file should mount the offline HTML preview viewport by default"
+        );
+        let toggle_label = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("file-source-toggle"))
+            .and_then(|n| n.label);
+        assert_eq!(toggle_label.as_deref(), Some("Show source"));
+
+        // Clicking Show source switches to source mode and flips label to "Preview HTML".
+        click(&mut rt, "file-source-toggle");
+        frames(&mut rt);
+        assert!(rt.find(crate::files::html_preview::VIEWPORT_KEY).is_none());
+        let toggle_label = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("file-source-toggle"))
+            .and_then(|n| n.label);
+        assert_eq!(toggle_label.as_deref(), Some("Preview HTML"));
+
+        // Toggling back returns to the HTML preview viewport.
+        click(&mut rt, "file-source-toggle");
+        frames(&mut rt);
+        assert!(rt.find(crate::files::html_preview::VIEWPORT_KEY).is_some());
+
+        // Opening Find drops back to source so the document is searchable.
+        click(&mut rt, "file-search-toggle");
+        frames(&mut rt);
+        assert!(rt.find(crate::files::html_preview::VIEWPORT_KEY).is_none());
+        assert!(
+            rt.state
+                .files
+                .as_ref()
+                .is_some_and(|ui| ui.presentation.source && ui.presentation.search.open)
+        );
+        http.quiet().await;
+    });
+}
