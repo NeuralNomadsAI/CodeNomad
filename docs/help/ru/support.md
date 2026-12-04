@@ -67,7 +67,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `packages/rune-app` (`codenomad-rune-app`) | Нативный настольный, WebAssembly- и Android-клиент: рабочее пространство, элементы управления и платформенные адаптеры. |
 | `packages/server-rs` (`codenomad-rs`) | Rust-сервер: управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, удалённое управление, события и речь. |
 | `crates/rune-theme-codenomad` | Токены темы, общие UI-компоненты, отображение Markdown/формул и каталоги локализации на десяти языках. |
-| `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов Luau (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |
+| `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов PsychoScript (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |
 | `crates/rune-style-policy` | Проверка токенов темы и политики стилей на этапе сборки. |
 
 1. Обсудите область в соответствующей задаче перед реализацией пересекающейся работы.

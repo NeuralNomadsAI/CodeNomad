@@ -1,5 +1,6 @@
-//! Right-panel extensions written in Luau: the packages the backend stores, the one panel each
-//! enabled package runs, and the application's side of their permissions.
+//! Right-panel extensions written in JavaScript/TypeScript (PsychoScript): the packages the
+//! backend stores, the one panel each enabled package runs, and the application's side of their
+//! permissions.
 
 mod import;
 mod poll;

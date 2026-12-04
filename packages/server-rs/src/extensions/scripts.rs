@@ -1,7 +1,8 @@
-//! Panel scripts: right-panel extensions written in Luau for the Rune application. A package
-//! is a ZIP of `manifest.json` and its `.luau` modules; the application runs the modules and
-//! reaches this backend through `call`, which answers only the methods of the package's own
-//! permissions. Their store is apart from the HTML panel extensions'.
+//! Panel scripts: right-panel extensions written in JavaScript/TypeScript (PsychoScript) for
+//! the Rune application. A package is a ZIP of `manifest.json` and its script modules (`init.js`,
+//! `init.ts`, `init.jsx`, or `init.tsx` plus helper `.js`/`.ts`/`.jsx`/`.tsx`/`.json` files); the
+//! application runs the modules and reaches this backend through `call`, which answers only the
+//! methods of the package's own permissions. Their store is apart from the HTML panel extensions'.
 
 use std::{
     collections::BTreeMap,
@@ -49,7 +50,11 @@ const PERMISSIONS: [&str; 7] = [
     "opencode.designAgent",
     "panel.preferences",
 ];
-static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
+const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
+static MODULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
+static LEGACY_LUAU_MODULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -184,7 +189,7 @@ fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
     if !valid_manifest(&manifest) {
         return Err(MANIFEST);
     }
-    if files.get("init.luau").is_none_or(|entry| entry.trim().is_empty()) {
+    if !has_entry(&files) {
         return Err(INVALID);
     }
     Ok(Record {
@@ -213,6 +218,23 @@ fn decode(value: String) -> Result<Vec<u8>, Failure> {
     STANDARD.decode(value).map_err(|_| INVALID)
 }
 
+fn has_entry(files: &BTreeMap<String, String>) -> bool {
+    let mut found = None;
+    for entry in ENTRIES {
+        if files.contains_key(entry) {
+            if found.is_some() {
+                return false;
+            }
+            found = Some(entry);
+        }
+    }
+    found.is_some_and(|entry| files.get(entry).is_some_and(|text| !text.trim().is_empty()))
+}
+
+fn is_legacy_luau(files: &BTreeMap<String, String>) -> bool {
+    files.contains_key("init.luau") && files.keys().all(|name| LEGACY_LUAU_MODULE.is_match(name))
+}
+
 fn read(app: &App) -> Result<Vec<Record>, Failure> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -227,13 +249,15 @@ fn read(app: &App) -> Result<Vec<Record>, Failure> {
     let sound = parsed.version == 1
         && parsed.records.len() <= 32
         && parsed.records.iter().all(|row| {
-            valid_manifest(&row.manifest)
-                && digest(&row.digest)
-                && row.files.contains_key("init.luau")
-                && row.files.keys().all(|name| MODULE.is_match(name))
-                && ids.insert(row.manifest.id.as_str())
+            let valid_files = (has_entry(&row.files) && row.files.keys().all(|name| MODULE.is_match(name)))
+                || is_legacy_luau(&row.files);
+            valid_manifest(&row.manifest) && digest(&row.digest) && valid_files && ids.insert(row.manifest.id.as_str())
         });
-    if sound { Ok(parsed.records) } else { Err(UNAVAILABLE) }
+    if sound {
+        Ok(parsed.records.into_iter().filter(|row| !is_legacy_luau(&row.files)).collect())
+    } else {
+        Err(UNAVAILABLE)
+    }
 }
 
 // Keep the comparison and atomic write together even when backends share a profile.
@@ -824,42 +848,61 @@ mod tests {
     }
 
     #[test]
-    fn a_package_is_a_manifest_and_its_luau_modules() {
+    fn a_package_is_a_manifest_and_its_script_modules() {
         let design = manifest(r#"["session.context","session.images.read","panel.preferences"]"#);
-        let record =
-            archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("locales.luau", "return {}")]))
-                .unwrap();
-        assert_eq!(record.files.keys().collect::<Vec<_>>(), ["init.luau", "locales.luau"]);
+        let record = archive(zip(&[
+            ("manifest.json", &design),
+            ("init.js", "module.exports = {};"),
+            ("locales.js", "module.exports = {};"),
+        ]))
+        .unwrap();
+        assert_eq!(record.files.keys().collect::<Vec<_>>(), ["init.js", "locales.js"]);
         assert!(!record.enabled, "an installed package runs only once enabled");
-        assert!(archive(zip(&[("manifest.json", &design), ("locales.luau", "return {}")])).is_err(), "no entry module");
         assert!(
-            archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("panel.html", "<p>")])).is_err()
+            archive(zip(&[("manifest.json", &design), ("init.ts", "export default {};")])).is_ok(),
+            "TypeScript entry module"
         );
-        assert!(archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("../x.luau", "")])).is_err());
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("init.js", "module.exports = {};"), ("init.ts", "export {};")]))
+                .is_err(),
+            "ambiguous duplicate entry modules"
+        );
+        assert!(archive(zip(&[("manifest.json", &design), ("locales.js", "module.exports = {};")])).is_err(), "no entry module");
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("init.luau", "return {}")])).is_err(),
+            "legacy Luau archives are rejected"
+        );
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("init.js", "module.exports = {};"), ("panel.html", "<p>")]))
+                .is_err()
+        );
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("init.js", "module.exports = {};"), ("../x.js", "")])).is_err()
+        );
     }
 
     #[test]
     fn a_replacement_starts_disabled_and_a_stale_review_is_refused() {
         let package = |module: &str| {
-            archive(zip(&[("manifest.json", &manifest(r#"["session.context"]"#)), ("init.luau", module)])).unwrap()
+            archive(zip(&[("manifest.json", &manifest(r#"["session.context"]"#)), ("init.js", module)])).unwrap()
         };
-        let (mut first, second) = (package("return 1"), package("return 2"));
+        let (mut first, second) = (package("module.exports = 1;"), package("module.exports = 2;"));
         let (old, new) = (first.digest.clone(), second.digest.clone());
         (first.enabled, first.preferences) = (true, json!({"columns":3}));
         let mut data = vec![first];
-        assert!(place(&mut data, package("return 2"), Some(None)).is_err(), "reviewed as a first install");
-        assert!(place(&mut data, package("return 2"), Some(Some(&new))).is_err(), "reviewed over another version");
+        assert!(place(&mut data, package("module.exports = 2;"), Some(None)).is_err(), "reviewed as a first install");
+        assert!(place(&mut data, package("module.exports = 2;"), Some(Some(&new))).is_err(), "reviewed over another version");
         assert!(data[0].enabled && data[0].digest == old, "a refusal changes nothing");
         assert!(matches!(place(&mut data, second, Some(Some(&old))), Ok(true)));
         assert_eq!((data.len(), data[0].digest.as_str(), data[0].enabled), (1, new.as_str(), false));
         assert_eq!(data[0].preferences, json!({"columns":3}));
-        assert!(matches!(place(&mut data, package("return 2"), Some(Some(&new))), Ok(false)), "already these bytes");
+        assert!(matches!(place(&mut data, package("module.exports = 2;"), Some(Some(&new))), Ok(false)), "already these bytes");
     }
 
     #[test]
     fn only_known_permissions_are_admitted() {
         let admitted = |permissions: &str| {
-            archive(zip(&[("manifest.json", &manifest(permissions)), ("init.luau", "return {}")])).is_ok()
+            archive(zip(&[("manifest.json", &manifest(permissions)), ("init.js", "module.exports = {};")])).is_ok()
         };
         assert!(admitted(r#"["session.context"]"#));
         assert!(!admitted(r#"["session.images.read"]"#), "every package reads the context");

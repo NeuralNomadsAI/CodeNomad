@@ -65,7 +65,7 @@ fn resize_on_replay_delivery_frame_keeps_rolled_back_anchor_relative() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -190,7 +190,7 @@ fn resize_on_replay_delivery_frame_does_not_clamp_against_old_width() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -440,7 +440,7 @@ fn widening_on_replay_delivery_frame_preserves_top_clamped_rebound() {
     rt.set_viewport((480.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -532,7 +532,7 @@ fn shortening_viewport_on_latest_replay_delivery_frame_measures_from_new_bottom(
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -644,7 +644,7 @@ fn shortening_viewport_on_downward_replay_delivery_frame_clears_following_when_o
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -748,7 +748,7 @@ fn unphased_resize_replay_keeps_sync_undo_for_upward_reversal() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 

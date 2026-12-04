@@ -68,7 +68,7 @@ fn shift_vertical_wheel_respects_rune_axis_turn_rules() {
             .unwrap();
         rt.set_viewport((844.0, 390.0), 1.0);
         rt.frame(0.02);
-        rt.frame(0.02);
+        rt.frame(super::SYNC_DELIVERY_FRAME);
         assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
         assert_eq!(rt.state.messages.len(), 4);
         assert!(rt.state.can_older);
@@ -87,6 +87,7 @@ fn shift_vertical_wheel_respects_rune_axis_turn_rules() {
         ev.mods.ctrl = ctrl;
         ev.precise = false;
         rt.wheel_event(ev);
+        rt.frame(super::SYNC_DELIVERY_FRAME);
         for _ in 0..30 {
             rt.frame(0.02);
         }
@@ -475,7 +476,7 @@ fn touch_drag_before_replay_probe_frame_wins_over_queued_wheel_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -500,6 +501,7 @@ fn touch_drag_before_replay_probe_frame_wins_over_queued_wheel_replay() {
     // Before Frame B: drag the transcript upward by 140 px with one finger and hold still.
     rt.touch(1, rune::TouchPhase::Started, px, py, 10.0);
     rt.touch(1, rune::TouchPhase::Moved, px, py + 140.0, 10.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..10 {
         rt.frame(0.02);
     }
@@ -571,7 +573,7 @@ fn click_on_transcript_before_replay_probe_frame_preserves_accepted_wheel() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 

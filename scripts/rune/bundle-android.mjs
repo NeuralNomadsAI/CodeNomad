@@ -39,7 +39,7 @@ await rm(libraries, {recursive: true, force: true})
 await mkdir(path.join(libraries, values.abi), {recursive: true})
 // RuneActivity loads the library its manifest names: `main`.
 await copyFile(values.lib, path.join(libraries, values.abi, 'libmain.so'))
-// The Luau VM of panel scripts is C++: a library linked to the NDK's shared C++ runtime ships it.
+// If a native dependency links the NDK's shared C++ runtime, ship it beside libmain.so.
 const runtime = 'libc++_shared.so'
 if ((await readFile(values.lib)).includes(runtime)) {
   const ndk = process.env.ANDROID_NDK_HOME ?? process.env.ANDROID_NDK_ROOT

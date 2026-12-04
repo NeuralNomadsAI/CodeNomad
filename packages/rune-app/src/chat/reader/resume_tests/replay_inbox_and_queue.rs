@@ -91,7 +91,7 @@ fn shortening_viewport_on_replay_delivery_frame_preserves_queued_prompt_anchor()
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -229,7 +229,7 @@ fn inbox_removal_on_replay_delivery_frame_replays_against_updated_layout() {
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -388,7 +388,7 @@ fn removing_anchored_queued_prompt_replays_accepted_wheel_from_surviving_neighbo
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -533,7 +533,7 @@ fn appending_queued_prompt_on_replay_frame_replays_full_downward_wheel_past_old_
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -682,7 +682,7 @@ fn local_queue_removal_settling_on_replay_frame_retargets_accepted_wheel_to_neig
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 

@@ -67,7 +67,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `packages/rune-app`（`codenomad-rune-app`） | 原生桌面、WebAssembly 与 Android 客户端工作区、控件和平台适配器。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust 服务器：工作区/API/Git 控件、OpenCode 连接、认证、远程控制、事件和语音。 |
 | `crates/rune-theme-codenomad` | 主题令牌、共享界面组件、Markdown/数学公式渲染和十语种文案目录。 |
-| `crates/codenomad-*` | 客户端协议（`codenomad-client`）、Luau 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |
+| `crates/codenomad-*` | 客户端协议（`codenomad-client`）、PsychoScript 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |
 | `crates/rune-style-policy` | 构建期主题与样式策略检查器。 |
 
 1. 实现重叠工作之前，先在相关问题中讨论范围。

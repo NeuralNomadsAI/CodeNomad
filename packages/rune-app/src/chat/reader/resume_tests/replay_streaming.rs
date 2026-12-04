@@ -63,7 +63,7 @@ fn live_streaming_text_deltas_do_not_stall_wheel_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     assert!(rt.state.reader.as_ref().unwrap().has_sync_undo());
 
@@ -215,7 +215,7 @@ fn streaming_growth_on_replay_frame_replays_full_downward_wheel_past_old_bottom(
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let h_rect = rt
@@ -357,7 +357,7 @@ fn continuous_streaming_while_clamped_at_bottom_does_not_stall_wheel_replay() {
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -484,7 +484,7 @@ fn first_live_text_settlement_delta_after_resume_replays_full_downward_wheel() {
     rt.set_viewport((844.0, 460.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()

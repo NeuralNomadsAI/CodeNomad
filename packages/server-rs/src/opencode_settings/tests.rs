@@ -404,7 +404,7 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
                 "author":"Fixture","license":"MIT","repository":"https://github.com/fixture/images",
                 "permissions":["session.context","session.images.read"]
             },
-            "files":{"init.luau":"return {}"},"digest":digest,"enabled":true
+            "files":{"init.js":"module.exports = {};"},"digest":digest,"enabled":true
         }]}),
     )
     .unwrap();

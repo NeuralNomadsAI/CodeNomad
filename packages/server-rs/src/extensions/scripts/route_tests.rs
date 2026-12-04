@@ -78,7 +78,7 @@ impl Drop for Profile {
 }
 
 fn zip_package(module: &str) -> Vec<u8> {
-    zip(&[("manifest.json", &manifest(r#"["session.context"]"#)), ("init.luau", module)])
+    zip(&[("manifest.json", &manifest(r#"["session.context"]"#)), ("init.js", module)])
 }
 
 async fn reply(request: reqwest::RequestBuilder, expected: Status) -> Value {
@@ -153,22 +153,23 @@ async fn invalid_zip_paths_and_manifests_and_both_size_budgets_are_refused() {
             .json(&json!({"archiveBase64": STANDARD.encode(bytes)}))
     };
     let valid = manifest(r#"["session.context"]"#);
-    for path in ["../bad.luau", r"a\bad.luau", "/bad.luau", "C:/bad.luau"] {
+    for path in ["../bad.js", r"a\bad.js", "/bad.js", "C:/bad.js"] {
         let body = reply(
-            inspect(zip(&[("manifest.json", &valid), ("init.luau", "return 1"), (path, "")])),
+            inspect(zip(&[("manifest.json", &valid), ("init.js", "module.exports = 1;"), (path, "")])),
             Status::BAD_REQUEST,
         )
         .await;
         assert_eq!(body["error"], "panel-extension-invalid");
     }
     reply(inspect(b"not a zip".to_vec()), Status::BAD_REQUEST).await;
-    let broken = reply(inspect(zip(&[("manifest.json", "{"), ("init.luau", "return 1")])), Status::BAD_REQUEST).await;
+    let broken =
+        reply(inspect(zip(&[("manifest.json", "{"), ("init.js", "module.exports = 1;")])), Status::BAD_REQUEST).await;
     assert_eq!(broken["error"], "panel-extension-manifest");
     reply(inspect(vec![0; ZIP_LIMIT + 1]), Status::PAYLOAD_TOO_LARGE).await;
     let compressed = zip(&[
         ("manifest.json", &valid),
-        ("init.luau", &"a".repeat(ZIP_LIMIT / 2)),
-        ("more.luau", &"b".repeat(ZIP_LIMIT / 2)),
+        ("init.js", &"a".repeat(ZIP_LIMIT / 2)),
+        ("more.js", &"b".repeat(ZIP_LIMIT / 2)),
     ]);
     assert!(compressed.len() < ZIP_LIMIT);
     reply(inspect(compressed), Status::PAYLOAD_TOO_LARGE).await;
@@ -251,4 +252,49 @@ async fn solid_counterpart_install_preserves_both_solid_stores_and_never_adopts_
     assert_eq!(fs::read_to_string(solid_path).unwrap(), doc);
     assert_eq!(fs::read_to_string(rust_path).unwrap(), rust_doc);
     assert_eq!(fs::read_to_string(notes).unwrap(), "kept");
+}
+
+#[tokio::test]
+async fn legacy_luau_store_entries_are_ignored_without_blocking_install() {
+    let profile = Profile::new();
+    let legacy_digest = "a".repeat(64);
+    let legacy_manifest: Value = serde_json::from_str(&manifest(r#"["session.context"]"#)).unwrap();
+    fs::write(
+        profile.0.join("panel-scripts.json"),
+        json!({
+            "version": 1,
+            "records": [{
+                "manifest": legacy_manifest,
+                "files": { "init.luau": "return {}" },
+                "digest": legacy_digest,
+                "enabled": true,
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let server = TestServer::start(vetted(routes(), profile.app())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+    assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
+
+    let bytes = zip_package("module.exports = {};");
+    let preview = reply(
+        client.post(format!("{url}/inspect")).json(&json!({"archiveBase64": STANDARD.encode(&bytes)})),
+        Status::OK,
+    )
+    .await;
+    reply(
+        client.post(&url).json(&json!({
+            "archiveBase64": STANDARD.encode(&bytes),
+            "digest": preview["digest"],
+            "installed": null,
+            "acknowledged": true,
+        })),
+        Status::OK,
+    )
+    .await;
+    let rows = reply(client.get(&url), Status::OK).await;
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["digest"], preview["digest"]);
 }

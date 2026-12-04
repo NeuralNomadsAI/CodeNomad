@@ -15,15 +15,15 @@ Das Durchsuchen von Katalogmetadaten lädt oder startet keinen Panel-Code des Au
 3. Prüfen Sie den Herausgeber und vergleichen Sie den Digest, soweit verfügbar, über einen vertrauenswürdigen Kanal.
 4. Wählen Sie nur bei Vertrauen in den Code **Ich vertraue diesem Paket und seinem Autor**, dann **Deaktiviert installieren**.
 
-Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode ausgeführt. Ein Digest identifiziert exakte Bytes, nicht die Autorenidentität. Katalogpakete stammen aus exakt der erklärten GitHub-Release-Datei, nicht aus beliebiger URL. Manuelle Pakete sind Luau-ZIPs mit `manifest.json`, `init.luau` und etwaigen zugehörigen `.luau`-Modulen; ungültige oder nicht unterstützte Pakete werden abgelehnt.
+Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode ausgeführt. Ein Digest identifiziert exakte Bytes, nicht die Autorenidentität. Katalogpakete stammen aus exakt der erklärten GitHub-Release-Datei, nicht aus beliebiger URL. Manuelle Pakete sind Rune-ZIPs mit `manifest.json`, einem Einstiegsmodul (`init.js`, `init.ts`, `init.jsx` oder `init.tsx`) und etwaigen zugehörigen `.js`/`.ts`/`.jsx`/`.tsx`/`.json`-Modulen; ungültige oder nicht unterstützte Pakete werden abgelehnt.
 
 Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch Aktivierung.
 
-## Luau-Pakete und HTML-Migration {#rune}
+## Rune-Pakete und HTML-Migration {#rune}
 
-Panel-Erweiterungen laufen nativ als Luau-Pakete (`manifest.json` und `init.luau` sowie optionale `.luau`-Module) in den Desktop- und Mobil-Apps. Lokale ZIP-Dateien funktionieren auch ohne Online-Katalog: Wählen Sie **Aus ZIP installieren…**, prüfen Sie die Berechtigungen, bestätigen Sie Ihr Vertrauen und wählen Sie **Deaktiviert installieren**. Sie können eine Luau-Erweiterung im Browser installieren und in der Desktop- oder Mobil-App aktivieren.
+Panel-Erweiterungen laufen nativ als JavaScript/TypeScript-Pakete (`manifest.json` und `init.js`/`init.ts`/`init.jsx`/`init.tsx` sowie optionale Module) in den Desktop- und Mobil-Apps. Lokale ZIP-Dateien funktionieren auch ohne Online-Katalog: Wählen Sie **Aus ZIP installieren…**, prüfen Sie die Berechtigungen, bestätigen Sie Ihr Vertrauen und wählen Sie **Deaktiviert installieren**. Sie können eine Rune-Erweiterung im Browser installieren und in der Desktop- oder Mobil-App aktivieren.
 
-Enthält dieses Serverprofil eine HTML-Erweiterung (`panel.html`) mit einem Luau-Gegenstück im Katalog, wählen Sie **Luau-Version installieren…**, um es zu prüfen. Ohne Gegenstück erscheint **Keine Luau-Version**. Bestehende HTML-Erweiterungen, gespeicherte Einstellungen und Notizen bleiben unverändert.
+Enthält dieses Serverprofil eine HTML-Erweiterung (`panel.html`) mit einem Rune-Gegenstück im Katalog, wählen Sie **Rune-Version installieren…**, um es zu prüfen. Ohne Gegenstück erscheint **Keine Rune-Version**. Bestehende HTML-Erweiterungen, gespeicherte Einstellungen und Notizen bleiben unverändert.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
@@ -72,7 +72,7 @@ Die Einträge stammen vom Remote `upstream` des Projektordners, sonst von `origi
 
 Ein verknüpfter Branch ist einer, den CodeNomad für ein Element erstellt hat: `issue-N` vom aktuellen Commit oder `pr-N` am Kopf des Pull Requests, abgerufen vom selben Remote, Forks eingeschlossen. Git behält die Verknüpfung beim Branch und entfernt sie mit ihm; ein gleichnamiger Branch, den CodeNomad nicht erstellt hat, wird nie wiederverwendet. Eine Erweiterung kann nur anfragen: CodeNomad zeigt einen eigenen Dialog mit dem Element, erstellt dann bei Bedarf Branch und Worktree und verschiebt die angezeigte Unterhaltung samt ihren Subagent-Unterhaltungen dorthin. Ein `pr-N`-Branch hat keinen Upstream; pushen Sie mit Ihrem üblichen Git-Befehl.
 
-Autorencode läuft in einer isolierten Luau-Laufzeitumgebung ohne uneingeschränkte Anwendungsrechte. Skripte erreichen CodeNomad ausschließlich über die durch genehmigte Manifest-Berechtigungen freigegebenen Methoden auf `@codenomad`, ohne direkten Zugriff auf Dateisystem, Netzwerk, Zugangsdaten oder die OpenCode-Brücke. Erweiterungen sind UI-Add-ons, keine [OpenCode-Plugins](integrations.md).
+Autorencode läuft in einer isolierten PsychoScript-Laufzeitumgebung (JavaScript/TypeScript) ohne uneingeschränkte Anwendungsrechte. Skripte erreichen CodeNomad ausschließlich über die durch genehmigte Manifest-Berechtigungen freigegebenen Methoden auf `@codenomad`, ohne direkten Zugriff auf Dateisystem, Netzwerk, Zugangsdaten oder die OpenCode-Brücke. Erweiterungen sind UI-Add-ons, keine [OpenCode-Plugins](integrations.md).
 
 Die Sandbox ist keine Prozess-/CPU-Isolation und kein Versprechen harmlosen genehmigten Codes. Eine bösartige Erweiterung kann ihren Renderer stören. Installieren Sie nur vertrauenswürdige Autoren, geben Sie keine Geheimnisse an und deaktivieren/entfernen Sie Add-ons bei unerwartetem Verhalten.
 

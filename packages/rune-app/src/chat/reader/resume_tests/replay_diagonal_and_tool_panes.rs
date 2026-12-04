@@ -63,7 +63,7 @@ fn diagonal_wheel_over_plain_text_on_replay_frame_preserves_vertical_fallback_de
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -151,7 +151,7 @@ fn diagonal_reversal_at_bottom_edge_over_plain_text_is_preserved_in_replay() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -174,6 +174,7 @@ fn diagonal_reversal_at_bottom_edge_over_plain_text_is_preserved_in_replay() {
 
     // Frame B: unphased diagonal (60, -30) downward over plain text while old viewport is at bottom.
     rt.wheel_event(rune::WheelEvent::new(60.0, -30.0).at(px, py));
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..10 {
         rt.frame(0.02);
     }
@@ -239,7 +240,7 @@ fn diagonal_and_vertical_wheel_preserve_chronological_order_at_bottom_edge() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
     let h_rect = rt
         .elements()
@@ -264,6 +265,7 @@ fn diagonal_and_vertical_wheel_preserve_chronological_order_at_bottom_edge() {
     // Chronological order [+80, -120, +30] lands 30 px above bottom, not 0 px.
     rt.wheel_event(rune::WheelEvent::new(150.0, -120.0).at(px, py));
     rt.wheel_event(rune::WheelEvent::new(0.0, 30.0).at(px, py));
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..10 {
         rt.frame(0.02);
     }
@@ -380,7 +382,7 @@ fn diagonal_wheel_over_wrapped_tool_pane_does_not_also_scroll_transcript() {
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let tool_el = rt
@@ -546,7 +548,7 @@ fn fresh_vertical_wheel_over_overflowing_tool_pane_scrolls_pane_not_transcript()
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let tool_el = rt
@@ -607,6 +609,7 @@ fn fresh_vertical_wheel_over_overflowing_tool_pane_scrolls_pane_not_transcript()
             .at(tool_x, tool_y)
             .phase(rune_theme_codenomad::timeline::GesturePhase::Ended),
     );
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..10 {
         rt.frame(0.02);
     }
@@ -731,7 +734,7 @@ fn diagonal_reversal_over_short_tool_pane_at_bottom_edge_is_preserved_in_replay(
     rt.set_viewport((844.0, 390.0), 1.0);
     rt.frame(0.02);
     assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.frame(0.02);
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     assert!(rt.state.reader.as_ref().unwrap().has_pending_scroll());
 
     let short_el = rt
@@ -777,6 +780,7 @@ fn diagonal_reversal_over_short_tool_pane_at_bottom_edge_is_preserved_in_replay(
     // Frame B: diagonal (60, -30) over non-overflowing one-line tool pane must still fall
     // through to transcript replay and land 50 px above bottom (not 80 px).
     rt.wheel_event(rune::WheelEvent::new(60.0, -30.0).at(sx, sy));
+    rt.frame(super::SYNC_DELIVERY_FRAME);
     for _ in 0..10 {
         rt.frame(0.02);
     }

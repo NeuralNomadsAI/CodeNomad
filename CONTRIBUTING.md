@@ -130,7 +130,7 @@ Then open a pull request on GitHub targeting `rust` for Rune / `codenomad-rs` wo
 | `crates/rune-theme-codenomad` | Generated design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
 | `crates/codenomad-desktop-webview` | Embedded native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
-| `crates/codenomad-panel-script` | Sandboxed Luau right-panel extension runtime (`rune-luau`) |
+| `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
 | `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + minisign Ed25519) |
 | `crates/codenomad-host-process` | Confined child-process management, wake locks, second-launch coordination, and `codenomad-fixture-job` |
 | `crates/codenomad-windows-notifications` | Profile-scoped Windows WinRT toast notifications |
@@ -165,7 +165,7 @@ Then open a pull request on GitHub targeting `rust` for Rune / `codenomad-rs` wo
 | `packages/rune-app/src/files/` & `git/` | Workspace file tree, source reader/editor, Git status/history/diffs |
 | `packages/rune-app/src/missions/` | Missions directory, task map, activity, editors, and lifecycle controls |
 | `packages/rune-app/src/preview/` | Session web previews, native desktop WebView bridge, and SideCar host |
-| `packages/rune-app/src/panel_scripts/` | Luau right-panel extension host integration (native builds) |
+| `packages/rune-app/src/panel_scripts/` | JavaScript/TypeScript right-panel extension host integration (native builds) |
 | `packages/rune-app/src/settings/` | Preferences window (15 sections in full order: General, Chat, Keyboard shortcuts, Notifications, Voice, Remote Access, Servers, OpenCode, Providers, Missions, Stats, SideCars, Config Files, Advanced, Info; Servers, Stats, and Config Files are conditional on backend support) |
 | `packages/rune-app/src/shell/` | Tabs, panels, command palette, notifications, Status panel, shortcuts, temporary workspaces |
 | `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |

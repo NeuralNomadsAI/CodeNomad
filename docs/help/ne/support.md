@@ -67,7 +67,7 @@ help build लाई running CodeNomad वा OpenCode service चाहिँ�
 | `packages/rune-app` (`codenomad-rune-app`) | नेटिभ डेस्कटप, WebAssembly र Android क्लाइन्ट workspace, नियन्त्रण र प्लेटफर्म एडाप्टर। |
 | `packages/server-rs` (`codenomad-rs`) | Rust सर्भर: workspace/API/Git नियन्त्रण, OpenCode जडान, auth, Remote Control, event र speech। |
 | `crates/rune-theme-codenomad` | थिम टोकन, साझा UI कम्पोनेन्ट, Markdown/गणित रेन्डरिङ र दस-भाषा सूची। |
-| `crates/codenomad-*` | क्लाइन्ट प्रोटोकल (`codenomad-client`), Luau प्यानल-स्क्रिप्ट रनटाइम (`codenomad-panel-script`), डेस्कटप webview, host process, updater, installer र सूचना। |
+| `crates/codenomad-*` | क्लाइन्ट प्रोटोकल (`codenomad-client`), PsychoScript प्यानल-स्क्रिप्ट रनटाइम (`codenomad-panel-script`), डेस्कटप webview, host process, updater, installer र सूचना। |
 | `crates/rune-style-policy` | build-समय थिम र शैली-नीति जाँचकर्ता। |
 
 1. overlap हुने काम लागू गर्नुअघि सम्बन्धित issue मा scope छलफल गर्नुहोस्।

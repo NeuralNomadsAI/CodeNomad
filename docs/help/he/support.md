@@ -67,7 +67,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `packages/rune-app` (`codenomad-rune-app`) | לקוח מקורי לשולחן עבודה, WebAssembly ו־Android: סביבת עבודה, פקדים ומתאמי פלטפורמה. |
 | `packages/server-rs` (`codenomad-rs`) | שרת Rust: פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, שליטה מרחוק, אירועים וקול. |
 | `crates/rune-theme-codenomad` | אסימוני ערכת עיצוב, רכיבי ממשק משותפים, עיבוד Markdown/מתמטיקה וקטלוגי שפה בעשר שפות. |
-| `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים Luau (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |
+| `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים PsychoScript (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |
 | `crates/rune-style-policy` | בודק עמידה בערכת העיצוב ובמדיניות הסגנון בזמן בנייה. |
 
 1. דונו בהיקף בדיווח הרלוונטי לפני מימוש עבודה חופפת.
