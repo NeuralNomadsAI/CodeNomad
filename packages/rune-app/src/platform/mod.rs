@@ -490,8 +490,7 @@ pub(crate) const VOICE_UNAVAILABLE: &str = if cfg!(target_os = "android") {
 pub fn attachment_export_available() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // Limit: Rune's iOS host has no save dialog yet.
-        !cfg!(target_os = "ios")
+        true
     }
     #[cfg(target_arch = "wasm32")]
     {

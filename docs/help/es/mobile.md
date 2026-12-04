@@ -16,7 +16,7 @@ Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico 
 2. Instálalo con una herramienta de instalación externa como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, vuelve a firmarlo e instalarlo cada 7 días; instala las versiones nuevas de la misma forma. En iOS 16 y posteriores, activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) antes de abrirla por primera vez.
 3. Conéctate escribiendo un enlace de emparejamiento o una URL HTTPS de confianza en **Dirección o enlace del servidor**.
 
-La aplicación para iPhone no adjunta archivos del dispositivo, no guarda descargas, no muestra vistas previas integradas, no escanea códigos QR ni se actualiza sola; las funciones de voz y las notificaciones del sistema no están disponibles.
+Para adjuntar o guardar un archivo se abre el selector de archivos del sistema. La aplicación para iPhone no muestra vistas previas integradas, no escanea códigos QR ni se actualiza sola; las funciones de voz y las notificaciones del sistema no están disponibles.
 
 ## Conectarse desde un teléfono o tableta {#connect}
 
