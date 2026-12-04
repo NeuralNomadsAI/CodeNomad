@@ -101,11 +101,12 @@ fn each_behavior_command_saves_its_preference_and_preserves_independent_choices(
             wait_for_command(&mut s, command, &mut tx).await;
             assert!(execute_by_id(&mut s, command, &mut tx), "{command}");
             loop {
-                let request = tokio::time::timeout(Duration::from_secs(3), async {
+                let request = tokio::time::timeout(Duration::from_secs(5), async {
+                    let mut accept = std::pin::pin!(http.accept());
                     loop {
                         settings::poll(&mut s, &mut tx);
                         if let Ok(request) =
-                            tokio::time::timeout(Duration::from_millis(50), http.accept()).await
+                            tokio::time::timeout(Duration::from_millis(20), &mut accept).await
                         {
                             break request;
                         }
