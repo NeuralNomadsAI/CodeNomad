@@ -42,9 +42,16 @@ the detached manifest signature for every channel. The update notification and
 Settings → Info offer **Install and restart**: the app downloads the APK into its
 cache and checks its minisign signature and SHA-256. `ApkInstaller`, a process-wide
 object the activity in front only lends its window to, writes it into a
-`PackageInstaller` session, compares the written bytes' SHA-256 with the verified one,
-deletes the cached copy and commits with `USER_ACTION_NOT_REQUIRED`; a session that
-fails before commit is abandoned. The non-exported `ApkInstallReceiver` takes the
+`PackageInstaller` session, compares the written bytes' SHA-256 with the verified one
+and commits with `USER_ACTION_NOT_REQUIRED`; a session that fails before commit is
+abandoned. The cached copy stays until the attempt ends (a failure deletes it, the next
+start clears the staging folder): when the system aborts the session with exactly
+`INSTALL_FAILED_ABORTED: Permission denied` before any confirmation showed (HyperOS
+refuses an app's own install session), `ApkInstaller` hashes the copy again and opens it
+with `ACTION_INSTALL_PACKAGE` in the system package installer, resolved among system apps
+only and called explicitly, through the non-exported `ApkUpdateProvider` (read-only, one
+random-token URI, granted with the intent). The installer's activity result settles the
+attempt: `RESULT_OK` is an installed update, any other answer ends the attempt. The non-exported `ApkInstallReceiver` takes the
 session status and ignores any other session. The first install opens Android's
 install-unknown-apps setting and resumes when the user returns (if Android ends the app
 then, as Android 11 can, the next start clears the staged APK and the update is offered
