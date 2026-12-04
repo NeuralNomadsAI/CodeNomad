@@ -55,6 +55,17 @@ jobs:
           DATE=$(date -u +%Y%m%d)
           SHA8="${DEV_SHA::8}"
           VERSION_SUFFIX="-dev-${DATE}-${SHA8}"
+          # Rune comes from rust: when only rust moved since today's published prerelease of this
+          # dev commit, its rust head names the new one (a longer suffix sorts after the shorter).
+          if [ "${UNIFIED_RUNE_RELEASE}" != "false" ] && api "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -e --arg suffix "${VERSION_SUFFIX}" 'any(.[]; .draft == false and (.tag_name | endswith($suffix)))' >/dev/null; then
+            RUST_SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/rust" | jq -r '.object.sha')
+            if [ -z "$RUST_SHA" ] || [ "$RUST_SHA" = "null" ]; then
+              echo "Failed to resolve rust head SHA" >&2
+              exit 1
+            fi
+            VERSION_SUFFIX="${VERSION_SUFFIX}-${RUST_SHA::8}"
+          fi
 
           SHOULD_RUN="false"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
