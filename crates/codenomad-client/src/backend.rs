@@ -1332,14 +1332,60 @@ pub(crate) fn history_stamp_header(response: &Response) -> Option<&str> {
         .ok()
 }
 
+/// Serializes a JSON value with lexicographically sorted object keys so the
+/// stamp matches regardless of whether `serde_json/preserve_order` is enabled.
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            out.push_str(&value.to_string());
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_unstable_by_key(|(a, _)| *a);
+            out.push('{');
+            for (index, (key, item)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                write_canonical_json(item, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
 pub(crate) fn history_stamp(row: &Value) -> String {
-    let fields = json!([
-        row["id"],
-        row["projectID"],
-        row["location"]["directory"],
-        row["revert"]
-    ]);
-    crate::speech::sha256_bytes_hex(fields.to_string().as_bytes())
+    let mut canonical = String::new();
+    canonical.push('[');
+    for (index, field) in [
+        &row["id"],
+        &row["projectID"],
+        &row["location"]["directory"],
+        &row["revert"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            canonical.push(',');
+        }
+        write_canonical_json(field, &mut canonical);
+    }
+    canonical.push(']');
+    crate::speech::sha256_bytes_hex(canonical.as_bytes())
 }
 
 const MAX_ERROR_SESSIONS: usize = 64;
@@ -1522,5 +1568,32 @@ mod session_error_tests {
         assert_eq!(after_clear[1], "Invalid API key");
         assert_eq!(after_clear[2], "Fourth older error");
         backend.clear_session_errors();
+    }
+
+    #[test]
+    fn history_stamp_is_invariant_to_revert_object_key_order() {
+        let insertion_order: Value = serde_json::from_str(
+            r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"messageID":"msg_1","snapshot":"snap_1","files":[{"z":1,"a":2}]}}"#,
+        )
+        .unwrap();
+        let sorted_order: Value = serde_json::from_str(
+            r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"files":[{"a":2,"z":1}],"messageID":"msg_1","snapshot":"snap_1"}}"#,
+        )
+        .unwrap();
+        let expected = crate::speech::sha256_bytes_hex(
+            br#"["ses_1","proj_1","/repo",{"files":[{"a":2,"z":1}],"messageID":"msg_1","snapshot":"snap_1"}]"#,
+        );
+        assert_eq!(history_stamp(&insertion_order), expected);
+        assert_eq!(history_stamp(&sorted_order), expected);
+
+        let unreverted = json!({
+            "id": "ses_1",
+            "projectID": "proj_1",
+            "location": { "directory": "/repo" }
+        });
+        assert_eq!(
+            history_stamp(&unreverted),
+            crate::speech::sha256_bytes_hex(br#"["ses_1","proj_1","/repo",null]"#)
+        );
     }
 }
