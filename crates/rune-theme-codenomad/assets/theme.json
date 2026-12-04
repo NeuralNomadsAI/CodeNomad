@@ -1430,7 +1430,7 @@
     "packages/ui/src/styles/panels/status-shells.css": "47dd94c0702cd12634119d2596881e88296c0aca649c8561e0f254b43b72413a",
     "packages/ui/src/styles/panels/status-tokens.css": "177f64aaa5be66dfef35586bca529d22738b26ecfaa2434159d1b1d082e194c7",
     "packages/ui/src/styles/panels/tabs.css": "72652cbfdf935c4294223f69a1c87e618d66d44b861fa1c997d3e0c130a25412",
-    "packages/ui/src/styles/panels/workspace-tree.css": "3edb1ba0706a75e0b896345f50fdf74757a1a0588f29860d52813efb83b7b65e",
+    "packages/ui/src/styles/panels/workspace-tree.css": "2ce83f811d164c3159e872ce88b2906ff0066b274e1c93c0b7a1fdbafb743366",
     "packages/ui/src/styles/tokens.css": "f8571dff5e168851bf3547d6ddae3884ef056f5e5f21f3e5d9bfd6b818fdd467",
     "packages/ui/src/styles/utilities.css": "fd1429c622d217121e5b8839a129f505d51251ca5ceb56c00dfdaaa0c5712ee5",
     "packages/ui/tailwind.config.js": "76381715a5c71a9299d3e6660ddbc34dd9b9eccebc1bf1c20fa03804cf4b44ee"

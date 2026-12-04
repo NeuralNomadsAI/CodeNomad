@@ -53,8 +53,7 @@ const PERMISSIONS: [&str; 7] = [
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 static MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
-static LEGACY_LUAU_MODULE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
+static LEGACY_LUAU_MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -867,7 +866,10 @@ mod tests {
                 .is_err(),
             "ambiguous duplicate entry modules"
         );
-        assert!(archive(zip(&[("manifest.json", &design), ("locales.js", "module.exports = {};")])).is_err(), "no entry module");
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("locales.js", "module.exports = {};")])).is_err(),
+            "no entry module"
+        );
         assert!(
             archive(zip(&[("manifest.json", &design), ("init.luau", "return {}")])).is_err(),
             "legacy Luau archives are rejected"
@@ -891,12 +893,18 @@ mod tests {
         (first.enabled, first.preferences) = (true, json!({"columns":3}));
         let mut data = vec![first];
         assert!(place(&mut data, package("module.exports = 2;"), Some(None)).is_err(), "reviewed as a first install");
-        assert!(place(&mut data, package("module.exports = 2;"), Some(Some(&new))).is_err(), "reviewed over another version");
+        assert!(
+            place(&mut data, package("module.exports = 2;"), Some(Some(&new))).is_err(),
+            "reviewed over another version"
+        );
         assert!(data[0].enabled && data[0].digest == old, "a refusal changes nothing");
         assert!(matches!(place(&mut data, second, Some(Some(&old))), Ok(true)));
         assert_eq!((data.len(), data[0].digest.as_str(), data[0].enabled), (1, new.as_str(), false));
         assert_eq!(data[0].preferences, json!({"columns":3}));
-        assert!(matches!(place(&mut data, package("module.exports = 2;"), Some(Some(&new))), Ok(false)), "already these bytes");
+        assert!(
+            matches!(place(&mut data, package("module.exports = 2;"), Some(Some(&new))), Ok(false)),
+            "already these bytes"
+        );
     }
 
     #[test]
