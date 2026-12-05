@@ -298,3 +298,41 @@ async fn legacy_luau_store_entries_are_ignored_without_blocking_install() {
     assert_eq!(rows.as_array().unwrap().len(), 1);
     assert_eq!(rows[0]["digest"], preview["digest"]);
 }
+
+/// A package this version cannot run (installed by a newer one, say) hides itself and is kept as
+/// it is: it never takes the others down with it.
+#[tokio::test]
+async fn a_package_this_version_cannot_read_neither_blocks_the_others_nor_is_lost() {
+    let profile = Profile::new();
+    let mut newer: Value = serde_json::from_str(&manifest(r#"["session.context","future.permission"]"#)).unwrap();
+    newer["id"] = json!("neuralnomads.newer");
+    let unreadable = json!({"manifest": newer, "files": {"init.js": "module.exports = {};"}, "digest": "a".repeat(64),
+        "enabled": true, "preferences": {"kept": true}});
+    let path = profile.0.join("panel-scripts.json");
+    fs::write(&path, json!({"version": 1, "records": [unreadable]}).to_string()).unwrap();
+    let server = TestServer::start(vetted(routes(), profile.app())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+    assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
+
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","panel.preferences"]"#)),
+        ("init.js", "module.exports = {};"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    let install =
+        json!({"archiveBase64": STANDARD.encode(&bytes), "digest": exact, "installed": null, "acknowledged": true});
+    reply(client.post(&url).json(&install), Status::OK).await;
+    reply(
+        client.patch(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact, "enabled": true})),
+        Status::OK,
+    )
+    .await;
+    let set = json!({"instanceId": "any", "digest": exact, "method": "preferences.set", "input": {"columns": 3}});
+    assert_eq!(reply(client.post(format!("{url}/neuralnomads.design/call")).json(&set), Status::OK).await, "saved");
+    let rows = reply(client.get(&url), Status::OK).await;
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["digest"], exact);
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(stored["records"].as_array().unwrap().contains(&unreadable), "{stored}");
+}
