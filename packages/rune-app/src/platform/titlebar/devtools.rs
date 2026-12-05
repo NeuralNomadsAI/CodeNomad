@@ -47,8 +47,10 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
         let title = strings::with_locale(locale, || strings::t("window.menu.native.devTools"));
         let spec = rune_theme_codenomad::settings::spec(title, Snapshot::default, view);
         let lifetime = snapshot.lifetime.clone();
-        let window =
-            rune::open_window(rune::WindowSpec::new("developer-tools", spec).state(snapshot));
+        let window = rune::open_window(
+            rune_theme_codenomad::shell::window(rune::WindowSpec::new("developer-tools", spec))
+                .state(snapshot),
+        );
         s.titlebar_menu.devtools = Some((window, lifetime));
     });
 }

@@ -15,7 +15,10 @@ pub(crate) fn show(drafts: Drafts, checkpoint_failed: bool) {
         Drafts::new,
         view,
     );
-    rune::open_window(rune::WindowSpec::new("file-draft-recovery", spec).state(drafts));
+    rune::open_window(
+        rune_theme_codenomad::shell::window(rune::WindowSpec::new("file-draft-recovery", spec))
+            .state(drafts),
+    );
 }
 
 fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
