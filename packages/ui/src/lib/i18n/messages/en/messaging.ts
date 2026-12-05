@@ -261,7 +261,7 @@ export const messagingMessages = {
   "promptInput.overlay.shellModeActive": "Shell mode active",
   "promptInput.designAgentMissing.message": "The Design agent is not available",
   "promptInput.designAgentMissing.useDefault": "Use the default agent",
-  "imagesConversation.title": "Images",
+  "imagesConversation.title": "Design",
   "promptInput.overlay.press": "Press",
   "promptInput.overlay.againToAbort": "again to abort session",
   "promptInput.stopSession.ariaLabel": "Stop session",

@@ -263,7 +263,7 @@ export const messagingMessages = {
   "promptInput.overlay.shellModeActive": "Shell 模式已启用",
   "promptInput.designAgentMissing.message": "Design 智能体不可用",
   "promptInput.designAgentMissing.useDefault": "使用默认智能体",
-  "imagesConversation.title": "图像",
+  "imagesConversation.title": "Design",
   "promptInput.overlay.press": "按下",
   "promptInput.overlay.againToAbort": "再次按下以中止会话",
   "promptInput.stopSession.ariaLabel": "停止会话",

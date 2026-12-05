@@ -264,7 +264,7 @@ export const messagingMessages = {
   "promptInput.overlay.shellModeActive": "シェルモードが有効",
   "promptInput.designAgentMissing.message": "Design エージェントは利用できません",
   "promptInput.designAgentMissing.useDefault": "既定のエージェントを使用",
-  "imagesConversation.title": "画像",
+  "imagesConversation.title": "Design",
   "promptInput.overlay.press": "押す",
   "promptInput.overlay.againToAbort": "もう一度押すとセッションを中断",
   "promptInput.stopSession.ariaLabel": "セッションを停止",

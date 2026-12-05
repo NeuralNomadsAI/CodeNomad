@@ -261,7 +261,7 @@ export const messagingMessages = {
   "promptInput.overlay.shellModeActive": "מצב מעטפת פעיל",
   "promptInput.designAgentMissing.message": "הסוכן Design אינו זמין",
   "promptInput.designAgentMissing.useDefault": "השתמש בסוכן ברירת המחדל",
-  "imagesConversation.title": "תמונות",
+  "imagesConversation.title": "Design",
   "promptInput.overlay.press": "לחץ",
   "promptInput.overlay.againToAbort": "שוב כדי לבטל את הסשן",
   "promptInput.stopSession.ariaLabel": "עצור סשן",
