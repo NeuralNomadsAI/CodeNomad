@@ -200,6 +200,11 @@ pub fn app<S: 'static>(
         .on_close_request(close_request)
         .on_close(closing)
         .on_quit(closing);
+    // The web app draws its text with `-webkit-font-smoothing: antialiased`, which Rune's `Off`
+    // reproduces; Rune's macOS default (`On`) grows glyph outlines and reads bolder and brighter.
+    if rune::FontSmoothing::default() == rune::FontSmoothing::On {
+        app = app.font_smoothing(rune::FontSmoothing::Off);
+    }
     if native_chrome {
         native_locale(locale);
         app = app.titlebar(rune::Titlebar::new(titlebar_height()));
@@ -926,6 +931,14 @@ pub fn service_heading_row(title: &str, trailing: impl IntoIterator<Item = El>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_draws_without_macos_smoothing_dilation_as_the_web_app_does() {
+        let spec = AppSpec::new("CodeNomad", (320.0, 200.0), || (), |_, _| rune::el());
+        let rt = app(spec, |_, _| CloseResponse::Close, |_, _| {}, false, "en")
+            .headless_runtime((320.0, 200.0), rune::Env::new(true, 1.0));
+        assert_ne!(rt.font_smoothing(), rune::FontSmoothing::On);
+    }
 
     #[test]
     fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
