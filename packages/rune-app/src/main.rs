@@ -447,6 +447,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
+    // After Settings drained the host's SideCar events, so a queued update counts.
+    changed |= workspace::close_unlisted_sidecar_tabs(s, tx);
     if conversation_visible && !restored && !flushed_replay && !rearmed_replay {
         changed |= chat::reading::poll_long_reply(s, tx);
     }

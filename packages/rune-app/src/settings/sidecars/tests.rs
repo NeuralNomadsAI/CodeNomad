@@ -198,22 +198,27 @@ fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_sett
     cache.poll(Some(&backend));
     assert_eq!(ids(&cache, &backend), Some(vec!["api".into()]));
 
-    // A later read answered before an addition: the addition survives the older answer.
+    // A later read: an older update delivered while it ran never overrides its answer.
     let tx = read(&mut cache, 2);
     assert_eq!(
         ids(&cache, &backend),
         None,
         "a pending refresh lists nothing"
     );
-    cache.apply_event(WorkspaceEvent::SidecarUpdated(sidecar("web")));
+    let mut older = sidecar("api");
+    older.name = "before the edit".into();
+    cache.apply_event(WorkspaceEvent::SidecarUpdated(older));
     tx.try_send(LoadOutcome::Loaded(Ok(vec![sidecar("api")])))
         .ok()
         .unwrap();
     cache.poll(Some(&backend));
-    assert_eq!(
-        ids(&cache, &backend),
-        Some(vec!["api".into(), "web".into()])
-    );
+    assert_eq!(cache.listed(&backend).unwrap()[0].name, "api");
+
+    // A read from an earlier connection of the host asks for one fresh read.
+    let later = crate::backend::Backend::unauthenticated("http://127.0.0.1:10/").unwrap();
+    assert!(!cache.stale_for(&backend));
+    assert!(cache.stale_for(&later));
+    assert_eq!(ids(&cache, &later), None);
 
     // A failed refresh lists nothing until the next successful one.
     let tx = read(&mut cache, 3);

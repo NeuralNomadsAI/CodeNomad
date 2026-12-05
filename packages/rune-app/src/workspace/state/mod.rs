@@ -7,8 +7,8 @@ pub use tabs::{
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
-    active_sidecar_tab_key, allows_active_sidecar, open_sidecar_in_tab, open_sidecar_tab,
-    server_browse_slot, sidecar_tab_active,
+    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
+    open_sidecar_in_tab, open_sidecar_tab, server_browse_slot, sidecar_tab_active,
 };
 
 mod blank_cleanup;

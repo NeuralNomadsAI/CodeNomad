@@ -371,6 +371,18 @@ pub(crate) fn listed_sidecar_ids(s: &State) -> Option<Vec<String>> {
     Some(listed.iter().map(|i| i.id.clone()).collect())
 }
 
+/// Rereads the host's SideCars once when the last successful read belongs to an earlier
+/// connection, so `listed_sidecar_ids` answers again.
+pub(crate) fn reread_stale_sidecars(s: &State) {
+    let Some(host) = sidecar_host(s).filter(|b| b.client.supports("sidecars")) else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() && prefs.sidecars.stale_for(host) {
+        prefs.sidecars.request_fresh_load(Some(host), Some(&s.wake));
+    }
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {

@@ -131,7 +131,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if became_ready {
         resume(s, tx);
     }
-    changed |= super::tabs::close_unlisted_sidecar_tabs(s, tx);
     changed |= super::tabs::poll_sidecar_activation(s, tx);
     changed || became_ready || error != previous_error
 }

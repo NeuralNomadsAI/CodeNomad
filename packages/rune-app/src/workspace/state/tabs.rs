@@ -211,7 +211,7 @@ pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
 /// Closes the tabs of SideCars the host no longer lists, as soon as the window can: whichever
 /// stream reported the removal, and for tabs restored from a previous run. A pending or failed
 /// read keeps them.
-pub(super) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
+pub(crate) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
     let has_sidecar_tab = s.workspace.as_ref().is_some_and(|ui| {
         ui.entries
             .iter()
@@ -221,6 +221,7 @@ pub(super) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let Some(listed) = crate::settings::listed_sidecar_ids(s) else {
+        crate::settings::reread_stale_sidecars(s);
         return false;
     };
     let keys: Vec<String> = s
