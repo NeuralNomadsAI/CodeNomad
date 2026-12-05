@@ -131,6 +131,8 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             session_id: session,
             locale: locale.to_owned(),
             dark,
+            floating: true,
+            wide: true,
         });
         if let Some(lent) = &state.lent {
             if lent.changed() {
@@ -336,6 +338,7 @@ mod tests {
             description: "USD RTX viewport".to_owned(),
             permissions: vec!["session.context".into(), "integration.viewport".into()],
             enabled: true,
+            integration_id: None,
         }
     }
 

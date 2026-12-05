@@ -143,6 +143,8 @@ pub struct Context {
     pub session_id: Option<String>,
     pub locale: String,
     pub dark: bool,
+    pub floating: bool,
+    pub wide: bool,
 }
 
 impl Context {
@@ -157,6 +159,11 @@ impl Context {
                 "appearance",
                 Data::from(if self.dark { "dark" } else { "light" }),
             ),
+            (
+                "layout",
+                Data::from(if self.floating { "floating" } else { "docked" }),
+            ),
+            ("wide", Data::Bool(self.wide)),
         ])
     }
 }
@@ -175,6 +182,43 @@ fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
     )
 }
 
+/// Live streaming RGBA surface backed by a persistent Rune `Pixels` handle (atlas-slot reuse).
+#[derive(Clone, Default)]
+pub struct ViewportBuffer(rune::Pixels);
+
+impl ViewportBuffer {
+    pub fn new() -> Self {
+        Self(rune::Pixels::new())
+    }
+
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self(rune::Pixels::from_rgba(width, height, rgba))
+    }
+
+    pub fn set_rgba(&self, width: u32, height: u32, rgba: Vec<u8>) {
+        self.0.set(width, height, rgba);
+    }
+}
+
+/// Frame backing returned by [`Services::viewport_frame`]: either a live zero-decode RGBA buffer
+/// or a fallback decoded `rune::Image`.
+#[derive(Clone)]
+pub enum ViewportSurface {
+    Live(ViewportBuffer, [u32; 2]),
+    Encoded(rune::Image),
+}
+
+impl ViewportSurface {
+    fn resolve(&self) -> Option<(rune::Pixels, [u32; 2])> {
+        match self {
+            ViewportSurface::Live(buf, size) => Some((buf.0.clone(), *size)),
+            ViewportSurface::Encoded(image) => {
+                image.size().map(|size| (image.pixels().clone(), size))
+            }
+        }
+    }
+}
+
 /// The application's side of the permissions. A call reaches it only from a panel whose
 /// manifest holds the method's permission; a `Completer` dropped unfinished answers `null`.
 pub trait Services {
@@ -185,9 +229,9 @@ pub trait Services {
     /// `session.images.read`: one image of the displayed conversation for `ui.image`, once
     /// the application holds it.
     fn image(&self, target: &Data, thumbnail: bool) -> Option<rune::Image>;
-    /// `integration.viewport`: latest live frame texture for `ui.viewport`, once the application
+    /// `integration.viewport`: latest live frame surface for `ui.viewport`, once the application
     /// holds one for the named integration.
-    fn viewport_frame(&self, _integration: &str) -> Option<rune::Image> {
+    fn viewport_frame(&self, _integration: &str) -> Option<ViewportSurface> {
         None
     }
 }
@@ -368,9 +412,11 @@ impl Panel {
                         .unwrap_or(integration.as_str())
                         .to_owned();
                     let on_press = args.press_later("onPress");
-                    let image = lend.viewport_frame(&integration);
-                    let Some((image, [width, height])) =
-                        image.and_then(|image| image.size().map(|size| (image, size)))
+                    let on_drag = args.press_later("onDrag");
+                    let on_zoom = args.press_later("onZoom");
+                    let Some((pixels, [width, height])) = lend
+                        .viewport_frame(&integration)
+                        .and_then(|surface| surface.resolve())
                     else {
                         return Ok(rune::col().children(std::mem::take(&mut args.children)));
                     };
@@ -380,14 +426,117 @@ impl Panel {
                         .map(|value| value as f32)
                         .unwrap_or_else(|| width as f32 / height.max(1) as f32);
                     let mut picture = rune::el()
-                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                        .pixels_fit(&pixels, rune::SurfaceFit::Fit)
                         .w_full()
                         .aspect_ratio(ratio)
                         .role("img")
                         .label(label);
-                    if let Some(press) = on_press {
-                        picture = picture.on_press_tx(move |s: &mut S, tx| {
-                            press.run(s, tx, Vec::new());
+                    if on_drag.is_some() || on_press.is_some() {
+                        let last_delta = std::cell::Cell::new((0.0f32, 0.0f32));
+                        picture = picture.on_drag(move |s: &mut S, d: &mut rune::Drag, tx| {
+                            let w = d.w.max(1.0);
+                            let h = d.h.max(1.0);
+                            let nx = (d.x / w).clamp(0.0, 1.0) as f64;
+                            let ny = (d.y / h).clamp(0.0, 1.0) as f64;
+                            match d.phase {
+                                rune::Phase::Down => {
+                                    last_delta.set((0.0, 0.0));
+                                    if let Some(drag) = &on_drag {
+                                        drag.run(
+                                            s,
+                                            tx,
+                                            vec![
+                                                ("phase", Data::from("down")),
+                                                ("x", Data::Number(nx)),
+                                                ("y", Data::Number(ny)),
+                                                ("dx", Data::Number(0.0)),
+                                                ("dy", Data::Number(0.0)),
+                                                ("totalDx", Data::Number(0.0)),
+                                                ("totalDy", Data::Number(0.0)),
+                                                ("width", Data::Number(w as f64)),
+                                                ("height", Data::Number(h as f64)),
+                                            ],
+                                        );
+                                    }
+                                }
+                                rune::Phase::Move => {
+                                    let (prev_x, prev_y) = last_delta.get();
+                                    let step_x = d.dx - prev_x;
+                                    let step_y = d.dy - prev_y;
+                                    last_delta.set((d.dx, d.dy));
+                                    if let Some(drag) = &on_drag
+                                        && (step_x != 0.0 || step_y != 0.0)
+                                    {
+                                        drag.run(
+                                            s,
+                                            tx,
+                                            vec![
+                                                ("phase", Data::from("move")),
+                                                ("x", Data::Number(nx)),
+                                                ("y", Data::Number(ny)),
+                                                ("dx", Data::Number(step_x as f64)),
+                                                ("dy", Data::Number(step_y as f64)),
+                                                ("totalDx", Data::Number(d.dx as f64)),
+                                                ("totalDy", Data::Number(d.dy as f64)),
+                                                ("width", Data::Number(w as f64)),
+                                                ("height", Data::Number(h as f64)),
+                                            ],
+                                        );
+                                    }
+                                }
+                                rune::Phase::Up => {
+                                    if let Some(drag) = &on_drag {
+                                        drag.run(
+                                            s,
+                                            tx,
+                                            vec![
+                                                ("phase", Data::from("up")),
+                                                ("cancelled", Data::Bool(d.cancelled())),
+                                                ("x", Data::Number(nx)),
+                                                ("y", Data::Number(ny)),
+                                                ("dx", Data::Number(0.0)),
+                                                ("dy", Data::Number(0.0)),
+                                                ("totalDx", Data::Number(d.dx as f64)),
+                                                ("totalDy", Data::Number(d.dy as f64)),
+                                                ("width", Data::Number(w as f64)),
+                                                ("height", Data::Number(h as f64)),
+                                            ],
+                                        );
+                                    }
+                                    if !d.cancelled()
+                                        && d.dx.hypot(d.dy) <= 4.0
+                                        && let Some(press) = &on_press
+                                    {
+                                        press.run(
+                                            s,
+                                            tx,
+                                            vec![
+                                                ("x", Data::Number(nx)),
+                                                ("y", Data::Number(ny)),
+                                                ("width", Data::Number(w as f64)),
+                                                ("height", Data::Number(h as f64)),
+                                            ],
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    if let Some(zoom) = on_zoom {
+                        picture = picture.on_wheel(move |s: &mut S, ev: rune::WheelEvent, tx| {
+                            let factor = (-ev.dy * 0.0025).exp().clamp(0.5, 2.0) as f64;
+                            zoom.run(
+                                s,
+                                tx,
+                                vec![
+                                    ("dx", Data::Number(ev.dx as f64)),
+                                    ("dy", Data::Number(ev.dy as f64)),
+                                    ("factor", Data::Number(factor)),
+                                    ("x", Data::Number(ev.x as f64)),
+                                    ("y", Data::Number(ev.y as f64)),
+                                ],
+                            );
+                            true
                         });
                     }
                     Ok(picture)
@@ -543,15 +692,21 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Lent(RefCell<Vec<(Method, Data)>>);
+    struct Lent {
+        calls: RefCell<Vec<(Method, Data)>>,
+        viewport: RefCell<Option<ViewportSurface>>,
+    }
 
     impl Services for Lent {
         fn call(&self, method: Method, input: Data, done: Completer) {
-            self.0.borrow_mut().push((method, input));
+            self.calls.borrow_mut().push((method, input));
             done.complete(map([("cursor", Data::from("next"))]));
         }
         fn image(&self, _: &Data, _: bool) -> Option<rune::Image> {
             None
+        }
+        fn viewport_frame(&self, _integration: &str) -> Option<ViewportSurface> {
+            self.viewport.borrow().clone()
         }
         fn format_time(&self, ms: i64, _: &str) -> String {
             ms.to_string()
@@ -614,6 +769,7 @@ mod tests {
             session_id: Some("s1".into()),
             locale: "fr".into(),
             dark: true,
+            ..Context::default()
         };
         let panel =
             Panel::new::<Panel>("probe", Sources::single(SOURCE), permissions, context, lent);
@@ -673,6 +829,7 @@ mod tests {
                 session_id: Some("s1".into()),
                 locale: "fr".into(),
                 dark: true,
+                ..Context::default()
             },
             Rc::new(Lent::default()),
         );
@@ -747,6 +904,7 @@ mod tests {
                 session_id: Some("s1".into()),
                 locale: "fr".into(),
                 dark: true,
+                ..Context::default()
             },
             lent.clone(),
         );
@@ -766,11 +924,94 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(text(&rt, "notified"), "usd");
         assert!(
-            lent.0
+            lent.calls
                 .borrow()
                 .iter()
                 .any(|(m, _)| *m == Method::ViewportInput)
         );
+    }
+
+    #[test]
+    fn viewport_dispatches_drag_wheel_and_normalized_click() {
+        let lent = Rc::new(Lent::default());
+        let rgba = vec![255u8; 4 * 4 * 4];
+        *lent.viewport.borrow_mut() = Some(ViewportSurface::Live(
+            ViewportBuffer::from_rgba(4, 4, rgba),
+            [4, 4],
+        ));
+        let src = r#"
+            const ui = require("@rune/ui");
+            const events = [];
+            module.exports = {
+                events() {
+                    return events.join("|");
+                },
+                render() {
+                    return ui.col({}, [
+                        ui.viewport({
+                            integration: "usd",
+                            label: "USD RTX",
+                            aspect: 2.0,
+                            onPress(e) {
+                                events.push(`press:${e.x.toFixed(2)},${e.y.toFixed(2)}`);
+                            },
+                            onDrag(e) {
+                                events.push(`drag:${e.phase}:${Math.round(e.dx)},${Math.round(e.dy)}`);
+                            },
+                            onZoom(e) {
+                                events.push(`zoom:${e.factor > 1 ? "in" : "out"}`);
+                            },
+                        }),
+                    ]);
+                },
+            };
+        "#;
+        let p = Panel::new::<Panel>(
+            "usd-input",
+            Sources::single(src),
+            &[Permission::SessionContext, Permission::IntegrationViewport],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "fr".into(),
+                dark: true,
+                floating: true,
+                wide: true,
+            },
+            lent.clone(),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        let mut rt = Runtime::new(
+            p,
+            |panel: &Panel, _: &mut Cx<Panel>| {
+                panel.script().render_uncached::<Panel>("render", true)
+            },
+            (200.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        // Short click at (100, 50) on a 200x100 viewport -> normalized (0.50, 0.50).
+        rt.pointer_down(100.0, 50.0);
+        rt.pointer_up(100.0, 50.0);
+        rt.frame(0.05);
+        // Continuous drag of (+20, -10).
+        rt.pointer_down(40.0, 40.0);
+        rt.pointer_move(60.0, 30.0);
+        rt.pointer_up(60.0, 30.0);
+        rt.frame(0.1);
+        // Wheel zoom in (negative dy).
+        rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(100.0, 50.0));
+        rt.frame(0.15);
+        let log = text(&rt, "events");
+        assert!(
+            log.contains("press:0.50,0.50"),
+            "expected normalized click: {log}"
+        );
+        assert!(
+            log.contains("drag:move:20,-10"),
+            "expected drag step delta: {log}"
+        );
+        assert!(log.contains("zoom:in"), "expected wheel zoom: {log}");
     }
 
     #[test]
@@ -782,7 +1023,10 @@ mod tests {
         );
         rt.state.script().call("load", []).unwrap();
         rt.frame(0.1);
-        assert_eq!(*lent.0.borrow(), [(Method::ImagesList, Data::from("c1"))]);
+        assert_eq!(
+            *lent.calls.borrow(),
+            [(Method::ImagesList, Data::from("c1"))]
+        );
         assert_eq!(
             rt.state
                 .script()
@@ -802,11 +1046,13 @@ mod tests {
             session_id: None,
             locale: "fr".into(),
             dark: true,
+            ..Context::default()
         });
         rt.state.set_context(Context {
             session_id: None,
             locale: "fr".into(),
             dark: true,
+            ..Context::default()
         });
         rt.frame(0.1);
         assert_eq!(rt.state.script().query("session", []).unwrap(), Data::Nil);
@@ -848,6 +1094,7 @@ mod tests {
                 session_id: Some("s1".into()),
                 locale: "en".into(),
                 dark: false,
+                ..Context::default()
             },
             lent.clone(),
         );
@@ -856,6 +1103,6 @@ mod tests {
             panel.script().query("did_fail", []).unwrap(),
             Data::Bool(true)
         );
-        assert!(lent.0.borrow().is_empty());
+        assert!(lent.calls.borrow().is_empty());
     }
 }

@@ -120,6 +120,7 @@ pub(crate) struct Host {
 #[derive(Clone)]
 enum ReviewSource {
     Catalogue,
+    Integration(String),
     Zip(Arc<[u8]>),
     Solid(SolidExtension),
 }
@@ -391,10 +392,14 @@ impl Host {
         });
     }
 
-    /// Opens the catalogue package's review, where its permissions are read before installing.
+    /// Opens the catalogue or integration-bundled package's review before installing.
     pub(crate) fn review(&mut self, package: Package) {
         if self.can_review() {
-            self.review_package(package, ReviewSource::Catalogue);
+            let source = match package.integration_id.clone() {
+                Some(integration_id) => ReviewSource::Integration(integration_id),
+                None => ReviewSource::Catalogue,
+            };
+            self.review_package(package, source);
         }
     }
 
@@ -451,6 +456,14 @@ impl Host {
             match source {
                 ReviewSource::Catalogue => backend
                     .install_panel_script(&package, replaces.as_deref())
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Integration(integration_id) => backend
+                    .install_integration_panel_script(
+                        &integration_id,
+                        &package,
+                        replaces.as_deref(),
+                    )
                     .await
                     .map_err(|_| "panelExtensions.error"),
                 ReviewSource::Solid(solid) => backend

@@ -63,6 +63,9 @@ customization को **रिसेट गर्नुहोस्** ले buil
 | `repository.workItems.read` | यो प्रोजेक्टको repository नाम र GitHub, GitLab वा Gitea/Forgejo मा यसका issues र pull requests पढ्ने (तपाईंको साइन इन गरिएको gh, glab वा tea मार्फत, वा सार्वजनिक repository का लागि अज्ञात रूपमा) र ब्राउजरमा खोल्ने। |
 | `repository.worktrees.read` (`repository.workItems.read` चाहिन्छ) | कुन issues र pull requests सँग CodeNomad ले बनाएको स्थानीय branch छ, र कुनै worktree ले त्यसलाई प्रयोग गर्छ कि गर्दैन हेर्ने। |
 | `repository.worktrees.write` (`repository.worktrees.read` चाहिन्छ) | issue वा pull request का लागि branch र worktree बनाउन (pull request repository बाट ल्याइन्छ) र देखाइएको कुराकानी त्यहाँ सार्न अनुरोध गर्ने। CodeNomad ले हरेक पटक तपाईंलाई सोध्छ। |
+| `integration.viewport` | जडान गरिएको OpenCode एकीकरणको लाइभ भ्यूपोर्ट देखाउन र अन्तरक्रिया गर्न। |
+
+सक्रिय Rune प्यानल विस्तारहरूलाई **फ्लोटिङ सञ्झ्यालमा अलग गर्नुहोस्** बाट दायाँ प्यानलबाट अलग गर्न र **प्यानलमा पुन: जोड्नुहोस्** बाट फिर्ता जोड्न सकिन्छ; प्यानल समावेश भएका सक्रिय OpenCode एकीकरणहरू उही स्पष्ट समीक्षा र पूर्वनिर्धारित रूपमा निष्क्रिय स्थापनाका लागि **विस्तारहरू** मा देखिन्छन्।
 
 asset पहुँच हाल mount भएको host/session अनुसार हुन्छ, लेखकले छानेको session अनुसार होइन। सत्र बदल्दा, disconnect वा consent खारेज गर्दा पुरानो पहुँच अमान्य हुन्छ।
 

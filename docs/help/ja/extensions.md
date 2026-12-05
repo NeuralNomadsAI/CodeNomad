@@ -63,6 +63,9 @@
 | `repository.workItems.read` | このプロジェクトのリポジトリ名と、GitHub・GitLab・Gitea/Forgejo 上の issue と pull request を読み取り(サインイン済みの gh・glab・tea 経由、または公開リポジトリでは匿名で)、ブラウザーで開きます。 |
 | `repository.worktrees.read`(`repository.workItems.read` が必要) | CodeNomad が作成したローカルブランチを持つ issue と pull request、およびそのブランチを使う worktree があるかを確認します。 |
 | `repository.worktrees.write`(`repository.worktrees.read` が必要) | issue または pull request 用のブランチと worktree の作成(pull request はリポジトリから取得)と、表示中の会話の移動を依頼します。CodeNomad が毎回確認します。 |
+| `integration.viewport` | 接続されたOpenCode統合のライブビューポートを表示・操作します。 |
+
+有効な Rune パネル拡張機能は **フローティングウィンドウに分離** で右パネルから独立ウィンドウへ移し、**パネルに再結合** で戻せます。パネルを同梱する有効な OpenCode 統合は、同じ明示的な確認と無効状態でのインストール手順で **拡張機能** に表示されます。
 
 資産へのアクセスは、作者が選んだセッションではなく、現在マウントされたホスト／セッションに従います。 セッション切り替え、切断、同意の取り消しで古いアクセスは無効になります。
 

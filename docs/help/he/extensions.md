@@ -63,6 +63,9 @@
 | `repository.workItems.read` | קריאת שם המאגר של הפרויקט הזה וה-issues וה-pull requests שלו ב-GitHub, ב-GitLab או ב-Gitea/Forgejo (דרך gh, glab או tea המחוברים שלך, או באופן אנונימי במאגרים ציבוריים), ופתיחתם בדפדפן. |
 | `repository.worktrees.read` (דורש `repository.workItems.read`) | לראות לאילו issues ו-pull requests יש ענף מקומי ש-CodeNomad יצר, והאם worktree משתמש בו. |
 | `repository.worktrees.write` (דורש `repository.worktrees.read`) | לבקש ליצור ענף ו-worktree עבור issue או pull request (ה-pull request נמשך מהמאגר) ולהעביר לשם את השיחה המוצגת. CodeNomad שואל אותך בכל פעם. |
+| `integration.viewport` | הצגה ואינטראקציה עם חלון התצוגה החי של אינטגרציית OpenCode מחוברת. |
+
+ניתן להוציא הרחבות חלונית Rune פעילות מהחלונית הימנית באמצעות **נתק לחלון צף** ולהחזיר אותן באמצעות **חבר מחדש לחלונית**; אינטגרציות OpenCode פעילות הכוללות חלונית מופיעות ב**הרחבות** לאותה סקירה מפורשת והתקנה במצב מושבת כברירת מחדל.
 
 גישה לנכסים עוקבת אחר המארח/הסשן המוצג כעת, לא אחר סשן שהמחבר בחר. החלפת סשן, ניתוק או ביטול הסכמה מבטלים גישה ישנה.
 

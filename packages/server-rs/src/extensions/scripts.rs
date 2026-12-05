@@ -35,10 +35,10 @@ const STORE: &str = "panel-scripts.json";
 const STORE_LOCK: &str = "panel-scripts.lock";
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
 const REQUEST_LIMIT: usize = ZIP_LIMIT.div_ceil(3) * 4 + 4096;
-const MODULES: usize = 16;
+pub(super) const MODULES: usize = 16;
 const PREFERENCES_LIMIT: usize = 4096;
-const CALL_TIMEOUT: Duration = Duration::from_secs(19);
-const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
+pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/rune/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Extensions/releases/download";
 const PERMISSIONS: [&str; 8] = [
@@ -52,7 +52,7 @@ const PERMISSIONS: [&str; 8] = [
     "integration.viewport",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
-static MODULE: LazyLock<Regex> =
+pub(super) static MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
 static LEGACY_LUAU_MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
@@ -100,24 +100,27 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .route("/api/panel-scripts/solid", get(solid))
         .route("/api/panel-scripts/catalog", get(catalog))
         .route("/api/panel-scripts/catalog/install", post(catalog_install))
+        .route("/api/panel-scripts/integrations", get(super::scripts_integration::integrations_catalog))
+        .route("/api/panel-scripts/integrations/install", post(super::scripts_integration::integration_install))
         .route("/api/panel-scripts/{id}", any(change))
         .route("/api/panel-scripts/{id}/sources", get(sources))
         .route("/api/panel-scripts/{id}/call", post(call))
+        .route("/api/panel-scripts/{id}/viewport-frame", post(super::scripts_integration::viewport_frame))
         .layer(Extension(source))
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
-    manifest: Manifest,
-    files: BTreeMap<String, String>,
-    digest: String,
-    enabled: bool,
+pub(super) struct Record {
+    pub(super) manifest: Manifest,
+    pub(super) files: BTreeMap<String, String>,
+    pub(super) digest: String,
+    pub(super) enabled: bool,
     #[serde(default)]
-    preferences: Value,
+    pub(super) preferences: Value,
 }
 
-fn valid_manifest(m: &Manifest) -> bool {
+pub(super) fn valid_manifest(m: &Manifest) -> bool {
     let unique = m.permissions.iter().enumerate().all(|(i, p)| !m.permissions[..i].contains(p));
     m.api_version == 1
         && unique
@@ -218,7 +221,7 @@ fn decode(value: String) -> Result<Vec<u8>, Failure> {
     STANDARD.decode(value).map_err(|_| INVALID)
 }
 
-fn has_entry(files: &BTreeMap<String, String>) -> bool {
+pub(super) fn has_entry(files: &BTreeMap<String, String>) -> bool {
     let mut found = None;
     for entry in ENTRIES {
         if files.contains_key(entry) {
@@ -303,7 +306,12 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     Ok(true)
 }
 
-fn store(app: &App, record: Record, seen: Option<Option<&str>>, solid_digest: Option<&str>) -> Result<Value, Failure> {
+pub(super) fn store(
+    app: &App,
+    record: Record,
+    seen: Option<Option<&str>>,
+    solid_digest: Option<&str>,
+) -> Result<Value, Failure> {
     let _locked = lock_store(app)?;
     let mut data = read(app)?;
     if let Some(exact) = solid_digest
@@ -431,7 +439,7 @@ struct Exact {
 }
 
 /// The enabled package `id` at exactly `digest`.
-fn granted(app: &App, id: &str, exact: &str) -> Result<Record, Failure> {
+pub(super) fn granted(app: &App, id: &str, exact: &str) -> Result<Record, Failure> {
     let record = read(app)?.into_iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
     if record.digest != exact {
         return Err(CONFLICT);
@@ -477,7 +485,7 @@ fn permission(method: &str) -> Option<&'static str> {
     })
 }
 
-fn valid_integration_id(raw: &str) -> bool {
+pub(super) fn valid_integration_id(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     (1..=32).contains(&bytes.len())
         && bytes[0].is_ascii_lowercase()
@@ -771,18 +779,30 @@ async fn listing(source: &CatalogueSource) -> Result<Vec<Entry>, Failure> {
         .collect())
 }
 
-async fn catalog(Extension(source): Extension<CatalogueSource>) -> Response {
+async fn catalog(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Extension(source): Extension<CatalogueSource>,
+) -> Response {
     response(
         async {
-            Ok(json!(
-                listing(&source)
-                    .await?
-                    .into_iter()
-                    .map(
-                        |entry| json!({"manifest":entry.manifest,"description":entry.description,"digest":entry.digest})
-                    )
-                    .collect::<Vec<_>>()
-            ))
+            let (remote, local) = tokio::join!(
+                listing(&source),
+                super::scripts_integration::discover_integration_panels(&app, &principal, None),
+            );
+            let mut merged = local;
+            match remote {
+                Ok(entries) => {
+                    for entry in entries {
+                        if !merged.iter().any(|item| item["manifest"]["id"].as_str() == Some(entry.manifest.id.as_str())) {
+                            merged.push(json!({"manifest":entry.manifest,"description":entry.description,"digest":entry.digest}));
+                        }
+                    }
+                    Ok(json!(merged))
+                }
+                Err(_) if !merged.is_empty() => Ok(json!(merged)),
+                Err(err) => Err(err),
+            }
         }
         .await,
     )

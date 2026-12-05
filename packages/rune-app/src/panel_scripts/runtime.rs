@@ -5,9 +5,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use codenomad_client::{bounded, panel_scripts::Package};
+use codenomad_client::{
+    bounded,
+    panel_scripts::{Package, ViewportFramePayload},
+};
 use codenomad_panel_script::{
-    Completer, Context, Data, Method, Panel, Permission, Services, Sources, data,
+    Completer, Context, Data, Method, Panel, Permission, Services, Sources, ViewportBuffer,
+    ViewportSurface, data,
 };
 use rune::{El, ImageCache, Tx};
 
@@ -40,7 +44,9 @@ pub(super) struct Lent {
 struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
     bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
-    /// Latest live frame bytes for each integration viewport (`(seq, encoded bytes)`).
+    /// Persistent streaming RGBA surfaces for integration viewports (zero decode, atlas reuse).
+    viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
+    /// Fallback encoded frame bytes for integration viewports when raw RGBA is unavailable.
     viewport_frames: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
     requests: Mutex<Vec<Request>>,
     arrived: Mutex<bool>,
@@ -120,17 +126,77 @@ impl Services for Lent {
             });
             return;
         }
+        if method == Method::ViewportFrame {
+            let key = input
+                .get("integration")
+                .as_str()
+                .unwrap_or("default")
+                .to_owned();
+            platform::spawn(async move {
+                let fetched = backend
+                    .fetch_panel_viewport_frame(
+                        &id,
+                        &digest,
+                        session.as_deref(),
+                        input.to_json(),
+                        true,
+                    )
+                    .await
+                    .ok();
+                let summary = match fetched {
+                    Some(ViewportFramePayload::Rgba {
+                        width,
+                        height,
+                        seq,
+                        bytes,
+                    }) => {
+                        let mut map = shared.viewport_rgba.lock().unwrap();
+                        let entry = map
+                            .entry(key)
+                            .or_insert_with(|| (ViewportBuffer::new(), [width, height], 0));
+                        entry.0.set_rgba(width, height, bytes);
+                        entry.1 = [width, height];
+                        entry.2 = seq;
+                        *shared.arrived.lock().unwrap() = true;
+                        serde_json::json!({
+                            "status": "ok",
+                            "format": "rgba8",
+                            "width": width,
+                            "height": height,
+                            "frame_seq": seq,
+                        })
+                    }
+                    Some(ViewportFramePayload::Encoded {
+                        width,
+                        height,
+                        seq,
+                        bytes,
+                    }) => {
+                        shared
+                            .viewport_frames
+                            .lock()
+                            .unwrap()
+                            .insert(key, (seq, Arc::from(bytes)));
+                        *shared.arrived.lock().unwrap() = true;
+                        serde_json::json!({
+                            "status": "ok",
+                            "format": "encoded",
+                            "width": width,
+                            "height": height,
+                            "frame_seq": seq,
+                        })
+                    }
+                    _ => serde_json::json!({ "status": "unavailable" }),
+                };
+                done.complete(data(&summary));
+                wake();
+            });
+            return;
+        }
         let shows = matches!(
             method,
             Method::ConversationOpen | Method::ConversationStartNew
         );
-        let viewport_key = (method == Method::ViewportFrame).then(|| {
-            input
-                .get("integration")
-                .as_str()
-                .unwrap_or("default")
-                .to_owned()
-        });
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -142,20 +208,6 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
-            if let (Some(key), Some(ans)) = (viewport_key, answer.as_ref())
-                && let Some(b64) = ans["data_base64"].as_str()
-            {
-                use base64::Engine;
-                if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                    let seq = ans["frame_seq"].as_u64().unwrap_or(0);
-                    shared
-                        .viewport_frames
-                        .lock()
-                        .unwrap()
-                        .insert(key, (seq, Arc::from(decoded)));
-                    *shared.arrived.lock().unwrap() = true;
-                }
-            }
             if shows
                 && let Some(session) = answer
                     .as_ref()
@@ -245,7 +297,11 @@ impl Services for Lent {
         }
     }
 
-    fn viewport_frame(&self, integration: &str) -> Option<rune::Image> {
+    fn viewport_frame(&self, integration: &str) -> Option<ViewportSurface> {
+        if let Some((buffer, dims, _)) = self.shared.viewport_rgba.lock().unwrap().get(integration)
+        {
+            return Some(ViewportSurface::Live(buffer.clone(), *dims));
+        }
         let latest = self
             .shared
             .viewport_frames
@@ -258,11 +314,11 @@ impl Services for Lent {
         if let Some((cached_seq, image)) = cache.get(integration)
             && *cached_seq == seq
         {
-            return Some(image.clone());
+            return Some(ViewportSurface::Encoded(image.clone()));
         }
         let image = self.cache.load(bytes);
         cache.insert(integration.to_owned(), (seq, image.clone()));
-        Some(image)
+        Some(ViewportSurface::Encoded(image))
     }
 }
 
@@ -331,6 +387,7 @@ pub(super) fn build_panel<S: 'static>(
         session_id: session.borrow().clone(),
         locale: strings::locale().to_owned(),
         dark: rune_theme_codenomad::layout::dark(),
+        ..Context::default()
     };
     let panel = Panel::new::<S>(&package.id, sources, &permissions, context, lent.clone());
     panel.script().set_waker(wake.clone());
@@ -479,16 +536,19 @@ pub(super) fn poll_panels(
             (None, _) => {}
         }
     }
+    let _ = followed;
     let locale = strings::locale().to_owned();
+    let dark = rune_theme_codenomad::layout::dark();
+    let wide = s.shell.right_panel_width() >= 560.0;
     let mut requests = Vec::new();
     for running in host.panels.values() {
-        if followed {
-            running.panel.set_context(Context {
-                session_id: session.clone(),
-                locale: locale.clone(),
-                dark: rune_theme_codenomad::layout::dark(),
-            });
-        }
+        running.panel.set_context(Context {
+            session_id: session.clone(),
+            locale: locale.clone(),
+            dark,
+            floating: false,
+            wide,
+        });
         if running.lent.changed() {
             running.panel.redraw();
         }
