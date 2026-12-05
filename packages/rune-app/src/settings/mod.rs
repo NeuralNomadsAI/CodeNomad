@@ -374,7 +374,11 @@ pub(crate) fn listed_sidecar_ids(s: &State) -> Option<Vec<String>> {
 /// Rereads the host's SideCars once when the last successful read belongs to an earlier
 /// connection, so `listed_sidecar_ids` answers again.
 pub(crate) fn reread_stale_sidecars(s: &State) {
-    let Some(host) = sidecar_host(s).filter(|b| b.client.supports("sidecars")) else {
+    // An unverified host fails the read at once, and a failed read that is not parked would retry
+    // every poll: wait for verification.
+    let Some(host) = sidecar_host(s)
+        .filter(|b| b.client.supports("sidecars") && ServerOwner::backend_verified(b))
+    else {
         return;
     };
     let mut prefs = s.settings.shared.borrow_mut();
