@@ -10,6 +10,8 @@ mod poll;
 mod runtime;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_stream;
 
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]

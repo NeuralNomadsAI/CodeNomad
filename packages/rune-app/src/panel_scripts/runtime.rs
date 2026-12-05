@@ -41,15 +41,21 @@ pub(super) struct Lent {
 
 /// What one panel shares with the futures that answer it.
 #[derive(Default)]
-struct Shared {
+pub(super) struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
     bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
     /// Persistent streaming RGBA surfaces for integration viewports (zero decode, atlas reuse).
-    viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
+    pub(super) viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
     /// Fallback encoded frame bytes for integration viewports when raw RGBA is unavailable.
     viewport_frames: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
+    /// Active direct local binary loopback TCP streams keyed by integration name (zero HTTP on desktop).
+    pub(super) direct_streams: Mutex<HashMap<String, super::viewport_stream::DirectStream>>,
+    /// Latest state snapshots pushed directly by local streams.
+    pub(super) viewport_states: Mutex<HashMap<String, serde_json::Value>>,
+    /// State updates waiting to be delivered to the panel script via `viewport.changed`.
+    pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
     requests: Mutex<Vec<Request>>,
-    arrived: Mutex<bool>,
+    pub(super) arrived: Mutex<bool>,
 }
 
 fn name(method: Method) -> &'static str {
@@ -126,12 +132,49 @@ impl Services for Lent {
             });
             return;
         }
+        if method == Method::ViewportInput {
+            let key = input
+                .get("integration")
+                .as_str()
+                .unwrap_or("default")
+                .to_owned();
+            let payload = input.to_json();
+            let sent_direct = shared
+                .direct_streams
+                .lock()
+                .unwrap()
+                .get(&key)
+                .is_some_and(|stream| stream.send_input(&payload));
+            if sent_direct {
+                done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
+                return;
+            }
+        }
         if method == Method::ViewportFrame {
             let key = input
                 .get("integration")
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
+            let has_direct = shared.direct_streams.lock().unwrap().contains_key(&key);
+            if has_direct {
+                let (width, height, seq) = shared
+                    .viewport_rgba
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .map(|(_, dims, seq)| (dims[0], dims[1], *seq))
+                    .unwrap_or((0, 0, 0));
+                done.complete(data(&serde_json::json!({
+                    "status": "ok",
+                    "format": "rgba8",
+                    "direct": true,
+                    "width": width,
+                    "height": height,
+                    "frame_seq": seq,
+                })));
+                return;
+            }
             platform::spawn(async move {
                 let fetched = backend
                     .fetch_panel_viewport_frame(
@@ -197,6 +240,18 @@ impl Services for Lent {
             method,
             Method::ConversationOpen | Method::ConversationStartNew
         );
+        let is_viewport_state = method == Method::ViewportState;
+        let integration_key = if is_viewport_state {
+            Some(
+                input
+                    .get("integration")
+                    .as_str()
+                    .unwrap_or("default")
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -208,6 +263,11 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
+            if let (Some(key), Some(ans)) = (integration_key, answer.as_ref())
+                && let Some(endpoint) = super::viewport_stream::DirectEndpoint::from_state(ans)
+            {
+                super::viewport_stream::ensure_connected(&shared, &key, endpoint, wake.clone());
+            }
             if shows
                 && let Some(session) = answer
                     .as_ref()
@@ -344,6 +404,10 @@ impl Lent {
     #[cfg(not(test))]
     pub(super) fn drain_requests(&self) -> Vec<Request> {
         std::mem::take(&mut *self.shared.requests.lock().unwrap())
+    }
+
+    pub(super) fn drain_pushed_states(&self) -> Vec<(String, serde_json::Value)> {
+        std::mem::take(&mut *self.shared.pushed_states.lock().unwrap())
     }
 }
 
@@ -549,6 +613,12 @@ pub(super) fn poll_panels(
             floating: false,
             wide,
         });
+        for (integration, state) in running.lent.drain_pushed_states() {
+            running
+                .panel
+                .viewport_state_pushed(&integration, data(&state));
+            changed = true;
+        }
         if running.lent.changed() {
             running.panel.redraw();
         }

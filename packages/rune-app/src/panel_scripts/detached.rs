@@ -109,24 +109,27 @@ fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
 
 #[cfg(not(test))]
 fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
-    let (locale, dark) = {
+    let locale = {
         let b = state.bridge.lock().unwrap();
-        (if b.locale.is_empty() { "en" } else { b.locale }, b.dark)
+        if b.locale.is_empty() { "en" } else { b.locale }
     };
-    let reattach_label = strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
-    let reattach = status_panel::reattach_trigger(reattach_label, |s: &mut FloatingState, _| {
-        s.bridge.lock().unwrap().reattach = true;
-        if let Some(wake) = &s.main_wake {
-            wake();
-        }
-    });
-    let body = state.panel.as_ref().map_or_else(rune::el, |panel| {
-        panel
-            .script()
-            .render_uncached::<FloatingState>("render", dark)
-    });
     let title = state.title.clone();
     layout::render(cx, |_| {
+        let dark = layout::dark();
+        let reattach_label =
+            strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
+        let reattach =
+            status_panel::reattach_trigger(reattach_label, |s: &mut FloatingState, _| {
+                s.bridge.lock().unwrap().reattach = true;
+                if let Some(wake) = &s.main_wake {
+                    wake();
+                }
+            });
+        let body = state.panel.as_ref().map_or_else(rune::el, |panel| {
+            panel
+                .script()
+                .render_uncached::<FloatingState>("render", dark)
+        });
         status_panel::detached_panel_window(&title, reattach, body)
     })
     .locale_direction(locale)
@@ -156,6 +159,10 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             wide: true,
         });
         if let Some(lent) = &state.lent {
+            for (integration, pushed) in lent.drain_pushed_states() {
+                panel.viewport_state_pushed(&integration, codenomad_panel_script::data(&pushed));
+                changed = true;
+            }
             if lent.changed() {
                 panel.redraw();
                 changed = true;
