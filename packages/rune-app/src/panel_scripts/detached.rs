@@ -37,6 +37,7 @@ struct Bridge {
 }
 
 pub(super) struct DetachedWindow {
+    digest: String,
     window: Option<rune::WindowHandle>,
     lifetime: Rc<()>,
     bridge: Arc<Mutex<Bridge>>,
@@ -217,6 +218,7 @@ fn open_detached_window(
         shows: Vec::new(),
     }));
 
+    let digest = package.digest.clone();
     #[cfg(test)]
     let window = {
         let _ = (backend, package, modules, main_wake);
@@ -244,7 +246,11 @@ fn open_detached_window(
             _lifetime: lifetime.clone(),
             main_wake: Some(main_wake),
         };
-        let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
+        let win_title = if package.name.is_empty() {
+            strings::with_locale(locale, || strings::t("panelExtensions.title")).to_owned()
+        } else {
+            package.name.clone()
+        };
         let mut spec = settings::spec(win_title, FloatingState::default, render_floating);
         spec.poll = Some(poll_floating);
         let window_id = format!("panel-extension-{}", package.id);
@@ -254,6 +260,7 @@ fn open_detached_window(
     };
 
     DetachedWindow {
+        digest,
         window,
         lifetime,
         bridge,
@@ -269,11 +276,21 @@ pub(super) fn poll_detached(
 ) -> bool {
     let mut changed = false;
     let mut reattach_ids = Vec::new();
+    let mut revoked_ids = Vec::new();
     let mut dead_ids = Vec::new();
     let mut prefills = Vec::new();
     let mut shows = Vec::new();
 
     for (id, entry) in &s.panel_scripts.detached {
+        let still_granted = s
+            .panel_scripts
+            .panels
+            .get(id)
+            .is_some_and(|running| running.digest == entry.digest);
+        if !still_granted {
+            revoked_ids.push(id.clone());
+            continue;
+        }
         let alive = entry.is_alive();
         let mut b = entry.bridge.lock().unwrap();
         if b.session != session || b.locale != locale || b.dark != dark {
@@ -289,6 +306,13 @@ pub(super) fn poll_detached(
         } else if !alive && entry.window.is_some() {
             dead_ids.push(id.clone());
         }
+    }
+
+    for id in revoked_ids {
+        if let Some(mut entry) = s.panel_scripts.detached.remove(&id) {
+            entry.close();
+        }
+        changed = true;
     }
 
     for id in dead_ids {
@@ -371,5 +395,33 @@ mod tests {
         assert!(changed);
         assert!(!s.panel_scripts.is_detached("neuralnomads.usd"));
         assert_eq!(s.panel_scripts.active.as_deref(), Some("neuralnomads.usd"));
+    }
+
+    #[test]
+    fn revoking_or_replacing_extension_closes_detached_window() {
+        let mut s = crate::init();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+
+        let pkg = sample_package("neuralnomads.usd");
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('USD'); } };".to_owned(),
+        )];
+        s.panel_scripts.packages.push(pkg.clone());
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let mut tx = Tx::default();
+        detach_active(&mut s, &mut tx);
+        assert!(s.panel_scripts.is_detached("neuralnomads.usd"));
+
+        // Simulates disabling/removing the extension: running panel disappears.
+        s.panel_scripts.panels.remove("neuralnomads.usd");
+        let changed = poll_detached(&mut s, Some("ses-1".into()), "fr", true, &mut tx);
+        assert!(changed);
+        assert!(!s.panel_scripts.is_detached("neuralnomads.usd"));
     }
 }

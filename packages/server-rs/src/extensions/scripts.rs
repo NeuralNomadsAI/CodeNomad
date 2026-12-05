@@ -586,6 +586,9 @@ async fn call(
                 })
             }
             "viewport.state" | "viewport.frame" | "viewport.input" => {
+                let Some(sid) = session else {
+                    return Ok(json!({"status": "unavailable"}));
+                };
                 let integration =
                     p.input["integration"].as_str().filter(|id| valid_integration_id(id)).ok_or(INVALID)?;
                 let rpc_method = match p.method.as_str() {
@@ -594,8 +597,8 @@ async fn call(
                     _ => "viewportInput",
                 };
                 let route = format!("neuralnomads.{integration}/{rpc_method}");
-                let mut payload = p.input.clone();
-                if let (Some(obj), Some(sid)) = (payload.as_object_mut(), session) {
+                let mut payload = if p.input.is_object() { p.input.clone() } else { json!({}) };
+                if let Some(obj) = payload.as_object_mut() {
                     obj.insert("sessionID".into(), json!(sid));
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -607,7 +610,7 @@ async fn call(
                 if !resp.status().is_success() {
                     json!({"status": "unavailable"})
                 } else {
-                    let body: Value = resp.json().await.map_err(|_| UNAVAILABLE)?;
+                    let body: Value = super::scripts_integration::read_json_bounded(resp, 16 * 1024 * 1024).await?;
                     body.get("output").cloned().unwrap_or(body)
                 }
             }

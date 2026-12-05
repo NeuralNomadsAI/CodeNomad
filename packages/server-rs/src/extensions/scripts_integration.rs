@@ -150,6 +150,11 @@ async fn read_bounded(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u
     Ok(bytes)
 }
 
+pub(super) async fn read_json_bounded(resp: reqwest::Response, limit: usize) -> Result<Value, Failure> {
+    let bytes = read_bounded(resp, limit).await?;
+    serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)
+}
+
 /// Binary viewport frame endpoint (`POST /api/panel-scripts/{id}/viewport-frame`).
 /// Avoids JSON base64 overhead on desktop loopback by fetching raw RGBA directly from the host's
 /// authenticated loopback endpoint when advertised by the trusted OpenCode integration plugin.
@@ -165,6 +170,9 @@ pub(super) async fn viewport_frame(
         if !record.manifest.permissions.iter().any(|held| held == "integration.viewport") {
             return Err(DISABLED);
         }
+        let Some(sid) = p.session_id.as_deref() else {
+            return Ok(Status::NO_CONTENT.into_response());
+        };
         let integration = p.input["integration"].as_str().filter(|id| valid_integration_id(id)).ok_or(INVALID)?;
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
         let deadline = Instant::now() + CALL_TIMEOUT;
@@ -172,9 +180,7 @@ pub(super) async fn viewport_frame(
         let route = format!("neuralnomads.{integration}/viewportFrame");
         let mut rpc_input = if p.input.is_object() { p.input.clone() } else { json!({}) };
         if let Some(obj) = rpc_input.as_object_mut() {
-            if let Some(sid) = p.session_id.as_deref() {
-                obj.insert("sessionID".into(), json!(sid));
-            }
+            obj.insert("sessionID".into(), json!(sid));
             if p.prefer_rgba && !obj.contains_key("format") {
                 obj.insert("format".into(), json!("rgba_local"));
             }
@@ -188,7 +194,7 @@ pub(super) async fn viewport_frame(
         if !resp.status().is_success() {
             return Ok(Status::NO_CONTENT.into_response());
         }
-        let body: Value = resp.json().await.map_err(|_| UNAVAILABLE)?;
+        let body = read_json_bounded(resp, 16 * 1024 * 1024).await?;
         let out = body.get("output").unwrap_or(&body);
         if out["status"] == "unavailable" {
             return Ok(Status::NO_CONTENT.into_response());
@@ -335,7 +341,7 @@ pub(super) async fn discover_integration_panels(
             if !resp.status().is_success() {
                 return None;
             }
-            let body: Value = resp.json().await.ok()?;
+            let body = read_json_bounded(resp, 4 * 1024 * 1024).await.ok()?;
             let out = body.get("output").unwrap_or(&body);
             let (record, description) = parse_panel_bundle(out).ok()?;
             Some(json!({
@@ -409,7 +415,7 @@ pub(super) async fn integration_install(
         if !resp.status().is_success() {
             return Err(UNAVAILABLE);
         }
-        let body: Value = resp.json().await.map_err(|_| UNAVAILABLE)?;
+        let body = read_json_bounded(resp, 4 * 1024 * 1024).await?;
         let out = body.get("output").unwrap_or(&body);
         let (record, _description) = parse_panel_bundle(out)?;
         if principal.0.is_cancelled() {
