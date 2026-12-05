@@ -660,6 +660,9 @@ impl Ui {
         }
         let fresh = generation == self.forms_lane.generation;
         self.forms_lane.error |= fresh && forms.is_none();
+        if fresh && forms.is_some() {
+            self.forms_lane.settle_read(true);
+        }
         self.sync_error();
         if fresh {
             self.forms_lane.reconciling = forms.is_none();

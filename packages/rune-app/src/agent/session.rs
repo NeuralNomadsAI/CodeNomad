@@ -35,8 +35,11 @@ impl Ui {
         self.catalog_trailing = None;
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.session_error = false;
+        self.session_read_failed = false;
         self.catalog_error = false;
         self.stop_error = false;
+        self.permissions_lane.settle_read(true);
+        self.forms_lane.settle_read(true);
         self.permissions_lane.bump();
         self.permissions_lane.known = false;
         self.permissions_lane.reconciling = false;
@@ -232,8 +235,11 @@ impl Ui {
     }
     pub fn refresh_controls(&mut self) {
         self.session_error = false;
+        self.session_read_failed = false;
         self.permissions_lane.error = false;
+        self.permissions_lane.settle_read(true);
         self.forms_lane.error = false;
+        self.forms_lane.settle_read(true);
         self.catalog_error = false;
         self.stop_error = false;
         self.agents_directory = None;
@@ -248,17 +254,18 @@ impl Ui {
         self.session_retry_at = None;
         self.reconcile_retry_attempts = 0;
         self.reconcile_retry_at = None;
+        // A failed read keeps its flag until a read succeeds, with a fresh retry budget.
+        for lane in [&mut self.permissions_lane, &mut self.forms_lane] {
+            lane.read_retry_attempts = 0;
+            lane.read_retry_at = None;
+        }
     }
 
     pub(crate) fn poll_recovery_reads(&mut self, now: f64, tx: &mut rune::Tx) {
-        const MAX_RECOVERY_ATTEMPTS: u8 = 5;
-        const BASE_DELAY_SECS: f64 = 1.0;
-        const MAX_DELAY_SECS: f64 = 8.0;
-
         if self.scope_missing || !self.online {
             return;
         }
-        let needs_session = !self.known || self.model_pick_pending();
+        let needs_session = !self.known || self.model_pick_pending() || self.session_read_failed;
         if !needs_session {
             self.session_retry_attempts = 0;
             self.session_retry_at = None;
@@ -310,6 +317,21 @@ impl Ui {
                     self.queue_forms_read(self.forms_lane.generation);
                 }
             }
+        }
+        // A failed plain read retries on its own budget; it locks nothing meanwhile.
+        let lane = &mut self.permissions_lane;
+        if !lane.reconciling
+            && !lane.reading
+            && !lane.busy
+            && !lane.trailing
+            && read_retry_due(lane, now, tx)
+        {
+            self.dispatch_permissions_read(self.permissions_lane.generation);
+        }
+        let idle_forms = !self.session_forms_reading && !self.forms_mutation_reading;
+        let lane = &mut self.forms_lane;
+        if idle_forms && !lane.reconciling && !lane.busy && read_retry_due(lane, now, tx) {
+            self.dispatch_session_forms_read(self.forms_lane.generation);
         }
     }
     pub fn record_recent_model(&mut self, reference: &serde_json::Value) {
@@ -632,4 +654,25 @@ impl Ui {
             self.models_directory = self.catalog_directory.clone();
         }
     }
+}
+
+const MAX_RECOVERY_ATTEMPTS: u8 = 5;
+const BASE_DELAY_SECS: f64 = 1.0;
+const MAX_DELAY_SECS: f64 = 8.0;
+
+/// Whether a lane's failed plain read is due again, with the recovery backoff and budget.
+fn read_retry_due(lane: &mut super::RequestLane, now: f64, tx: &mut rune::Tx) -> bool {
+    if !lane.read_failed || lane.read_retry_attempts >= MAX_RECOVERY_ATTEMPTS {
+        return false;
+    }
+    let delay =
+        (BASE_DELAY_SECS * (1u32 << lane.read_retry_attempts.min(3)) as f64).min(MAX_DELAY_SECS);
+    let retry_at = *lane.read_retry_at.get_or_insert(now + delay);
+    if now < retry_at {
+        tx.wake_at(retry_at);
+        return false;
+    }
+    lane.read_retry_at = None;
+    lane.read_retry_attempts += 1;
+    true
 }

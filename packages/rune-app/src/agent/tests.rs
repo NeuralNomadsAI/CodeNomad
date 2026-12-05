@@ -3766,3 +3766,64 @@ fn transient_session_refresh_failure_keeps_known_session_sendable_and_retries_un
     assert!(!ui.permissions_lane.reconciling);
     assert!(!ui.blocks_prompt(false));
 }
+
+#[test]
+fn a_failed_read_shows_until_the_next_read_without_locking_or_hiding_action_errors() {
+    let snapshot = |known| crate::agent_api::Snapshot {
+        models: None,
+        current: None,
+        agent: None,
+        directory: None,
+        is_child: false,
+        session_known: known,
+        running: false,
+        root_directory: None,
+        usage: None,
+        permissions: None,
+        forms: None,
+    };
+    let (jobs, _jobs_rx) = super::bounded(8);
+    let (stop, _stop_rx) = super::bounded(1);
+    let (out, results) = super::bounded(8);
+    let mut ui = super::Ui::new(super::Handle::test(jobs, stop, results));
+    ui.online = true;
+
+    // A passing permissions read failure (#1953): shown, retried on its own, locking nothing.
+    let generation = ui.permissions_lane.generation;
+    assert!(
+        out.try_send(super::Result::Permissions(Some(vec![]), generation))
+            .is_ok()
+    );
+    ui.poll();
+    assert!(
+        out.try_send(super::Result::Permissions(None, generation))
+            .is_ok()
+    );
+    ui.poll();
+    assert!(ui.error, "a failed read shows the control error");
+    assert!(ui.permissions_lane.read_failed);
+    assert!(
+        !ui.permissions_lane.reconciling,
+        "a failed read is no pending action"
+    );
+    assert!(
+        out.try_send(super::Result::Permissions(Some(vec![]), generation))
+            .is_ok()
+    );
+    ui.poll();
+    assert!(!ui.error, "the next successful read clears it");
+
+    // A failed action stays shown after a successful read.
+    assert!(
+        out.try_send(super::Result::Act(false, snapshot(true), None, 0))
+            .is_ok()
+    );
+    ui.poll();
+    assert!(ui.error);
+    assert!(
+        out.try_send(super::Result::Session(snapshot(true), None, false, 0))
+            .is_ok()
+    );
+    ui.poll();
+    assert!(ui.error, "a read does not hide a failed action");
+}
