@@ -8,8 +8,10 @@ const workflow = (name) => yaml.parse(fs.readFileSync(path.join(__dirname, "../w
 const SIGN_ACTION = "./.github/actions/signpath-sign"
 
 test("only maintainer-controlled channels request SignPath signing", () => {
-  assert.equal(workflow("pr-build.yml").jobs.build.with.windows_signing_policy, undefined)
-  assert.equal(workflow("pr-build.yml").jobs.build.secrets, undefined, "PR builds receive no SignPath token")
+  for (const [id, job] of Object.entries(workflow("pr-build.yml").jobs)) {
+    assert.equal(job.with?.windows_signing_policy, undefined, id)
+    assert.equal(job.secrets, undefined, `PR job ${id} receives no SignPath token`)
+  }
   assert.equal(
     workflow("release.yml").jobs.release.with.windows_signing_policy,
     "${{ vars.SIGNPATH_RELEASE_SIGNING == 'true' && 'release-signing' || '' }}",

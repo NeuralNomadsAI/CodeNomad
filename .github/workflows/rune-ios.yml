@@ -4,7 +4,7 @@ name: Rune iOS
 # and dark screenshots, and packs an unsigned .ipa (sideloading signs it with the user's account).
 on:
   push:
-    branches: ["rust", "rune/ios-**"]
+    branches: ["dev", "rune/ios-**"]
     paths:
       - ".github/workflows/rune-ios.yml"
       - "Cargo.toml"

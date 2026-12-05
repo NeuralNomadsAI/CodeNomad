@@ -34,26 +34,20 @@ test("Tauri Windows is the first binary build and gates every other platform", (
   ])
 })
 
-test("PR builds and both release channels share the ordering without bypassing PR tests", () => {
-  const pr = workflow("pr-build.yml").jobs.build
-  const release = workflow("reusable-release.yml").jobs["build-and-upload"]
-  assert.equal(pr.uses, "./.github/workflows/build-and-upload.yml")
-  assert.equal(release.uses, pr.uses)
+test("release channels share reusable-release and publish Rune-only artifacts after verification", () => {
+  const { jobs } = workflow("reusable-release.yml")
   assert.equal(workflow("dev-release.yml").jobs.prerelease.uses, "./.github/workflows/reusable-release.yml")
   assert.equal(workflow("release.yml").jobs.release.uses, "./.github/workflows/reusable-release.yml")
-  assert.deepEqual(pr.needs, [
-    "authorize", "tests", "tests-browser", "tests-tauri-windows", "tests-server-rs", "tests-opencode-compatibility",
-    "tests-session-pruning-native", "tests-runtime-contracts", "tests-tauri-macos", "tests-tauri-webkit",
-  ])
-  assert.equal(pr.with.upload, false)
-  assert.equal(pr.with.set_versions, false)
-})
-
-test("unified releases build and upload Rune before legacy Dev binaries", () => {
-  const { jobs } = workflow("reusable-release.yml")
+  assert.equal(jobs["rune-release"].uses, "./.github/workflows/reusable-rune-release.yml")
   assert.equal(jobs["rune-release"].needs, "prepare-release")
-  assert.deepEqual(jobs["build-and-upload"].needs, ["prepare-release", "rune-release"])
-  assert.match(jobs["build-and-upload"].if, /inputs\.rune_ref == '' \|\| needs\.rune-release\.result == 'success'/)
+  assert.deepEqual(jobs["publish-release"].needs, ["prepare-release", "rune-release"])
+  assert.deepEqual(jobs["update-winget-rune"].needs, ["prepare-release", "rune-release", "publish-release"])
+  assert.equal(jobs["build-and-upload"], undefined)
+  assert.equal(jobs["publish-server"], undefined)
+  const prJobs = workflow("pr-build.yml").jobs
+  assert.equal(prJobs.authorize.outputs.allowed, "${{ steps.auth.outputs.allowed }}")
+  assert.equal(prJobs["tests-server-rs"].needs, "authorize")
+  assert.equal(prJobs["tests-release-version"].needs, "authorize")
 })
 
 test("Rune release prioritizes Windows and Android and uploads every platform progressively", () => {
@@ -154,7 +148,6 @@ test("native ARM smoke consumes only the successful Intel producer's immutable a
   assert.ok(producer.steps.some(s => s.name === "Validate Electron macOS codesign (unzipped)"))
   assert.equal(job.needs, "build-macos")
   assert.equal(job.if, "${{ inputs.upload_actions_artifacts && needs.build-macos.result == 'success' }}")
-  assert.equal(workflow("pr-build.yml").jobs.build.with.upload_actions_artifacts, true)
   assert.equal(job["runs-on"], "macos-26")
   assert.equal(job["timeout-minutes"], 15)
   assert.deepEqual(job.permissions, { contents: "read", actions: "read" })

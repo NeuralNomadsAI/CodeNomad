@@ -18,33 +18,13 @@ on:
         required: false
         default: ""
         type: string
-      dist_tag:
-        description: "npm dist-tag to publish under"
-        required: false
-        default: dev
-        type: string
-      npm_package_name:
-        description: "npm package name to publish (defaults to server package name)"
-        required: false
-        default: ""
-        type: string
       prerelease:
         description: "Create GitHub prerelease"
         required: false
         default: false
         type: boolean
-      release_ui:
-        description: "Publish remote UI + manifest"
-        required: false
-        default: true
-        type: boolean
       windows_signing_policy:
         description: "SignPath signing policy for the Windows artifacts; empty publishes them unsigned"
-        required: false
-        default: ""
-        type: string
-      rune_ref:
-        description: "Optional Git ref (e.g. rust) to build and bundle Rune Desktop, Android, and standalone codenomad-rs server into the same unified GitHub release"
         required: false
         default: ""
         type: string
@@ -94,7 +74,6 @@ jobs:
           TAG: ${{ steps.versions.outputs.tag }}
           TARGET: ${{ inputs.ref || github.ref }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
-          RUNE_REF: ${{ inputs.rune_ref }}
         run: |
           set -euo pipefail
           EXISTING_ID=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
@@ -108,13 +87,8 @@ jobs:
               -f target_commitish="$TARGET"
               -f name="$TAG"
               -F generate_release_notes=true
+              -F draft=true
             )
-
-            if [ -n "${RUNE_REF}" ]; then
-              payload_args+=(-F draft=true)
-            else
-              payload_args+=(-F draft=false)
-            fi
 
             if [ "${IS_PRERELEASE}" = "true" ]; then
               payload_args+=(-F prerelease=true)
@@ -138,49 +112,28 @@ jobs:
 
   rune-release:
     needs: prepare-release
-    if: ${{ inputs.rune_ref != '' }}
     uses: ./.github/workflows/reusable-rune-release.yml
     with:
       channel: ${{ inputs.prerelease && 'alpha' || 'stable' }}
-      ref: ${{ inputs.rune_ref }}
+      ref: ${{ inputs.ref || github.sha }}
       shared_release_tag: ${{ needs.prepare-release.outputs.tag }}
       publish_release: false
       windows_signing_policy: ${{ inputs.windows_signing_policy }}
     secrets: inherit
 
-  build-and-upload:
+  publish-release:
     needs:
       - prepare-release
       - rune-release
     if: >-
       ${{ !cancelled()
       && needs.prepare-release.result == 'success'
-      && (inputs.rune_ref == '' || needs.rune-release.result == 'success') }}
-    uses: ./.github/workflows/build-and-upload.yml
-    with:
-      ref: ${{ inputs.ref || github.ref }}
-      version: ${{ needs.prepare-release.outputs.version }}
-      tag: ${{ needs.prepare-release.outputs.tag }}
-      release_name: ${{ needs.prepare-release.outputs.release_name }}
-      windows_signing_policy: ${{ inputs.windows_signing_policy }}
-    secrets: inherit
-
-  publish-unified-release:
-    needs:
-      - prepare-release
-      - build-and-upload
-      - rune-release
-    if: >-
-      ${{ !cancelled()
-      && inputs.rune_ref != ''
-      && needs.prepare-release.result == 'success'
-      && needs.build-and-upload.result == 'success'
       && needs.rune-release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Verify and promote unified release
+      - name: Verify and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
@@ -198,7 +151,6 @@ jobs:
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
           jq -e --argjson pre "$IS_PRERELEASE" '
             all(.[]; .state == "uploaded")
-            and any(.[]; .name | startswith("CodeNomad-Tauri-"))
             and any(.[]; .name | startswith("CodeNomad-Rune-"))
             and any(.[]; .name | startswith("CodeNomad-Server-"))
             and ($pre or (any(.[]; .name == "latest-rune.json") and any(.[]; .name == "latest-rune.json.sig")))
@@ -209,37 +161,17 @@ jobs:
             -F draft=false \
             -F prerelease="$IS_PRERELEASE" \
             -f body="$CLEAN_BODY" >/dev/null
-          echo "Published unified release ${TAG} (${RELEASE_ID})."
-
-  update-winget:
-    needs:
-      - prepare-release
-      - build-and-upload
-      - publish-unified-release
-    if: >-
-      ${{ !cancelled()
-      && !inputs.prerelease
-      && needs.prepare-release.result == 'success'
-      && needs.build-and-upload.result == 'success'
-      && (inputs.rune_ref == '' || needs.publish-unified-release.result == 'success') }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/update-winget.yml
-    with:
-      release_tag: ${{ needs.prepare-release.outputs.tag }}
-      release_id: ${{ needs.prepare-release.outputs.release_id }}
-    secrets: inherit
+          echo "Published release ${TAG} (${RELEASE_ID})."
 
   update-winget-rune:
     needs:
       - prepare-release
       - rune-release
-      - publish-unified-release
+      - publish-release
     if: >-
       ${{ !cancelled()
       && !inputs.prerelease
-      && inputs.rune_ref != ''
-      && needs.publish-unified-release.result == 'success'
+      && needs.publish-release.result == 'success'
       && needs.rune-release.outputs.win_release_signed == 'true' }}
     permissions:
       contents: read
@@ -249,38 +181,4 @@ jobs:
       release_id: ${{ needs.prepare-release.outputs.release_id }}
       asset_name_template: CodeNomad-Rune-windows-x64-{version}-setup.exe
       package_identifier: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
-    secrets: inherit
-
-  release-ui:
-    needs:
-      - prepare-release
-      - publish-unified-release
-    if: >-
-      ${{ !cancelled()
-      && inputs.release_ui
-      && needs.prepare-release.result == 'success'
-      && (inputs.rune_ref == '' || needs.publish-unified-release.result == 'success') }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-ui.yml
-    with:
-      ref: ${{ inputs.ref || github.ref }}
-    secrets: inherit
-
-  publish-server:
-    needs:
-      - prepare-release
-      - build-and-upload
-      - publish-unified-release
-    if: >-
-      ${{ !cancelled()
-      && needs.prepare-release.result == 'success'
-      && needs.build-and-upload.result == 'success'
-      && (inputs.rune_ref == '' || needs.publish-unified-release.result == 'success') }}
-    uses: ./.github/workflows/manual-npm-publish.yml
-    with:
-      ref: ${{ inputs.ref || github.ref }}
-      version: ${{ needs.prepare-release.outputs.version }}
-      dist_tag: ${{ inputs.dist_tag }}
-      package_name: ${{ inputs.npm_package_name }}
     secrets: inherit
