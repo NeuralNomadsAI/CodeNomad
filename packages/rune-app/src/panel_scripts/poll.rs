@@ -25,7 +25,6 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if !host.section_open {
         host.forget_pending();
-        host.invalidate_solid();
     }
     if ready_to_list && !host.list_demanded {
         host.revalidate();
@@ -118,22 +117,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         host.list(&wake);
         changed = true;
     }
-    if let Some((stale, result)) = host
-        .solid_read
-        .as_ref()
-        .and_then(|(stale, rx)| Some((*stale, settled(rx)?)))
-    {
-        host.solid_read = None;
-        if !stale {
-            host.solid = Some(result.unwrap_or(Err(())));
-        }
-        changed = true;
-    }
     if customizing && host.section_open && ready_to_list {
-        if host.solid.is_none() && host.solid_read.is_none() && host.can_review() {
-            host.read_solid(&wake);
-            changed = true;
-        }
         changed |= import::settle(host);
     }
     if ready_to_list && host.backend.is_some() && host.listing.is_none() && host.changing.is_none()

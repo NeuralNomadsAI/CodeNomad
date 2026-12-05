@@ -191,20 +191,14 @@ fn panel_scripts_zip_sends_exact_bytes_and_reviewed_replacement() {
 }
 
 #[test]
-fn panel_scripts_solid_install_pins_counterpart_and_refuses_unrelated_repository() {
+fn panel_scripts_catalogue_install_sends_the_reviewed_manifest() {
     run(async {
         let manifest = json!({
             "id":"example.panel", "name":"Panel", "version":"1.0.0", "author":"Example",
             "license":"MIT", "repository":"https://github.com/example/panel", "apiVersion":1,
             "permissions":["session.context"]
         });
-        let rows = json!([
-            {"id":"example.panel","name":"Panel","version":"2.0.0","repository":"https://github.com/Example/Panel/","digest":"legacy"},
-            {"id":"example.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/panel","digest":"other"},
-            {"id":"example.panel","name":"Panel","version":"2.0.0","repository":"https://github.com/unrelated/panel","digest":"unrelated"}
-        ]);
         let server = Server::start(vec![
-            reply("GET /api/panel-scripts/solid", None, 200, rows),
             reply(
                 "GET /api/panel-scripts/catalog",
                 None,
@@ -214,7 +208,7 @@ fn panel_scripts_solid_install_pins_counterpart_and_refuses_unrelated_repository
             reply(
                 "POST /api/panel-scripts/catalog/install",
                 Some(json!({
-                    "id":"example.panel", "digest":"reviewed", "manifest":manifest, "solidDigest":"legacy",
+                    "id":"example.panel", "digest":"reviewed", "manifest":manifest,
                     "installed":null, "acknowledged":true,
                 })),
                 200,
@@ -222,23 +216,9 @@ fn panel_scripts_solid_install_pins_counterpart_and_refuses_unrelated_repository
             ),
         ]);
         let backend = Backend::unauthenticated(&server.address).unwrap();
-        let solid = backend.solid_panel_extensions().await.unwrap();
         let available = backend.panel_script_catalog().await.unwrap();
-        let package = &available[0];
-        assert!(
-            backend
-                .install_solid_panel_script(package, &solid[1])
-                .await
-                .is_err()
-        );
-        assert!(
-            backend
-                .install_solid_panel_script(package, &solid[2])
-                .await
-                .is_err()
-        );
         backend
-            .install_solid_panel_script(package, &solid[0])
+            .install_panel_script(&available[0], None)
             .await
             .unwrap();
     });

@@ -20,7 +20,7 @@ const instanceId = "images-instance"
 const state = { designPresent: true, prompts: 0, switchAgent: [] as any[], switchModel: [] as any[] }
 // The second Location's agent catalog: Design present, and reads that answer, fail or wait.
 const other = { design: true, mode: "ok" as "ok" | "fail" | "hang", waiting: [] as Array<(ok: boolean) => void> }
-const mark = { "codenomad.companion": "images" }
+const mark = { "codenomad.companion": "design" }
 const infos: Record<string, any> = {
   ses_work: { agent: "build", model: { providerID: "fixture", id: "native" }, title: "Work" },
   ses_images: { agent: "design", model: { providerID: "fixture", id: "chosen" }, title: "Images", metadata: mark },

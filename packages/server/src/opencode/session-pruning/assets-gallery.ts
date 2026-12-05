@@ -18,7 +18,7 @@ function owned(db: DatabaseSync, scope: HistoryScope) {
   const session = db.prepare("SELECT parent_id,metadata FROM session_v2 WHERE id=?").get(scope.sessionID!)
   let metadata: any
   try { metadata = typeof session?.metadata === "string" ? JSON.parse(session.metadata) : undefined } catch { metadata = undefined }
-  return { boundary, images: session?.parent_id == null && metadata?.["codenomad.companion"] === "images" }
+  return { boundary, images: session?.parent_id == null && metadata?.["codenomad.companion"] === "design" }
 }
 /** Snapshot: the highest visible assistant or synthetic `seq`. */
 const throughOf = (db: DatabaseSync, sessionID: string, boundary: string | undefined) => Number(db.prepare(`SELECT coalesce(max(seq),0) AS value

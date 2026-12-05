@@ -246,7 +246,7 @@ export const messagingMessages = {
   "promptInput.overlay.shellModeActive": "Shell modu etkin",
   "promptInput.designAgentMissing.message": "Design agent'ı kullanılamıyor",
   "promptInput.designAgentMissing.useDefault": "Varsayılan agent'ı kullan",
-  "imagesConversation.title": "Görseller",
+  "imagesConversation.title": "Design",
   "promptInput.overlay.press": "Session'ı iptal etmek için",
   "promptInput.overlay.againToAbort": "tuşuna tekrar bas",
   "promptInput.stopSession.ariaLabel": "Session'ı durdur",

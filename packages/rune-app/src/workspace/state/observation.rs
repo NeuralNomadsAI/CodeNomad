@@ -336,20 +336,10 @@ mod tests {
             assert!(s.panel_scripts.is_listed());
             assert!(s.panel_scripts.can_review());
 
-            // Open the Extensions section and settle its initial Solid inventory read once.
+            // Open the Extensions section.
             s.status_services.customize.popover_open = true;
             s.panel_scripts.section_open = true;
             panel_scripts::poll(&mut s, 1.0, &mut tx);
-            let solid = http.accept().await;
-            assert!(solid.header.starts_with("GET /api/panel-scripts/solid "));
-            solid.reply(200, serde_json::json!([])).await;
-            wait(async {
-                while s.panel_scripts.reading() {
-                    panel_scripts::poll(&mut s, 1.0, &mut Tx::default());
-                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                }
-            })
-            .await;
 
             // Open review on the active tab and poll repeatedly with a cached inactive tab present.
             let pkg = fixture_package();

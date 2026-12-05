@@ -171,7 +171,7 @@ reference. Generation states are the native part status and, when established, t
 outcome of its unique decoded notice (`completed`, `error`, `cancelled`), else
 `unknown`. `prompts: true` adds `prompt` (8 KiB of UTF-8, then `promptTruncated`)
 and `model` to generations and proven images only in a root session marked
-`codenomad.companion: images`; the host grants it. Entries never carry paths,
+`codenomad.companion: design`; the host grants it. Entries never carry paths,
 directories, job, notification or call IDs, or notice and error text.
 
 References also require no later write: the newest 32 assistant rows within 32 MiB
@@ -193,7 +193,7 @@ unverifiable.
 
 `imagesConversation({ mode, title?, agent?, model? })` runs for the calling location.
 The lookup reads `session_v2` with `ownedSession`'s location predicate, root and
-unarchived sessions whose `metadata."codenomad.companion"` is `images`, newest by
+unarchived sessions whose `metadata."codenomad.companion"` is `design`, newest by
 `time_created DESC, id DESC`, over at most 20,000 roots: `found`, `absent` only after
 a complete scan, else `unknown`. Every mode also answers `unknown` when the database
 or its storage challenge cannot be read or fails, and creates nothing; cancellation

@@ -227,7 +227,7 @@ try {
     assert(response.status < 300, JSON.stringify(response.json))
     return response.json?.data?.id ?? response.json?.id
   }
-  const imagesSession = directory => session(directory, { agent: "design", title: "Images", metadata: { "codenomad.companion": "images" } })
+  const imagesSession = directory => session(directory, { agent: "design", title: "Design", metadata: { "codenomad.companion": "design" } })
   // Rejects every permission request of one generation turn and counts them.
   async function permissionRequests(sessionID, prompt) {
     const asked = []

@@ -44,7 +44,7 @@ before(async () => {
   store = new PanelExtensionStore(root)
   const client: any = {
     session: { get: async ({ sessionID }: any) => ({ id: sessionID, location: { directory: "/fixture" }, agent: "build",
-      ...(sessionID === "ses_images" ? { metadata: { "codenomad.companion": "images" }, agent: "design" } : {}), time: { updated: 7 } }) },
+      ...(sessionID === "ses_images" ? { metadata: { "codenomad.companion": "design" }, agent: "design" } : {}), time: { updated: 7 } }) },
     location: { get: async ({ location }: any) => ({ directory: location.directory, project: { id: "fixture" } }) },
     agent: { list: async () => ({ data: [{ id: "build" }] }) },
     model: { list: async () => ({ data: [{ providerID: "fixture", id: "chosen", capabilities: { tools: true, input: ["text"], output: ["text"] } }] }),

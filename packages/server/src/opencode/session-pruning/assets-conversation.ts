@@ -6,9 +6,9 @@ import type { HistoryScope } from "./history-store"
 import type { ImagesConversationNativeInput, ImagesConversationResult } from "./assets-gallery-contract"
 
 // The location's Images conversation (dev-docs/SESSION_PRUNING_RPC.md#images-conversation):
-// the newest unarchived root session marked `codenomad.companion: images`.
+// the newest unarchived root session marked `codenomad.companion: design`.
 export const CONVERSATION_SCAN = 20000
-export const COMPANION_METADATA = { "codenomad.companion": "images" } as const
+export const COMPANION_METADATA = { "codenomad.companion": "design" } as const
 type Create = (input: Pick<ImagesConversationNativeInput, "title" | "agent" | "model" | "permissions">
   & { metadata: typeof COMPANION_METADATA }) => Promise<{ id: string }>
 
@@ -19,7 +19,7 @@ export function lookupImagesConversation(db: DatabaseSync, scope: HistoryScope):
     const roots = db.prepare(`SELECT id,CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$."codenomad.companion"') END AS mark
       FROM session_v2 WHERE directory=? AND project_id=? AND workspace_id IS ? AND parent_id IS NULL AND time_archived IS NULL
       ORDER BY time_created DESC, id DESC LIMIT ?`).all(storageDirectory(scope.directory), scope.projectID!, scope.workspaceID ?? null, CONVERSATION_SCAN + 1)
-    const found = roots.slice(0, CONVERSATION_SCAN).find(row => row.mark === "images")
+    const found = roots.slice(0, CONVERSATION_SCAN).find(row => row.mark === "design")
     if (found) return { status: "found", sessionID: String(found.id), created: false }
     return { status: roots.length > CONVERSATION_SCAN ? "unknown" : "absent" }
   } finally { db.exec("ROLLBACK") }

@@ -233,7 +233,7 @@ export function registerPanelExtensionApi4Routes(app: FastifyInstance, deps: Pan
     if (found === "deleting") throw new PanelExtensionError("unavailable")
     const status: PanelConversationStatus = { lookup: found.status === "found" ? "found" : found.status === "absent" ? "absent" : "unknown",
       imageCount: null, lastUsed: null, gitExclusion: null,
-      displayedIsImages: Boolean(displayed && !displayed.parentID && (displayed.metadata as Record<string, unknown> | undefined)?.["codenomad.companion"] === "images") }
+      displayedIsImages: Boolean(displayed && !displayed.parentID && (displayed.metadata as Record<string, unknown> | undefined)?.["codenomad.companion"] === "design") }
     if (found.status !== "found") return status
     // The found conversation must be owned at this Location; its fence holds the answer.
     const session = await ownedSession(input.instanceId, connection.client, found.sessionID, signal)

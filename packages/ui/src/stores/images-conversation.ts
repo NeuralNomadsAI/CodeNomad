@@ -14,9 +14,9 @@ import { beginGesture, type SurfaceGesture } from "./session-surface"
 export const DESIGN_AGENT_ID = "design"
 const COMPANION_KEY = "codenomad.companion"
 
-/** A root session marked `codenomad.companion: images` at creation; marked children inherit nothing. */
+/** A root session marked `codenomad.companion: design` at creation; marked children inherit nothing. */
 export function isImagesConversation(session: Pick<Session, "parentId" | "metadata"> | undefined): boolean {
-  return Boolean(session && !session.parentId && (session.metadata as Record<string, unknown> | undefined)?.[COMPANION_KEY] === "images")
+  return Boolean(session && !session.parentId && (session.metadata as Record<string, unknown> | undefined)?.[COMPANION_KEY] === "design")
 }
 
 /** The instance's agent list when it was read for `location`; another Location's list counts as not loaded. */

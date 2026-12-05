@@ -28,7 +28,7 @@ await applyUiSettings({ locale: "en" })
 const instanceId = "api4-instance"
 const phone = new URL(location.href).searchParams.has("phone")
 const state = { prompts: 0, commands: 0, closed: 0 }
-const mark = { "codenomad.companion": "images" }
+const mark = { "codenomad.companion": "design" }
 const infos: Record<string, any> = {
   ses_work: { agent: "build", title: "Work" },
   ses_other: { agent: "build", title: "Other" },

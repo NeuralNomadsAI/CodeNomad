@@ -427,7 +427,7 @@ pub(super) async fn integration_install(
         if record.manifest.id != p.id || record.digest != p.digest || record.manifest != p.manifest {
             return Err(CONFLICT);
         }
-        store(&app, record, Some(p.installed.as_deref()), None)
+        store(&app, record, Some(p.installed.as_deref()))
     };
     tokio::select! {
         biased;

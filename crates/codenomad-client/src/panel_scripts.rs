@@ -6,7 +6,6 @@ use crate::{
     history::Result,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const ZIP_BYTES: usize = 2 * 1024 * 1024;
@@ -52,26 +51,6 @@ pub struct Package {
     pub enabled: bool,
     /// When present, this package is bundled by the named active OpenCode integration.
     pub integration_id: Option<String>,
-}
-
-/// Read-only identity of an installed Solid extension.
-#[derive(Clone, Debug, Deserialize)]
-pub struct SolidExtension {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub repository: String,
-    pub digest: String,
-}
-
-impl SolidExtension {
-    pub fn equivalent(&self, script: &Package) -> bool {
-        self.id == script.id
-            && self
-                .repository
-                .trim_end_matches('/')
-                .eq_ignore_ascii_case(script.repository.trim_end_matches('/'))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,17 +229,6 @@ impl Backend {
         Ok(())
     }
 
-    /// Solid extensions on the captured backend's profile that lack an installed Rune package.
-    pub async fn solid_panel_extensions(&self) -> Result<Vec<SolidExtension>> {
-        let response = timed(self.client.get(self.panel_scripts_url("/solid")), 20)
-            .send()
-            .await?
-            .error_for_status()?;
-        Ok(serde_json::from_value(
-            read_json_limited(response, LIST_BYTES).await?,
-        )?)
-    }
-
     /// Validates a local ZIP and returns the manifest and byte digest for review.
     pub async fn inspect_panel_script_zip(
         &self,
@@ -310,30 +278,7 @@ impl Backend {
         package: &Package,
         installed: Option<&str>,
     ) -> Result<()> {
-        self.install_catalog_panel_script(package, installed, None)
-            .await
-    }
-
-    /// Installs the reviewed catalogue counterpart of a still-installed Solid extension.
-    pub async fn install_solid_panel_script(
-        &self,
-        package: &Package,
-        solid: &SolidExtension,
-    ) -> Result<()> {
-        if !solid.equivalent(package) {
-            return Err("unrelated Solid extension".into());
-        }
-        self.install_catalog_panel_script(package, None, Some(&solid.digest))
-            .await
-    }
-
-    async fn install_catalog_panel_script(
-        &self,
-        package: &Package,
-        installed: Option<&str>,
-        solid: Option<&str>,
-    ) -> Result<()> {
-        let mut body = json!({
+        let body = json!({
             "id": package.id,
             "digest": package.digest,
             "manifest": {
@@ -349,9 +294,6 @@ impl Backend {
             "installed": installed,
             "acknowledged": true,
         });
-        if let Some(solid) = solid {
-            body["solidDigest"] = json!(solid);
-        }
         timed(
             self.client
                 .post(self.panel_scripts_url("/catalog/install"))
