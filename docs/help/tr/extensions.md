@@ -6,7 +6,7 @@
 2. Ayırıcının altındaki **Uzantılar** öğesini genişletin.
 3. Yüklü eklentilerin tek listesini ve resmi çevrimiçi kataloğu aramak için **Uzantı ara** öğesini kullanın. Meta verileri için bir girişin üzerine gelin veya odaklanın.
 
-Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalıştırmaz. Katalog [CodeNomad Extensions](https://github.com/NeuralNomadsAI/CodeNomad-Extensions) deposundadır; dahil edilmesi ve belirtilen yazar adları imza veya güven kanıtı değildir.
+Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalıştırmaz. Katalog [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels) deposundadır; dahil edilmesi ve belirtilen yazar adları imza veya güven kanıtı değildir.
 
 ## İnceleyin ve devre dışı olarak yükleyin {#install}
 
@@ -54,9 +54,9 @@ Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etki
 | API 3 / `repository.workItems.read` ve bağlam | GitHub, GitLab veya Gitea/Forgejo üzerindeki proje deposunun issue ve pull request'lerini sınırlı sayfalar halinde listelemek ve birini tarayıcıda açmak için açıkça incelenmiş izin. Dosya, kimlik bilgisi veya genel ağ erişimi değildir. |
 | API 4 / bağlam artı aşağıdaki izinlerden bir veya daha fazlası | İnceleme, bildirilen her izin için bir cümle listeler; etkinleştirme hepsini birlikte verir ve bir değiştirme hepsini iptal eder. |
 | `session.images.read` | Görüntülenen konuşmada read aracının döndürdüğü görselleri, doğrulanabildiğinde oluşturma durumu ve kökeniyle birlikte okumak. |
-| `session.images.prompts` (`session.images.read` gerektirir) | Projenin Görseller konuşmasında oluşturulan her görselin istemini ve modelini okumak. |
+| `session.images.prompts` (`session.images.read` gerektirir) | Projenin Design konuşmasında oluşturulan her görselin istemini ve modelini okumak. |
 | `composer.prefill` | Görüntülenen konuşmanın ileti düzenleyicisine metin eklemek. Asla mesaj göndermez. |
-| `images.conversation` | Bu projenin Görseller konuşmasını açmak veya başlatmak. |
+| `images.conversation` | Bu projenin Design konuşmasını açmak veya başlatmak. |
 | `opencode.designAgent` | Bu uzantı etkinken CodeNomad'in Design ajanını ve görsel becerilerini OpenCode'a ekler. |
 | `panel.preferences` | Bu panelin kendi ayarlarını hatırlamak. |
 | `panel.notes` | Bu projenin her konuşması için bir not tutmak, notları listelemek ve silmek, konuşmalarını açmak. Uzantıyı kaldırmak notları siler. |
@@ -69,7 +69,7 @@ Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıka
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 
-`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Görseller konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. İleti düzenleyicisinde Ctrl+Z (macOS'ta Cmd+Z) ile geri almak onu kaldırmaz. Kaydedilmiş panel ayarları bu CodeNomad profiline aittir, uzantı başına en fazla 4 KiB; bir uzantıyı devre dışı bırakmak onları korur. `panel.notes` ile tutulan notlar da bu profile aittir ve proje başına saklanır: bir deponun worktree'leri onları paylaşır, uzak deposu aynı barındırılan depoyu gösteren klonları da. Uzantıyı devre dışı bırakmak veya değiştirmek notları korur, kaldırmak siler. Ajan belleği gibi notlar da projelerini belirlemek için Git gerektirir.
+`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Design konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. İleti düzenleyicisinde Ctrl+Z (macOS'ta Cmd+Z) ile geri almak onu kaldırmaz. Kaydedilmiş panel ayarları bu CodeNomad profiline aittir, uzantı başına en fazla 4 KiB; bir uzantıyı devre dışı bırakmak onları korur. `panel.notes` ile tutulan notlar da bu profile aittir ve proje başına saklanır: bir deponun worktree'leri onları paylaşır, uzak deposu aynı barındırılan depoyu gösteren klonları da. Uzantıyı devre dışı bırakmak veya değiştirmek notları korur, kaldırmak siler. Ajan belleği gibi notlar da projelerini belirlemek için Git gerektirir.
 
 Öğeler proje klasörünün `upstream` uzak deposundan, yoksa `origin`'den gelir. CodeNomad bunları oturum açtığınız GitHub, GitLab veya Gitea CLI'si (`gh`, `glab`, `tea`) ile ya da herkese açık depolarda anonim olarak okur ve hiçbir belirteç saklamaz; eklenti yalnızca depo adını ve öğeleri görür. Anonim okuma github.com, gitlab.com, codeberg.org ve gitea.com içindir; kendi barındırdığınız bir platform yalnızca orada oturum açılmış CLI'si üzerinden okunur. Bir öğeyi açmak, CodeNomad'den o öğenin aynı platformdaki sayfasını tarayıcınızda açmasını ister (saniyede en fazla bir kez); eklenti başka adresler açamaz.
 
@@ -81,17 +81,17 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 
 ## Design uzantısıyla görsel oluşturun {#design}
 
-**Design** uzantısı, bir projenin **Görseller sohbeti** içinde CodeNomad'in Design ajanıyla oluşturduğunuz görseller için bir ışık masasıdır. Görselleri gösterir, mesaj kutusunda istekler hazırlar ve her üretimi sizin gönderdiğiniz mesajlara bırakır.
+**Design** uzantısı, bir projenin **Design sohbeti** içinde CodeNomad'in Design ajanıyla oluşturduğunuz görseller için bir ışık masasıdır. Görselleri gösterir, mesaj kutusunda istekler hazırlar ve her üretimi sizin gönderdiğiniz mesajlara bırakır.
 
 1. Görsel modeli sunan bir sağlayıcı bağlayın. Görsel oluşturma, **Ayarlar → Provider'lar → Görseller** içinde kapatılmadıkça açıktır ([Görsel oluşturma ve saklama](providers.md#images)).
 2. **Sağ paneli özelleştir → Uzantılar** içinde, izinlerini inceledikten sonra ([Bağlam, varlık izni ve korumalı alan sınırları](#permissions-sandbox)) **Design** uzantısını katalogdan yükleyin ([İnceleyin ve devre dışı olarak yükleyin](#install)), ardından onay kutusunu seçin ([Etkinleştirin ve kapsamını anlayın](#activate-scope)).
-3. **Design** panelini açın ve **Görseller sohbetini aç** öğesini seçin.
+3. **Design** panelini açın ve **Design sohbetini aç** öğesini seçin.
 
 Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.
 
-### Görseller sohbeti {#design-conversation}
+### Design sohbeti {#design-conversation}
 
-Her proje klasörünün veya worktree'nin, başlığı **Görseller** olan kendi Görseller sohbeti vardır. **Görseller sohbetini aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Görseller sohbeti kendi modelini korur. **Yeni Görseller sohbeti** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Görseller sohbetleri atlanır.
+Her proje klasörünün veya worktree'nin, başlığı **Design** olan kendi Design sohbeti vardır. **Design sohbetini aç** onu bulur ya da Design ajanı ve CodeNomad'in bu ajanla yeni bir sohbet için seçtiği modelle oluşturur, ardından odak mesaj kutusundayken gösterir; açmak hiçbir şey göndermez. Mevcut bir Design sohbeti kendi modelini korur. **Yeni Design sohbeti** boş bir ışık masasıyla başka bir sohbet başlatır; bir sohbette çok sayıda görsel olduğunda panel bunu önerir ve ardından **Aç** en yenisini gösterir. Arşivlenmiş ve silinmiş Design sohbetleri atlanır.
 
 İhtiyacınızı yazıp gönderin: ajan birkaç çerçeveleme sorusu sorar, kaç görsel üreteceğini söyler, onları üretir, her birini geri okur ve değerlendirir. Görseller proje klasörünün `.codenomad/design/` klasörüne kaydedilir. CodeNomad bu klasörü deponun yerel Git hariç tutmalarına (`.git/info/exclude`) ekler ve `.gitignore` dosyasına dokunmaz; ekleyemediğinde panel **Bu konumdaki görseller Git’te görünebilir.** gösterir. Bir turu geri almak, görsellerini ışık masasından kaldırır ama dosyalarını korur; ajanın üzerine yazdığı bir görsel ise geri getirilemez.
 
@@ -99,9 +99,9 @@ Sohbetin sohbet modeli görsel alamıyorsa panel, ajanın görselleri görsel ol
 
 ### Işık masası {#design-light-table}
 
-**Işık masası**, ajanın görüntülenen sohbette geri okuduğu görselleri en yeniden eskiye, yanıtlara göre gruplanmış olarak gösterir. Bir görseli seçmek onu 16, 32 ve 64 px **Küçük boyutlar** önizlemeleriyle daha büyük gösterir; **Karşılaştır** iki görseli yan yana koyar ve **Tam boyutta görüntüle** bir görüntüleyici açar. Dar bir panelde karşılaştırmak için paneli genişletin. Soy ağacı (**Şundan üretildi**, **Şunda kullanıldı**) ve Görseller sohbetinde istem ile model, yalnızca CodeNomad görseli hangi üretimin oluşturduğunu doğrulayabildiğinde görünür; aksi halde görsel piksellerini korur ve **kaynağı doğrulanamıyor** gösterir. **Üretimler** her görsel üretimini durumuyla listeler; ilerlemesini sohbetten izleyin. Başka bir sohbette panel, o sohbette geri okunan görselleri istemler ve istekler olmadan gösterir ve Görseller sohbetini açmayı önerir.
+**Işık masası**, ajanın görüntülenen sohbette geri okuduğu görselleri en yeniden eskiye, yanıtlara göre gruplanmış olarak gösterir. Bir görseli seçmek onu 16, 32 ve 64 px **Küçük boyutlar** önizlemeleriyle daha büyük gösterir; **Karşılaştır** iki görseli yan yana koyar ve **Tam boyutta görüntüle** bir görüntüleyici açar. Dar bir panelde karşılaştırmak için paneli genişletin. Soy ağacı (**Şundan üretildi**, **Şunda kullanıldı**) ve Design sohbetinde istem ile model, yalnızca CodeNomad görseli hangi üretimin oluşturduğunu doğrulayabildiğinde görünür; aksi halde görsel piksellerini korur ve **kaynağı doğrulanamıyor** gösterir. **Üretimler** her görsel üretimini durumuyla listeler; ilerlemesini sohbetten izleyin. Başka bir sohbette panel, o sohbette geri okunan görselleri istemler ve istekler olmadan gösterir ve Design sohbetini açmayı önerir.
 
-Görseller sohbetinde **Şununla başla** (uygulama simgesi veya logo gibi bir tarif), **İyileştir**, **Varyantlar**, **Yönü uygula**, **Projeye kaydet…**, **Ajandan göstermesini iste** ve **Yeniden dene**, mesaj kutusuna yalnızca düzenlenebilir metin ekler: panel hiçbir zaman mesaj göndermez veya görsel üretmez. Seçilen bir görselle ilgili eylemler onun projeye göre göreli yolunu alıntılar ve yalnızca kaynağı doğrulanabilen proje görselleri alıntılanabilir. İsteği düzenleyin, ardından kendiniz gönderin. **Projeye kaydet…**, ajandan görseli isteğin ardından yazdığınız hedefe kopyalamasını ister. **Tur başına görsel** (1 ile 4 arası, varsayılan 3) yeni görsel üreten isteklere eklenir ve panelin kayıtlı ayarlarında saklanır. Telefonda panel yüzer ve bir istek eklediğinde kapanır.
+Design sohbetinde **Şununla başla** (uygulama simgesi veya logo gibi bir tarif), **İyileştir**, **Varyantlar**, **Yönü uygula**, **Projeye kaydet…**, **Ajandan göstermesini iste** ve **Yeniden dene**, mesaj kutusuna yalnızca düzenlenebilir metin ekler: panel hiçbir zaman mesaj göndermez veya görsel üretmez. Seçilen bir görselle ilgili eylemler onun projeye göre göreli yolunu alıntılar ve yalnızca kaynağı doğrulanabilen proje görselleri alıntılanabilir. İsteği düzenleyin, ardından kendiniz gönderin. **Projeye kaydet…**, ajandan görseli isteğin ardından yazdığınız hedefe kopyalamasını ister. **Tur başına görsel** (1 ile 4 arası, varsayılan 3) yeni görsel üreten isteklere eklenir ve panelin kayıtlı ayarlarında saklanır. Telefonda panel yüzer ve bir istek eklediğinde kapanır.
 
 ### Design ajanını CodeNomad olmadan kullanın {#design-without-codenomad}
 
