@@ -4,6 +4,7 @@ use codenomad_client::{
     provider_usage::{Usage, Watch},
 };
 use rune::{El, Tx};
+#[cfg(test)]
 use rune_theme_codenomad::git_panel;
 
 pub(crate) mod date;
@@ -92,6 +93,18 @@ impl Panel {
             .client
             .supports("provider-usage")
             .then(|| backend.clone());
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_state(
+        &mut self,
+        backend: Backend,
+        expanded: bool,
+        usage: Option<Usage>,
+    ) {
+        self.backend = Some(backend);
+        self.expanded = expanded;
+        self.usage = usage;
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -255,8 +268,7 @@ impl Panel {
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let changed = s.status_usage.sync_authority();
     let generation = s.status_usage.authority.2;
-    let active = s.status_usage.expanded
-        && s.status_usage.backend.is_some()
+    let active = s.status_usage.backend.is_some()
         && !s.screen.is_launcher()
         && super::right_panel_visible(s)
         && !crate::preview::is_active_sidecar(s)
@@ -287,28 +299,13 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 pub(super) fn section(s: &State) -> Option<El> {
     let panel = &s.status_usage;
-    let no_session = s.screen.is_launcher();
-    if panel.backend.is_none()
-        && !(no_session
-            && s.screen
-                .launcher()
-                .and_then(|l| l.connection.as_ref())
-                .is_some_and(|backend| backend.client.supports("provider-usage")))
-    {
+    if s.screen.is_launcher() || panel.backend.is_none() {
         return None;
     }
-    let body = if let Some(usage) = &panel.usage {
-        view::usage(usage, s)
-    } else {
-        let key = if no_session {
-            "providerUsage.noSession"
-        } else if !panel.authority.1 || panel.failed {
-            "providerUsage.unavailable"
-        } else {
-            "providerUsage.loading"
-        };
-        git_panel::note(t(key), "status").key("status-usage-empty")
-    };
+    let usage = panel.usage.as_ref()?;
+    if !view::has_section_content(usage, s) {
+        return None;
+    }
     let title = t("providerUsage.title");
     let info = super::right_panel::section_info_tip(
         s,
@@ -317,13 +314,21 @@ pub(super) fn section(s: &State) -> Option<El> {
         title,
         t("providerUsage.tooltip"),
     );
-    Some(super::right_panel::status_section(
+    let (header_extra, collapsed_summary) = if panel.expanded {
+        (None, None)
+    } else {
+        view::collapsed_header(usage, s)
+    };
+    let body = panel.expanded.then(|| view::usage(usage, s));
+    Some(super::right_panel::status_section_with_header(
         s,
         "status-provider-usage",
         title,
         panel.expanded,
+        header_extra,
+        collapsed_summary.as_deref(),
         Some(info),
-        panel.expanded.then_some(body),
+        body,
         screen::action(&s.input_scope, |s| {
             s.status_usage.expanded = !s.status_usage.expanded;
             s.status_usage.console_info_open = false;
@@ -563,33 +568,12 @@ mod tests {
 
         for dark in [false, true] {
             crate::strings::with_locale("en", || {
-                // Empty / loading state renders muted note without inset card.
-                let mut rt = Runtime::new(
-                    make_state(None, false),
-                    render,
-                    (320.0, 420.0),
-                    Env::new(dark, 1.0),
-                );
-                rt.frame(0.0);
-                let nodes = rt.elements();
-                let find = |key: &str| {
-                    nodes
-                        .iter()
-                        .find(|node| node.key.as_deref() == Some(key))
-                        .unwrap_or_else(|| panic!("missing key `{key}` in dark={dark}"))
-                };
-                let empty = find("status-usage-empty");
-                let ref_muted = find("ref-muted");
-                assert_eq!(empty.role, "status");
-                assert_eq!(empty.text_color, ref_muted.text_color);
+                // Empty / loading and unsupported states hide the section in the Status tab.
                 assert!(
-                    nodes
-                        .iter()
-                        .all(|node| node.key.as_deref() != Some("status-usage-card")),
-                    "loading state must not wrap empty copy in an inset card"
+                    section(&make_state(None, false)).is_none(),
+                    "loading usage with no data must stay hidden in dark={dark}"
                 );
 
-                // Unsupported usage renders muted note without inset card.
                 let unsupported: Usage = serde_json::from_value(json!({
                     "requestedProviderId": "acme",
                     "providerName": "Acme",
@@ -599,27 +583,9 @@ mod tests {
                     "windows": {}
                 }))
                 .unwrap();
-                let mut rt = Runtime::new(
-                    make_state(Some(unsupported), false),
-                    render,
-                    (320.0, 420.0),
-                    Env::new(dark, 1.0),
-                );
-                rt.frame(0.0);
-                let nodes = rt.elements();
-                let empty = nodes
-                    .iter()
-                    .find(|n| n.key.as_deref() == Some("status-usage-empty"))
-                    .expect("unsupported muted note");
-                let ref_muted = nodes
-                    .iter()
-                    .find(|n| n.key.as_deref() == Some("ref-muted"))
-                    .unwrap();
-                assert_eq!(empty.text_color, ref_muted.text_color);
                 assert!(
-                    nodes
-                        .iter()
-                        .all(|n| n.key.as_deref() != Some("status-usage-card"))
+                    section(&make_state(Some(unsupported), false)).is_none(),
+                    "unsupported usage must stay hidden in dark={dark}"
                 );
 
                 // Unavailable reason renders inset card with caption + settings action.

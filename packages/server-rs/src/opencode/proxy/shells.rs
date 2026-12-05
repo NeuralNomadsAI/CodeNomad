@@ -1,7 +1,7 @@
 //! Workspace-scoped background shell inventory (`GET /api/workspaces/:id/background-shells`)
 //! and native shell proxy relay (`/api/shell*`), matching TS `routes/background-shells.ts`,
 //! `opencode/background-shells.ts`, and `server/http-server.ts:1456-1480`.
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json,
@@ -125,7 +125,7 @@ async fn fetch_background_shell_ids(
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     principal: &crate::auth::Principal,
-) -> Result<HashSet<String>, Error> {
+) -> Result<HashMap<String, Option<String>>, Error> {
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "experimental", "job"]);
     url.query_pairs_mut().append_pair("kind", "shell").append_pair("status", "running");
@@ -146,13 +146,14 @@ async fn fetch_background_shell_ids(
     let value = read_json(response, SHELL_LIST_LIMIT).await.map_err(|_| upstream_error())?;
     let jobs =
         value.get("data").and_then(Value::as_array).or_else(|| value.as_array()).ok_or_else(|| upstream_error())?;
-    let mut ids = HashSet::with_capacity(jobs.len());
+    let mut ids = HashMap::with_capacity(jobs.len());
     for job in jobs {
         if job["kind"].as_str() == Some("shell")
             && let Some(shell_id) = job["shellID"].as_str()
             && !shell_id.is_empty()
         {
-            ids.insert(shell_id.to_owned());
+            let session_id = job["sessionID"].as_str().filter(|s| valid_id(s)).map(str::to_owned);
+            ids.insert(shell_id.to_owned(), session_id);
         }
     }
     Ok(ids)
@@ -249,12 +250,22 @@ pub(crate) async fn workspace_inventory(
         Err(_) => return no_store_error(Status::BAD_GATEWAY, "Background shell inventory is unavailable"),
     };
     let mut kept = Vec::new();
-    for shell in shells {
+    for mut shell in shells {
         let Some(shell_id) = shell["id"].as_str() else {
             continue;
         };
-        if !bg_ids.contains(shell_id) {
+        let Some(job_session_id) = bg_ids.get(shell_id) else {
             continue;
+        };
+        if let Some(sid) = job_session_id
+            && shell["metadata"]["sessionID"].as_str().is_none_or(|s| s.trim().is_empty())
+        {
+            if !shell["metadata"].is_object() {
+                shell["metadata"] = json!({});
+            }
+            if let Some(meta) = shell["metadata"].as_object_mut() {
+                meta.insert("sessionID".into(), json!(sid));
+            }
         }
         match owned_shell_directory(&app, &workspace, &endpoint, &principal, &shell).await {
             Ok(Some(_)) => kept.push(shell),

@@ -11,8 +11,8 @@ use crate::{
 use codenomad_client::{
     Receiver, Sender,
     automations::{
-        self, Action, AutomationAction, AutomationOutcome, AutomationStatus, ListOutcome,
-        MutationOutcome, SessionAutomation,
+        self, Action, AutomationAction, AutomationOutcome, AutomationStatus, DeleteDoneOutcome,
+        ListOutcome, MutationOutcome, SessionAutomation,
     },
     bounded,
 };
@@ -25,6 +25,7 @@ use rune_theme_codenomad::{
 };
 use std::collections::HashSet;
 
+const AUTOMATIONS_INFO_KEY: &str = "automations";
 const NAME_DISPLAY_LIMIT: usize = 160;
 const TOOLTIP_OUTPUT_LIMIT: usize = 240;
 const DUE_REFRESH_GRACE_MS: f64 = 1_500.0;
@@ -38,6 +39,7 @@ pub(crate) struct AutomationsPanel {
     backend: Option<Backend>,
     online: bool,
     visible: bool,
+    pub(crate) expanded: bool,
     dirty: bool,
     loaded: bool,
     unsupported: bool,
@@ -49,10 +51,12 @@ pub(crate) struct AutomationsPanel {
     shell_settle_at_ms: Option<f64>,
     read: Option<ReadFlight>,
     mutations: Vec<(String, Action, Receiver<MutationOutcome>)>,
+    clearing_done: Option<Receiver<DeleteDoneOutcome>>,
     pub(crate) items: Vec<SessionAutomation>,
     pub(crate) show_done: bool,
     pub(crate) detail_id: Option<String>,
     pub(crate) confirm_delete_id: Option<String>,
+    pub(crate) confirm_delete_done: bool,
     pub(crate) error: Option<String>,
 }
 
@@ -62,6 +66,7 @@ impl Default for AutomationsPanel {
             backend: None,
             online: false,
             visible: false,
+            expanded: true,
             dirty: false,
             loaded: false,
             unsupported: false,
@@ -73,24 +78,32 @@ impl Default for AutomationsPanel {
             shell_settle_at_ms: None,
             read: None,
             mutations: Vec::new(),
+            clearing_done: None,
             items: Vec::new(),
             show_done: false,
             detail_id: None,
             confirm_delete_id: None,
+            confirm_delete_done: false,
             error: None,
         }
     }
 }
 
 impl AutomationsPanel {
+    pub(super) fn customizable(&self) -> bool {
+        self.backend.is_some() && !self.unsupported
+    }
+
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         if backend.is_some_and(|next| self.same_scope(next)) {
             self.online(false);
             return;
         }
         let visible = self.visible;
+        let expanded = self.expanded;
         *self = Self {
             visible,
+            expanded,
             ..Self::default()
         };
     }
@@ -102,10 +115,12 @@ impl AutomationsPanel {
             && !backend.workspace.is_empty();
         let online = self.online;
         let visible = self.visible;
+        let expanded = self.expanded;
         if !valid_session {
             *self = Self {
                 online,
                 visible,
+                expanded,
                 ..Self::default()
             };
             return;
@@ -115,6 +130,7 @@ impl AutomationsPanel {
                 backend: Some(backend.clone()),
                 online,
                 visible,
+                expanded,
                 dirty: true,
                 ..Self::default()
             };
@@ -161,6 +177,15 @@ impl AutomationsPanel {
         true
     }
 
+    pub(crate) fn cancel_clear_done_confirm(&mut self, tx: &mut Tx) -> bool {
+        if !std::mem::take(&mut self.confirm_delete_done) {
+            return false;
+        }
+        tx.return_focus("status-automations-clear-done", tx.focus_visible());
+        tx.instant();
+        true
+    }
+
     pub(crate) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -169,6 +194,7 @@ impl AutomationsPanel {
             } else {
                 self.detail_id = None;
                 self.confirm_delete_id = None;
+                self.confirm_delete_done = false;
                 self.read = None;
                 self.shell_exit_pending = None;
                 self.shell_settle_at_ms = None;
@@ -206,10 +232,13 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn confirm_open(&self) -> bool {
-        self.confirm_delete_id.is_some() || self.detail_id.is_some()
+        self.confirm_delete_id.is_some() || self.confirm_delete_done || self.detail_id.is_some()
     }
 
-    pub(crate) fn dismiss_confirm(&mut self, _tx: &mut Tx) -> bool {
+    pub(crate) fn dismiss_confirm(&mut self, tx: &mut Tx) -> bool {
+        if self.cancel_clear_done_confirm(tx) {
+            return true;
+        }
         if self.confirm_delete_id.take().is_some() || self.detail_id.take().is_some() {
             return true;
         }
@@ -217,7 +246,41 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn is_busy(&self, id: &str) -> bool {
-        self.mutations.iter().any(|(item_id, _, _)| item_id == id)
+        self.clearing_done.is_some() || self.mutations.iter().any(|(item_id, _, _)| item_id == id)
+    }
+
+    pub(crate) fn is_clearing_done(&self) -> bool {
+        self.clearing_done.is_some()
+    }
+
+    pub(crate) fn clear_done(&mut self, wake: &rune::Waker) {
+        if !self.online || self.clearing_done.is_some() {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let done_ids: Vec<String> = self
+            .items
+            .iter()
+            .filter(|item| item.status == AutomationStatus::Done)
+            .map(|item| item.id.clone())
+            .collect();
+        if done_ids.is_empty() {
+            self.confirm_delete_done = false;
+            return;
+        }
+        self.error = None;
+        let (tx, rx) = bounded(1);
+        let wake = wake.clone();
+        let workspace = backend.workspace.clone();
+        let session = backend.session.clone();
+        platform::spawn(async move {
+            let outcome = automations::delete_done(&backend, &workspace, &session, &done_ids).await;
+            let _ = tx.send(outcome).await;
+            wake();
+        });
+        self.clearing_done = Some(rx);
     }
 
     pub(crate) fn run_action(&mut self, id: String, action: Action, wake: &rune::Waker) {
@@ -308,6 +371,14 @@ impl AutomationsPanel {
                     {
                         self.confirm_delete_id = None;
                     }
+                    if self.confirm_delete_done
+                        && !self
+                            .items
+                            .iter()
+                            .any(|item| item.status == AutomationStatus::Done)
+                    {
+                        self.confirm_delete_done = false;
+                    }
                 }
                 ListOutcome::Unsupported => {
                     self.unsupported = true;
@@ -374,6 +445,45 @@ impl AutomationsPanel {
             } else {
                 i += 1;
             }
+        }
+
+        if let Some(rx) = &self.clearing_done
+            && let Ok(outcome) = rx.try_recv()
+        {
+            self.clearing_done = None;
+            self.confirm_delete_done = false;
+            match outcome {
+                DeleteDoneOutcome::Ok { deleted, failed } => {
+                    if deleted > 0 && failed == 0 {
+                        self.items
+                            .retain(|item| item.status != AutomationStatus::Done);
+                        self.show_done = false;
+                        if let Some(detail) = &self.detail_id
+                            && !self.items.iter().any(|item| &item.id == detail)
+                        {
+                            self.detail_id = None;
+                        }
+                        if let Some(confirm) = &self.confirm_delete_id
+                            && !self.items.iter().any(|item| &item.id == confirm)
+                        {
+                            self.confirm_delete_id = None;
+                        }
+                    }
+                    if failed > 0 {
+                        self.error = Some(t("instanceShell.automations.error").to_owned());
+                    }
+                    self.dirty = true;
+                }
+                DeleteDoneOutcome::Error { message, upstream } => {
+                    let fallback = t("instanceShell.automations.error");
+                    self.error = Some(if upstream {
+                        message.unwrap_or_else(|| fallback.to_owned())
+                    } else {
+                        fallback.to_owned()
+                    });
+                }
+            }
+            changed = true;
         }
 
         if self.visible && self.online && !self.unsupported && self.read.is_none() && !self.dirty {
@@ -853,9 +963,74 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
         )
 }
 
+fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
+    let title = t("instanceShell.automations.clearDone.title");
+    let message =
+        t("instanceShell.automations.clearDone.message").replace("{count}", &count.to_string());
+    let escape_scope = s.input_scope.clone();
+    let modal_scope = s.input_scope.clone();
+    col()
+        .key("automation-clear-done-confirm")
+        .full_width()
+        .inset_surface()
+        .pad(Space::Sm)
+        .separate(Space::Xs)
+        .role("alertdialog")
+        .label(title)
+        .description(&message)
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services.automations.cancel_clear_done_confirm(tx);
+            }
+        })
+        .child(
+            text(title)
+                .text_role(TextRole::Button)
+                .role("heading")
+                .wrap(),
+        )
+        .child(text(&message).text_role(TextRole::Small).wrap())
+        .child(
+            layout::action_row()
+                .child(
+                    layout::button_tx(
+                        t("alertDialog.actions.cancel"),
+                        busy,
+                        screen::action_tx(&s.input_scope, |s, tx| {
+                            s.status_services.automations.cancel_clear_done_confirm(tx);
+                        }),
+                    )
+                    .key("automation-clear-done-cancel")
+                    .autofocus(),
+                )
+                .child(
+                    layout::danger_button(
+                        t("instanceShell.automations.clearDone.confirm"),
+                        busy,
+                        screen::action(&s.input_scope, |s| {
+                            let wake = s.wake.clone();
+                            s.status_services.automations.clear_done(&wake);
+                        }),
+                    )
+                    .key("automation-clear-done-accept"),
+                ),
+        )
+        .on_key(move |s: &mut State, key, tx| {
+            if s.current_scope(&escape_scope)
+                && !tx.key_repeat()
+                && key.mods == rune::Mods::default()
+                && key.key == rune::Key::Escape
+            {
+                s.status_services.automations.cancel_clear_done_confirm(tx)
+            } else {
+                false
+            }
+        })
+}
+
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.automations;
-    if panel.items.is_empty() {
+    if panel.items.is_empty() && panel.error.is_none() {
         return None;
     }
 
@@ -874,57 +1049,117 @@ pub(super) fn view(s: &State) -> Option<El> {
     automations::sort_live(&mut live);
     automations::sort_done(&mut done);
 
-    let mut children = Vec::new();
-    let mut seen = HashSet::new();
-    for (idx, item) in live.iter().enumerate() {
-        if seen.insert(item.id.clone()) {
-            children.push(render_row(s, panel, item, idx > 0));
-        }
-    }
+    let title = t("instanceShell.automations.label");
+    let info = super::right_panel::section_info_tip(
+        s,
+        "status-automations-info",
+        AUTOMATIONS_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.automations.tooltip"),
+    );
 
-    if !done.is_empty() {
-        let done_label =
-            t("instanceShell.automations.doneToggle").replace("{count}", &done.len().to_string());
-        let scope = s.input_scope.clone();
-        children.push(status_panel::automations_done_toggle(
-            &done_label,
-            panel.show_done,
-            !live.is_empty(),
-            move |s: &mut State, _tx| {
-                if s.current_scope(&scope) {
-                    s.status_services.automations.show_done =
-                        !s.status_services.automations.show_done;
-                }
-            },
-        ));
-        if panel.show_done {
-            for item in &done {
-                if seen.insert(item.id.clone()) {
-                    children.push(render_row(s, panel, item, true));
+    let collapsed_summary = if panel.expanded {
+        None
+    } else {
+        let mut parts = Vec::new();
+        if !live.is_empty() {
+            parts.push(format!(
+                "{} {}",
+                live.len(),
+                t("instanceShell.automations.status.active")
+            ));
+        }
+        if !done.is_empty() {
+            parts.push(
+                t("instanceShell.automations.doneToggle")
+                    .replace("{count}", &done.len().to_string()),
+            );
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    };
+
+    let body = if panel.expanded {
+        let mut children = Vec::new();
+        let mut seen = HashSet::new();
+        for (idx, item) in live.iter().enumerate() {
+            if seen.insert(item.id.clone()) {
+                children.push(render_row(s, panel, item, idx > 0));
+            }
+        }
+
+        if !done.is_empty() {
+            let done_label = t("instanceShell.automations.doneToggle")
+                .replace("{count}", &done.len().to_string());
+            let scope = s.input_scope.clone();
+            let clear_scope = s.input_scope.clone();
+            let clearing = panel.is_clearing_done();
+            children.push(status_panel::automations_done_toggle_with_clear(
+                &done_label,
+                panel.show_done,
+                !live.is_empty(),
+                move |s: &mut State, _tx| {
+                    if s.current_scope(&scope) {
+                        s.status_services.automations.show_done =
+                            !s.status_services.automations.show_done;
+                    }
+                },
+                Some((
+                    t("instanceShell.automations.actions.clearDone"),
+                    clearing,
+                    Box::new(move |s: &mut State, _tx| {
+                        if s.current_scope(&clear_scope) {
+                            s.status_services.automations.confirm_delete_id = None;
+                            s.status_services.automations.confirm_delete_done = true;
+                        }
+                    }),
+                )),
+            ));
+            if panel.confirm_delete_done {
+                children.push(confirm_clear_done_card(s, done.len(), clearing));
+            }
+            if panel.show_done {
+                for item in &done {
+                    if seen.insert(item.id.clone()) {
+                        children.push(render_row(s, panel, item, true));
+                    }
                 }
             }
         }
-    }
 
-    if let Some(err) = &panel.error {
-        children.push(settings::palette::save_error(err).key("automations-error"));
-    }
+        if let Some(err) = &panel.error {
+            children.push(settings::palette::save_error(err).key("automations-error"));
+        }
 
-    if let Some(confirm_id) = &panel.confirm_delete_id
-        && let Some(item) = panel.items.iter().find(|i| &i.id == confirm_id)
-    {
-        children.push(confirm_delete_card(s, item, panel.is_busy(confirm_id)));
-    }
+        if let Some(confirm_id) = &panel.confirm_delete_id
+            && let Some(item) = panel.items.iter().find(|i| &i.id == confirm_id)
+        {
+            children.push(confirm_delete_card(s, item, panel.is_busy(confirm_id)));
+        }
 
-    if let Some(detail_id) = &panel.detail_id
-        && let Some(item) = panel.items.iter().find(|i| &i.id == detail_id)
-    {
-        children.push(detail_card(s, item));
-    }
+        if let Some(detail_id) = &panel.detail_id
+            && let Some(item) = panel.items.iter().find(|i| &i.id == detail_id)
+        {
+            children.push(detail_card(s, item));
+        }
 
-    Some(status_panel::automations_block(
-        t("instanceShell.automations.label"),
-        children,
+        Some(status_panel::automations_block(title, children))
+    } else {
+        None
+    };
+
+    Some(super::right_panel::status_section_with_header(
+        s,
+        "status-automations",
+        title,
+        panel.expanded,
+        None,
+        collapsed_summary.as_deref(),
+        Some(info),
+        body,
+        screen::action(&s.input_scope, |s| {
+            s.status_services.automations.expanded = !s.status_services.automations.expanded;
+            super::right_panel::close_info_tip(s, AUTOMATIONS_INFO_KEY);
+        }),
     ))
 }
 
@@ -1241,6 +1476,139 @@ mod tests {
                 "follow-up does not arm an unbounded chain"
             );
             server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn automations_section_uses_secondary_surface_and_bulk_clears_done() {
+        use rune::{Env, Runtime, col};
+        use rune_theme_codenomad::layout::{self, Layout};
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session = "ses_bulk".into();
+
+            let mut s = crate::init();
+            s.show_chat();
+            s.status_services.bind(&backend);
+            s.status_services.online(true);
+            s.status_services.show(true);
+            s.status_services.automations.dirty = false;
+            s.status_services.automations.items = vec![
+                sample_active(None),
+                sample_shell(
+                    "aut_done_1",
+                    AutomationStatus::Done,
+                    Some(AutomationOutcome::Fired),
+                    None,
+                ),
+                sample_shell(
+                    "aut_done_2",
+                    AutomationStatus::Done,
+                    Some(AutomationOutcome::Fired),
+                    None,
+                ),
+            ];
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || {
+                        col()
+                            .full_width()
+                            .full_height()
+                            .children(view(s))
+                            .child(col().secondary_surface().key("ref-secondary"))
+                            .child(col().reading_surface().key("ref-canvas"))
+                    })
+                })
+            };
+
+            let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let block = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-automations-block"))
+                .expect("automations block");
+            let ref_secondary = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("ref-secondary"))
+                .unwrap();
+            let ref_canvas = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("ref-canvas"))
+                .unwrap();
+            assert_eq!(
+                block.fill, ref_secondary.fill,
+                "automations block must use surface-secondary (not black surface-canvas)"
+            );
+            assert_ne!(block.fill, ref_canvas.fill);
+
+            // Clicking the clear-done button opens the confirmation alertdialog; Escape cancels it.
+            let clear_btn = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-automations-clear-done"))
+                .expect("clear-done button on Done toggle row");
+            let cx = clear_btn.rect[0] + clear_btn.rect[2] * 0.5;
+            let cy = clear_btn.rect[1] + clear_btn.rect[3] * 0.5;
+            rt.pointer_down(cx, cy);
+            rt.pointer_up(cx, cy);
+            rt.frame(0.1);
+            rt.frame(0.1);
+            assert!(rt.state.status_services.automations.confirm_delete_done);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("automation-clear-done-confirm"))
+            );
+
+            // Escape cancels the confirmation and restores focus to the clear-done button.
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Escape,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(0.2);
+            rt.frame(0.2);
+            assert!(!rt.state.status_services.automations.confirm_delete_done);
+
+            // Confirming bulk clear sends DELETE .../automations/done and removes done items.
+            let server = tokio::spawn(async move {
+                let req = http.accept().await;
+                assert!(
+                    req.header.starts_with(
+                        "DELETE /api/workspaces/owned/sessions/ses_bulk/automations/done "
+                    ),
+                    "{}",
+                    req.header
+                );
+                req.reply(
+                    200,
+                    serde_json::json!({ "status": "ok", "deleted": 2, "failed": 0 }),
+                )
+                .await;
+            });
+            rt.update(|s, _| {
+                let wake = s.wake.clone();
+                s.status_services.automations.clear_done(&wake);
+            });
+            for _ in 0..50 {
+                let mut tx = Tx::default();
+                let done = rt.state.status_services.automations.poll_at(
+                    1000.0,
+                    false,
+                    &rt.state.reads,
+                    &rt.state.wake,
+                    &mut tx,
+                );
+                if done && rt.state.status_services.automations.clearing_done.is_none() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            server.await.unwrap();
+            assert_eq!(rt.state.status_services.automations.items.len(), 1);
+            assert_eq!(rt.state.status_services.automations.items[0].id, "aut_1");
         });
     }
 }

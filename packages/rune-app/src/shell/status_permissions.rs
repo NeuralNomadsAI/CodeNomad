@@ -159,6 +159,15 @@ impl Permissions {
         self.expanded = false;
     }
 
+    pub(super) fn has_backend(&self) -> bool {
+        self.backend.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
+    }
+
     pub(crate) fn settling(&self) -> bool {
         self.writing()
             || self
@@ -368,11 +377,9 @@ pub(super) fn view(s: &State) -> Option<El> {
     view_in_panel(s, false)
 }
 
-pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
+pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
     let owner = &s.status_permissions;
-    if owner.backend.is_none() && !show_empty {
-        return None;
-    }
+    owner.backend.as_ref()?;
     let title = t("permissions.title");
     let info = t("permissions.info.label");
     let help = [
@@ -389,20 +396,6 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
         }),
     )
     .key("permission-mode-info");
-    if owner.backend.is_none() {
-        return Some(super::right_panel::status_section(
-            s,
-            "status-permissions",
-            title,
-            owner.expanded,
-            Some(info_button),
-            None,
-            screen::action(&s.input_scope, |s| {
-                s.status_permissions.expanded = !s.status_permissions.expanded;
-                s.status_permissions.info = false;
-            }),
-        ));
-    }
     let mode = owner.confirmed.as_ref().map(|snapshot| snapshot.mode);
     let applying = owner.writing() || (owner.checking.is_some() && !owner.failed);
     let status = if owner.unconfirmed() {
@@ -412,14 +405,11 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
     } else {
         None
     };
-    let heading = if owner.expanded {
-        title.to_owned()
+    let collapsed_summary = if owner.expanded {
+        None
     } else {
-        [Some(title), mode.map(label), status]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ")
+        let parts: Vec<&str> = [mode.map(label), status].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     };
     let mut body = col().full_width().separate(Space::Xs);
     let mut has_body = false;
@@ -462,13 +452,15 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
         has_body = true;
         body = body.child(settings::palette::save_error(t(key)).key("permission-mode-error"));
     }
-    Some(super::right_panel::status_section(
+    Some(super::right_panel::status_section_with_header(
         s,
         "status-permissions",
-        &heading,
+        title,
         owner.expanded,
+        None,
+        collapsed_summary.as_deref(),
         Some(info_button),
-        has_body.then_some(body),
+        (owner.expanded && has_body).then_some(body),
         screen::action(&s.input_scope, |s| {
             s.status_permissions.expanded = !s.status_permissions.expanded;
             s.status_permissions.info = false;

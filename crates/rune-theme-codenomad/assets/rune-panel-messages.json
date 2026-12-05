@@ -1,5 +1,11 @@
 {
   "en": {
+    "instanceShell.automations.actions.clearDone": "Delete all finished automations",
+    "instanceShell.automations.clearDone.confirm": "Delete all",
+    "instanceShell.automations.clearDone.message": "Delete all {count} finished automations?",
+    "instanceShell.automations.clearDone.title": "Delete finished automations",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Scheduled automations and event triggers for this session.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Active /goal loop tracking progress for this session.",
     "panelExtensions.detach": "Detach to floating window",
     "panelExtensions.reattach": "Reattach to panel",
     "panelExtensions.api4.integration.viewport": "Render and interact with the live viewport of an attached OpenCode integration.",
@@ -15,6 +21,12 @@
     "panelExtensions.zip.tooLarge": "ZIP exceeds package limits."
   },
   "fr": {
+    "instanceShell.automations.actions.clearDone": "Supprimer les automations terminées",
+    "instanceShell.automations.clearDone.confirm": "Tout supprimer",
+    "instanceShell.automations.clearDone.message": "Supprimer les {count} automations terminées ?",
+    "instanceShell.automations.clearDone.title": "Supprimer les automations terminées",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Automations planifiées et déclencheurs d'événements pour cette session.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Objectif /goal actif suivant l'avancement de cette session.",
     "panelExtensions.detach": "Détacher en fenêtre flottante",
     "panelExtensions.reattach": "Rattacher au panneau",
     "panelExtensions.api4.integration.viewport": "Afficher et piloter le viewport en direct d'une intégration OpenCode attachée.",
@@ -30,6 +42,12 @@
     "panelExtensions.zip.tooLarge": "Le ZIP dépasse les limites du paquet."
   },
   "de": {
+    "instanceShell.automations.actions.clearDone": "Alle erledigten Automationen löschen",
+    "instanceShell.automations.clearDone.confirm": "Alle löschen",
+    "instanceShell.automations.clearDone.message": "Alle {count} erledigten Automationen löschen?",
+    "instanceShell.automations.clearDone.title": "Erledigte Automationen löschen",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Geplante Automationen und Ereignis-Auslöser für diese Sitzung.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Aktives /goal-Ziel zur Fortschrittsverfolgung in dieser Sitzung.",
     "panelExtensions.detach": "In schwebendes Fenster abdocken",
     "panelExtensions.reattach": "Wieder im Panel andocken",
     "panelExtensions.api4.integration.viewport": "Live-Viewport einer verbundenen OpenCode-Integration anzeigen und steuern.",
@@ -45,6 +63,12 @@
     "panelExtensions.zip.tooLarge": "ZIP überschreitet die Paketlimits."
   },
   "es": {
+    "instanceShell.automations.actions.clearDone": "Eliminar todas las automatizaciones terminadas",
+    "instanceShell.automations.clearDone.confirm": "Eliminar todas",
+    "instanceShell.automations.clearDone.message": "¿Eliminar las {count} automatizaciones terminadas?",
+    "instanceShell.automations.clearDone.title": "Eliminar automatizaciones terminadas",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Automatizaciones programadas y activadores de eventos de esta sesión.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Objetivo /goal activo que sigue el progreso de esta sesión.",
     "panelExtensions.detach": "Separar en ventana flotante",
     "panelExtensions.reattach": "Volver a acoplar al panel",
     "panelExtensions.api4.integration.viewport": "Mostrar e interactuar con el viewport en vivo de una integración de OpenCode conectada.",
@@ -60,6 +84,12 @@
     "panelExtensions.zip.tooLarge": "El ZIP supera los límites del paquete."
   },
   "he": {
+    "instanceShell.automations.actions.clearDone": "מחק את כל האוטומציות שהושלמו",
+    "instanceShell.automations.clearDone.confirm": "מחק הכול",
+    "instanceShell.automations.clearDone.message": "למחוק את כל {count} האוטומציות שהושלמו?",
+    "instanceShell.automations.clearDone.title": "מחיקת אוטומציות שהושלמו",
+    "instanceShell.rightPanel.sections.automations.tooltip": "אוטומציות מתוזמנות וטריגרים של אירועים עבור שיחה זו.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "יעד /goal פעיל העוקב אחר ההתקדמות בשיחה זו.",
     "panelExtensions.detach": "נתק לחלון צף",
     "panelExtensions.reattach": "חבר מחדש לחלונית",
     "panelExtensions.api4.integration.viewport": "הצגה ואינטראקציה עם חלון התצוגה החי של אינטגרציית OpenCode מחוברת.",
@@ -75,6 +105,12 @@
     "panelExtensions.zip.tooLarge": "קובץ ה־ZIP חורג ממגבלות החבילה."
   },
   "ja": {
+    "instanceShell.automations.actions.clearDone": "完了したオートメーションをすべて削除",
+    "instanceShell.automations.clearDone.confirm": "すべて削除",
+    "instanceShell.automations.clearDone.message": "完了した {count} 件のオートメーションをすべて削除しますか？",
+    "instanceShell.automations.clearDone.title": "完了したオートメーションを削除",
+    "instanceShell.rightPanel.sections.automations.tooltip": "このセッションのスケジュール済みオートメーションとイベントトリガー。",
+    "instanceShell.rightPanel.sections.goal.tooltip": "このセッションの進捗を追跡するアクティブな /goal。",
     "panelExtensions.detach": "フローティングウィンドウに分離",
     "panelExtensions.reattach": "パネルに再結合",
     "panelExtensions.api4.integration.viewport": "接続されたOpenCode統合のライブビューポートを表示・操作します。",
@@ -90,6 +126,12 @@
     "panelExtensions.zip.tooLarge": "ZIP がパッケージの上限を超えています。"
   },
   "ne": {
+    "instanceShell.automations.actions.clearDone": "सबै समाप्त स्वचालनहरू मेटाउनुहोस्",
+    "instanceShell.automations.clearDone.confirm": "सबै मेटाउनुहोस्",
+    "instanceShell.automations.clearDone.message": "सबै {count} समाप्त स्वचालनहरू मेटाउने?",
+    "instanceShell.automations.clearDone.title": "समाप्त स्वचालनहरू मेटाउनुहोस्",
+    "instanceShell.rightPanel.sections.automations.tooltip": "यो सत्रका लागि निर्धारित स्वचालन र घटना ट्रिगरहरू।",
+    "instanceShell.rightPanel.sections.goal.tooltip": "यो सत्रको प्रगति ट्र्याक गर्ने सक्रिय /goal।",
     "panelExtensions.detach": "फ्लोटिङ सञ्झ्यालमा अलग गर्नुहोस्",
     "panelExtensions.reattach": "प्यानलमा पुन: जोड्नुहोस्",
     "panelExtensions.api4.integration.viewport": "जडान गरिएको OpenCode एकीकरणको लाइभ भ्यूपोर्ट देखाउन र अन्तरक्रिया गर्न।",
@@ -105,6 +147,12 @@
     "panelExtensions.zip.tooLarge": "ZIP प्याकेजको सीमाभन्दा ठूलो छ।"
   },
   "ru": {
+    "instanceShell.automations.actions.clearDone": "Удалить все завершённые автоматизации",
+    "instanceShell.automations.clearDone.confirm": "Удалить все",
+    "instanceShell.automations.clearDone.message": "Удалить все завершённые автоматизации ({count})?",
+    "instanceShell.automations.clearDone.title": "Удалить завершённые автоматизации",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Запланированные автоматизации и триггеры событий для этой сессии.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Активная цель /goal, отслеживающая прогресс этой сессии.",
     "panelExtensions.detach": "Открепить в плавающее окно",
     "panelExtensions.reattach": "Закрепить обратно в панель",
     "panelExtensions.api4.integration.viewport": "Отображать и управлять живым вьюпортом подключённой интеграции OpenCode.",
@@ -120,6 +168,12 @@
     "panelExtensions.zip.tooLarge": "ZIP превышает ограничения пакета."
   },
   "tr": {
+    "instanceShell.automations.actions.clearDone": "Tamamlanan tüm otomasyonları sil",
+    "instanceShell.automations.clearDone.confirm": "Tümünü sil",
+    "instanceShell.automations.clearDone.message": "Tamamlanan {count} otomasyonun tümü silinsin mi?",
+    "instanceShell.automations.clearDone.title": "Tamamlanan otomasyonları sil",
+    "instanceShell.rightPanel.sections.automations.tooltip": "Bu oturum için zamanlanmış otomasyonlar ve olay tetikleyicileri.",
+    "instanceShell.rightPanel.sections.goal.tooltip": "Bu oturumun ilerleyişini izleyen etkin /goal hedefi.",
     "panelExtensions.detach": "Yüzen pencereye ayır",
     "panelExtensions.reattach": "Panele yeniden bağla",
     "panelExtensions.api4.integration.viewport": "Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar.",
@@ -135,6 +189,12 @@
     "panelExtensions.zip.tooLarge": "ZIP, paket sınırlarını aşıyor."
   },
   "zh-Hans": {
+    "instanceShell.automations.actions.clearDone": "删除所有已完成的自动化",
+    "instanceShell.automations.clearDone.confirm": "全部删除",
+    "instanceShell.automations.clearDone.message": "删除全部 {count} 条已完成的自动化？",
+    "instanceShell.automations.clearDone.title": "删除已完成的自动化",
+    "instanceShell.rightPanel.sections.automations.tooltip": "此会话的定时自动化和事件触发器。",
+    "instanceShell.rightPanel.sections.goal.tooltip": "跟踪此会话进度的活动 /goal 目标。",
     "panelExtensions.detach": "分离为浮动窗口",
     "panelExtensions.reattach": "重新停靠到面板",
     "panelExtensions.api4.integration.viewport": "显示并与已连接的 OpenCode 集成的实时视口交互。",

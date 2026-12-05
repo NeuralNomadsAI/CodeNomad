@@ -124,6 +124,60 @@ pub fn reading(
     block
 }
 
+/// Compact quota bar rendered inside the collapsed Usage section header.
+pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
+    let t = tokens(layout::dark());
+    let clamped = percent.clamp(0.0, 100.0);
+    let ratio = (clamped / 100.0) as f32;
+    let bar_color = t.color(if percent >= 80.0 {
+        "status-error"
+    } else if percent >= 50.0 {
+        "status-warning"
+    } else {
+        "status-success"
+    });
+    let mut track = row()
+        .key("status-usage-header-quota-bar")
+        .grow(1.0)
+        .shrink()
+        .min_w(48.0)
+        .max_w(112.0)
+        .h(6.0)
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base").alpha(0.5))
+        .border_layout()
+        .role("progressbar")
+        .label(label);
+    if ratio > 0.0 {
+        track = track.child(
+            el().h_full()
+                .grow(ratio)
+                .min_w(0.0)
+                .fill(bar_color)
+                .a11y_hidden(),
+        );
+    }
+    if ratio < 1.0 {
+        track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
+    }
+    row()
+        .key("status-usage-header-quota")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .max_w(160.0)
+        .items_center()
+        .justify_end()
+        .gap(t.space(Space::Xs).px())
+        .child(track)
+        .child(
+            text(value_text)
+                .key("status-usage-header-quota-value")
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted")),
+        )
+}
+
 #[cfg(test)]
 #[test]
 fn quota_help_uses_an_actual_web_link() {

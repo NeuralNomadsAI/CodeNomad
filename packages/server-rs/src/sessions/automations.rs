@@ -658,6 +658,166 @@ pub(crate) async fn delete(
     mutate(app, wid, session_id, automation_id, Action::Delete).await
 }
 
+const BULK_DELETE_TIMEOUT: Duration = Duration::from_secs(30);
+const BULK_DELETE_CONCURRENCY: usize = 8;
+
+pub(crate) async fn delete_done(
+    State(app): State<Shared>,
+    Path((wid, session_id)): Path<(String, String)>,
+    Extension(p): Extension<Principal>,
+) -> Response {
+    if p.live().is_err() {
+        return no_store(crate::auth::unauthorized().into_response());
+    }
+    if !valid_session_id(&session_id) {
+        return no_store(
+            (Status::BAD_REQUEST, Json(json!({ "status": "error", "error": "Invalid session ID" }))).into_response(),
+        );
+    }
+    let deadline = Instant::now() + BULK_DELETE_TIMEOUT;
+    let owned = match resolve_owned_session(&app, &wid, &session_id, deadline).await {
+        ResolveOutcome::Ok(owned) => owned,
+        ResolveOutcome::NotFound => {
+            return no_store(
+                (Status::NOT_FOUND, Json(json!({ "status": "error", "error": "Session not found" }))).into_response(),
+            );
+        }
+        ResolveOutcome::Forbidden => {
+            return no_store(
+                (
+                    Status::FORBIDDEN,
+                    Json(json!({ "status": "error", "error": "Session does not belong to workspace" })),
+                )
+                    .into_response(),
+            );
+        }
+        ResolveOutcome::Unavailable => {
+            return no_store(
+                (
+                    Status::SERVICE_UNAVAILABLE,
+                    Json(json!({ "status": "error", "error": "OpenCode service unavailable" })),
+                )
+                    .into_response(),
+            );
+        }
+    };
+
+    let Ok((status, body)) = automation_request(
+        &app,
+        &owned.endpoint,
+        Method::GET,
+        "/api/experimental/automation",
+        &owned.directory,
+        &[("sessionID", session_id.as_str())],
+        deadline,
+    )
+    .await
+    else {
+        return no_store(
+            (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not inspect automations" })))
+                .into_response(),
+        );
+    };
+    if status == Status::NOT_FOUND || status == Status::METHOD_NOT_ALLOWED || status == Status::NOT_IMPLEMENTED {
+        return no_store(Json(json!({ "status": "ok", "deleted": 0, "failed": 0 })).into_response());
+    }
+    if !status.is_success() {
+        return no_store(
+            (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not inspect automations" })))
+                .into_response(),
+        );
+    }
+    let Some(rows) = body.as_ref().and_then(|v| v["data"].as_array()) else {
+        return no_store(
+            (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Automation response was invalid" })))
+                .into_response(),
+        );
+    };
+
+    let mut targets: Vec<(String, String)> = Vec::new();
+    let mut owned_dirs: HashMap<String, bool> = HashMap::new();
+    for raw in rows {
+        let Some(projected) = project_automation(raw) else {
+            continue;
+        };
+        if projected.automation["status"].as_str() != Some("done") {
+            continue;
+        }
+        if projected.session_id.as_deref() != Some(session_id.as_str()) || projected.project_id != owned.project_id {
+            continue;
+        }
+        let allowed = if same_directory(&projected.directory, &owned.directory) {
+            true
+        } else if let Some(&cached) = owned_dirs.get(&projected.directory) {
+            cached
+        } else {
+            let ok = timeout_at(deadline, owned_location(&app, &owned.workspace, &projected.directory))
+                .await
+                .unwrap_or(false);
+            owned_dirs.insert(projected.directory.clone(), ok);
+            ok
+        };
+        if allowed && let Some(id) = projected.automation["id"].as_str() {
+            targets.push((id.to_owned(), projected.directory));
+        }
+    }
+
+    match revalidate_owned_session(&app, &wid, &session_id, &owned, deadline).await {
+        RevalidateOutcome::Ok => {}
+        RevalidateOutcome::Forbidden => {
+            return no_store(
+                (
+                    Status::FORBIDDEN,
+                    Json(json!({ "status": "error", "error": "Session does not belong to workspace" })),
+                )
+                    .into_response(),
+            );
+        }
+        RevalidateOutcome::Unavailable => {
+            return no_store(
+                (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not update the automation" })))
+                    .into_response(),
+            );
+        }
+    }
+
+    let mut deleted: usize = 0;
+    let mut failed: usize = 0;
+    for chunk in targets.chunks(BULK_DELETE_CONCURRENCY) {
+        if !is_current(&app, &wid, &owned) || p.live().is_err() {
+            failed += targets.len().saturating_sub(deleted + failed);
+            break;
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (id, dir) in chunk {
+            let app = app.clone();
+            let endpoint = owned.endpoint.clone();
+            let path = format!("/api/experimental/automation/{id}");
+            let dir = dir.clone();
+            set.spawn(async move {
+                matches!(
+                    automation_request(&app, &endpoint, Method::DELETE, &path, &dir, &[], deadline).await,
+                    Ok((st, _)) if st.is_success() || st == Status::NOT_FOUND
+                )
+            });
+        }
+        while let Some(res) = set.join_next().await {
+            if matches!(res, Ok(true)) {
+                deleted += 1;
+            } else {
+                failed += 1;
+            }
+        }
+    }
+    if !is_current(&app, &wid, &owned) {
+        return no_store(
+            (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Could not update the automation" })))
+                .into_response(),
+        );
+    }
+    no_store(Json(json!({ "status": "ok", "deleted": deleted, "failed": failed })).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -870,5 +1030,182 @@ mod tests {
         let (status, body, _) = run_case(None, false, true).await;
         assert_eq!(status, Status::OK);
         assert_eq!(body, json!({ "status": "unavailable" }));
+    }
+
+    #[tokio::test]
+    async fn delete_done_removes_only_done_automations_for_target_session() {
+        use axum::{
+            Router,
+            extract::{Path as AxPath, State as AxState},
+            routing::{delete as ax_delete, get},
+        };
+        use std::sync::Mutex;
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("automations-delete-done")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let wid = uuid::Uuid::new_v4();
+        let deleted_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let d_ses = dir_str.clone();
+        let d_list = dir_str.clone();
+        let del_state = Arc::clone(&deleted_ids);
+
+        let router = Router::new()
+            .route(
+                "/api/session/{id}",
+                get(move || {
+                    let d = d_ses.clone();
+                    async move {
+                        Json(json!({
+                            "data": {
+                                "id": "ses_a",
+                                "projectID": "proj_1",
+                                "title": "Ordinary session",
+                                "location": { "directory": d }
+                            }
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/automation",
+                get(move || {
+                    let d = d_list.clone();
+                    async move {
+                        Json(json!({
+                            "data": [
+                                {
+                                    "id": "aut_done_1",
+                                    "name": "Done 1",
+                                    "projectID": "proj_1",
+                                    "directory": d,
+                                    "sessionID": "ses_a",
+                                    "status": "done",
+                                    "trigger": { "type": "at", "at": "2026-12-01T10:00:00Z" },
+                                    "tz": "UTC",
+                                    "action": { "type": "shell", "command": "echo 1" },
+                                    "runCount": 1,
+                                    "time": { "created": 1000, "updated": 1000 }
+                                },
+                                {
+                                    "id": "aut_done_2",
+                                    "name": "Done 2",
+                                    "projectID": "proj_1",
+                                    "directory": d,
+                                    "sessionID": "ses_a",
+                                    "status": "done",
+                                    "trigger": { "type": "at", "at": "2026-12-01T11:00:00Z" },
+                                    "tz": "UTC",
+                                    "action": { "type": "shell", "command": "echo 2" },
+                                    "runCount": 1,
+                                    "time": { "created": 1000, "updated": 1000 }
+                                },
+                                {
+                                    "id": "aut_active",
+                                    "name": "Still Active",
+                                    "projectID": "proj_1",
+                                    "directory": d,
+                                    "sessionID": "ses_a",
+                                    "status": "active",
+                                    "trigger": { "type": "every", "every": "5 minutes" },
+                                    "tz": "UTC",
+                                    "action": { "type": "shell", "command": "echo active" },
+                                    "runCount": 2,
+                                    "time": { "created": 1000, "updated": 1000 }
+                                },
+                                {
+                                    "id": "aut_other_ses",
+                                    "name": "Other Session Done",
+                                    "projectID": "proj_1",
+                                    "directory": d,
+                                    "sessionID": "ses_b",
+                                    "status": "done",
+                                    "trigger": { "type": "at", "at": "2026-12-01T12:00:00Z" },
+                                    "tz": "UTC",
+                                    "action": { "type": "shell", "command": "echo other" },
+                                    "runCount": 1,
+                                    "time": { "created": 1000, "updated": 1000 }
+                                }
+                            ]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/automation/{id}",
+                ax_delete(
+                    move |AxPath(id): AxPath<String>, AxState(st): AxState<Arc<Mutex<Vec<String>>>>| async move {
+                        st.lock().unwrap().push(id);
+                        Json(json!({ "status": "ok" }))
+                    },
+                ),
+            )
+            .with_state(del_state);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: std::path::PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_str }),
+            temporary: None,
+        });
+
+        let resp = delete_done(
+            State(app),
+            Path((wid.to_string(), "ses_a".into())),
+            Extension(Principal(tokio_util::sync::CancellationToken::new())),
+        )
+        .await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        server.abort();
+
+        assert_eq!(status, Status::OK);
+        assert_eq!(body, json!({ "status": "ok", "deleted": 2, "failed": 0 }));
+        let mut ids = deleted_ids.lock().unwrap().clone();
+        ids.sort();
+        assert_eq!(ids, vec!["aut_done_1", "aut_done_2"]);
     }
 }

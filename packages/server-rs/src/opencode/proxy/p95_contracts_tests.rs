@@ -151,7 +151,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             }
             ok(json!({
                 "data": [
-                    {"kind": "shell", "shellID": "sh_owned"},
+                    {"kind": "shell", "shellID": "sh_owned", "sessionID": "ses_p95_owned"},
                     {"kind": "shell", "shellID": "sh_session_tmp"},
                     {"kind": "shell", "shellID": "sh_foreign_session_in_root"},
                     {"kind": "shell", "shellID": "sh_foreign"}
@@ -650,6 +650,8 @@ async fn workspace_background_shells_inventory_intersects_jobs_and_authorizes_se
     assert_eq!(body["location"]["directory"], h.root.to_string_lossy().as_ref());
     let ids: Vec<&str> = body["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
     assert_eq!(ids, vec!["sh_owned", "sh_session_tmp"]);
+    assert_eq!(body["data"][0]["metadata"]["sessionID"], "ses_p95_owned");
+    assert_eq!(body["data"][1]["metadata"]["sessionID"], "ses_p95_owned");
 
     // Missing or extra query parameters fail with 400.
     let (status, cc, _) = send_inv(format!("/api/workspaces/{}/background-shells", h.ws_id)).await;

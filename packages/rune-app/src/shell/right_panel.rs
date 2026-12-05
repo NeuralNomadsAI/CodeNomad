@@ -7,8 +7,8 @@ use rune::{El, Tx, col};
 use rune_theme_codenomad::{layout::Layout, settings, shell, status_panel};
 
 use super::right_panel_customize::{
-    self, CORE_STATUS_SECTION_IDS, SECTION_BACKGROUND_PROCESSES, SECTION_MCP, SECTION_PERMISSIONS,
-    SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
+    self, CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
+    SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
 };
 
 const TOKENS_INFO_KEY: &str = "tokens";
@@ -43,6 +43,8 @@ pub(super) fn close_info_tip(s: &mut State, info_id: &'static str) {
 
 fn section_id_from_key(section_key: &'static str) -> &'static str {
     match section_key {
+        "status-goal" => SECTION_GOAL,
+        "status-automations" => SECTION_AUTOMATIONS,
         "status-tokens" => SECTION_TOKENS,
         "status-permissions" => SECTION_PERMISSIONS,
         "status-provider-usage" | "status-usage" => SECTION_PROVIDER_USAGE,
@@ -53,11 +55,14 @@ fn section_id_from_key(section_key: &'static str) -> &'static str {
     }
 }
 
-pub(super) fn status_section(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn status_section_with_header(
     s: &State,
     section_key: &'static str,
     title: &str,
     expanded: bool,
+    header_extra: Option<El>,
+    summary: Option<&str>,
     info: Option<El>,
     body: Option<El>,
     toggle: impl Fn(&mut State) + 'static,
@@ -68,12 +73,13 @@ pub(super) fn status_section(
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
 
-    let header = status_panel::status_section_header(
+    let header = status_panel::status_section_header_with_extra(
         section_id,
         title,
         expanded,
         None,
-        None,
+        header_extra,
+        summary,
         info,
         grip_label,
         dragging,
@@ -103,27 +109,39 @@ pub(super) fn status_section(
 }
 
 fn available_section_ids(s: &State) -> Vec<&'static str> {
+    status_sections(s).into_iter().map(|(id, _)| id).collect()
+}
+
+/// Sections listed in the Right-Panel Customization popover (includes supported sections even
+/// when currently empty so the user can always reorder or hide/show them).
+fn customizable_section_ids(s: &State) -> Vec<&'static str> {
     let attached = project_status_attached(s);
-    let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
-    let show_empty_permissions =
-        attached && s.screen.is_launcher() && status_supports(s, "conversation-permissions");
+    let has_session = !s.screen.is_launcher() && s.agent.is_some();
     let mut ids = Vec::with_capacity(CORE_STATUS_SECTION_IDS.len());
-    if show_tokens {
+    if s.status_services.goal.supported_in_panel()
+        || (attached && status_supports(s, codenomad_client::session_goal::CAPABILITY))
+    {
+        ids.push(SECTION_GOAL);
+    }
+    if s.status_services.automations.customizable() || has_session || attached {
+        ids.push(SECTION_AUTOMATIONS);
+    }
+    if attached || has_session {
         ids.push(SECTION_TOKENS);
     }
-    if super::status_permissions::view_in_panel(s, show_empty_permissions).is_some() {
+    if status_supports(s, "conversation-permissions") || s.status_permissions.has_backend() {
         ids.push(SECTION_PERMISSIONS);
     }
-    if super::status_usage::section(s).is_some() {
+    if s.status_usage.attached() || status_supports(s, "provider-usage") {
         ids.push(SECTION_PROVIDER_USAGE);
     }
-    if s.status_services.background_shells.supported() {
+    if s.status_services.background_shells.supported()
+        || (attached && status_supports(s, "background-shells"))
+    {
         ids.push(SECTION_BACKGROUND_PROCESSES);
     }
-    if super::status_services::view_mcp(s).is_some() {
+    if attached || s.status_services.attached() {
         ids.push(SECTION_MCP);
-    }
-    if super::status_services::view_plugins(s).is_some() {
         ids.push(SECTION_PLUGINS);
     }
     ids
@@ -160,13 +178,18 @@ fn status_supports(s: &State, capability: &str) -> bool {
             .is_some_and(|backend| backend.client.supports(capability))
 }
 
-fn tokens_section(s: &State) -> El {
+fn tokens_section(s: &State) -> Option<El> {
     let expanded = s.status_services.tokens_expanded;
     let title = t("instanceShell.rightPanel.sections.tokens");
     let (inline_chips, summary) = match crate::chat::usage::session_header_chips(s, expanded) {
         Some((chips, text)) => (Some(chips), Some(text)),
         None => (None, None),
     };
+    let thread_body = crate::chat::usage::session_thread_body(s);
+    if inline_chips.is_none() && thread_body.is_none() {
+        return None;
+    }
+    let body = expanded.then_some(thread_body).flatten();
     let info = section_info_tip(
         s,
         "status-tokens-info",
@@ -174,9 +197,6 @@ fn tokens_section(s: &State) -> El {
         title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
-    let body = expanded
-        .then(|| crate::chat::usage::session_thread_body(s))
-        .flatten();
     let dragging = s.status_services.customize.dragging_section == Some(SECTION_TOKENS);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
     let scope_drag = s.input_scope.clone();
@@ -216,7 +236,11 @@ fn tokens_section(s: &State) -> El {
             }
         },
     );
-    status_panel::status_section_item("status-tokens", header, body)
+    Some(status_panel::status_section_item(
+        "status-tokens",
+        header,
+        body,
+    ))
 }
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
@@ -336,15 +360,14 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     } else {
         Vec::new()
     };
-    let available_sections = if active_status {
-        sections.iter().map(|(id, _)| *id).collect()
-    } else if s.status_services.customize.popover_open {
-        available_section_ids(s)
+    let available_sections: Vec<&'static str> = sections.iter().map(|(id, _)| *id).collect();
+    let popover_sections = if s.status_services.customize.popover_open {
+        customizable_section_ids(s)
     } else {
         Vec::new()
     };
     let popover =
-        right_panel_customize::popover_view(s, width, touch, &available_tabs, &available_sections);
+        right_panel_customize::popover_view(s, width, touch, &available_tabs, &popover_sections);
 
     #[cfg(not(target_arch = "wasm32"))]
     let detach_btn = active_script.map(|_| {
@@ -397,8 +420,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .on_scroll_offset(move |at| {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
-                        .children(super::status_goal::view(s))
-                        .children(super::status_automations::view(s))
                         .child(col().full_width().children(ordered.into_iter().filter_map(
                             |wanted| {
                                 let pos = sections.iter().position(|(id, _)| *id == wanted)?;
@@ -415,14 +436,18 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
 fn status_sections(s: &State) -> Vec<(&'static str, El)> {
     let attached = project_status_attached(s);
     let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
-    let show_empty_permissions =
-        attached && s.screen.is_launcher() && status_supports(s, "conversation-permissions");
 
     let mut section_entries: Vec<(&'static str, El)> = Vec::new();
-    if show_tokens {
-        section_entries.push((SECTION_TOKENS, tokens_section(s)));
+    if let Some(el) = super::status_goal::view(s) {
+        section_entries.push((SECTION_GOAL, el));
     }
-    if let Some(el) = super::status_permissions::view_in_panel(s, show_empty_permissions) {
+    if let Some(el) = super::status_automations::view(s) {
+        section_entries.push((SECTION_AUTOMATIONS, el));
+    }
+    if show_tokens && let Some(el) = tokens_section(s) {
+        section_entries.push((SECTION_TOKENS, el));
+    }
+    if let Some(el) = super::status_permissions::view_in_panel(s, false) {
         section_entries.push((SECTION_PERMISSIONS, el));
     }
     if let Some(el) = super::status_usage::section(s) {
@@ -642,6 +667,28 @@ mod tests {
                 },
             ];
 
+            // Populate one active plugin so the non-empty Plugins section renders for order verification.
+            s.status_services.set_test_plugins(
+                true,
+                false,
+                Some(codenomad_client::plugins::Snapshot {
+                    directory: "/repo".into(),
+                    controls_available: true,
+                    targets: Vec::new(),
+                    configured_sources: Vec::new(),
+                    configured_rules: Vec::new(),
+                    controls: Vec::new(),
+                    runtime: vec![codenomad_client::plugins::RuntimeEntry {
+                        key: "p1".into(),
+                        managed_by_codenomad: false,
+                        id: Some("p1".into()),
+                        source: codenomad_client::plugins::RuntimeSource::Builtin,
+                        gui_feature: false,
+                        state: codenomad_client::plugins::RuntimeState::Active,
+                    }],
+                }),
+            );
+
             // ST5: custom section order (plugins before tokens) and MCP hidden
             right_panel_customize::set_for_test(
                 right_panel_customize::RightPanelCustomization::parse(
@@ -745,6 +792,41 @@ mod tests {
                 created_at: 1000.0,
                 updated_at: 2000.0,
             }];
+            s.status_services.set_test_plugins(
+                true,
+                false,
+                Some(codenomad_client::plugins::Snapshot {
+                    directory: "/repo".into(),
+                    controls_available: true,
+                    targets: Vec::new(),
+                    configured_sources: Vec::new(),
+                    configured_rules: Vec::new(),
+                    controls: Vec::new(),
+                    runtime: vec![codenomad_client::plugins::RuntimeEntry {
+                        key: "p1".into(),
+                        managed_by_codenomad: false,
+                        id: Some("p1".into()),
+                        source: codenomad_client::plugins::RuntimeSource::Builtin,
+                        gui_feature: false,
+                        state: codenomad_client::plugins::RuntimeState::Active,
+                    }],
+                }),
+            );
+            s.status_services.background_shells.items =
+                vec![codenomad_client::background_shells::ShellInfo {
+                    id: "sh_st9".into(),
+                    command: "npm run dev".into(),
+                    cwd: "/repo".into(),
+                    shell: "/bin/bash".into(),
+                    file: "/tmp/sh_st9.log".into(),
+                    status: "running".into(),
+                    pid: Some(42),
+                    exit_code: None,
+                    signal: None,
+                    metadata: Default::default(),
+                    started_at: Some(1_700_000_000_000),
+                    completed_at: None,
+                }];
 
             right_panel_customize::set_for_test(
                 right_panel_customize::RightPanelCustomization::parse(
@@ -840,6 +922,383 @@ mod tests {
                 "ST10: automation meta must keep enough width to avoid truncating time + `363×`: {:?}",
                 meta.rect
             );
+            right_panel_customize::reset();
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn status_tab_hides_empty_sections_keeps_all_customizable_and_spaces_collapsed_summaries() {
+        use codenomad_client::{
+            automations::{
+                AutomationAction, AutomationStatus, AutomationTrigger, SessionAutomation,
+            },
+            background_shells::ShellInfo,
+            plugins::{
+                RuntimeEntry, RuntimeSource, RuntimeState, Snapshot as PluginSnapshot,
+                mcp::{McpServer, McpSnapshot, McpState},
+            },
+            provider_usage::Usage,
+            session_goal::{Goal, GoalStatus},
+        };
+        use rune::{Env, Runtime};
+        use rune_theme_codenomad::layout;
+        use serde_json::json;
+
+        crate::platform::block_on(async {
+            right_panel_customize::reset();
+            let http = Http::new().await;
+            let mut b = http.backend.clone();
+            b.session = "ses_clean".into();
+            b.session_directory = Some("/repo".into());
+            let attest = {
+                let backend = b.clone();
+                tokio::spawn(async move { backend.attest_server().await })
+            };
+            http.accept()
+                .await
+                .reply(
+                    200,
+                    json!({
+                        "serverId": "fixture",
+                        "apiContract": 1,
+                        "capabilities": [
+                            codenomad_client::session_goal::CAPABILITY,
+                            "conversation-permissions",
+                            "provider-usage",
+                            "background-shells"
+                        ]
+                    }),
+                )
+                .await;
+            attest.await.unwrap().unwrap();
+
+            let mut empty = crate::init();
+            empty.show_chat();
+            empty.status_services.customize.popover_open = true;
+            empty.status_services.bind(&b);
+            empty.status_services.online(true);
+            empty.status_usage.set_test_state(
+                b.clone(),
+                true,
+                Some(
+                    serde_json::from_value(json!({
+                        "requestedProviderId": "acme",
+                        "providerName": "Acme",
+                        "supported": false,
+                        "configured": true,
+                        "ok": true,
+                        "windows": {}
+                    }))
+                    .unwrap(),
+                ),
+            );
+            empty.status_services.set_test_mcp(
+                true,
+                Some(McpSnapshot {
+                    directory: "/repo".into(),
+                    servers: Vec::new(),
+                }),
+            );
+            empty.status_services.set_test_plugins(true, true, None);
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || view(s, 360.0, false, false))
+                })
+            };
+            let mut rt = Runtime::new(empty, render, (360.0, 900.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+            let els = rt.elements();
+            for hidden_key in [
+                "status-goal",
+                "status-automations",
+                "status-tokens",
+                "status-provider-usage",
+                "status-background-processes",
+                "status-mcp",
+                "status-plugins",
+            ] {
+                assert!(
+                    els.iter().all(|el| el.key.as_deref() != Some(hidden_key)),
+                    "empty section `{hidden_key}` must stay hidden in Status tab"
+                );
+            }
+            // Customize popover still exposes Goal, Automations, and all other customizable sections.
+            for section_id in [
+                SECTION_GOAL,
+                SECTION_AUTOMATIONS,
+                SECTION_TOKENS,
+                SECTION_PERMISSIONS,
+                SECTION_PROVIDER_USAGE,
+                SECTION_BACKGROUND_PROCESSES,
+                SECTION_MCP,
+                SECTION_PLUGINS,
+            ] {
+                let row_key = format!("customize-section-{section_id}");
+                assert!(
+                    els.iter()
+                        .any(|el| el.key.as_deref() == Some(row_key.as_str())),
+                    "customize popover must keep section `{section_id}` configurable even when empty"
+                );
+            }
+
+            // Now populate every section and collapse them all: verify each collapsed header shows
+            // its summary cleanly spaced away from the section title.
+            let mut pop = crate::init();
+            pop.show_chat();
+            let (mut reader, _lane) = crate::chat::reader::Reader::open();
+            reader.install(false);
+            pop.reader = Some(reader);
+            pop.status_services.bind(&b);
+            pop.status_services.online(true);
+            pop.status_usage.set_test_state(
+                b.clone(),
+                false,
+                Some(
+                    serde_json::from_value::<Usage>(json!({
+                        "requestedProviderId": "opencode-console",
+                        "providerName": "OpenCode Console",
+                        "supported": true,
+                        "configured": true,
+                        "ok": true,
+                        "windows": {
+                            "5h": { "usedPercent": 42.0, "resetAt": 1800000000000.0 }
+                        }
+                    }))
+                    .unwrap(),
+                ),
+            );
+            pop.status_services.goal.expanded = false;
+            pop.status_services.goal.goal = Some(Goal {
+                id: "goal_1".into(),
+                objective: "Ship Status cleanup".into(),
+                status: GoalStatus::Active,
+                rounds: 2.0,
+                max_rounds: 8.0,
+                reason: None,
+                updated_at: 1.0,
+            });
+            pop.status_services.automations.expanded = false;
+            pop.status_services.automations.items = vec![
+                SessionAutomation {
+                    id: "aut_a".into(),
+                    name: "Watcher".into(),
+                    status: AutomationStatus::Active,
+                    trigger: AutomationTrigger::Every {
+                        every: "5m".into(),
+                        tz: None,
+                    },
+                    tz: "UTC".into(),
+                    action: AutomationAction::Prompt {
+                        prompt: "Check".into(),
+                        target_session: None,
+                        target_subagent: None,
+                    },
+                    run_count: 1,
+                    next_due_at: None,
+                    last_run_at: None,
+                    last_outcome: None,
+                    last_output: None,
+                    expires: None,
+                    state_json: None,
+                    created_at: 1.0,
+                    updated_at: 1.0,
+                },
+                SessionAutomation {
+                    id: "aut_d".into(),
+                    name: "Finished".into(),
+                    status: AutomationStatus::Done,
+                    trigger: AutomationTrigger::At {
+                        at: "2026-12-01T00:00:00Z".into(),
+                        tz: None,
+                    },
+                    tz: "UTC".into(),
+                    action: AutomationAction::Shell {
+                        command: "echo done".into(),
+                    },
+                    run_count: 1,
+                    next_due_at: None,
+                    last_run_at: None,
+                    last_outcome: None,
+                    last_output: None,
+                    expires: None,
+                    state_json: None,
+                    created_at: 1.0,
+                    updated_at: 1.0,
+                },
+            ];
+            pop.status_services.background_shells.expanded = false;
+            pop.status_services.background_shells.items = vec![ShellInfo {
+                id: "sh_1".into(),
+                command: "npm run dev".into(),
+                cwd: "/repo".into(),
+                shell: "/bin/bash".into(),
+                file: "/tmp/sh_1.log".into(),
+                status: "running".into(),
+                pid: Some(11),
+                exit_code: None,
+                signal: None,
+                metadata: serde_json::Map::from_iter([("sessionID".into(), json!("ses_clean"))]),
+                started_at: Some(1_700_000_000_000),
+                completed_at: None,
+            }];
+            pop.status_services.set_test_mcp(
+                false,
+                Some(McpSnapshot {
+                    directory: "/repo".into(),
+                    servers: vec![
+                        McpServer {
+                            name: "docs".into(),
+                            status: McpState::Running,
+                        },
+                        McpServer {
+                            name: "db".into(),
+                            status: McpState::Stopped,
+                        },
+                    ],
+                }),
+            );
+            pop.status_services.set_test_plugins(
+                false,
+                false,
+                Some(PluginSnapshot {
+                    directory: "/repo".into(),
+                    controls_available: true,
+                    targets: Vec::new(),
+                    configured_sources: Vec::new(),
+                    configured_rules: Vec::new(),
+                    controls: Vec::new(),
+                    runtime: vec![RuntimeEntry {
+                        key: "p1".into(),
+                        managed_by_codenomad: false,
+                        id: Some("p1".into()),
+                        source: RuntimeSource::Package {
+                            target: "@acme/alpha".into(),
+                            version: Some("1.0.0".into()),
+                            revision: None,
+                            outdated: false,
+                            updating: false,
+                        },
+                        gui_feature: false,
+                        state: RuntimeState::Active,
+                    }],
+                }),
+            );
+            pop.status_permissions.set_test_expanded(false);
+
+            let mut rt2 = Runtime::new(pop, render, (360.0, 900.0), Env::new(true, 1.0));
+            rt2.frame(0.0);
+            let els2 = rt2.elements();
+
+            // Collapsed Usage shows its compact first quota bar in the header, spaced from title.
+            let usage_bar = els2
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-usage-header-quota-bar"))
+                .expect("collapsed Usage header must display the compact quota bar");
+            let usage_sec = els2
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-provider-usage"))
+                .expect("status-provider-usage section");
+            let usage_prefix = format!("{}/", usage_sec.path);
+            let usage_extra_prefix = format!(
+                "{}/",
+                els2.iter()
+                    .find(|el| el.key.as_deref() == Some("status-section-extra-provider-usage"))
+                    .expect("usage extra container")
+                    .path
+            );
+            let usage_title = els2
+                .iter()
+                .find(|el| {
+                    el.path.starts_with(&usage_prefix)
+                        && el.text.is_some()
+                        && !el.path.starts_with(&usage_extra_prefix)
+                })
+                .expect("usage title");
+            assert!(
+                usage_bar.rect[0] - (usage_title.rect[0] + usage_title.rect[2]) >= 8.0,
+                "collapsed Usage quota bar must have breathing space from title"
+            );
+
+            // Collapsed Goal shows its pill + rounds summary, spaced from title.
+            let goal_summary = els2
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-goal-collapsed-summary"))
+                .expect("collapsed Goal header must display status pill + rounds");
+            let goal_sec = els2
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-goal"))
+                .expect("status-goal section");
+            let goal_prefix = format!("{}/", goal_sec.path);
+            let goal_extra_prefix = format!(
+                "{}/",
+                els2.iter()
+                    .find(|el| el.key.as_deref() == Some("status-section-extra-goal"))
+                    .expect("goal extra container")
+                    .path
+            );
+            let goal_title = els2
+                .iter()
+                .find(|el| {
+                    el.path.starts_with(&goal_prefix)
+                        && el.text.is_some()
+                        && !el.path.starts_with(&goal_extra_prefix)
+                })
+                .expect("goal title");
+            assert!(
+                goal_summary.rect[0] - (goal_title.rect[0] + goal_title.rect[2]) >= 8.0,
+                "collapsed Goal summary must have breathing space from title"
+            );
+
+            // Verify every collapsed header summary has horizontal breathing space from its title.
+            for (section_key, section_id, expected_summary) in [
+                ("status-automations", SECTION_AUTOMATIONS, "1"),
+                (
+                    "status-background-processes",
+                    SECTION_BACKGROUND_PROCESSES,
+                    "1 Running",
+                ),
+                ("status-mcp", SECTION_MCP, "1/2"),
+                ("status-plugins", SECTION_PLUGINS, "1"),
+            ] {
+                let sec = els2
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(section_key))
+                    .unwrap_or_else(|| panic!("missing section `{section_key}`"));
+                let summary_row_key = format!("status-section-summary-{section_id}");
+                let summary_row = els2
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(summary_row_key.as_str()))
+                    .unwrap_or_else(|| panic!("missing summary row `{summary_row_key}`"));
+                let summary_prefix = format!("{}/", summary_row.path);
+                let summary = els2
+                    .iter()
+                    .find(|el| el.path.starts_with(&summary_prefix) && el.text.is_some())
+                    .unwrap_or_else(|| panic!("missing collapsed summary text in `{section_key}`"));
+                let prefix = format!("{}/", sec.path);
+                let title = els2
+                    .iter()
+                    .find(|el| {
+                        el.path.starts_with(&prefix)
+                            && el.text.is_some()
+                            && !el.path.starts_with(&summary_prefix)
+                    })
+                    .unwrap_or_else(|| panic!("missing title in `{section_key}`"));
+                assert!(
+                    summary
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| text.contains(expected_summary)),
+                    "`{section_key}` summary {:?} must contain `{expected_summary}`",
+                    summary.text
+                );
+                let gap = summary.rect[0] - (title.rect[0] + title.rect[2]);
+                assert!(
+                    gap >= 8.0,
+                    "`{section_key}` collapsed summary must have breathing space from title (gap={gap:.1}px)"
+                );
+            }
             right_panel_customize::reset();
         });
     }

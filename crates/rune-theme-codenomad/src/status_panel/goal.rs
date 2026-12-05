@@ -37,6 +37,42 @@ pub fn goal_line_with_prefix<S: 'static>(
     clear_label: &str,
     clear: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    goal_line_inner(prefix, line, toggle, clear_label, clear, true)
+}
+
+/// Goal row rendered inside the collapsible Goal Status section (outer padding and divider are owned by `status_section_item`).
+pub fn goal_section_row<S: 'static>(
+    line: GoalLine<'_>,
+    toggle: Option<(&'static Icon, &str, impl Fn(&mut S, &mut Tx) + 'static)>,
+    clear_label: &str,
+    clear: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    goal_line_inner("status-goal", line, toggle, clear_label, clear, false)
+}
+
+/// Compact pill + rounds summary for the collapsed Goal section header.
+pub fn goal_collapsed_summary(status: &str, tone: AutomationBadgeTone, rounds: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key("status-goal-collapsed-summary")
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(super::status_badge_pill(status, tone))
+        .child(
+            text(rounds)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted")),
+        )
+}
+
+fn goal_line_inner<S: 'static>(
+    prefix: &str,
+    line: GoalLine<'_>,
+    toggle: Option<(&'static Icon, &str, impl Fn(&mut S, &mut Tx) + 'static)>,
+    clear_label: &str,
+    clear: impl Fn(&mut S, &mut Tx) + 'static,
+    standalone_chrome: bool,
+) -> El {
     let t = tokens(layout::dark());
     let (bg, fg) = line.tone.colors();
     let mut badge_text = t.text(TextRole::Small);
@@ -81,17 +117,12 @@ pub fn goal_line_with_prefix<S: 'static>(
         );
     let summary =
         super::overlays::passive_summary::<S>(&summary_key, summary, line.objective, line.reason);
-    row()
+    let mut container = row()
         .key(format!("{prefix}-line"))
         .full_width()
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .pl(t.space(Space::Md).px())
-        .pr(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-secondary"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .border_layout()
         .role("group")
         .label(line.label)
         .description(line.reason)
@@ -109,7 +140,16 @@ pub fn goal_line_with_prefix<S: 'static>(
         }))
         .child(
             goal_button(&TRASH_2, clear_label, line.disabled, clear).key(format!("{prefix}-clear")),
-        )
+        );
+    if standalone_chrome {
+        container = container
+            .pl(t.space(Space::Md).px())
+            .pr(t.space(Space::Sm).px())
+            .fill(t.color("surface-secondary"))
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+            .border_layout();
+    }
+    container
 }
 
 fn single_line_summary(raw: &str) -> String {

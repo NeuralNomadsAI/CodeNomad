@@ -168,6 +168,39 @@ pub fn status_section_header<S: 'static>(
     on_drag: impl Fn(&mut S, SectionDrag, &mut Tx) + 'static,
     on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
 ) -> El {
+    status_section_header_with_extra(
+        section_id,
+        title,
+        expanded,
+        inline_chips,
+        None,
+        summary,
+        info,
+        grip_label,
+        dragging,
+        toggle,
+        on_drag,
+        on_move_key,
+    )
+}
+
+/// Status section header supporting an optional custom trailing summary element when collapsed
+/// (such as a compact quota bar or status pill), well-spaced from the section title.
+#[allow(clippy::too_many_arguments)]
+pub fn status_section_header_with_extra<S: 'static>(
+    section_id: &str,
+    title: &str,
+    expanded: bool,
+    inline_chips: Option<Vec<El>>,
+    header_extra: Option<El>,
+    summary: Option<&str>,
+    info: Option<El>,
+    grip_label: &str,
+    dragging: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_drag: impl Fn(&mut S, SectionDrag, &mut Tx) + 'static,
+    on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
+) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-secondary"));
     let header_font = TextStyle::new(
@@ -229,29 +262,62 @@ pub fn status_section_header<S: 'static>(
             // cleanly on the title row.
             trigger = trigger.flex_wrap().children(chips);
         } else {
-            // Solid `status-tokens.css`: collapsed chips stay inline on one clipped strip.
+            // Solid `status-tokens.css`: collapsed chips stay inline on one clipped strip,
+            // spaced cleanly away from the title.
             trigger = trigger.child(
                 row()
                     .key("status-session-usage-strip")
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
+                    .pl(t.space(Space::Sm).px())
                     .items_center()
+                    .justify_end()
                     .gap(t.space(Space::Xs).px())
                     .clip_rounded(0.0)
                     .children(chips),
             );
         }
-    } else if let Some(summary) = summary {
+    } else if let Some(extra) = header_extra {
+        if let Some(summary_text) = summary {
+            trigger = trigger
+                .label(format!("{title} · {summary_text}"))
+                .help(summary_text);
+        }
         trigger = trigger.child(
-            text(summary)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate()
+            row()
+                .key(format!("status-section-extra-{section_id}"))
                 .grow(1.0)
                 .shrink()
-                .min_w(0.0),
+                .min_w(0.0)
+                .pl(t.space(Space::Md).px())
+                .items_center()
+                .justify_end()
+                .gap(t.space(Space::Xs).px())
+                .child(extra),
         );
+    } else if let Some(summary) = summary {
+        trigger = trigger
+            .label(format!("{title} · {summary}"))
+            .help(summary)
+            .child(
+                row()
+                    .key(format!("status-section-summary-{section_id}"))
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .pl(t.space(Space::Md).px())
+                    .items_center()
+                    .justify_end()
+                    .child(
+                        text(summary)
+                            .text_role(TextRole::Small)
+                            .color(t.color("text-muted"))
+                            .truncate()
+                            .shrink()
+                            .min_w(0.0),
+                    ),
+            );
     } else {
         trigger = trigger.child(el().grow(1.0).min_w(0.0));
     }

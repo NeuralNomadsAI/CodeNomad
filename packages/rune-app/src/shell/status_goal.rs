@@ -74,19 +74,39 @@ impl Commands {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Panel {
     backend: Option<Backend>,
     online: bool,
     demanded: bool,
+    pub(super) expanded: bool,
     dirty: bool,
     stale: bool,
     stream_gap: bool,
-    goal: Option<Goal>,
+    pub(super) goal: Option<Goal>,
     read: Option<(Sender<()>, Receiver<Snapshot>)>,
 }
 
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            online: false,
+            demanded: false,
+            expanded: true,
+            dirty: false,
+            stale: false,
+            stream_gap: false,
+            goal: None,
+            read: None,
+        }
+    }
+}
+
 impl Panel {
+    pub(super) fn supported_in_panel(&self) -> bool {
+        self.supported()
+    }
+
     pub(super) fn bind(&mut self, backend: Option<&Backend>) {
         let next = backend.filter(|b| valid_session(&b.session) && !b.workspace.is_empty());
         if self.backend.as_ref().zip(next).is_some_and(|(prev, next)| {
@@ -98,9 +118,11 @@ impl Panel {
         }) {
             return;
         }
+        let expanded = self.expanded;
         *self = Self {
             backend: next.cloned(),
             online: self.online,
+            expanded,
             ..Self::default()
         };
     }
@@ -239,6 +261,8 @@ pub(super) fn is_visible(s: &State) -> bool {
         && s.shell.floating_sessions().is_none()
         && !crate::preview::is_active_sidecar(s)
         && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
+        && !super::right_panel_customize::current()
+            .is_section_hidden(super::right_panel_customize::SECTION_GOAL)
 }
 
 fn transcript_settled(s: &State) -> bool {
@@ -364,6 +388,8 @@ pub(super) fn poll(s: &mut State, visible: bool) -> bool {
     changed
 }
 
+const GOAL_INFO_KEY: &str = "goal";
+
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.goal;
     if !panel.supported() || !transcript_settled(s) {
@@ -389,52 +415,85 @@ pub(super) fn view(s: &State) -> Option<El> {
             AutomationBadgeTone::Done,
         ),
     };
+    let status_text = t(status);
     let rounds = goal.rounds.to_string();
     let max = goal.max_rounds.to_string();
+    let rounds_compact = format!("{rounds}/{max}");
     let rounds_label = t("instanceShell.goal.rounds")
         .replace("{rounds}", &rounds)
         .replace("{max}", &max);
-    let action_handler = |action| {
-        let scope = s.input_scope.clone();
-        let id = goal.id.clone();
-        move |s: &mut State, _: &mut Tx| {
-            if s.current_scope(&scope) && is_visible(s) && transcript_settled(s) {
-                run(s, &id, action);
+    let title = t("instanceShell.goal.label");
+    let info = super::right_panel::section_info_tip(
+        s,
+        "status-goal-info",
+        GOAL_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.goal.tooltip"),
+    );
+    let collapsed_extra = (!panel.expanded)
+        .then(|| status_panel::goal_collapsed_summary(status_text, tone, &rounds_compact));
+    let collapsed_summary = (!panel.expanded).then(|| format!("{status_text} · {rounds_compact}"));
+
+    let body = if panel.expanded {
+        let action_handler = |action| {
+            let scope = s.input_scope.clone();
+            let id = goal.id.clone();
+            move |s: &mut State, _: &mut Tx| {
+                if s.current_scope(&scope) && is_visible(s) && transcript_settled(s) {
+                    run(s, &id, action);
+                }
             }
-        }
+        };
+        let toggle = match goal.status {
+            GoalStatus::Active => Some((
+                &status_panel::PAUSE,
+                t("instanceShell.goal.actions.pause"),
+                action_handler(Action::Pause),
+            )),
+            GoalStatus::Paused => Some((
+                &status_panel::PLAY,
+                t("instanceShell.goal.actions.resume"),
+                action_handler(Action::Resume),
+            )),
+            GoalStatus::Complete => None,
+        };
+        Some(status_panel::goal_section_row(
+            GoalLine {
+                label: title,
+                status: status_text,
+                tone,
+                objective: &goal.objective,
+                reason: goal.reason.as_deref().unwrap_or_default(),
+                rounds: &rounds_compact,
+                rounds_label: &rounds_label,
+                disabled: !panel.demanded
+                    || panel.stale
+                    || busy
+                    || s.commands.is_none()
+                    || s.status_permissions.settling(),
+                busy,
+            },
+            toggle,
+            t("instanceShell.goal.actions.clear"),
+            action_handler(Action::Clear),
+        ))
+    } else {
+        None
     };
-    let toggle = match goal.status {
-        GoalStatus::Active => Some((
-            &status_panel::PAUSE,
-            t("instanceShell.goal.actions.pause"),
-            action_handler(Action::Pause),
-        )),
-        GoalStatus::Paused => Some((
-            &status_panel::PLAY,
-            t("instanceShell.goal.actions.resume"),
-            action_handler(Action::Resume),
-        )),
-        GoalStatus::Complete => None,
-    };
-    Some(status_panel::goal_line(
-        GoalLine {
-            label: t("instanceShell.goal.label"),
-            status: t(status),
-            tone,
-            objective: &goal.objective,
-            reason: goal.reason.as_deref().unwrap_or_default(),
-            rounds: &format!("{rounds}/{max}"),
-            rounds_label: &rounds_label,
-            disabled: !panel.demanded
-                || panel.stale
-                || busy
-                || s.commands.is_none()
-                || s.status_permissions.settling(),
-            busy,
-        },
-        toggle,
-        t("instanceShell.goal.actions.clear"),
-        action_handler(Action::Clear),
+
+    Some(super::right_panel::status_section_with_header(
+        s,
+        "status-goal",
+        title,
+        panel.expanded,
+        collapsed_extra,
+        collapsed_summary.as_deref(),
+        Some(info),
+        body,
+        crate::screen::action(&s.input_scope, |s| {
+            s.status_services.goal.expanded = !s.status_services.goal.expanded;
+            super::right_panel::close_info_tip(s, GOAL_INFO_KEY);
+        }),
     ))
 }
 
