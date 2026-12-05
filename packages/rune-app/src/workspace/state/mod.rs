@@ -6,7 +6,10 @@ pub use tabs::{
     select_index, select_relative, tab_folder, tab_rename_seed, temporary_recent_folder,
     workspace_recent_folders,
 };
-pub(crate) use tabs::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
+pub(crate) use tabs::{
+    active_sidecar_tab_key, allows_active_sidecar, close_sidecar_tabs, open_sidecar_in_tab,
+    open_sidecar_tab, server_browse_slot, sidecar_tab_active,
+};
 
 mod blank_cleanup;
 mod cleanup;

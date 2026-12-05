@@ -63,18 +63,17 @@ pub(super) fn stash(s: &mut State) {
     }
 }
 pub(super) fn activate(s: &mut State, tx: &mut Tx) {
+    let active_is_sidecar = s
+        .workspace
+        .as_ref()
+        .is_some_and(|ui| matches!(ui.entries[ui.active].saved, Tab::SideCar(_)));
     let sidecar_changed = s.workspace.as_ref().is_some_and(|ui| {
         let entry = &ui.entries[ui.active];
         let next = matches!(entry.saved, Tab::SideCar(_)).then_some(&entry.key);
         ui.sidecar_activation.as_ref().map(|(key, _)| key) != next
     });
-    if sidecar_changed
-        && s.workspace
-            .as_ref()
-            .is_some_and(|ui| ui.sidecar_activation.is_some())
-        && crate::preview::is_active_sidecar(s)
-    {
-        crate::preview::close_active(s, tx);
+    if (sidecar_changed || !active_is_sidecar) && crate::preview::has_sidecar_preview(s) {
+        crate::preview::close_sidecar_preview(s, tx);
     }
     s.shell.leave_project();
     let Some(ui) = &mut s.workspace else {
@@ -195,6 +194,37 @@ pub(crate) fn sidecar_tab_active(s: &State) -> bool {
     s.workspace
         .as_ref()
         .is_some_and(|ui| ui.sidecar_activation.is_some())
+}
+
+pub(crate) fn allows_active_sidecar(s: &State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_none_or(|ui| matches!(ui.entries[ui.active].saved, Tab::SideCar(_)))
+}
+
+pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    let entry = ui.entries.get(ui.active)?;
+    matches!(entry.saved, Tab::SideCar(_)).then(|| entry.key.clone())
+}
+
+pub(crate) fn close_sidecar_tabs(s: &mut State, sidecar_id: &str, tx: &mut Tx) {
+    let keys: Vec<String> = s
+        .workspace
+        .as_ref()
+        .map(|ui| {
+            ui.entries
+                .iter()
+                .filter_map(|entry| match &entry.saved {
+                    Tab::SideCar(id) if id == sidecar_id => Some(entry.key.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for key in keys {
+        close_ordinary(s, &key, tx);
+    }
 }
 
 pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
@@ -318,6 +348,7 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
         None
     };
     activate(s, tx);
+    poll_sidecar_activation(s, tx);
     if let Some(key) = active_key {
         tx.scroll_into_view_in(
             rune_theme_codenomad::tabs::scroll::SCROLL_KEY,
@@ -340,6 +371,80 @@ pub fn new_tab(s: &mut State, tx: &mut Tx) {
 pub(crate) fn open_sidecar_tab(s: &mut State, id: &str, tx: &mut Tx) {
     append_tab(s, Tab::SideCar(id.to_owned()), tx);
     poll_sidecar_activation(s, tx);
+}
+
+pub(crate) fn open_sidecar_in_tab(
+    s: &mut State,
+    sidecar: codenomad_client::sidecars::SideCar,
+    backend: Option<crate::backend::Backend>,
+    tx: &mut Tx,
+) -> bool {
+    if s.workspace.is_none() {
+        return match backend {
+            Some(backend) => {
+                crate::preview::open_sidecar_with_backend(s, sidecar, backend, tx);
+                true
+            }
+            None => crate::preview::open_sidecar(s, sidecar, tx),
+        };
+    }
+    let replace_blank = s
+        .workspace
+        .as_ref()
+        .is_some_and(|ui| !busy(s) && matches!(ui.entries[ui.active].saved, Tab::Blank));
+    if replace_blank {
+        s.notifications.supersede_navigation();
+        stash(s);
+        let key = if let Some(ui) = &mut s.workspace {
+            let item = &mut ui.entries[ui.active];
+            item.saved = Tab::SideCar(sidecar.id.clone());
+            item.selected_server = None;
+            item.project = None;
+            item.binding = None;
+            item.cache = None;
+            let key = item.key.clone();
+            ui.changed();
+            Some(key)
+        } else {
+            None
+        };
+        activate(s, tx);
+        if let Some(key) = key {
+            tx.scroll_into_view_in(
+                rune_theme_codenomad::tabs::scroll::SCROLL_KEY,
+                format!("t-{key}"),
+            );
+        }
+        super::history_budget::enforce(s);
+        capture(s);
+    } else if can_new(s) {
+        append_tab(s, Tab::SideCar(sidecar.id.clone()), tx);
+    } else {
+        return false;
+    }
+    if let Some((_, opened)) = s
+        .workspace
+        .as_mut()
+        .and_then(|ui| ui.sidecar_activation.as_mut())
+    {
+        *opened = true;
+    }
+    let opened = match backend {
+        Some(backend) => {
+            crate::preview::open_sidecar_with_backend(s, sidecar, backend, tx);
+            true
+        }
+        None => crate::preview::open_sidecar(s, sidecar, tx),
+    };
+    if !opened
+        && let Some((_, flag)) = s
+            .workspace
+            .as_mut()
+            .and_then(|ui| ui.sidecar_activation.as_mut())
+    {
+        *flag = false;
+    }
+    true
 }
 
 fn append_tab(s: &mut State, tab: Tab, tx: &mut Tx) {
@@ -941,6 +1046,7 @@ fn detach_entry(
     }
     if active {
         activate(s, tx);
+        poll_sidecar_activation(s, tx);
     } else {
         tx.instant();
     }
