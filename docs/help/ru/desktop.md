@@ -27,7 +27,7 @@
 В **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 В поле **Объект** ярлыка Windows укажите `"C:\path\to\codenomad-rune.exe" --new-window` (`&` относится к PowerShell). В Linux используйте исполняемый файл AppImage, например `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

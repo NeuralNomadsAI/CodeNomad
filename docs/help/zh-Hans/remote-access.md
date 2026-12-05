@@ -16,12 +16,10 @@
 
 ## 启用直接访问 {#enable-direct-access}
 
-在 CodeNomad Rune 中，开启**允许其他 IP 连接**并选择**确认**，然后关闭该配置的所有窗口，再重新打开 Rune。要连接另一台设备，请在**远程控制**下选择**创建 HTTPS 配对链接**。即使隧道已停止，直接 HTTPS 访问仍需要配对。`CODENOMAD_REMOTE_CONTROL=disabled` 会禁用配对。
-
 1. 在主机打开**设置 → 远程访问**，展开**直接访问（局域网，高级）**。
 2. 在**服务器密码**下选择**设置密码**或**修改密码**，输入**新密码**和**确认密码**，然后选择**保存密码**。运行时提供的密码不能在此更改；参阅[安全](security.md)。
-3. 在**监听模式**下开启**允许其他 IP 连接**。阅读重启警告，只有准备好接受临时中断时才选择**立即重启**。
-4. 重启后使用**刷新**，检查**可访问地址**。在另一设备打开可达 HTTPS 地址，或在主机选择**显示二维码**并用另一设备扫描，然后登录。
+3. 在**监听模式**下开启**允许其他 IP 连接**并选择**确认**，然后关闭该配置的所有窗口，再重新打开 CodeNomad。
+4. 重新打开后使用**刷新**，检查**可访问地址**。在另一设备打开可达 HTTPS 地址（或在主机选择**显示二维码**并扫描）后登录，或在**远程控制**下选择**创建 HTTPS 配对链接**以在隧道停止时通过直接 HTTPS 配对（`CODENOMAD_REMOTE_CONTROL=disabled` 会禁用配对）。
 
 这更改主机直接监听模式，而非单个项目，也不影响远程控制。服务器监听范围超出 localhost 时，折叠区域自动打开。不能自动重启时，请手动重启 CodeNomad；独立部署必须一致地设置启动时 `--host`。移除暴露时，关闭开关并重启，或用回环绑定重启 CLI。这不会撤销已配对远程控制设备。
 
@@ -41,13 +39,13 @@
 独立 HTTPS 部署请通过[初始化流程](security.md)设置密码，然后运行：
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 仅回环 HTTP，例如位于本地可信代理之后：
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 不要假定端口是 9898 或 9899：省略端口时，繁忙会回退。显式非零的 `--https-port`，或启用 HTTP 时的 `--http-port`，会固定端口，无法绑定则失败；`0` 请求操作系统分配。本次运行以打印的 **Local Connection URL**、**Remote Connection URL** 和刷新的**可访问地址**为准。参阅完整[服务器 CLI 参考](server.md)。

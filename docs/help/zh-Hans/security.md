@@ -17,7 +17,7 @@
 
 ## 初始化持久密码 {#bootstrap}
 
-1. 在本地启动，不提供运行时密码覆盖。若想先通过回环地址初始化而不配置证书，使用 `codenomad --host 127.0.0.1 --https=false --http=true --generate-token --launch`。
+1. 在本地启动，不提供运行时密码覆盖。若想先通过回环地址初始化而不配置证书，使用 `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`。
 2. 在后端机器上，打开打印的 **Local Connection URL** 下的 `/auth/token`，提交 `CODENOMAD_BOOTSTRAP_TOKEN:` 后打印的值。不要共享该输出。
 3. 打开**设置 → 远程访问 → 直接访问（局域网，高级） → 服务器密码**。
 4. 选择**设置密码**，填写至少八个字符的**新密码**和**确认密码**，然后选择**保存密码**。

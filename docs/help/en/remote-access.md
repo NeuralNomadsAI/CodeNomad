@@ -16,12 +16,10 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 
 ## Enable direct access {#enable-direct-access}
 
-In CodeNomad Rune, turn on **Allow connections from other IPs**, choose **Confirm**, then quit all windows of that profile and reopen Rune. Use **Create HTTPS pairing link** in **Remote Control** to connect another device. Direct HTTPS requires pairing even with the tunnel stopped. `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing.
-
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Under **Server password**, choose **Set password** or **Change password**, enter **New password** and **Confirm password**, then **Save password**. Runtime-supplied passwords cannot be changed here; see [Security](security.md).
-3. Turn on **Allow connections from other IPs** under **Listening mode**. Read the restart warning and choose **Restart now** only when ready for the temporary interruption.
-4. After restart, use **Refresh** and check **Reachable addresses**. Open the reachable HTTPS address on the other device, or choose **Show QR** on the host and scan it with the other device, then sign in.
+3. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
+4. After reopening, use **Refresh** and check **Reachable addresses**. Open the reachable HTTPS address on the other device (or choose **Show QR** on the host and scan it) and sign in, or use **Create HTTPS pairing link** in **Remote Control** to pair over direct HTTPS even with the tunnel stopped (`CODENOMAD_REMOTE_CONTROL=disabled` disables pairing).
 
 This changes the host's direct listening mode, not one project and not Remote Control. The disclosure opens automatically while the server listens beyond localhost. If automatic restart is unavailable, restart CodeNomad manually; standalone deployments must set their launch-time `--host` consistently. To remove exposure, turn the switch off and restart, or relaunch the CLI with loopback binding. This does not revoke paired Remote Control devices.
 
@@ -41,13 +39,13 @@ A concrete LAN address need not accept loopback connections. `0.0.0.0` means all
 For a standalone HTTPS deployment, set a password through the [bootstrap procedure](security.md), then run:
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 For loopback-only HTTP, for example behind a local trusted proxy:
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 Do not assume port 9898 or 9899: omitted ports can fall back when busy. An explicit nonzero `--https-port`, or `--http-port` with HTTP enabled, pins the port and fails if it cannot bind; `0` asks the OS to assign one. The printed **Local Connection URL** and **Remote Connection URL**, and refreshed **Reachable addresses**, are authoritative for that run. See the complete [server CLI reference](server.md).

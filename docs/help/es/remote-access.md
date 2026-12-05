@@ -16,12 +16,10 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 ## Activar el acceso directo {#enable-direct-access}
 
-En CodeNomad Rune, activa **Permitir conexiones desde otras IP**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir Rune. Usa **Crear enlace de emparejamiento HTTPS** en **Control remoto** para conectar otro dispositivo. El acceso HTTPS directo requiere emparejamiento aunque el túnel esté detenido. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el emparejamiento.
-
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. En **Contraseña del servidor**, elige **Configurar contraseña** o **Cambiar contraseña**, introduce **Nueva contraseña** y **Confirmar contraseña** y después **Guardar contraseña**. Las contraseñas proporcionadas en ejecución no pueden cambiarse aquí; consulta [Seguridad](security.md).
-3. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**. Lee la advertencia de reinicio y elige **Reiniciar ahora** solo cuando estés preparado para la interrupción temporal.
-4. Tras reiniciar, usa **Actualizar** y comprueba **Direcciones accesibles**. Abre la dirección HTTPS accesible en el otro dispositivo, o elige **Mostrar QR** en el anfitrión y escanéalo con el otro dispositivo; después inicia sesión.
+3. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
+4. Tras volver a abrirlo, usa **Actualizar** y comprueba **Direcciones accesibles**. Abre la dirección HTTPS accesible en el otro dispositivo (o elige **Mostrar QR** en el anfitrión y escanéalo) e inicia sesión, o usa **Crear enlace de emparejamiento HTTPS** en **Control remoto** para emparejar por HTTPS directo aunque el túnel esté detenido (`CODENOMAD_REMOTE_CONTROL=disabled` desactiva el emparejamiento).
 
 Esto cambia el modo de escucha directa del anfitrión, no un proyecto ni Control remoto. La sección se abre automáticamente mientras el servidor escucha más allá de localhost. Si el reinicio automático no está disponible, reinicia CodeNomad manualmente; los despliegues independientes deben definir coherentemente `--host` al iniciar. Para retirar la exposición, desactiva el interruptor y reinicia, o vuelve a iniciar la CLI escuchando en loopback. Esto no revoca los dispositivos emparejados de Control remoto.
 
@@ -41,13 +39,13 @@ Una dirección LAN concreta no tiene por qué aceptar conexiones loopback. `0.0.
 Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md) y ejecuta:
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 Para HTTP solo en loopback, por ejemplo detrás de un proxy local de confianza:
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 No supongas que el puerto es 9898 o 9899: los puertos omitidos pueden cambiar si están ocupados. Un `--https-port` explícito distinto de cero, o un `--http-port` con HTTP activado, fija el puerto y falla si no puede escuchar; `0` pide al sistema operativo que asigne uno. Las **Local Connection URL** y **Remote Connection URL** indicadas, y las **Direcciones accesibles** actualizadas, son autoritativas para esa ejecución. Consulta la [referencia completa de la CLI del servidor](server.md).

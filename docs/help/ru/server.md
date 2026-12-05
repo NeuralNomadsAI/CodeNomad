@@ -74,7 +74,7 @@ HTTPS предпочитает порт **9898**, HTTP — **9899**. Без пе
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Не задан; проксирует интерфейс через локальный HTTP-слушатель. Для разработки используйте `--https=false --http=true`; HTTPS-слушатель не проксирует интерфейс разработки. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Принимаются для совместимости CLI; `codenomad-rs` отдаёт встроенную или указанную через `--ui-dir` сборку интерфейса напрямую. |
 
-`--launch` (`CLI_LAUNCH`) и `--upgrade` не поддерживаются `codenomad-rs` и при передаче завершают запуск с ошибкой.
+`--launch` (`CLI_LAUNCH`) не поддерживается `codenomad-rs` и при передаче завершает запуск с ошибкой. Используйте `--upgrade [stable|preview|alpha]` (или `codenomad-rs upgrade [stable|preview|alpha] [--check]`), чтобы обновить автономную установку `codenomad-rs` на месте по подписанному `latest-rune.json`.
 
 ### Дополнительное окружение развёртывания {#deployment-environment}
 

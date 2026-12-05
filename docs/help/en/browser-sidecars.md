@@ -14,6 +14,8 @@ Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in that se
 
 The native preview keeps its live page when you return to chat or move it to another tab in the same window.
 
+On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Floating window** again or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agent browser automation stays attached while the floating window is shown and not minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked.
+
 Each tab saves its chat/preview choice; the session saves its shared URL, viewport template and history. Saved pages load only when you explicitly reopen the session browser. Persistence keeps URLs and a cursor; live forms, DOM, POST bodies and JavaScript memory end with the document. History is bounded to 32 URLs per session and a shared window budget; older entries may be trimmed. Restoring a URL may load a fresh page.
 
 Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Reopening loads the saved address and history, not unsaved page work. Keep internal loading addresses private.

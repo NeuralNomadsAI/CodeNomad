@@ -27,7 +27,7 @@ Pass these arguments after the desktop executable (`codenomad-rune`), in a termi
 In **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 In a Windows shortcut’s **Target**, put `"C:\path\to\codenomad-rune.exe" --new-window` (the `&` belongs to PowerShell). On Linux, use the AppImage executable, for example `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

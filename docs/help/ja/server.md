@@ -74,7 +74,7 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |
 
-`--launch`（`CLI_LAUNCH`）と `--upgrade` は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。
+`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。スタンドアロンの `codenomad-rs` を署名済み `latest-rune.json` からその場更新するには、`--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用してください。
 
 ### 追加の配備用環境変数 {#deployment-environment}
 

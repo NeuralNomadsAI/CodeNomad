@@ -1,10 +1,10 @@
 # Winget release automation
 
-CodeNomad publishes WinGet updates from the stable GitHub release pipelines. `.github/workflows/reusable-release.yml` calls `.github/workflows/update-winget.yml` after the Tauri release assets finish uploading. The stable Rune workflow calls the same relay after it publishes a release containing a release-signed Rune installer.
+CodeNomad publishes WinGet updates from the stable GitHub release pipeline. `.github/workflows/reusable-release.yml` calls `.github/workflows/update-winget.yml` after publishing a stable release containing a release-signed Rune installer.
 
 ## Trigger
 
-- Runs as a reusable workflow from the stable release pipeline, after `build-and-upload` completes.
+- Runs as a reusable workflow from the stable release pipeline, after `publish-release` completes with a release-signed Windows installer.
 - Resolves the target release by tag through the GitHub API, then exits early for draft or prerelease releases.
 - Can also be run with `workflow_dispatch` by supplying the stable release tag and optionally the release id, `asset_name_template`, and `package_identifier`.
 - Waits for the expected Windows installer because the release record can exist before all assets finish uploading.

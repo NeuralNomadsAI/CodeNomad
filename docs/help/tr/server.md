@@ -74,7 +74,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
 
-`--launch` (`CLI_LAUNCH`) ve `--upgrade`, `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar.
+`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Bağımsız bir `codenomad-rs` kurulumunu imzalı `latest-rune.json` üzerinden yerinde güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın.
 
 ### Ek dağıtım ortamı {#deployment-environment}
 

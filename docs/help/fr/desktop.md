@@ -27,7 +27,7 @@ Placez ces arguments après l’exécutable de bureau (`codenomad-rune`), dans u
 Dans **PowerShell** :
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 Dans la **Cible** du raccourci Windows, placez `"C:\path\to\codenomad-rune.exe" --new-window` (le `&` appartient à PowerShell). Sous Linux, utilisez l’exécutable AppImage, par exemple `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

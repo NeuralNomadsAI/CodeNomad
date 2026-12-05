@@ -74,7 +74,7 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
 
-`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`）和 `--upgrade`，传入时会报错退出。
+`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）按已签名的 `latest-rune.json` 原地更新独立 `codenomad-rs` 安装。
 
 ### 其他部署环境 {#deployment-environment}
 

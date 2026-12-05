@@ -15,7 +15,7 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 ## Quick Start
 
 ```bash
-git clone --branch rust https://github.com/NeuralNomadsAI/CodeNomad.git
+git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
 cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
@@ -48,9 +48,9 @@ cd CodeNomad
 # Add the upstream remote
 git remote add upstream https://github.com/NeuralNomadsAI/CodeNomad.git
 
-# Create a branch from upstream/rust for Rune/server-rs work (or upstream/dev for dev-branch changes)
+# Create a branch from upstream/dev
 git fetch upstream
-git checkout -b fix/your-branch-name upstream/rust
+git checkout -b fix/your-branch-name upstream/dev
 ```
 
 ### 2. Branch Naming
@@ -111,10 +111,10 @@ the question to move behind newer entries and break interruption order."
 git push origin your-branch-name
 ```
 
-Then open a pull request on GitHub targeting `rust` for Rune / `codenomad-rs` work (or `dev` for `dev`-branch changes).
+Then open a pull request on GitHub targeting `dev`.
 
 **PR checklist:**
-- [ ] Branch is based on latest `upstream/rust` (or `upstream/dev` for `dev`-branch changes)
+- [ ] Branch is based on latest `upstream/dev`
 - [ ] One issue per PR (avoid mixing unrelated changes)
 - [ ] Formatting, Clippy, style policy, and relevant tests pass
 - [ ] User-visible behavior changes update `docs/help/` across all ten locales (see [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md))

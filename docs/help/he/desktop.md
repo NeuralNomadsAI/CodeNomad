@@ -27,7 +27,7 @@
 ב־**PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 בשדה **יעד** של קיצור הדרך ב־Windows כתבו `"C:\path\to\codenomad-rune.exe" --new-window` (`&` שייך ל־PowerShell). ב־Linux השתמשו בקובץ ההרצה AppImage, למשל `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
