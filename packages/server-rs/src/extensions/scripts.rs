@@ -54,7 +54,6 @@ const PERMISSIONS: [&str; 8] = [
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 pub(super) static MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
-static LEGACY_LUAU_MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -234,33 +233,47 @@ pub(super) fn has_entry(files: &BTreeMap<String, String>) -> bool {
     found.is_some_and(|entry| files.get(entry).is_some_and(|text| !text.trim().is_empty()))
 }
 
-fn is_legacy_luau(files: &BTreeMap<String, String>) -> bool {
-    files.contains_key("init.luau") && files.keys().all(|name| LEGACY_LUAU_MODULE.is_match(name))
+/// The stored records as written, including those this version cannot run.
+fn stored(app: &App) -> Result<Vec<Value>, Failure> {
+    let data = storage::read_bounded(&app.data.join(STORE), json!({"version":1,"records":[]}), STORE_LIMIT)
+        .map_err(|_| UNAVAILABLE)?;
+    match (data["version"].as_u64(), data["records"].as_array()) {
+        (Some(1), Some(records)) if records.len() <= 32 => Ok(records.clone()),
+        _ => Err(UNAVAILABLE),
+    }
+}
+
+/// A stored record this version runs. An older (Luau) or a newer package is not one: it stays
+/// hidden and kept, so that it never takes the other packages down with it.
+fn known(raw: &Value) -> Option<Record> {
+    let row: Record = serde_json::from_value(raw.clone()).ok()?;
+    let files = has_entry(&row.files) && row.files.keys().all(|name| MODULE.is_match(name));
+    (valid_manifest(&row.manifest) && digest(&row.digest) && files).then_some(row)
 }
 
 fn read(app: &App) -> Result<Vec<Record>, Failure> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Store {
-        version: u8,
-        records: Vec<Record>,
-    }
-    let data = storage::read_bounded(&app.data.join(STORE), json!({"version":1,"records":[]}), STORE_LIMIT)
-        .map_err(|_| UNAVAILABLE)?;
-    let parsed: Store = serde_json::from_value(data).map_err(|_| UNAVAILABLE)?;
+    let rows: Vec<Record> = stored(app)?.iter().filter_map(known).collect();
     let mut ids = std::collections::HashSet::new();
-    let sound = parsed.version == 1
-        && parsed.records.len() <= 32
-        && parsed.records.iter().all(|row| {
-            let valid_files = (has_entry(&row.files) && row.files.keys().all(|name| MODULE.is_match(name)))
-                || is_legacy_luau(&row.files);
-            valid_manifest(&row.manifest) && digest(&row.digest) && valid_files && ids.insert(row.manifest.id.as_str())
-        });
-    if sound {
-        Ok(parsed.records.into_iter().filter(|row| !is_legacy_luau(&row.files)).collect())
-    } else {
-        Err(UNAVAILABLE)
+    let unique = rows.iter().all(|row| ids.insert(row.manifest.id.as_str()));
+    drop(ids);
+    if unique { Ok(rows) } else { Err(UNAVAILABLE) }
+}
+
+/// Writes `records` beside the stored ones this version cannot run, except one that a record of
+/// the same id replaces.
+fn persist(app: &App, records: &[Record]) -> Result<(), Failure> {
+    let mut all: Vec<Value> = stored(app)?
+        .into_iter()
+        .filter(|raw| {
+            known(raw).is_none() && !records.iter().any(|row| raw["manifest"]["id"] == row.manifest.id.as_str())
+        })
+        .collect();
+    all.extend(records.iter().map(|row| json!(row)));
+    let value = json!({"version":1,"records":all});
+    if all.len() > 32 || value.to_string().len() > STORE_LIMIT {
+        return Err(LIMIT);
     }
+    storage::write(&app.data.join(STORE), &value).map_err(|_| UNAVAILABLE)
 }
 
 // Keep the comparison and atomic write together even when backends share a profile.
@@ -277,11 +290,7 @@ fn lock_store(app: &App) -> Result<File, Failure> {
 }
 
 fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
-    let value = json!({"version":1,"records":records});
-    if records.len() > 32 || value.to_string().len() > STORE_LIMIT {
-        return Err(LIMIT);
-    }
-    storage::write(&app.data.join(STORE), &value).map_err(|_| UNAVAILABLE)?;
+    persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
     super::lifecycle::refresh_design(app);
     Ok(())
@@ -726,12 +735,10 @@ fn preferences(app: &App, id: &str, exact: &str, write: bool, input: Value) -> R
         return Ok(json!("too-large"));
     }
     data[position].preferences = input;
-    let doc = json!({"version":1,"records":data});
-    if doc.to_string().len() > STORE_LIMIT {
-        return Ok(json!("too-large"));
+    match persist(app, &data) {
+        Err(failure) if failure == LIMIT => Ok(json!("too-large")),
+        result => result.map(|()| json!("saved")),
     }
-    storage::write(&app.data.join(STORE), &doc).map_err(|_| UNAVAILABLE)?;
-    Ok(json!("saved"))
 }
 
 async fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
