@@ -503,8 +503,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
     if let Some((sidecar, backend)) = settings::take_pending_sidecar_open(s) {
-        preview::open_sidecar_with_backend(s, sidecar, backend, tx);
-        settings::finish_sidecar_open(s);
+        if workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx) {
+            settings::finish_sidecar_open(s);
+        }
         changed = true;
     }
     changed |= preview::poll(s, tx);

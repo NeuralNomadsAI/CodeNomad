@@ -84,7 +84,10 @@ pub(crate) use state::{
     reconcile_detached_online, restore_mission_reader_focus, right_panel_tab, set_detached_online,
     set_right_panel_tab, stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
-pub(crate) use state::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
+pub(crate) use state::{
+    active_sidecar_tab_key, allows_active_sidecar, close_sidecar_tabs, open_sidecar_in_tab,
+    open_sidecar_tab, server_browse_slot, sidecar_tab_active,
+};
 
 use crate::composer::draft_storage::SavedParts;
 use save_snapshot::encode_for_save;

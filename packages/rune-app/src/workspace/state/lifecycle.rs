@@ -186,7 +186,7 @@ pub fn prepare_open(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.workspace
         .as_ref()
-        .is_some_and(|ui| matches!(ui.entries[ui.active].saved, Tab::Workspace(_)))
+        .is_some_and(|ui| !matches!(ui.entries[ui.active].saved, Tab::Blank))
     {
         if s.workspace
             .as_ref()
@@ -501,6 +501,7 @@ pub fn opened(s: &mut State, project: &Project) {
         for id in &closed_keys {
             drafts::sync_pending_closed_projections(ui, &reopen_scope, id);
         }
+        ui.sidecar_activation = None;
     }
     let item = &mut ui.entries[ui.active];
     item.project = Some(project.clone());
