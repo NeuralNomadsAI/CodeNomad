@@ -208,7 +208,13 @@ pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
     matches!(entry.saved, Tab::SideCar(_)).then(|| entry.key.clone())
 }
 
-pub(crate) fn close_sidecar_tabs(s: &mut State, sidecar_id: &str, tx: &mut Tx) {
+/// Closes the tabs of SideCars the host no longer lists, as soon as the window can: whichever
+/// stream reported the removal, and for tabs restored from a previous run. A pending or failed
+/// read keeps them.
+pub(super) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(listed) = crate::settings::listed_sidecar_ids(s) else {
+        return false;
+    };
     let keys: Vec<String> = s
         .workspace
         .as_ref()
@@ -216,15 +222,19 @@ pub(crate) fn close_sidecar_tabs(s: &mut State, sidecar_id: &str, tx: &mut Tx) {
             ui.entries
                 .iter()
                 .filter_map(|entry| match &entry.saved {
-                    Tab::SideCar(id) if id == sidecar_id => Some(entry.key.clone()),
+                    Tab::SideCar(id) if !listed.contains(id) => Some(entry.key.clone()),
                     _ => None,
                 })
                 .collect()
         })
         .unwrap_or_default();
+    if keys.is_empty() || busy(s) {
+        return false;
+    }
     for key in keys {
         close_ordinary(s, &key, tx);
     }
+    true
 }
 
 pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {

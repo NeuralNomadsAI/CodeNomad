@@ -148,19 +148,58 @@ fn opening_sidecar_replaces_blank_appends_over_workspace_and_never_bleeds_across
         assert!(!crate::preview::is_active_sidecar(&rt.state));
     }
 
-    // 7. Removing a SideCar closes its remaining SideCar tabs.
+    // 7. A removal from any stream closes the SideCar's remaining tabs once the host's list
+    // drops it; tabs of SideCars it still lists stay.
     rt.update(|s, tx| {
-        super::super::tabs::close_sidecar_tabs(s, "docs", tx);
+        crate::settings::seed_host_sidecars_for_test(
+            s,
+            vec![
+                fixture_sidecar("docs", "Docs"),
+                fixture_sidecar("storybook", "Storybook"),
+            ],
+        );
+        crate::workspace::open_sidecar_tab(s, "storybook", tx);
+        assert!(!super::super::tabs::close_unlisted_sidecar_tabs(s, tx));
+        crate::settings::apply_sidecar_event(
+            s,
+            None,
+            codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id: "docs".into() },
+        );
+        assert!(super::super::tabs::close_unlisted_sidecar_tabs(s, tx));
     });
+    let ui = rt.state.workspace.as_ref().unwrap();
     assert!(
-        !rt.state
-            .workspace
-            .as_ref()
-            .unwrap()
-            .entries
+        !ui.entries
             .iter()
             .any(|e| matches!(&e.saved, Tab::SideCar(id) if id == "docs"))
     );
+    assert!(
+        ui.entries
+            .iter()
+            .any(|e| matches!(&e.saved, Tab::SideCar(id) if id == "storybook"))
+    );
+}
+
+#[test]
+fn a_restored_tab_of_a_deleted_sidecar_closes_once_the_host_list_loads() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let mut s = draft_state();
+    s.screen.launcher_mut().unwrap().connection = Some(backend);
+    s.workspace.as_mut().unwrap().entries = vec![
+        entry("tab-0".into(), Tab::Blank),
+        entry("tab-1".into(), Tab::SideCar("deleted".into())),
+    ];
+    s.workspace.as_mut().unwrap().active = 1;
+    let mut rt = runtime(s);
+    rt.update(|s, tx| {
+        // Before a successful read, the tab stays: the SideCar may still exist.
+        assert!(!super::super::tabs::close_unlisted_sidecar_tabs(s, tx));
+        crate::settings::seed_host_sidecars_for_test(s, Vec::new());
+        assert!(super::super::tabs::close_unlisted_sidecar_tabs(s, tx));
+    });
+    let ui = rt.state.workspace.as_ref().unwrap();
+    assert_eq!(ui.entries.len(), 1);
+    assert_eq!(ui.active_key(), "tab-0");
 }
 
 #[test]

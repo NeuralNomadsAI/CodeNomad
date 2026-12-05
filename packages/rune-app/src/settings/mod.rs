@@ -359,6 +359,23 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
         && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
 }
 
+/// The SideCars the host listed in its last successful read, kept current by its events; `None`
+/// until such a read for the current host.
+pub(crate) fn listed_sidecar_ids(s: &State) -> Option<Vec<String>> {
+    let host = sidecar_host(s)?;
+    let prefs = s.settings.shared.borrow();
+    (prefs.sidecars.loaded() && prefs.sidecars.owner() == Some(host.client_id.as_str())).then(
+        || {
+            prefs
+                .sidecars
+                .items()
+                .iter()
+                .map(|i| i.id.clone())
+                .collect()
+        },
+    )
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {
@@ -376,6 +393,19 @@ pub(crate) fn seed_sidecars_for_test(
     items: Vec<codenomad_client::sidecars::SideCar>,
 ) {
     s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+}
+
+#[cfg(test)]
+pub(crate) fn seed_host_sidecars_for_test(
+    s: &mut State,
+    items: Vec<codenomad_client::sidecars::SideCar>,
+) {
+    let owner = sidecar_host(s).expect("a SideCar host").client_id.clone();
+    s.settings
+        .shared
+        .borrow_mut()
+        .sidecars
+        .seed_for_test_with_owner(&owner, items);
 }
 
 pub(crate) fn apply_sidecar_event(
@@ -1123,9 +1153,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
                 crate::preview::on_sidecar_removed(s, Some(&owner), &id);
-                if sidecar_host(s).is_some_and(|host| host.client_id == owner) {
-                    crate::workspace::close_sidecar_tabs(s, &id, tx);
-                }
             }
             _ => {}
         }
