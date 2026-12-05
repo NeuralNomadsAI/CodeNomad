@@ -95,12 +95,29 @@ pub(crate) fn open_popup_fallback(
     request: rune_theme_codenomad::shell::PopupMenuRequest,
     _: &mut Tx,
 ) {
+    s.popup_fallback_frame = s.shell_frame;
     s.popup_fallback = Some(request);
 }
 
 /// The size the shell and its overlays are laid out in.
 fn measure(s: &mut State, bounds @ [_, _, w, h]: [f32; 4], tx: &mut Tx) {
-    let changed = chat::ToolDiffPreferences::layout(s, w)
+    // A rotation or a resize moves every anchor: an in-window menu opened in another frame closes,
+    // as the platform's own pop-ups do. A phone's keyboard only shortens the free area, which the
+    // menu already stays inside, so its height is left out there.
+    let frame = if cfg!(mobile) {
+        [bounds[0], bounds[1], w, 0.0]
+    } else {
+        bounds
+    };
+    s.shell_frame = Some(frame);
+    let closed = s.popup_fallback.is_some()
+        && std::mem::replace(s.popup_fallback_frame.get_or_insert(frame), frame) != frame;
+    if closed {
+        s.popup_fallback = None;
+        tx.resolve_popup_menu(None);
+    }
+    let changed = closed
+        | chat::ToolDiffPreferences::layout(s, w)
         | crate::timeline::preview_window_layout(s, [w, h])
         | shell::notifications::measure_notices(s, bounds, tx)
         | shell::command_palette::measure(s, bounds, tx)
