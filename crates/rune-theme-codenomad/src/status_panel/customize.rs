@@ -163,7 +163,13 @@ pub fn right_panel_header_with_action(
                 .items_center()
                 .border_sides([0.0, 0.0, border, 0.0], edge)
                 .border_layout()
-                .children(trailing_action.map(|btn| row().h(action_h).items_center().child(btn))),
+                .children(trailing_action.map(|btn| {
+                    row()
+                        .key("right-panel-header-trailing")
+                        .h(action_h)
+                        .items_center()
+                        .child(btn)
+                })),
         )
 }
 

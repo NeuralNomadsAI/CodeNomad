@@ -260,7 +260,8 @@ impl App {
         self.inner.lock().unwrap().workspaces.iter().find(|w| w.id.to_string() == id).cloned().ok_or_else(not_found)
     }
     pub fn any_workspace(&self) -> Option<Workspace> {
-        self.inner.lock().unwrap().workspaces.first().cloned()
+        let inner = self.inner.lock().unwrap();
+        inner.workspaces.iter().find(|w| w.status == "ready").or_else(|| inner.workspaces.first()).cloned()
     }
     pub fn note_session_placement_change(&self, session_id: Option<&str>) {
         let mut tracker = self.session_placement.lock().unwrap();

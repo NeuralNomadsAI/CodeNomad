@@ -34,6 +34,7 @@ struct Bridge {
     reattach: bool,
     prefills: Vec<String>,
     shows: Vec<String>,
+    window_wake: Option<codenomad_client::Wake>,
 }
 
 pub(super) struct DetachedWindow {
@@ -64,6 +65,7 @@ impl DetachedWindow {
 #[cfg(not(test))]
 struct FloatingState {
     title: String,
+    pending: Option<(Backend, Package, Vec<(String, String)>)>,
     panel: Option<Panel>,
     lent: Option<Rc<Lent>>,
     session_cell: Rc<RefCell<Option<String>>>,
@@ -77,6 +79,7 @@ impl Default for FloatingState {
     fn default() -> Self {
         Self {
             title: String::new(),
+            pending: None,
             panel: None,
             lent: None,
             session_cell: Rc::new(RefCell::new(None)),
@@ -84,6 +87,23 @@ impl Default for FloatingState {
             _lifetime: Rc::new(()),
             main_wake: None,
         }
+    }
+}
+
+#[cfg(not(test))]
+fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
+    let floating_wake: codenomad_client::Wake = Arc::new(move || wake());
+    state.bridge.lock().unwrap().window_wake = Some(floating_wake.clone());
+    if let Some((backend, package, modules)) = state.pending.take() {
+        let (panel, lent) = build_panel::<FloatingState>(
+            backend,
+            &package,
+            modules,
+            state.session_cell.clone(),
+            &floating_wake,
+        );
+        state.panel = Some(panel);
+        state.lent = Some(lent);
     }
 }
 
@@ -216,6 +236,7 @@ fn open_detached_window(
         reattach: false,
         prefills: Vec::new(),
         shows: Vec::new(),
+        window_wake: None,
     }));
 
     let digest = package.digest.clone();
@@ -230,17 +251,12 @@ fn open_detached_window(
     #[cfg(not(test))]
     let window = {
         let session_cell = Rc::new(RefCell::new(session));
-        let (panel, lent) = build_panel::<FloatingState>(
-            backend,
-            &package,
-            modules,
-            session_cell.clone(),
-            &main_wake,
-        );
+        let window_id = format!("panel-extension-{}", package.id);
         let state = FloatingState {
             title: package.name.clone(),
-            panel: Some(panel),
-            lent: Some(lent),
+            pending: Some((backend, package, modules)),
+            panel: None,
+            lent: None,
             session_cell,
             bridge: bridge.clone(),
             _lifetime: lifetime.clone(),
@@ -248,8 +264,8 @@ fn open_detached_window(
         };
         let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
         let mut spec = settings::spec(win_title, FloatingState::default, render_floating);
+        spec.setup = Some(setup_floating);
         spec.poll = Some(poll_floating);
-        let window_id = format!("panel-extension-{}", package.id);
         Some(rune::open_window(
             rune::WindowSpec::new(&window_id, spec).state(state),
         ))
@@ -293,6 +309,9 @@ pub(super) fn poll_detached(
             b.session = session.clone();
             b.locale = locale;
             b.dark = dark;
+            if let Some(wake) = &b.window_wake {
+                wake();
+            }
             changed = true;
         }
         prefills.append(&mut b.prefills);
