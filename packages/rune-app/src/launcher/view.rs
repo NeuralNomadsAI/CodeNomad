@@ -537,7 +537,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             None,
             row_disabled,
             screen::action_tx(&scope, move |s, tx| {
-                crate::preview::open_sidecar(s, open_target.clone(), tx);
+                crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
             }),
         ));
     }

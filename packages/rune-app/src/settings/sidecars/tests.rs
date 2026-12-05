@@ -153,6 +153,82 @@ fn sse_event_before_initial_load_never_marks_sidecars_loaded() {
     assert!(cache.items().is_empty());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_settled() {
+    let sidecar = |id: &str| SideCar {
+        id: id.into(),
+        name: id.into(),
+        port: 4000,
+        insecure: false,
+        prefix_mode: PrefixMode::Strip,
+        status: SideCarStatus::Running,
+        created_at: "t".into(),
+        updated_at: "t".into(),
+    };
+    let ids = |cache: &SharedSideCars, backend| {
+        cache
+            .listed(backend)
+            .map(|items| items.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
+    };
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut cache = SharedSideCars::default();
+    cache.owner = Some(backend.client_id.clone());
+    let read = |cache: &mut SharedSideCars, seq| {
+        let (tx, rx) = bounded(1);
+        cache.loading = true;
+        cache.flight = Some((LoadStamp::for_backend(&backend, seq), rx));
+        tx
+    };
+
+    // First read: the server answered with "docs" before the removal reached this window.
+    let tx = read(&mut cache, 1);
+    cache.apply_event(WorkspaceEvent::SidecarRemoved { id: "docs".into() });
+    assert_eq!(
+        ids(&cache, &backend),
+        None,
+        "nothing is listed before a read settles"
+    );
+    tx.try_send(LoadOutcome::Loaded(Ok(vec![
+        sidecar("docs"),
+        sidecar("api"),
+    ])))
+    .ok()
+    .unwrap();
+    cache.poll(Some(&backend));
+    assert_eq!(ids(&cache, &backend), Some(vec!["api".into()]));
+
+    // A later read: an older update delivered while it ran never overrides its answer.
+    let tx = read(&mut cache, 2);
+    assert_eq!(
+        ids(&cache, &backend),
+        None,
+        "a pending refresh lists nothing"
+    );
+    let mut older = sidecar("api");
+    older.name = "before the edit".into();
+    cache.apply_event(WorkspaceEvent::SidecarUpdated(older));
+    tx.try_send(LoadOutcome::Loaded(Ok(vec![sidecar("api")])))
+        .ok()
+        .unwrap();
+    cache.poll(Some(&backend));
+    assert_eq!(cache.listed(&backend).unwrap()[0].name, "api");
+
+    // A read from an earlier connection of the host asks for one fresh read.
+    let later = crate::backend::Backend::unauthenticated("http://127.0.0.1:10/").unwrap();
+    assert!(!cache.stale_for(&backend));
+    assert!(cache.stale_for(&later));
+    assert_eq!(ids(&cache, &later), None);
+
+    // A failed refresh lists nothing until the next successful one.
+    let tx = read(&mut cache, 3);
+    tx.try_send(LoadOutcome::Loaded(Err("HTTP 401".into())))
+        .ok()
+        .unwrap();
+    cache.poll(Some(&backend));
+    assert_eq!(ids(&cache, &backend), None);
+}
+
 #[test]
 fn ensure_loaded_parks_after_error_until_forced_or_reset() {
     let mut cache = SharedSideCars::default();

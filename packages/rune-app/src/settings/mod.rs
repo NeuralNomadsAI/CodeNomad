@@ -326,10 +326,12 @@ pub(crate) fn take_pending_sidecar_open(
 }
 
 pub(crate) fn finish_sidecar_open(s: &mut State) {
-    #[cfg(mobile)]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    if let Some(opener) = &s.settings.opener {
+        opener.focus();
+    }
+    #[cfg(any(target_arch = "wasm32", mobile))]
     web::finish_server_open(s);
-    #[cfg(not(mobile))]
-    let _ = s;
 }
 
 pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
@@ -357,6 +359,34 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
         && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
 }
 
+/// The SideCars the authenticated host listed in its last successful read, kept current by its
+/// events; `None` while a read is pending or after a failed one.
+pub(crate) fn listed_sidecar_ids(s: &State) -> Option<Vec<String>> {
+    let host = sidecar_host(s)?;
+    let prefs = s.settings.shared.borrow();
+    if prefs.authentication_required() {
+        return None;
+    }
+    let listed = prefs.sidecars.listed(host)?;
+    Some(listed.iter().map(|i| i.id.clone()).collect())
+}
+
+/// Rereads the host's SideCars once when the last successful read belongs to an earlier
+/// connection, so `listed_sidecar_ids` answers again.
+pub(crate) fn reread_stale_sidecars(s: &State) {
+    // An unverified host fails the read at once, and a failed read that is not parked would retry
+    // every poll: wait for verification.
+    let Some(host) = sidecar_host(s)
+        .filter(|b| b.client.supports("sidecars") && ServerOwner::backend_verified(b))
+    else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() && prefs.sidecars.stale_for(host) {
+        prefs.sidecars.request_fresh_load(Some(host), Some(&s.wake));
+    }
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {
@@ -374,6 +404,19 @@ pub(crate) fn seed_sidecars_for_test(
     items: Vec<codenomad_client::sidecars::SideCar>,
 ) {
     s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+}
+
+#[cfg(test)]
+pub(crate) fn seed_host_sidecars_for_test(
+    s: &mut State,
+    items: Vec<codenomad_client::sidecars::SideCar>,
+) {
+    let host = sidecar_host(s).expect("a SideCar host").clone();
+    s.settings
+        .shared
+        .borrow_mut()
+        .sidecars
+        .seed_read_for_test(&host, items);
 }
 
 pub(crate) fn apply_sidecar_event(

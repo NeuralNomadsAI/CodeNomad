@@ -39,7 +39,9 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     let scope = s.input_scope.clone();
     let dark = layout::dark();
 
-    if let Some(sidecar) = &s.preview.active_sidecar {
+    if super::is_active_sidecar(s)
+        && let Some(sidecar) = &s.preview.active_sidecar
+    {
         let locked_base = sidecar.locked_base_label();
         let native = s.preview.is_native_active();
         let can_back = (native && sidecar.native_can_back) || sidecar.history.can_back();

@@ -73,6 +73,9 @@ pub(crate) struct SharedSideCars {
     last_ok_load: Option<LoadStamp>,
     last_failed_load: Option<LoadStamp>,
     flight: Option<(LoadStamp, Receiver<LoadOutcome>)>,
+    /// Removals received while `flight` runs, replayed on its list: the server may have read it
+    /// before them.
+    flight_events: Vec<codenomad_client::transport::WorkspaceEvent>,
     pending_open: Option<PendingSideCarOpen>,
     uncertain: Option<UncertainSideCarWrite>,
 }

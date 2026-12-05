@@ -84,6 +84,7 @@ impl SharedSideCars {
             self.last_ok_load = None;
             self.last_failed_load = None;
             self.flight = None;
+            self.flight_events.clear();
             self.pending_open = None;
         }
     }
@@ -102,7 +103,29 @@ impl SharedSideCars {
         self.items.retain(|item| item.id != id);
     }
 
+    /// The list of the host's last successful read, kept current by its events, while no read
+    /// is pending and the last one succeeded.
+    pub(crate) fn listed(&self, backend: &crate::backend::Backend) -> Option<&[SideCar]> {
+        (self.loaded && self.flight.is_none() && !self.parked)
+            .then_some(())
+            .and(self.ok_load_seq_for(backend))
+            .map(|_| self.items.as_slice())
+    }
+
+    /// Whether the last successful read belongs to an earlier connection of `backend`'s host and
+    /// none is pending or failed since: one fresh read settles it.
+    pub(crate) fn stale_for(&self, backend: &crate::backend::Backend) -> bool {
+        self.loaded
+            && self.flight.is_none()
+            && !self.parked
+            && self.ok_load_seq_for(backend).is_none()
+    }
+
     pub(crate) fn apply_event(&mut self, event: WorkspaceEvent) -> bool {
+        // Only removals replay: an update may predate the answer, a removed ID never returns.
+        if self.flight.is_some() && matches!(event, WorkspaceEvent::SidecarRemoved { .. }) {
+            self.flight_events.push(event.clone());
+        }
         if !self.loaded {
             return false;
         }
@@ -141,6 +164,7 @@ impl SharedSideCars {
             .is_some_and(|(stamp, _)| !stamp.matches(backend))
         {
             self.flight = None;
+            self.flight_events.clear();
             self.loading = false;
         }
     }
@@ -184,6 +208,7 @@ impl SharedSideCars {
         self.loading = true;
         self.parked = false;
         self.error = None;
+        self.flight_events.clear();
         self.next_load_seq = self.next_load_seq.wrapping_add(1).max(1);
         let seq = self.next_load_seq;
         let (out, rx) = bounded(1);
@@ -239,6 +264,7 @@ impl SharedSideCars {
         });
         if stale {
             self.flight = None;
+            self.flight_events.clear();
             self.loading = false;
             return true;
         }
@@ -247,6 +273,7 @@ impl SharedSideCars {
             Ok(LoadOutcome::Loaded(result)) => {
                 self.flight = None;
                 self.loading = false;
+                let events = std::mem::take(&mut self.flight_events);
                 match result {
                     Ok(items) => {
                         self.items = items;
@@ -254,6 +281,9 @@ impl SharedSideCars {
                         self.parked = false;
                         self.error = None;
                         self.last_ok_load = Some(stamp);
+                        for event in events {
+                            self.apply_event(event);
+                        }
                     }
                     Err(err) => {
                         self.parked = true;
@@ -265,6 +295,7 @@ impl SharedSideCars {
             }
             Err(codenomad_client::TryRecvError::Closed) => {
                 self.flight = None;
+                self.flight_events.clear();
                 self.loading = false;
                 self.parked = true;
                 self.last_failed_load = Some(stamp);
@@ -286,5 +317,16 @@ impl SharedSideCars {
     pub(crate) fn seed_for_test_with_owner(&mut self, owner: &str, items: Vec<SideCar>) {
         self.owner = Some(owner.to_owned());
         self.seed_for_test(items);
+    }
+
+    /// As a successful read from `backend` listing `items`.
+    #[cfg(test)]
+    pub(crate) fn seed_read_for_test(
+        &mut self,
+        backend: &crate::backend::Backend,
+        items: Vec<SideCar>,
+    ) {
+        self.seed_for_test_with_owner(&backend.client_id, items);
+        self.last_ok_load = Some(LoadStamp::for_backend(backend, 1));
     }
 }
