@@ -359,21 +359,16 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
         && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
 }
 
-/// The SideCars the host listed in its last successful read, kept current by its events; `None`
-/// until such a read for the current host.
+/// The SideCars the authenticated host listed in its last successful read, kept current by its
+/// events; `None` while a read is pending or after a failed one.
 pub(crate) fn listed_sidecar_ids(s: &State) -> Option<Vec<String>> {
     let host = sidecar_host(s)?;
     let prefs = s.settings.shared.borrow();
-    (prefs.sidecars.loaded() && prefs.sidecars.owner() == Some(host.client_id.as_str())).then(
-        || {
-            prefs
-                .sidecars
-                .items()
-                .iter()
-                .map(|i| i.id.clone())
-                .collect()
-        },
-    )
+    if prefs.authentication_required() {
+        return None;
+    }
+    let listed = prefs.sidecars.listed(host)?;
+    Some(listed.iter().map(|i| i.id.clone()).collect())
 }
 
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
@@ -400,12 +395,12 @@ pub(crate) fn seed_host_sidecars_for_test(
     s: &mut State,
     items: Vec<codenomad_client::sidecars::SideCar>,
 ) {
-    let owner = sidecar_host(s).expect("a SideCar host").client_id.clone();
+    let host = sidecar_host(s).expect("a SideCar host").clone();
     s.settings
         .shared
         .borrow_mut()
         .sidecars
-        .seed_for_test_with_owner(&owner, items);
+        .seed_read_for_test(&host, items);
 }
 
 pub(crate) fn apply_sidecar_event(

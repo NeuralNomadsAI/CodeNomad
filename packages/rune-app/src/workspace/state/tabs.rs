@@ -212,6 +212,14 @@ pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
 /// stream reported the removal, and for tabs restored from a previous run. A pending or failed
 /// read keeps them.
 pub(super) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
+    let has_sidecar_tab = s.workspace.as_ref().is_some_and(|ui| {
+        ui.entries
+            .iter()
+            .any(|entry| matches!(entry.saved, Tab::SideCar(_)))
+    });
+    if !has_sidecar_tab || busy(s) {
+        return false;
+    }
     let Some(listed) = crate::settings::listed_sidecar_ids(s) else {
         return false;
     };
@@ -228,13 +236,19 @@ pub(super) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
                 .collect()
         })
         .unwrap_or_default();
-    if keys.is_empty() || busy(s) {
-        return false;
-    }
+    let tabs = |s: &State| {
+        s.workspace.as_ref().map_or(0, |ui| {
+            ui.entries
+                .iter()
+                .filter(|entry| matches!(entry.saved, Tab::SideCar(_)))
+                .count()
+        })
+    };
+    let before = tabs(s);
     for key in keys {
         close_ordinary(s, &key, tx);
     }
-    true
+    tabs(s) != before
 }
 
 pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
