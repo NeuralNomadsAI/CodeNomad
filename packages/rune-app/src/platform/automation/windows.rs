@@ -26,7 +26,7 @@ pub(crate) fn secondary<S: 'static>(id: &str, spec: AppSpec<S>) -> WindowSpec<S>
     let bridge = Arc::new(AutomationBridge::new(id.to_owned(), spec.title));
     let focus = bridge.clone();
     let mut registration = None;
-    WindowSpec::new(id, spec)
+    rune_theme_codenomad::shell::window(WindowSpec::new(id, spec))
         .map_app(|app| attach_compositor(app, &bridge))
         .on_window_focus(move |event| focus.set_focused(event.focused()))
         .on_ready(move |handle| {

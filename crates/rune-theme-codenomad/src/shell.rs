@@ -200,16 +200,29 @@ pub fn app<S: 'static>(
         .on_close_request(close_request)
         .on_close(closing)
         .on_quit(closing);
-    // The web app draws its text with `-webkit-font-smoothing: antialiased`, which Rune's `Off`
-    // reproduces; Rune's macOS default (`On`) grows glyph outlines and reads bolder and brighter.
-    if rune::FontSmoothing::default() == rune::FontSmoothing::On {
-        app = app.font_smoothing(rune::FontSmoothing::Off);
+    if let Some(mode) = text_smoothing() {
+        app = app.font_smoothing(mode);
     }
     if native_chrome {
         native_locale(locale);
         app = app.titlebar(rune::Titlebar::new(titlebar_height()));
     }
     app
+}
+
+/// The glyph smoothing CodeNomad's windows draw with, where it differs from Rune's default. The
+/// web app draws its text with `-webkit-font-smoothing: antialiased`, which Rune's `Off`
+/// reproduces; Rune's macOS default (`On`) grows glyph outlines and reads bolder and brighter.
+pub fn text_smoothing() -> Option<rune::FontSmoothing> {
+    (rune::FontSmoothing::default() == rune::FontSmoothing::On).then_some(rune::FontSmoothing::Off)
+}
+
+/// A separate window drawing its text as the app's main window does.
+pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
+    match text_smoothing() {
+        Some(mode) => spec.font_smoothing(mode),
+        None => spec,
+    }
 }
 
 pub fn native_locale(locale: &'static str) {
@@ -933,11 +946,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_draws_without_macos_smoothing_dilation_as_the_web_app_does() {
+    fn the_app_configures_macos_text_smoothing_as_the_web_app_draws_it() {
+        // The web app's `-webkit-font-smoothing: antialiased` is Rune's `Off` on macOS; other
+        // platforms keep Rune's default.
+        let expected = if cfg!(target_os = "macos") {
+            rune::FontSmoothing::Off
+        } else {
+            rune::FontSmoothing::default()
+        };
         let spec = AppSpec::new("CodeNomad", (320.0, 200.0), || (), |_, _| rune::el());
         let rt = app(spec, |_, _| CloseResponse::Close, |_, _| {}, false, "en")
             .headless_runtime((320.0, 200.0), rune::Env::new(true, 1.0));
-        assert_ne!(rt.font_smoothing(), rune::FontSmoothing::On);
+        assert_eq!(rt.font_smoothing(), expected);
     }
 
     #[test]

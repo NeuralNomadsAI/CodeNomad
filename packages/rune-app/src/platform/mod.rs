@@ -736,7 +736,10 @@ pub fn preferences_save_warning(
         view,
     );
     // A normal close can open an acknowledgement after Rune hides the originating window.
-    rune::open_window(rune::WindowSpec::new("settings-save-warning", spec).state(locale));
+    rune::open_window(
+        rune_theme_codenomad::shell::window(rune::WindowSpec::new("settings-save-warning", spec))
+            .state(locale),
+    );
 }
 #[cfg(feature = "test-support")]
 pub fn synthetic_scene() -> bool {
