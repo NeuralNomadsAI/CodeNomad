@@ -21,6 +21,8 @@ Row actions include **Copy path** and, where the client supports opening backend
 
 Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show diagram** to preview the current draft; Save remains explicit. The same [Mermaid formats and limits](conversations.md#mermaid) apply.
 
+Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source** to edit and **Preview HTML** to see the current draft. The preview stays offline: it loads no external or sibling files, and links inside it do not leave the page.
+
 ## Edit source and save safely {#edit-save}
 
 1. Open a Workspace text file with its eye action.
@@ -45,6 +47,7 @@ Reader replacement and closure affect only the current project tab. Duplicate ta
 | Content | Available behavior |
 | --- | --- |
 | Workspace text, including Markdown source | Editable with explicit Save |
+| Workspace `.html` / `.htm` | Offline rendered preview; **Show source** edits |
 | Workspace image | Read-only image preview |
 | Other binary content | Read-only unavailable-preview fallback |
 | Changes/Commits text diff | Read-only comparison, not an editor for either side |

@@ -111,7 +111,7 @@ export function loadInstanceProjectMetadata(instance: Instance, options?: { forc
   const signal = options?.signal ? AbortSignal.any([attachment, options.signal]) : attachment
   if (signal.aborted) return Promise.resolve()
   const client = instance.client
-  if (!client) return Promise.resolve()
+  if (!client?.location?.get) return Promise.resolve()
   const currentMetadata = getInstanceMetadata(instance.id) ?? instance.metadata
   if (!options?.force && currentMetadata && "project" in currentMetadata) return Promise.resolve()
 
@@ -119,7 +119,8 @@ export function loadInstanceProjectMetadata(instance: Instance, options?: { forc
   const pending = pendingProjectMetadataRequests.get(instance.id)
   if (pending?.client === client && pending.signal === signal && pending.generation === generation) return pending.promise
   const request = { client, generation, signal, promise: Promise.resolve() as Promise<void> }
-  request.promise = client.location.get({ location: { directory: instance.folder } }, { signal })
+  request.promise = Promise.resolve()
+    .then(() => client.location.get({ location: { directory: instance.folder } }, { signal }))
     .then((location) => {
       if (signal?.aborted || pendingProjectMetadataRequests.get(instance.id) !== request
         || getInstanceMetadataGeneration(instance.id) !== generation) return

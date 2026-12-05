@@ -472,6 +472,8 @@ test("failed inventory recovery composes with restore cancellation and user open
       assert.equal([...a.state.requests, ...b.state.requests].some(request => /location.*(?:evict|delete)/i.test(request.path)), false)
       expectedAborts.add("GET /api/backends/a/api/events"); expectedAborts.add("GET /api/backends/b/api/events")
       await page.evaluate(() => (window as any).registryFixture.dispose())
+      const abortDeadline = Date.now() + 2000
+      while (expectedAborts.size > 0 && Date.now() < abortDeadline) await new Promise(resolve => setTimeout(resolve, 20))
       await page.close()
       assert.deepEqual(errors, []); assert.deepEqual(failures, [])
       assert.deepEqual([...expectedAborts], [])
@@ -529,6 +531,8 @@ test("failed inventory recovery composes with restore cancellation and user open
         expectedAborts.add("GET /api/backends/a/api/events"); expectedAborts.add("GET /api/backends/b/api/events")
       }
       await page.evaluate(() => (window as any).registryFixture.dispose())
+      const abortDeadline = Date.now() + 2000
+      while (expectedAborts.size > 0 && Date.now() < abortDeadline) await new Promise(resolve => setTimeout(resolve, 20))
       await page.close()
       assert.deepEqual(errors, []); assert.deepEqual(failures, []); assert.deepEqual([...expectedAborts], [])
       assert.equal(aborts.filter(key => key === "GET /api/backends/a/api/workspaces").length, 1)

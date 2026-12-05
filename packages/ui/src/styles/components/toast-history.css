@@ -21,6 +21,7 @@
   width: min(380px, calc(100vw - var(--space-md) * 2));
   max-height: calc(100dvh - var(--chrome-height) - var(--space-lg));
   box-shadow: var(--popover-shadow);
+  user-select: text;
   animation: toast-history-open 0.15s ease-out;
 }
 

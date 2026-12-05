@@ -49,29 +49,34 @@ page, including the locale directory.
 ## Release links and generated blocks
 
 `docs/help/downloads.json` (untranslated, read from this repository even with
-`--content`) lists the stable release assets in display order, Tauri first: each
-entry has `id`, `platform` (`windows`/`macos`/`linux`), `host` (`tauri`/`electron`),
-`arch` (`x64`/`arm64`) and an asset-name `template` with one `{version}` (the tag
-without its `v`). Templates must match the real asset names of a published release.
+`--content`) lists the stable release assets in display order across Tauri,
+Electron and Rune: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
+`host` (`tauri`/`electron`/`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
+`template` with one `{version}` (the tag's `MAJOR.MINOR.PATCH`). Templates must
+match the real asset names of a published release.
 
 `[label](release:<id>)` links to that asset. With release data the link is the
 exact download URL followed by `<span class="download-size">`, decimal megabytes
-formatted for the page locale; without release data (local and pull-request builds)
-every release link opens `releases/latest` without a size. An id missing from
-`downloads.json` is an `unknown-release-asset` problem.
+formatted for the page locale; without release data (local and pull-request builds,
+or before a stable `rune-v*` release is published for Rune entries) Tauri/Electron
+links open `releases/latest` and Rune links open `releases` without a size. An id
+missing from `downloads.json` is an `unknown-release-asset` problem.
 
 A directive is a top-level paragraph containing only `{{name}}`; the builder
 replaces it with generated HTML that has no headings and never becomes the meta
-description. `{{release}}` renders a `release-line` paragraph from the
-`release.published` chrome string (version and a long UTC date for the page locale)
-or, without release data, `release.unavailable` linked to the latest release.
+description. `{{release}}` renders a `release-line` paragraph from
+`release.published` (and `release.publishedRune` ahead of it when a stable Rune
+release is resolved) or, without release data, `release.unavailable` linked to
+the latest release.
 `{{download-button}}` is allowed only on `download.md` (elsewhere `misplaced-directive`)
 and makes that page load `help-download.js` (see below). It renders a hidden
 `div.download-primary` holding one hidden `data-download-os` block per target
 (`windows`, `macos`, `linux`, `mobile`), each with its final `a.download-main` label and
-href: the Tauri Windows x64, macOS arm64 and Linux x64 assets from `downloads.json`
-with a detail line and size, a secondary Intel Mac link (macOS x64), and `mobile.html`
-for phones and tablets. Without release data the desktop targets open `releases/latest`.
+href: the Rune Windows x64, macOS arm64 and Linux x64 assets from `downloads.json`
+when resolved (falling back to the matching Tauri assets if no stable `rune-v*`
+release is resolved) with a detail line and size, a secondary Intel Mac link
+(macOS x64), and `mobile.html` for phones and tablets. Without release data the
+desktop targets open `releases/latest`.
 Labels are the `download.*` chrome strings; search excerpts omit the hidden block.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
 `<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
@@ -100,15 +105,17 @@ A paragraph containing nothing but one link to a help page (`[Download CodeNomad
 gets `class="action"` and renders as the accent button, full width under 720px. Only
 the home page uses one; write such a lone link elsewhere only for a primary call to action.
 
-Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } } }`,
+Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } }, rune?: { tag, version, publishedAt, assets } }`,
 passed as `buildHelp({ release })` or `--release <file>`; the builder never makes
-network requests. It revalidates the data and throws on any deviation: exactly
-these keys, a `vMAJOR.MINOR.PATCH` tag with `version` equal to it without `v`, a
-real UTC timestamp, exactly the `downloads.json` ids, each URL equal to
+network requests. It revalidates the data and throws on any deviation: exact
+stream keys, a `vMAJOR.MINOR.PATCH` tag for Tauri/Electron assets and (when
+present) a `rune-vMAJOR.MINOR.PATCH` tag for Rune assets with each `version`
+equal to its `MAJOR.MINOR.PATCH`, valid UTC timestamps, exact stream
+`downloads.json` ids, each URL equal to
 `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/<tag>/<asset>`
 with URI-encoded components, and safe positive integer sizes. Version, date and
 size are escaped before they fill chrome templates. Tests use the offline fixture
-`scripts/fixtures/help-release.json` (v1.0.0) and fail if `fetch` is called.
+`scripts/fixtures/help-release.json` (`v1.0.0` + `rune-v1.2.1`) and fail if `fetch` is called.
 
 ## Funding channels
 
@@ -261,23 +268,25 @@ labelled Clear button retains its 44px touch target.
 Pages is enabled with **GitHub Actions** as the source at
 **https://codenomad.neuralnomadsai.org/**.
 
-`.github/workflows/help-pages.yml` runs on `dev` pushes, manual runs, pull requests
-and every completed **Release Binaries** run (`release.yml`, pushes to `main`), so a
-new stable release republishes the download links. It deploys only from `dev`
-(pushes, manual runs from `dev` and accepted release events, whose `github.ref` is
-the default branch). Help sources, screenshots, images, help scripts, the
+`.github/workflows/help-pages.yml` runs on `main` pushes, manual runs, pull requests
+and completed **Release Binaries** (`release.yml`, pushes to `main`) and
+**Rune Stable Release** (`rune-release.yml`, runs on `rust`/`dev`/`main`) runs,
+so a new stable release in either stream republishes the download links. It deploys only from `main`
+(pushes to `main`, manual runs from `main` and accepted release events, which always check out
+`main`). Help sources, screenshots, images, help scripts, the
 `scripts/fixtures/help-*.json` fixtures, shared URL module, manifests/lockfile and
 `.node-version` trigger the push and pull-request runs. No extra hosting secret is needed.
 
-- A release event is accepted only when that run succeeded and ran for a `push` to
-  `main` of this repository; the job gate is checked before checkout. Accepted
-  events check out the trusted `dev` sources; never use the release run's commit
+- A release event is accepted only when that run succeeded in this repository and
+  either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**
+  on `rust`, `dev` or `main` (`workflow_dispatch` or `push`); the job gate is checked before checkout. Accepted
+  events check out the trusted `main` sources; never use the release run's commit
   (`head_sha`) or artifacts.
 - The build job has `contents: read` and a checkout without persisted credentials;
   only the resolver step receives `GH_TOKEN: ${{ github.token }}`. Deployment alone
   has `pages: write` and `id-token: write`.
 - One workflow-level `help-pages-production` concurrency group serializes checkout,
-  resolution, build and deployment for every `dev` run without cancelling the one in
+  resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
 - Pull requests run `npm run test:help` and build without release data, skipping
@@ -289,23 +298,26 @@ when `GITHUB_ACTIONS` is `true` and `GH_TOKEN` is set, so a local build cannot r
 the API; locally, omit `--release` or pass the fixture. It lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and
 follows a `Link` `rel="next"` only to `https://api.github.com` release listings of
-this repository. `selectRelease(releases, downloads)` is pure. Only non-draft,
-non-prerelease `vMAJOR.MINOR.PATCH` tags are candidates. It rejects malformed
+this repository. `selectRelease(releases, downloads)` is pure. Non-draft,
+non-prerelease `vMAJOR.MINOR.PATCH` tags supply Tauri/Electron assets and
+`rune-vMAJOR.MINOR.PATCH` tags supply Rune assets. It rejects malformed
 entries or assets, a candidate's invalid `published_at`, duplicate candidate tags
-and duplicate asset names, orders candidates by `published_at` and picks the
-newest where each `downloads.json` asset is exactly one
+and duplicate asset names, orders each stream by `published_at` and picks the
+newest where each stream asset in `downloads.json` is exactly one
 `uploaded` asset with a positive size at the expected download URL. Newer stable
 releases still missing assets (a release exists before its uploads finish) produce a
 `::notice::` naming the missing files, and the previous complete release is used.
+The Rune stream is optional until a complete `rune-v*` release exists: omitting
+`rune` keeps Tauri/Electron publishing working without failing the build.
 API, authentication, pagination or validation failures and the absence of any
-complete release exit nonzero with an `::error::`: the build fails and the previously
+complete `vMAJOR.MINOR.PATCH` release exit nonzero with an `::error::`: the build fails and the previously
 published site stays live. The written file is revalidated with `validateRelease`
 before the resolver exits successfully. It reads release metadata only; never add
 binary downloads to it.
 
-Tests run the resolver offline against trimmed recordings of the real listing,
+Tests run the resolver offline against trimmed recordings of the release listing,
 `scripts/fixtures/help-release-api-page1.json` and `help-release-api-page2.json`,
-with an injected fake `fetch`; the recorded `v1.0.0` must resolve
+with an injected fake `fetch`; the recorded `v1.0.0` and `rune-v1.2.1` must resolve
 exactly to `scripts/fixtures/help-release.json`. A workflow test parses
 `help-pages.yml` and checks the trigger, gate, permissions, token scope, concurrency
 and pull-request path.

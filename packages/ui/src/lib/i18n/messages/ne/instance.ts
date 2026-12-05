@@ -344,6 +344,7 @@ export const instanceMessages = {
   "instanceShell.filesShell.toast.copyPathSuccess": "मार्ग प्रतिलिपि गरियो",
   "instanceShell.filesShell.toast.copyPathError": "मार्ग प्रतिलिपि गर्न असफल भयो",
   "instanceShell.filesShell.previewMarkdown": "Markdown पूर्वावलोकन",
+  "instanceShell.filesShell.previewHtml": "HTML पूर्वावलोकन",
   "instanceShell.filesShell.showSource": "स्रोत देखाउनुहोस्",
   "instanceShell.filesShell.enableWordWrap": "Word wrap सक्षम गर्नुहोस्",
   "instanceShell.filesShell.disableWordWrap": "Word wrap अक्षम गर्नुहोस्",

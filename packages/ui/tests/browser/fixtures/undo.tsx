@@ -72,6 +72,15 @@ const client: any = {
     },
   },
   model: { default: async () => model },
+  experimental: {
+    session: {
+      wait: async () => {
+        waitCalls++
+        await new Promise<void>(resolve => { settle = resolve })
+        native.active = false
+      },
+    },
+  },
   message: { list: async ({ cursor }: { cursor?: string }) => cursor
     ? { data: [], cursor: {} }
     : { data: [...native.messages].reverse(), cursor: { next: "terminal" } } },

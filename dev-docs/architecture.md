@@ -93,6 +93,18 @@ through `/api/workspaces/:id/sessions/:sessionId/permission-mode`. `ui/remote-ui
 before downloading: older servers keep their cached or bundled interface and expose
 the server-upgrade status. `ui/__tests__/remote-ui.test.ts` covers both sides of this boundary.
 
+A newer interface downloads and installs before the listeners start. The download
+is bounded to 30 seconds in total, and the install reports progress for every
+downloaded, hashed or extracted chunk and for every archive entry: 30 seconds
+without progress abandon it (`installIdleTimeoutMs`), remove the partial bundle
+and keep the cached or bundled interface with a warning. Each entry is read in
+full and a deflated entry inflates in one step bounded by the size the archive
+declares; a mismatched size rejects the install. The idle timer is referenced, so
+a step that lost its wake-up holds the process open until the install gives up.
+`shutdown.ts` `guardIncompleteStartup` covers the rest of startup: a drained event
+loop before `main` completes logs the interrupted phase and exits with status 1,
+where a clean stop exits with status 0.
+
 ## Client And Events
 
 `packages/ui/src/lib/sdk-manager.ts` uses `OpenCode.make()` and caches generated Promise clients by instance proxy path. `packages/ui/src/stores/opencode-client.ts` is the root-client authority; native directory/location fields select the worktree.
@@ -385,7 +397,6 @@ Run `node --import tsx packages/ui/tests/contracts/backend-async-inventory.ts > 
 | `components/mission-selected-actions.tsx` | P | onAdmitted; missionStore.refresh; briefing.ask | Selected Mission view predicate; delegated map/admission/action owner. |
 | `components/tool-call.tsx` | P+DOM | tool header/IO copy; action-menu callbacks; speech toggle/playback | Delegated useSpeech operation owns synthesis; selected tool/header callback owns action; clipboard/renderer/cache/focus stays view-local. |
 | `components/tool-call/output-images.tsx` | P+V | mounted tool image source resolution | Instance/source accessor delegates HTTP, attachment checks and object URL release to createMediaSource; image loading/error presentation remains element-owned. |
-| `components/opencode-setup.tsx`, `components/settings/opencode-update-card.tsx` | C | refreshOpenCodeSetup | Local setup/bootstrap client with setup generation/current predicate. |
 | `components/locale-selector.tsx`, `components/settings/advanced-settings-section.tsx`, `components/settings/chat-settings-section.tsx` | C | updatePreferences | Storage client persists locale, advanced and chat settings. |
 | `components/settings/image-settings-card.tsx`, `components/settings/websearch-settings-card.tsx` | P+C | settings.save | Delegated settings captureBackendOperation/current; durable submitted settings mutation. |
 | `components/settings/saved-remote-servers-card.tsx` | C | connectSavedServer | Delegated probe/proxy/native handoff attempt with retained local client. |
@@ -427,7 +438,6 @@ Run `node --import tsx packages/ui/tests/contracts/backend-async-inventory.ts > 
 | `components/settings/remote-control-settings-section.tsx` | C | load/refresh/poll; start/stop/previews; pairing/create/copy/revoke | Retained local server administration client; view cleanup/current polling state; durable device/control mutations. |
 | `components/settings/sidecars-settings-section.tsx` | C | create/delete SideCar | Retained local SideCar API client; durable server mutation and SideCar reload. |
 | `components/settings/sidecars-direct-https-card.tsx` | C | read serving-backend metadata; set host SideCar HTTPS opt-in | Serving-backend local-request metadata gates the card; the local server preference document queue owns its mutation. Project-backend selection leaves this host-only control unchanged. |
-| `components/settings/opencode-setup-panel.tsx` | C | install/start/restart/reload; explicit check | Local setup client and component lifetime; explicit maintenance retains dialog ownership. |
 | `components/settings/preferences-project-context.ts` | A | backend admission; owner workspace list; coalesced project refresh | Qualified instance key and durable server identity; captureBackendOperation plus view/controller/epoch/disposed/current; scheduler callback signal. Missing and replacement owners stay inactive. |
 | `components/settings/usage-settings-section.tsx` | A | load; owner discovery/cached usage/fresh usage; coalesced event refresh | captureBackendOperation, epoch/disposed/current and signal; verified owner/identity/connection tuple and freshEpoch fence. |
 | `components/settings/useImageSettings.ts` | A+C | load/mutate settings | Captured backend API and raw workspace ID; captureBackendOperation, effect controller/disposed/current, revision and reading/writing/trailing lane; HTTP carries operation.signal; submitted write retains client, publication/follow-up uses A. |

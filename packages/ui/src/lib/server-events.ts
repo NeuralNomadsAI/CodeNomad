@@ -268,12 +268,16 @@ export class ServerEvents {
 
     logSse("event batch", { size: events.length })
     const generation = this.connectGeneration
-    solidBatch(() => {
-      for (const event of events) {
-        if (this.disposed || generation !== this.connectGeneration) break
-        this.dispatch(event)
-      }
-    })
+    try {
+      solidBatch(() => {
+        for (const event of events) {
+          if (this.disposed || generation !== this.connectGeneration) break
+          this.dispatch(event)
+        }
+      })
+    } catch (error) {
+      log.error("Failed to dispatch event", error)
+    }
   }
 
   private enqueueBatch(events: WorkspaceEventPayload[]) {

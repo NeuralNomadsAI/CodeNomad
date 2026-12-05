@@ -60,7 +60,7 @@ test("macOS leaves menus and window controls native and puts app actions in the 
       assert.ok(button.y >= tabBar.y && button.y + button.height <= tabBar.y + tabBar.height, `${name} fits in the tab bar`)
     }
     const actionsBox = (await actions.boundingBox())!
-    assert.ok(actionsBox.x + actionsBox.width > WIDTH - 8, "the actions end the bar")
+    assert.ok(actionsBox.x + actionsBox.width >= WIDTH - 8 && actionsBox.x + actionsBox.width <= WIDTH, "the actions end the bar")
 
     await actions.getByRole("button", { name: "Notification History", exact: true }).click()
     const panel = (await page.locator(".toast-history-panel").boundingBox())!

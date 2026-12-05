@@ -68,6 +68,7 @@ import {
 import { clearSelectedSession, createSession, executeCustomCommand, getDefaultModel, providers, runShellCommand, sendMessage, setActiveParentSession, updateSessionModel } from "../../stores/sessions"
 import { beginGesture, getSessionSurface } from "../../stores/session-surface"
 import { addAttachment, clearAttachments, getAttachments, removeAttachment } from "../../stores/attachments"
+import { HeldSendCancelled } from "../../stores/held-sends"
 
 import type { LayoutMode } from "./shell/types"
 import {
@@ -996,7 +997,8 @@ const InstanceShell2: Component<InstanceShellProps> = (props) => {
       await submit(session.id)
       if (!operation.current()) throw new DOMException("Backend detached", "AbortError")
     } catch (error) {
-      if (!operation.current()) throw error
+      // Removed by the user from its transcript row: nothing to restore.
+      if (!operation.current() || error instanceof HeldSendCancelled) throw error
       if (draft) {
         const api = sessionPromptApis()[session.id]
         if ((!api || !api.getPromptText()) && getAttachments(props.instance.id, session.id).length === 0) {

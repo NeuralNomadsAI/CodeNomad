@@ -7,7 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { runProbe } from "./panel-extension-native-probe.mjs"
+import { runProbe, runPreviewProbe } from "./panel-extension-native-probe.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const workspace = path.join(root, "packages/tauri-app")
@@ -23,7 +23,7 @@ assert.equal(build.status, 0, build.stdout + build.stderr)
 const apiVersion = process.argv.includes("--api4") ? 4 : process.argv.includes("--api3") ? 3 : process.argv.includes("--api2") ? 2 : 1
 const executable = path.join(target, "debug", `codenomad-panel-extension-fixture${process.platform === "win32" ? ".exe" : ""}`)
 const engine = { win32: "WebView2", darwin: "WKWebView", linux: "WebKitGTK" }[process.platform] ?? process.platform
-const summary = await runProbe({ host: `Tauri/${engine}`, apiVersion, launch: async url => {
+const launch = async url => {
   const profile = await mkdtemp(path.join(os.tmpdir(), "opencode-panel-native-"))
   try {
     // One host per mode, alive long enough for the frame report and the leak grace period.
@@ -39,5 +39,7 @@ const summary = await runProbe({ host: `Tauri/${engine}`, apiVersion, launch: as
     // WebView2 releases its child-process lock shortly after the host exits.
     await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   }
-} })
-console.log(JSON.stringify(summary, null, 2))
+}
+const summary = await runProbe({ host: `Tauri/${engine}`, apiVersion, launch })
+const preview = await runPreviewProbe({ host: `Tauri/${engine}`, launch })
+console.log(JSON.stringify({ ...summary, preview }, null, 2))

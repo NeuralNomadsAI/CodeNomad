@@ -98,6 +98,17 @@ export function mergeUpdater(fragments, assets, { repository, tag }) {
   return { version: fragments[0].version, platforms }
 }
 
+// Draft releases return 404 from /releases/tags/{tag}; resolve the numeric id via gh release view first.
+export function fetchRelease(repository, tag, exec = execFileSync) {
+  const { databaseId } = JSON.parse(
+    exec("gh", ["release", "view", tag, "--repo", repository, "--json", "databaseId"], { encoding: "utf8" }),
+  )
+  if (!Number.isSafeInteger(databaseId) || databaseId <= 0) {
+    throw new Error(`Invalid GitHub release id for tag ${tag}`)
+  }
+  return JSON.parse(exec("gh", ["api", `repos/${repository}/releases/${databaseId}`], { encoding: "utf8" }))
+}
+
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [mode, argument] = process.argv.slice(2)
@@ -115,7 +126,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       // A rebuilt tag must not keep a manifest that pairs the replaced payloads
       // with their previous signatures; publication writes a fresh one. Releases
       // built before signatures moved into the manifest also carried .sig assets.
-      const release = JSON.parse(execFileSync("gh", ["api", `repos/${repository}/releases/tags/${encodeURIComponent(tag)}`], { encoding: "utf8" }))
+      const release = fetchRelease(repository, tag)
       for (const stale of ["latest.json", `${fragment.asset}.sig`]) {
         if (release.assets.some((asset) => asset.name === stale)) {
           execFileSync("gh", ["release", "delete-asset", tag, stale, "--repo", repository, "--yes"], { stdio: "inherit" })
@@ -128,7 +139,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const fragments = readdirSync(argument).filter((file) => file.endsWith(".json"))
       .map((file) => JSON.parse(readFileSync(join(argument, file))))
     const signed = fragments.some((entry) => entry.signed)
-    const assets = signed ? JSON.parse(execFileSync("gh", ["api", `repos/${repository}/releases/tags/${encodeURIComponent(tag)}`], { encoding: "utf8" })).assets : []
+    const assets = signed ? fetchRelease(repository, tag).assets : []
     const manifest = mergeUpdater(fragments, assets, { repository, tag })
     if (manifest) {
       const path = join(argument, "latest.json")

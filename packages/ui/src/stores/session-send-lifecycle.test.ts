@@ -7,6 +7,7 @@ import { addInstance, removeInstance } from "./instances.ts"
 import { messageStoreBus } from "./message-v2/bus.ts"
 import { isConversationModeEnabled, toggleConversationMode } from "./conversation-speech.ts"
 import { sendMessage } from "./session-actions.ts"
+import { HeldSendCancelled, cancelHeldSend, chooseHeldSendDelivery, heldSendDelivery } from "./held-sends.ts"
 import { handleNativeSessionEvent, handleSessionError } from "./session-events.ts"
 import { clearInstanceDeletedSessionAuthority, sessions, setSessions } from "./session-state.ts"
 import { partHasRenderableText } from "../types/message.ts"
@@ -160,6 +161,112 @@ describe("optimistic send lifecycle", () => {
       }
     })
   }
+
+  it("cancels or queues a send while CodeNomad still holds it", async () => {
+    const instanceId = "send-held"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const requests: { id: string; delivery?: string; resume?: boolean }[] = []
+    const cleanup = setup(instanceId, sessionId, async input => {
+      requests.push(input)
+      return { id: input.id }
+    }, { put: async () => instructions, remove: async () => instructions })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const first = sendMessage(instanceId, sessionId, "first")
+      const second = sendMessage(instanceId, sessionId, "second")
+      const [firstId, secondId] = store.getSessionMessageIds(sessionId)
+      assert.equal(heldSendDelivery(instanceId, secondId), "steer")
+      store.trimSessionMessages(sessionId, 1)
+      assert.deepEqual(store.getSessionMessageIds(sessionId), [firstId, secondId], "held rows take no loaded row's place")
+
+      // The second send waits behind the first: cancelling it settles at once.
+      cancelHeldSend(instanceId, secondId)
+      await assert.rejects(second, HeldSendCancelled)
+      assert.equal(store.getMessage(secondId), undefined)
+
+      // The end of an earlier turn does not fail a prompt that has not reached it.
+      store.failPendingSends(sessionId)
+      assert.equal(store.getMessage(firstId)?.status, "sending")
+
+      // The first is held in its context writes: queueing it changes what OpenCode receives.
+      chooseHeldSendDelivery(instanceId, firstId, "queue")
+      release()
+      await first
+      assert.deepEqual(requests.map(({ id, delivery, resume }) => ({ id, delivery, resume })),
+        [{ id: firstId, delivery: "queue", resume: false }])
+      assert.equal(store.getMessage(firstId), undefined, "OpenCode's inbox item replaces the optimistic row")
+      assert.equal(heldSendDelivery(instanceId, firstId), undefined)
+    } finally {
+      release()
+      cleanup()
+    }
+  })
+
+  it("keeps a cancelled send's in-flight context write ahead of the next send", async () => {
+    const instanceId = "send-held-order"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const calls: string[] = []
+    let blocked = true
+    const write = async (name: string): Promise<undefined> => {
+      calls.push(name)
+      if (blocked) await instructions
+      return undefined
+    }
+    const cleanup = setup(instanceId, sessionId, async input => {
+      calls.push(`prompt:${input.text}`)
+      return { id: input.id }
+    }, { put: async input => write(`put:${input.key}`), remove: async input => write(`remove:${input.key}`) })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const first = sendMessage(instanceId, sessionId, "first")
+      const [firstId] = store.getSessionMessageIds(sessionId)
+      while (!calls.length) await new Promise<void>(resolve => setImmediate(resolve))
+      // Cancelled while its first context write is in flight.
+      cancelHeldSend(instanceId, firstId)
+      await assert.rejects(first, HeldSendCancelled)
+      const second = sendMessage(instanceId, sessionId, "second")
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(calls.length, 1, "the next send waits for the cancelled send's write")
+      blocked = false
+      release()
+      await second
+      assert.equal(calls.filter(call => call === "put:codenomad.session-placement").length, 1, "the cancelled send starts no further write")
+      assert.deepEqual(calls.filter(call => call.startsWith("prompt:")), ["prompt:second"])
+    } finally {
+      release()
+      cleanup()
+    }
+  })
+
+  it("shows a held queued send and lets a steer chosen on its row win over admission", async () => {
+    const instanceId = "send-held-choice"
+    const sessionId = "session"
+    let release!: () => void
+    const instructions = new Promise<undefined>(resolve => { release = () => resolve(undefined) })
+    const requests: { delivery?: string }[] = []
+    const cleanup = setup(instanceId, sessionId, async input => {
+      requests.push(input)
+      return { id: input.id }
+    }, { put: async () => instructions, remove: async () => instructions })
+    try {
+      const store = messageStoreBus.getOrCreate(instanceId)
+      const sending = sendMessage(instanceId, sessionId, "queued", [], { pendingDelivery: "queue", delivery: () => "queue" })
+      const [messageId] = store.getSessionMessageIds(sessionId)
+      assert.equal(heldSendDelivery(instanceId, messageId), "queue")
+      chooseHeldSendDelivery(instanceId, messageId, "steer")
+      release()
+      await sending
+      assert.equal(requests[0]?.delivery, "steer")
+      assert.equal(store.getMessage(messageId)?.status, "sent")
+    } finally {
+      release()
+      cleanup()
+    }
+  })
 
   it("sends the message when voice instruction sync fails", async () => {
     const instanceId = "send-voice-failure"

@@ -31,6 +31,7 @@ import { serializeSessionAction } from "./session-action-queue"
 import { beginGesture } from "./session-surface"
 import { activeSessionId } from "./session-selection-state"
 import { capturePromptAcknowledgement } from "./session-prompt-ack"
+import { HeldSendCancelled, holdSend, releaseSend, untilCancelled } from "./held-sends"
 
 const log = getLogger("actions")
 const technicalPartUpdates = new Map<string, { signal: AbortSignal; running: Promise<void> }>()
@@ -39,12 +40,16 @@ function admitSessionAction<T>(
   instanceId: string,
   sessionId: string,
   action: (signal: AbortSignal, dispatched: () => void) => Promise<T>,
-  options?: { optimisticGeneration?: boolean },
+  options?: { optimisticGeneration?: boolean; cancelled?: AbortSignal },
 ): Promise<T> {
   return serializeSessionAction(instanceId, sessionId, async (signal) => {
+    // A send cancelled before dispatch never starts, or rolls its admission back at once.
+    options?.cancelled?.throwIfAborted()
     const admission = options?.optimisticGeneration === false
       ? undefined
       : beginSessionGenerationAdmission(instanceId, sessionId)
+    const rollback = () => admission?.rollback()
+    options?.cancelled?.addEventListener("abort", rollback, { once: true })
     let dispatched = false
     try {
       const result = await action(signal, () => { dispatched = true })
@@ -54,6 +59,8 @@ function admitSessionAction<T>(
       if (signal.aborted && dispatched) admission?.complete()
       else admission?.rollback()
       throw error
+    } finally {
+      options?.cancelled?.removeEventListener("abort", rollback)
     }
   })
 }
@@ -353,6 +360,7 @@ async function sendMessage(
     store.markSendPending(messageId)
     projected = true
   }
+  // Reconciles the row with the final delivery at dispatch.
   function reconcileSend() {
     clearConversationPlaybackForSession(instanceId, sessionId)
     if (delivery === "queue") {
@@ -363,11 +371,9 @@ async function sendMessage(
       store.trimSessionMessages(sessionId, MESSAGE_WINDOW_PAGE_SIZE)
     }
   }
-  if (!options.prepareAdmission) {
-    if (!resolveDelivery) reconcileSend()
-    // Show the draft's immediate echo without dropping an old row until admission commits to steering.
-    else if (options.pendingDelivery === "steer") projectSend()
-  }
+  // Show every held send so its row can queue, steer or remove it. Old rows stay
+  // until dispatch commits to steering.
+  if (!options.prepareAdmission) projectSend()
 
   withSession(instanceId, sessionId, () => {
     /* trigger reactivity for legacy session data */
@@ -387,35 +393,56 @@ async function sendMessage(
     ...(options.restoredPayload ? { metadata: { ...options.restoredPayload.metadata, displayText: prompt } } : {}),
   }
 
+  const hold = holdSend(instanceId, messageId, options.pendingDelivery ?? (delivery === "queue" ? "queue" : "steer"))
   try {
-    return await admitSessionAction(instanceId, sessionId, async (signal, dispatched) => {
+    return await untilCancelled(admitSessionAction(instanceId, sessionId, async (signal, dispatched) => {
+      // Until dispatch the user can still cancel this send from its row. Native
+      // writes keep the queue's signal: a cancelled send lets an in-flight write
+      // settle before the next action, so writes stay ordered.
       const assertCurrent = () => {
         signal.throwIfAborted()
+        hold.controller.signal.throwIfAborted()
         if (!operation.current()) throw new Error("Session action view changed")
       }
       // Preparation can establish the view predicate (for example, load the latest message window).
       operation.signal.throwIfAborted()
-      if (options.prepareAdmission) await options.prepareAdmission()
+      if (options.prepareAdmission) {
+        await options.prepareAdmission()
+        assertCurrent()
+        // Shown on the latest page as soon as it is loaded, while profile writes may still hold it.
+        projectSend()
+      }
       assertCurrent()
       const currentInstance = instances().get(instanceId)
       const currentSession = sessions().get(instanceId)?.get(sessionId)
       if (!currentInstance?.client) throw new Error("Instance not ready")
       if (!currentSession) throw new Error("Session not found")
       const client = getRootClient(instanceId)
-      await syncSessionInstructions(client, instanceId, sessionId, signal, operation.current)
+      // A cancelled send starts no further instruction write.
+      await syncSessionInstructions(client, instanceId, sessionId, signal,
+        () => operation.current() && !hold.controller.signal.aborted)
       assertCurrent()
-      if (resolveDelivery) {
-        delivery = resolveDelivery()
-      }
-      if (resolveDelivery || options.prepareAdmission) reconcileSend()
-      if (delivery !== "queue" && !options.preserveNativeProfile) {
-        if (currentSession.agent) await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent }, { signal })
+      if (resolveDelivery) delivery = resolveDelivery()
+      // A delivery chosen on the row wins, rechecked before each profile write and
+      // after the last one: nothing awaits between the final pass and dispatch.
+      const model = currentSession.model.providerId && currentSession.model.modelId ? currentSession.model : undefined
+      let agentWritten = !currentSession.agent || Boolean(options.preserveNativeProfile)
+      let modelWritten = !model || Boolean(options.preserveNativeProfile)
+      for (;;) {
+        if (hold.chosen) delivery = hold.delivery
+        if (delivery === "queue") break
+        if (!agentWritten) {
+          await client.session.switchAgent({ sessionID: sessionId, agent: currentSession.agent! }, { signal })
+          agentWritten = true
+        } else if (!modelWritten) {
+          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, model!) }, { signal })
+          modelWritten = true
+        } else break
         assertCurrent()
-        if (currentSession.model.providerId && currentSession.model.modelId) {
-          await client.session.switchModel({ sessionID: sessionId, model: getNativeModel(instanceId, currentSession.model) }, { signal })
-        }
       }
-      assertCurrent()
+      // Released first so the final trim counts the dispatching row.
+      releaseSend(instanceId, messageId)
+      reconcileSend()
       const input = { sessionID: sessionId, ...requestBody, ...(delivery ? { delivery } : {}),
         ...(delivery === "queue" ? { resume: false } : {}) }
       log.info("session.prompt", { instanceId, sessionId, requestBody: input })
@@ -428,11 +455,17 @@ async function sendMessage(
       if (projected && confirmedId !== messageId) store.replaceMessageId({ oldId: messageId, newId: confirmedId })
       if (projected) store.acceptSend(confirmedId)
       return confirmedId
-    })
+    }, { cancelled: hold.controller.signal }), hold.controller.signal)
   } catch (error) {
+    if (error instanceof HeldSendCancelled) {
+      if (projected) store.removeMessage(messageId, sessionId)
+      throw error
+    }
     if (!operation.signal.aborted && projected) store.failSend(messageId)
     log.error("Failed to send prompt", error)
     throw error
+  } finally {
+    releaseSend(instanceId, messageId)
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "codenomad-workspace",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
   "description": "CodeNomad monorepo workspace",
   "license": "MIT",
@@ -38,39 +38,40 @@
   },
   "overrides": {
     "@opencode/util": {
-      "glob": "14.0.4",
-      "minimatch": "11.0.6"
+      "glob": "14.0.7",
+      "minimatch": "11.0.10",
+      "cross-spawn": "7.1.2"
     },
     "@npmcli/arborist": {
-      "minimatch": "11.0.6"
+      "minimatch": "11.0.10"
     },
     "@npmcli/map-workspaces": {
-      "glob": "14.0.4",
-      "minimatch": "11.0.6"
+      "glob": "14.0.7",
+      "minimatch": "11.0.10"
     },
     "@npmcli/package-json": {
-      "glob": "14.0.4"
+      "glob": "14.0.7"
     },
     "cacache": {
-      "glob": "14.0.4"
+      "glob": "14.0.7"
     },
     "@tufjs/models": {
-      "minimatch": "11.0.6"
+      "minimatch": "11.0.10"
     },
     "ignore-walk": {
-      "minimatch": "11.0.6"
+      "minimatch": "11.0.10"
     },
     "@electron/universal": {
-      "minimatch@^9.0.3": "11.0.6"
+      "minimatch@^9.0.3": "11.0.10"
     },
     "app-builder-lib": {
-      "minimatch@^10.2.5": "11.0.6"
+      "minimatch@^10.2.5": "11.0.10"
     },
     "rimraf@>=5": {
-      "glob": "14.0.4"
+      "glob": "14.0.7"
     },
     "workbox-build": {
-      "glob": "14.0.4"
+      "glob": "14.0.7"
     }
   },
   "optionalDependencies": {

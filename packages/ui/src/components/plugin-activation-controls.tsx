@@ -63,18 +63,6 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
   const consentEpoch = () => state().invalidationRevision
   const snapshot = createMemo(() => state().snapshot)
   let refreshButton: HTMLButtonElement | undefined
-  // Recognised integrations by the plugin ID or the declared target of their row; an ambiguous one has no row of its own.
-  const recognised = createMemo(() => {
-    const value = integrations.state(props.instanceId, directory())
-    const byControl = new Map<string, IntegrationView>(), byTarget = new Map<string, IntegrationView>()
-    for (const entry of value.status === "ready" ? value.response.integrations : []) {
-      if (entry.ambiguous) continue
-      const plugin = integrationDisplayPlugin(snapshot(), entry)
-      if (plugin.control) byControl.set(plugin.control.id, entry)
-      for (const source of plugin.sources) byTarget.set(source.target, entry)
-    }
-    return { byControl, byTarget }
-  })
   // Fresh reads only: installing an application part needs a current status.
   const freshIntegrations = () => {
     const value = integrations.state(props.instanceId, directory())
@@ -109,6 +97,26 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
     return entries
   })
   const runtimeTargets = createMemo(() => [...runtimesByTarget().keys()])
+  // Join a disabled integration's source to its switch row only after both are correlated.
+  const recognised = createMemo(() => {
+    const value = integrations.state(props.instanceId, directory())
+    const byControl = new Map<string, IntegrationView>(), byTarget = new Map<string, IntegrationView>()
+    const sourceOwners = new Map<PluginConfiguredSource, string>()
+    for (const entry of value.status === "ready" ? value.response.integrations : []) {
+      if (entry.ambiguous) continue
+      const { control, sources } = integrationDisplayPlugin(snapshot(), entry)
+      if (control) byControl.set(control.id, entry)
+      for (const source of sources) {
+        if (control && !control.runtime && controlsById().has(control.id)
+          && !source.pluginId && !source.managedBy && !runtimesByTarget().has(source.target)) {
+          sourceOwners.set(source, control.id)
+        } else {
+          byTarget.set(source.target, entry)
+        }
+      }
+    }
+    return { byControl, byTarget, sourceOwners }
+  })
   // Declarations and just-added specs the inventory does not report yet: installing,
   // disabled, or never confirmed. Their rows carry no switch (no plugin ID is known).
   const sourceTargets = createMemo(() => {
@@ -117,15 +125,17 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
     const loaded = new Set((snapshot()?.runtime ?? []).flatMap(entry => entry.source.type === "package" ? [entry.source.target] : []))
     const targets = new Set<string>()
     const configured = new Set<string>()
+    const joined = new Set<string>()
     for (const source of snapshot()?.configured.sources ?? []) {
       configured.add(source.target)
       if (source.managedBy === "codenomad") continue
-      if (!source.pluginId && !loaded.has(source.target)) targets.add(source.target)
+      if (recognised().sourceOwners.has(source)) joined.add(source.target)
+      else if (!source.pluginId && !loaded.has(source.target)) targets.add(source.target)
     }
     // An added spec removed elsewhere stops being shown once its pending window closes.
     for (const added of pluginSourcesStore.addedSpecs(props.instanceId, requestLocation())) {
       if (snapshot()?.configured.sources.some(source => source.target === added.spec && source.managedBy === "codenomad")) continue
-      if (loaded.has(added.spec)) continue
+      if (loaded.has(added.spec) || joined.has(added.spec)) continue
       if (configured.has(added.spec) || pluginSourcesStore.state(props.instanceId, requestLocation(), added.spec) === "pending") targets.add(added.spec)
     }
     return [...targets]
@@ -194,6 +204,7 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
     const matchesControl = (source: PluginConfiguredSource) => {
       const runtime = control()?.runtime?.source
       return source.pluginId === pluginId || (runtime?.type === "package" && runtime.target === source.target)
+        || recognised().sourceOwners.get(source) === pluginId
     }
     const removable = createMemo((): PluginRemoval[] => [...removableSources(snapshot(), matchesControl), ...removableRules(snapshot(), pluginId)], [], {
       equals: (left, right) => left.length === right.length && left.every((source, index) => sameSource(source, right[index]!)),
@@ -263,8 +274,8 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
     )
   }
 
-  const removableFor = (target: string, applies: () => boolean = () => true) => createMemo(() => applies()
-    ? removableSources(snapshot(), source => source.target === target) : [], [], {
+  const removableFor = (matches: (source: PluginConfiguredSource) => boolean, applies: () => boolean = () => true) => createMemo(() => applies()
+    ? removableSources(snapshot(), matches) : [], [], {
     equals: (left, right) => left.length === right.length && left.every((source, index) => sameSource(source, right[index]!)),
   })
 
@@ -272,7 +283,7 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
     const entry = () => runtimesByTarget().get(target)
     const nameId = createUniqueId()
     // A failed local entry never claims a declaration by its raw path; unidentified declarations keep their own rows.
-    const removable = removableFor(target, () => entry()?.source.type === "package")
+    const removable = removableFor(source => source.target === target, () => entry()?.source.type === "package")
     const integration = () => recognised().byTarget.get(target)
     const packageVersion = () => { const source = entry()?.source; return source?.type === "package" ? source.version : undefined }
     const details = () => {
@@ -300,14 +311,15 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
   // `plugin.list` reports the target (it then becomes an ordinary row) or the window closes.
   const renderSource = (target: string) => {
     const nameId = createUniqueId()
-    const removable = removableFor(target)
+    const matches = (source: PluginConfiguredSource) => source.target === target && !recognised().sourceOwners.has(source)
+    const removable = removableFor(matches)
     const state = () => pluginSourcesStore.state(props.instanceId, requestLocation(), target)
     const integration = () => recognised().byTarget.get(target)
     const details = () => [
       ...(integration() ? [t("instanceServiceStatus.plugins.kind.integration", { id: integration()!.displayName })] : []),
       t("instanceServiceStatus.plugins.source.package", { source: target }),
       ...(state() === "unconfirmed" ? [t("instanceServiceStatus.plugins.sources.unconfirmed")] : []),
-      ...declarationsFor(source => source.target === target).map(source => source.scope === "global" || source.scope === "project"
+      ...declarationsFor(matches).map(source => source.scope === "global" || source.scope === "project"
         ? `${scopeLabel(source.scope)} — ${source.path ?? ""}` : source.path ?? ""),
     ].map(bidi).join("\n")
     return <div class="plugin-control-row" data-source-target={target} data-source-state={state()} data-integration={integration()?.id}
@@ -319,7 +331,7 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
             <span class="inline-flex animate-spin"><Loader2 class="h-3 w-3" aria-hidden="true" /></span>{t("instanceServiceStatus.plugins.sources.pendingLabel")}
           </span>
         </Show>
-        {nonConformingLabel(declarationsFor(source => source.target === target))}
+        {nonConformingLabel(declarationsFor(matches))}
         <PluginRowActions instanceId={props.instanceId} location={requestLocation()} name={target} removable={removable()}
           refresh={state() === "unconfirmed" ? refresh : undefined} active={props.active} consentEpoch={consentEpoch()} sessionId={props.session?.id} />
       </div>

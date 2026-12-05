@@ -103,6 +103,18 @@ function assertReplayCarried(before, after) {
   return carried
 }
 
+// Bundled models.dev snapshots may hydrate asynchronously after boot (OpenCode 2.4.4+).
+async function waitForModel(read) {
+  const end = Math.min(deadlineAt, Date.now() + 15_000)
+  let latest
+  for (;;) {
+    latest = await read()
+    if (JSON.stringify(latest).includes("Historical fixture model")) return latest
+    if (Date.now() >= end) return latest
+    await delay(100)
+  }
+}
+
 const seedDb = path.join(root, "seed.db"), migratedDb = path.join(root, "migrated.db")
 const seed = await start(oldCli, seedDb, "seed")
 const snapshots = []
@@ -181,7 +193,7 @@ try {
       forms.push({ form, owner, action })
     }
   }
-  const models = await seed.raw(`/api/model?location[directory]=${encodeURIComponent(repo)}`)
+  const models = await waitForModel(() => seed.raw(`/api/model?location[directory]=${encodeURIComponent(repo)}`))
   assert.ok(JSON.stringify(models).includes("Historical fixture model"))
   await seed.raw(`/api/integration/openai/connect/key?location[directory]=${encodeURIComponent(repo)}`, {
     key: "synthetic-not-a-provider-key", label: "Historical fixture credential",
@@ -244,7 +256,8 @@ try {
     const settled = await client.session.form.get({ sessionID: owner, formID: restored.id }, headers)
     assert.equal(settled.state.status, action === "reply" ? "answered" : "cancelled")
   }
-  assert.ok(JSON.stringify(await client.model.list({ location: { directory: repo } })).includes("Historical fixture model"))
+  const targetModels = await waitForModel(() => client.model.list({ location: { directory: repo } }))
+  assert.ok(JSON.stringify(targetModels).includes("Historical fixture model"))
   const restoredConnections = (await client.integration.get({ integrationID: "openai", location: { directory: repo } })).data.connections
   // New runtimes expose how a stored credential was obtained. The seed creates
   // a key credential; preserve all historical fields and validate the additive

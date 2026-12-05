@@ -489,9 +489,14 @@ test("a real send stays rendered across delayed admission, inbox echo and author
       }
     })
     assert.deepEqual(placement, { beforeMenu: true, alignedBeforeMenu: true })
+    assert.equal(await queuedBadge.textContent(), "Sending...")
     assert.equal(await page.locator(".message-stream-block").filter({ hasText: marker }).locator(".message-sending").count(), 0)
     for (const phase of ["before-accept", "accepted", "inbox-echo", "persisted"]) {
-      if (phase === "accepted") await page.evaluate(() => (window as any).fixture.acceptPrompt())
+      if (phase === "accepted") {
+        await page.evaluate(() => (window as any).fixture.acceptPrompt())
+        // Accepted, not queued: OpenCode stores it only when it delivers it.
+        await queuedBadge.waitFor({ state: "detached" })
+      }
       if (phase === "inbox-echo") await page.evaluate(() => (window as any).fixture.echoPrompt())
       if (phase === "persisted") await page.evaluate(() => (window as any).fixture.persistPrompt())
       await page.evaluate(() => (window as any).fixture.reload())
@@ -536,6 +541,29 @@ test("a queued follow-up loses its badge when delivered after a history rewrite,
     await page.evaluate(() => (window as any).fixture.deliverQueued("msg_followup"))
     await badge.waitFor({ state: "detached", timeout: 3000 })
     assert.equal(await page.locator(".message-stream-block").filter({ hasText: marker }).count(), 1, "the delivered follow-up stays rendered")
+  })
+})
+
+test("a send CodeNomad still holds can be copied, queued and removed from its row", async () => {
+  await open("session", async page => {
+    await page.evaluate(() => { (window as any).fixture.delayPrompt(); (window as any).fixture.holdModelSwitch() })
+    const prompt = page.locator("textarea:visible").first()
+    await prompt.fill("held prompt")
+    await prompt.press("Enter")
+    const row = page.locator(".message-stream-block").filter({ hasText: "held prompt" })
+    await row.locator(".message-queued-badge").waitFor()
+    await row.hover()
+    await row.getByRole("button", { name: "Copy" }).waitFor()
+    await row.getByRole("button", { name: "Move to queue" }).click()
+    await row.getByRole("button", { name: "Steer now" }).waitFor()
+    if (process.env.CODENOMAD_HELD_SEND_SCREENSHOT) await page.screenshot({ path: process.env.CODENOMAD_HELD_SEND_SCREENSHOT })
+    await row.getByRole("button", { name: "Remove queued prompt" }).click()
+    await row.waitFor({ state: "detached" })
+    assert.equal(await page.getByRole("alertdialog").count(), 0, "a removed send is not a failure")
+    assert.equal(await prompt.inputValue(), "", "a removed send does not return to the composer")
+    await page.evaluate(() => (window as any).fixture.releaseModelSwitch())
+    await page.waitForTimeout(200)
+    assert.equal(await page.evaluate(() => (window as any).fixture.admitted()), undefined, "the removed send never reaches OpenCode")
   })
 })
 

@@ -134,6 +134,39 @@ describe("CLI shutdown signal registration", () => {
   })
 })
 
+describe("incomplete startup exit", () => {
+  // Each child is a real process whose startup stalls with nothing left to keep its event loop alive.
+  const stalledStartup = (body: string) => {
+    const moduleUrl = new URL("./shutdown.ts", import.meta.url).href
+    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import { guardIncompleteStartup } from ${JSON.stringify(moduleUrl)}
+      const logger = { info() {}, warn() {}, error: (fields, message) => { console.log("LOGGED", fields.phase, message) } }
+      ${body}
+    `], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
+    let output = ""
+    child.stdout.on("data", (chunk) => { output += chunk })
+    child.stderr.on("data", (chunk) => { output += chunk })
+    return { exited: once(child, "exit"), output: () => output }
+  }
+
+  it("exits nonzero and names the phase when the event loop empties before startup completes", { timeout: 20_000 }, async () => {
+    const child = stalledStartup(`
+      guardIncompleteStartup(process, logger, () => "resolving UI")
+      await new Promise(() => {})
+    `)
+    const [code] = await child.exited
+    assert.equal(code, 1, child.output())
+    assert.match(child.output(), /LOGGED resolving UI .*[Ss]talled/)
+  })
+
+  it("keeps the exit code once startup completed", { timeout: 20_000 }, async () => {
+    const child = stalledStartup(`guardIncompleteStartup(process, logger, () => "resolving UI")()`)
+    const [code] = await child.exited
+    assert.equal(code, 0, child.output())
+    assert.doesNotMatch(child.output(), /LOGGED/)
+  })
+})
+
 describe("server shutdown orchestration", () => {
   it("retries workspace cleanup and preserves shutdown order", async () => {
     const calls: string[] = []

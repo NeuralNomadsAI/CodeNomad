@@ -2,7 +2,7 @@ name: Publish help
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - 'docs/help/**'
       - 'docs/screenshots/**'
@@ -29,40 +29,41 @@ on:
       - '.node-version'
       - '.github/workflows/help-pages.yml'
   workflow_dispatch:
-  # A stable release uploads its binaries from main; republish so the download links follow it.
+  # Stable releases upload binaries from Release Binaries (main) or Rune Stable Release (rust/dev/main);
+  # republish from trusted main sources so download links follow both release streams.
   workflow_run:
-    workflows: [Release Binaries]
+    workflows: [Release Binaries, Rune Stable Release]
     types: [completed]
-    branches: [main]
+    branches: [main, dev, rust]
 
 permissions:
   contents: read
 
-# Production runs (dev pushes, manual runs from dev, accepted release events) serialize
+# Production runs (main pushes, manual runs from main, accepted release events) serialize
 # checkout, resolution, build and deployment in one group. Pull requests and release events
 # rejected by the build gate get their own groups so they never replace a pending production run.
 concurrency:
   group: >-
     ${{ (github.event_name == 'pull_request' && format('help-pages-pr-{0}', github.event.pull_request.number))
-    || (github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push') && format('help-pages-ignored-{0}', github.run_id))
-    || (github.ref == 'refs/heads/dev' && 'help-pages-production')
+    || (github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && ((github.event.workflow_run.name == 'Release Binaries' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Rune Stable Release' && (github.event.workflow_run.head_branch == 'rust' || github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'main') && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'push')))) && format('help-pages-ignored-{0}', github.run_id))
+    || ((github.ref == 'refs/heads/main' || github.event_name == 'workflow_run') && 'help-pages-production')
     || format('help-pages-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    # A release event counts only for a successful push run on this repository's main branch.
+    # A release event counts only for a successful Release Binaries push on main or a successful Rune Stable Release run on rust/dev/main in this repository.
     if: >-
       github.event_name != 'workflow_run'
-      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push')
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && ((github.event.workflow_run.name == 'Release Binaries' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Rune Stable Release' && (github.event.workflow_run.head_branch == 'rust' || github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'main') && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'push'))))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      # Release events build the trusted dev sources, never the release run's commit or artifacts.
+      # Release events build the trusted main sources, never the release run's commit or artifacts.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && 'dev' || '' }}
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
           persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:
@@ -86,7 +87,7 @@ jobs:
           path: dist/help
 
   deploy:
-    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+    if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_run') && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
     permissions:

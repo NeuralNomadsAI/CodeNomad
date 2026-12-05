@@ -21,14 +21,14 @@ const sorted = values => values.map(posix).sort()
 const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')))
 const copies = name => Object.entries(lock.packages).filter(([p]) => p.endsWith('/' + name))
 
-test('every locked glob/minimatch copy is outside the two advisory ranges', () => {
+test('every locked glob/minimatch copy is outside the advisory ranges', () => {
   for (const [p, entry] of copies('glob')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
-    assert.ok(major < 9 || major > 14 || major === 14 && (minor > 0 || patch >= 2), p)
+    assert.ok(major < 9 || major > 14 || major === 14 && (minor > 0 || patch >= 6), p)
   }
   for (const [p, entry] of copies('minimatch')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
-    assert.ok(major < 7 || major > 11 || major === 11 && (minor > 0 || patch >= 1), p)
+    assert.ok(major < 7 || major > 11 || major === 11 && (minor > 0 || patch >= 8), p)
   }
 })
 

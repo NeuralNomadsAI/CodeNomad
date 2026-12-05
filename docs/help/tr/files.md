@@ -21,6 +21,8 @@ Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının 
 
 Workspace `.mmd` dosyaları diyagram olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı önizlemek için **Diyagramı göster** kullanın; Kaydet açık bir işlem olarak kalır. Aynı [Mermaid biçimleri ve sınırları](conversations.md#mermaid) geçerlidir.
 
+Workspace'teki `.html` ve `.htm` dosyaları işlenmiş bir önizleme olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı görmek için **HTML'ı önizle** kullanın. Önizleme çevrimdışı kalır: dış veya komşu dosyaları yüklemez ve içindeki bağlantılar sayfadan ayrılmaz.
+
 ## Kaynağı düzenleyin ve güvenle kaydedin {#edit-save}
 
 1. Çalışma Alanındaki bir metin dosyasını göz simgesiyle açın.
@@ -45,6 +47,7 @@ Okuyucunun değiştirilmesi ve kapatılması yalnızca geçerli proje sekmesini 
 | İçerik | Mevcut davranış |
 | --- | --- |
 | Markdown kaynağı dahil çalışma alanı metni | Açık Kaydet ile düzenlenebilir |
+| Workspace `.html` / `.htm` | Çevrimdışı işlenmiş önizleme; **Kaynağı göster** ile düzenleme |
 | Çalışma alanı resmi | Salt okunur resim önizlemesi |
 | Diğer ikili içerik | Salt okunur, önizlemenin kullanılamadığını belirten alternatif görünüm |
 | Değişiklikler/Commitler metin farkı | Her iki tarafı da düzenlemeyen salt okunur karşılaştırma |

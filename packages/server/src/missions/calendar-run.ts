@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { MissionControl } from "./control"
+import { MissionControlError } from "./control-error"
 import type { MissionCreateInput } from "./control-types"
 import { runMissionExclusive } from "./exclusive"
 import { missionConditionSchema, type MissionCondition } from "./launch-policy"
@@ -10,6 +11,7 @@ import { readMissionLocalSource } from "./mission-local-sources"
 import { readMissionRemoteBranch, readMissionRepositorySource } from "./mission-repository-source"
 import type { MissionJsonValue, MissionMap } from "./model"
 import type { MissionPanelMap } from "./mission-panel-map"
+import { readMissionMutationError } from "./rpc-errors"
 
 /** A Mission calendar is an OpenCode Automation whose program is this one call: its
  * `args` are the Mission to launch, and the tool does everything else. */
@@ -100,8 +102,17 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   const start = async (map: MissionPanelMap | MissionMap) => {
     const pending = map.control?.pending.length ? map.control : undefined
     if (map.runState !== "prepared" && pending?.action !== "start") return map
+    // A start saved but not yet admitted is the launch all the same: the run answers with it, so the
+    // programming keeps naming it, and the next run retries the start.
     return (await control.lifecycle({ missionID: map.id, action: "start", requestID: pending?.requestID ?? "calendar-start",
-      expectedRevision: pending?.expectedRevision ?? map.revision })).mission
+      expectedRevision: pending?.expectedRevision ?? map.revision }).catch(async error => {
+      const code = error instanceof MissionControlError ? error.code : readMissionMutationError(error)?.code
+      if (code !== "control-pending") throw error
+      // Only a start still pending is retried; a damaged journal also answers control-pending and fails the run.
+      const saved = (await control.mission(map.id)).mission
+      if (!saved || saved.controlUnavailable || saved.control?.action !== "start" || !saved.control.pending.length) throw error
+      return { mission: saved }
+    })).mission
   }
   const slot = slotSchema.safeParse(await storage.get(key)).data
   let launched = slot?.launched, checkpoints = slot?.checkpoints, history = slot?.history ?? [], retiring = slot?.retiring ?? []

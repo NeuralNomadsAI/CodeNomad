@@ -451,6 +451,8 @@ exfiltrate them like API 2 bytes, which the install sentence and the help state.
 ### Sandbox
 
 Author code runs in an iframe with `sandbox="allow-scripts"` as its only grant.
+The sandbox flags, CSP and document prefix come from `lib/offline-html-frame.ts`,
+which the workspace HTML preview shares (`dev-docs/FILES_PANEL.md`).
 A host-inserted CSP precedes author bytes and allows only inline scripts/styles
 and data/blob image assets: network APIs, external scripts/styles/images, nested
 frames, base URLs, objects and form targets are blocked. Windows Tauri may inject

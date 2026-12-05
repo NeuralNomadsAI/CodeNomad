@@ -6,5 +6,16 @@
   { "id": "electron-windows-x64", "platform": "windows", "host": "electron", "arch": "x64", "template": "CodeNomad-Electron-windows-x64-{version}.zip" },
   { "id": "electron-macos-arm64", "platform": "macos", "host": "electron", "arch": "arm64", "template": "CodeNomad-Electron-macos-arm64-{version}.zip" },
   { "id": "electron-macos-x64", "platform": "macos", "host": "electron", "arch": "x64", "template": "CodeNomad-Electron-macos-x64-{version}.zip" },
-  { "id": "electron-linux-x64", "platform": "linux", "host": "electron", "arch": "x64", "template": "CodeNomad-Electron-linux-x64-{version}.deb" }
+  { "id": "electron-linux-x64", "platform": "linux", "host": "electron", "arch": "x64", "template": "CodeNomad-Electron-linux-x64-{version}.deb" },
+  { "id": "rune-windows-x64", "platform": "windows", "host": "rune", "arch": "x64", "template": "CodeNomad-Rune-windows-x64-{version}-setup.exe" },
+  { "id": "rune-macos-arm64", "platform": "macos", "host": "rune", "arch": "arm64", "template": "CodeNomad-Rune-macos-arm64-{version}.app.tar.gz" },
+  { "id": "rune-macos-x64", "platform": "macos", "host": "rune", "arch": "x64", "template": "CodeNomad-Rune-macos-x64-{version}.app.tar.gz" },
+  { "id": "rune-linux-x64", "platform": "linux", "host": "rune", "arch": "x64", "template": "CodeNomad-Rune-linux-x64-{version}.AppImage" },
+  { "id": "rune-linux-arm64", "platform": "linux", "host": "rune", "arch": "arm64", "template": "CodeNomad-Rune-linux-arm64-{version}.AppImage" },
+  { "id": "rune-android-arm64", "platform": "android", "host": "rune", "arch": "arm64", "template": "CodeNomad-Rune-android-arm64-{version}.apk" },
+  { "id": "server-windows-x64", "platform": "windows", "host": "server", "arch": "x64", "template": "CodeNomad-Server-windows-x64-{version}.zip" },
+  { "id": "server-macos-arm64", "platform": "macos", "host": "server", "arch": "arm64", "template": "CodeNomad-Server-macos-arm64-{version}.tar.gz" },
+  { "id": "server-macos-x64", "platform": "macos", "host": "server", "arch": "x64", "template": "CodeNomad-Server-macos-x64-{version}.tar.gz" },
+  { "id": "server-linux-x64", "platform": "linux", "host": "server", "arch": "x64", "template": "CodeNomad-Server-linux-x64-{version}.tar.gz" },
+  { "id": "server-linux-arm64", "platform": "linux", "host": "server", "arch": "arm64", "template": "CodeNomad-Server-linux-arm64-{version}.tar.gz" }
 ]

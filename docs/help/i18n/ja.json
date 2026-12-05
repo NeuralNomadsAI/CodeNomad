@@ -1,7 +1,7 @@
 {
   "language": "日本語",
   "search": { "label": "ヘルプを検索", "clear": "クリア", "empty": "記事と見出しを検索します。", "noResults": "「{query}」の結果はありません。別の語句をお試しください。", "failure": "検索を読み込めませんでした。ページを再読み込みするか、ヘルプのトピックをご利用ください。", "loading": "検索を読み込み中…", "count": "{count} 件の結果" },
-  "release": { "published": "バージョン {version}（{date} 公開）", "unavailable": "バージョンの詳細は最新リリースのページにあります。" },
+  "release": { "published": "バージョン {version}（{date} 公開）", "publishedRune": "CodeNomad Rune {version}（{date} 公開）", "unavailable": "バージョンの詳細は最新リリースのページにあります。" },
   "siteTitle": "CodeNomad ヘルプ",
   "brand": "ヘルプ",
   "tagline": "プロジェクト、セッション、ワークツリーをつなぐ OpenCode ワークスペース。",
