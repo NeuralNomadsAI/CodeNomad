@@ -113,24 +113,38 @@ fn is_isolated_test_root(
         })
 }
 
-fn scratch_base() -> PathBuf {
-    let temp = std::env::temp_dir();
-    let actual_home = std::env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
+fn inside_git_tree(path: &Path) -> bool {
+    let resolved = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    resolved.ancestors().any(|ancestor| {
+        ancestor.file_name().is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+            || [".git", "HEAD", "commondir"].iter().any(|marker| fs::symlink_metadata(ancestor.join(marker)).is_ok())
+    })
+}
+
+fn choose_scratch_base(temp: &Path, actual_home: Option<&Path>, cargo_tmp: Option<&Path>) -> PathBuf {
     let outside_home = |path: &Path| {
         dunce::canonicalize(path)
             .ok()
             .is_some_and(|canonical| actual_home.as_ref().is_none_or(|home| !canonical.starts_with(home)))
     };
-    if outside_home(&temp) {
-        return temp;
+    if outside_home(temp) && !inside_git_tree(temp) {
+        return temp.to_path_buf();
     }
-    if let Some(cargo_tmp) = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from)
-        && fs::create_dir_all(&cargo_tmp).is_ok()
-        && outside_home(&cargo_tmp)
+    if let Some(cargo_tmp) = cargo_tmp
+        && fs::create_dir_all(cargo_tmp).is_ok()
+        && outside_home(cargo_tmp)
+        && !inside_git_tree(cargo_tmp)
     {
-        return cargo_tmp;
+        return cargo_tmp.to_path_buf();
     }
-    temp
+    temp.to_path_buf()
+}
+
+fn scratch_base() -> PathBuf {
+    let temp = std::env::temp_dir();
+    let actual_home = std::env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
+    let cargo_tmp = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from);
+    choose_scratch_base(&temp, actual_home.as_deref(), cargo_tmp.as_deref())
 }
 
 struct Server {
@@ -830,6 +844,34 @@ fn test_root_isolation_guard_rejects_home_and_allows_windows_temp_children() {
     ));
     assert!(!is_isolated_test_root(Path::new("/users/dev/AppData/Local/Temp/cnrs-1"), Some(home), Some(temp), false));
     assert!(!is_isolated_test_root(Path::new("/tmp/cnrs-1"), None, Some(Path::new("/tmp")), false));
+}
+
+#[test]
+fn scratch_base_skips_cargo_target_tmpdir_inside_git_checkout() {
+    let root = scratch("scratch-base");
+    let home = root.join("home");
+    let home_temp = home.join("AppData/Local/Temp");
+    let outside_temp = root.join("temp");
+    let clean_cargo_tmp = root.join("target/tmp");
+    let git_repo = root.join("repo");
+    let git_cargo_tmp = git_repo.join("packages/server-rs/target/tmp");
+    let worktree = root.join("worktree");
+    let worktree_cargo_tmp = worktree.join("target/tmp");
+    for dir in
+        [&home_temp, &outside_temp, &clean_cargo_tmp, &git_repo.join(".git"), &git_cargo_tmp, &worktree_cargo_tmp]
+    {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(worktree.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+    let canonical_home = dunce::canonicalize(&home).unwrap();
+
+    assert_eq!(choose_scratch_base(&outside_temp, Some(&canonical_home), Some(&clean_cargo_tmp)), outside_temp);
+    assert_eq!(choose_scratch_base(&home_temp, Some(&canonical_home), Some(&clean_cargo_tmp)), clean_cargo_tmp);
+    assert_eq!(choose_scratch_base(&git_cargo_tmp, Some(&canonical_home), Some(&clean_cargo_tmp)), clean_cargo_tmp);
+    assert_eq!(choose_scratch_base(&home_temp, Some(&canonical_home), Some(&git_cargo_tmp)), home_temp);
+    assert_eq!(choose_scratch_base(&home_temp, Some(&canonical_home), Some(&worktree_cargo_tmp)), home_temp);
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
