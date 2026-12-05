@@ -29,6 +29,7 @@ import { openExternalUrl } from "../lib/external-url"
 import { browsedRemoteRecents, remoteRecentProjectsUsable, removeRecentProject, renameRecentProject, type RecentProject, type RemoteRecentProject } from "../stores/recent-projects"
 import { renameProject } from "../stores/project-names"
 import { createNewInstanceDialogs } from "./new-instance-dialogs"
+import { hostSupports } from "../lib/backend-capabilities"
 import { formatRelativeTime, getDisplayPath, getProjectDisplayName } from "../lib/recent-folder-display"
 
 const GITHUB_URL = "https://github.com/NeuralNomadsAI/CodeNomad"
@@ -368,15 +369,17 @@ const FolderSelectionView: Component<FolderSelectionViewProps> = (props) => {
           aria-busy={isLoading() ? "true" : "false"}
         >
           <div class="folder-home-actions window-shell flex justify-between gap-2">
-            <Show when={props.onNewTemporaryInstance}>
+            <Show when={hostSupports("temporary-workspaces") && props.onNewTemporaryInstance}>
               <button type="button" class="window-action" disabled={isLoading()}
                 title={t("folderSelection.temporary.description")} onClick={() => props.onNewTemporaryInstance?.()}>
                 <Hourglass class="w-4 h-4 shrink-0" aria-hidden="true" /><span>{t("newTab.temporary")}</span>
               </button>
             </Show>
-            <button type="button" class="window-action" disabled={isLoading()} onClick={() => dialogs.clone()}>
-              <GitBranch class="w-4 h-4 shrink-0" aria-hidden="true" /><span>{t("folderSelection.clone.button")}</span>
-            </button>
+            <Show when={hostSupports("workspace-clone")}>
+              <button type="button" class="window-action" disabled={isLoading()} onClick={() => dialogs.clone()}>
+                <GitBranch class="w-4 h-4 shrink-0" aria-hidden="true" /><span>{t("folderSelection.clone.button")}</span>
+              </button>
+            </Show>
           </div>
           <div class="folder-home-hero text-center shrink-0">
             <div class="mb-3 flex justify-center"><BrandLogo alt={t("folderSelection.logoAlt")} class="folder-home-logo" /></div>

@@ -13,4 +13,6 @@ out/
 .codenomad/
 .tmp/
 /temp/
+/target/
+/crates/*/target/
 packages/cloudflare/.wrangler/

@@ -1,0 +1,257 @@
+use super::{Panel, SelectedTask, row_activity::RowObservation};
+use crate::missions::{
+    child_activity, reader::ReaderTarget, task_rows, task_seen::Acknowledgement,
+};
+use codenomad_client::missions::{Status, TaskStatus};
+use std::collections::HashMap;
+
+impl Panel {
+    /// Re-verifies that `session_id` is still the exact destination of the active task or mission
+    /// before completing an asynchronous Open conversation switch.
+    pub(crate) fn matches_active_conversation_target(&self, session_id: &str) -> bool {
+        let active_task = match self.reader.target() {
+            Some(ReaderTarget::Task {
+                mission_id,
+                task_id,
+                task_key,
+            }) => Some((mission_id.as_str(), task_id.as_str(), task_key.as_str())),
+            _ => self.selected_task.as_ref().map(|st| {
+                (
+                    st.mission_id.as_str(),
+                    st.task_id.as_str(),
+                    st.task_key.as_str(),
+                )
+            }),
+        };
+        if let Some((mission_id, task_id, task_key)) = active_task {
+            let Some(snap) = self
+                .detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == mission_id)
+            else {
+                return false;
+            };
+            let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key) else {
+                return false;
+            };
+            let actors = self.observation.current_actors();
+            return task_rows::task_conversation_with_actors(
+                snap.header.root.coordinator_session_id(),
+                &actors,
+                task,
+            )
+            .as_deref()
+                == Some(session_id);
+        }
+        self.owns_conversation_target(session_id)
+    }
+
+    pub(in crate::missions) fn toggle_overview(&mut self, id: &str) -> bool {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        if self.reader.is_overview_open(id) {
+            self.reader.close();
+            self.detail.cancel_lookup();
+            false
+        } else {
+            if self.selected.as_deref() != Some(id) {
+                self.select(id);
+            }
+            self.reader.open_overview(id.to_owned());
+            (self.wake)();
+            true
+        }
+    }
+
+    pub(in crate::missions) fn toggle_task(
+        &mut self,
+        mission_id: &str,
+        task_id: &str,
+        task_key: &str,
+    ) -> bool {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        if self.reader.is_task_open(mission_id, task_id) {
+            self.reader.close();
+            self.detail.cancel_lookup();
+            false
+        } else {
+            if self.selected.as_deref() != Some(mission_id) {
+                self.select(mission_id);
+            }
+            self.selected_task_lookup_failed = None;
+            self.selected_task = Some(SelectedTask {
+                mission_id: mission_id.to_owned(),
+                task_id: task_id.to_owned(),
+                task_key: task_key.to_owned(),
+            });
+            self.acknowledge_task(mission_id, task_id, task_key);
+            self.reader.open_task(
+                mission_id.to_owned(),
+                task_id.to_owned(),
+                task_key.to_owned(),
+            );
+            (self.wake)();
+            true
+        }
+    }
+
+    pub(in crate::missions) fn select(&mut self, id: &str) {
+        if self.summaries.iter().any(|row| row.id == id) {
+            self.select_mission(id);
+        }
+    }
+
+    pub(super) fn select_mission(&mut self, id: &str) {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        self.selected_task = None;
+        self.selected_task_lookup_failed = None;
+        self.overflow_menu_open = false;
+        if self.selected.as_deref() != Some(id) {
+            self.briefs.close_selected();
+            if let Some(previous) = &self.selected {
+                if let Some(snap) = &self.detail.snapshot
+                    && snap.header.root.id == *previous
+                    && let Some(summary) = self.summaries.iter().find(|row| row.id == *previous)
+                {
+                    let (revision, _, entry) =
+                        self.row_activities.entry(previous.clone()).or_default();
+                    if *revision != summary.revision {
+                        *revision = summary.revision;
+                        let display = entry.display;
+                        *entry = RowObservation {
+                            display,
+                            ..RowObservation::default()
+                        };
+                    }
+                    if entry
+                        .marks
+                        .as_ref()
+                        .is_none_or(|marks| marks.revision < snap.header.root.revision)
+                    {
+                        entry.detail_marks =
+                            Some(child_activity::Marks::from_detail(snap, summary.updated_at));
+                    }
+                }
+                if let Some((revision, freshness, entry)) = self.row_activities.get_mut(previous) {
+                    let actors = self.observation.actor_states();
+                    if self.observation.revision() == Some(*revision)
+                        && self.observation.has_current_page()
+                    {
+                        entry
+                            .actors
+                            .get_or_insert_with(HashMap::new)
+                            .extend(actors.iter().map(|(id, state)| (id.clone(), *state)));
+                    }
+                    *freshness = 0;
+                }
+                self.row_activity_deferred.remove(previous);
+                self.row_flag_deferred.remove(previous);
+            }
+            self.calendars.editor = None;
+            self.control_fields.cancel();
+            self.cancel_row_activities();
+            self.detail.clear();
+            self.observation.reset();
+            self.selected = Some(id.into());
+            if self
+                .summaries
+                .iter()
+                .any(|row| row.id == id && row.status == Status::Completed)
+            {
+                self.seen_completed.insert(id.to_owned());
+            }
+            self.reader.follow_selection(Some(id));
+            if self.visible {
+                self.row_activity_due = Some(self.now + 0.5);
+            }
+        } else {
+            self.detail.cancel_lookup();
+            self.reader.follow_mission_selection(id);
+        }
+    }
+
+    /// Single-selection task click (`MissionControl.tsx` `selectTask`): selects the task
+    /// (replacing any mission highlight) and, only while a non-playbook reader is already open,
+    /// follows the open reader to this task. Returns `true` when the open reader followed.
+    pub(in crate::missions) fn select_task(
+        &mut self,
+        mission_id: &str,
+        task_id: &str,
+        task_key: &str,
+    ) -> bool {
+        self.briefs.close_selected();
+        let viewing = self.reader.is_viewing();
+        if self.selected.as_deref() != Some(mission_id) {
+            self.select(mission_id);
+        } else {
+            self.overflow_menu_open = false;
+        }
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        self.selected_task_lookup_failed = None;
+        self.detail.cancel_lookup();
+        self.reader.cancel_pending_lookup();
+        self.selected_task = Some(SelectedTask {
+            mission_id: mission_id.to_owned(),
+            task_id: task_id.to_owned(),
+            task_key: task_key.to_owned(),
+        });
+        self.acknowledge_task(mission_id, task_id, task_key);
+        if viewing {
+            self.reader.open_task(
+                mission_id.to_owned(),
+                task_id.to_owned(),
+                task_key.to_owned(),
+            );
+            (self.wake)();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(in crate::missions) fn acknowledge_task(
+        &mut self,
+        mission_id: &str,
+        task_id: &str,
+        task_key: &str,
+    ) {
+        if let Some(snap) = &self.detail.snapshot
+            && snap.header.root.id == mission_id
+            && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
+            && task.status == TaskStatus::Completed
+        {
+            self.record_task_seen(Acknowledgement::Task {
+                mission: mission_id.into(),
+                task: task.id.clone(),
+                at: task.updated_at(),
+            });
+        }
+    }
+
+    pub(in crate::missions) fn is_mission_expanded(&self, id: &str) -> bool {
+        self.expanded_missions.contains(id)
+    }
+
+    pub(in crate::missions) fn toggle_mission_expanded(&mut self, id: &str) {
+        if self.expanded_missions.remove(id) {
+            return;
+        }
+        self.expanded_missions.insert(id.to_owned());
+        self.select(id);
+    }
+
+    pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
+        if key == "mission-toolbar-overview" {
+            self.selected.is_some()
+        } else if key == "mission-editor-playbook" {
+            self.one_time.is_open()
+        } else if let Some(task_id) = key.strip_prefix("mission-task-select-") {
+            self.detail
+                .snapshot
+                .as_ref()
+                .is_some_and(|snap| snap.tasks.find_by_id_or_key(task_id, "").is_some())
+        } else {
+            false
+        }
+    }
+}

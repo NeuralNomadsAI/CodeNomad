@@ -1,0 +1,25 @@
+[package]
+name = "rune-theme-codenomad"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+test-support = []
+
+[[example]]
+name = "web-focus-fixture"
+path = "tests/fixtures/web_focus.rs"
+required-features = ["test-support"]
+
+[dependencies]
+miniz_oxide = "0.9"
+rune = { workspace = true }
+rune-kit = { workspace = true, features = ["markdown"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = { workspace = true }
+vte = { version = "0.15", default-features = false }
+
+[build-dependencies]
+miniz_oxide = "0.9"
+serde_json = { workspace = true }

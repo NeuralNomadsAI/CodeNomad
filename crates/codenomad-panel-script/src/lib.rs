@@ -1,0 +1,714 @@
+//! Right-panel extensions written in JavaScript/TypeScript (PsychoScript): a script describes its
+//! panel with Rune's own elements and reaches the application only through `require("@codenomad")`,
+//! which holds what its manifest's permissions name and nothing else.
+
+use std::{cell::RefCell, rc::Rc};
+
+pub use rune_psychoscript::{Completer, Data, Script, Sources};
+use rune_psychoscript::{HostCtx, HostNode, JsError, JsResult, ScriptOptions, Val};
+use rune_theme_codenomad::{layout, panel_script};
+
+/// One capability of the application, by the name a manifest's `permissions` gives it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Permission {
+    SessionContext,
+    SessionImagesRead,
+    SessionImagesPrompts,
+    ComposerPrefill,
+    ImagesConversation,
+    DesignAgent,
+    PanelPreferences,
+}
+
+impl Permission {
+    pub const ALL: [Permission; 7] = [
+        Permission::SessionContext,
+        Permission::SessionImagesRead,
+        Permission::SessionImagesPrompts,
+        Permission::ComposerPrefill,
+        Permission::ImagesConversation,
+        Permission::DesignAgent,
+        Permission::PanelPreferences,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Permission::SessionContext => "session.context",
+            Permission::SessionImagesRead => "session.images.read",
+            Permission::SessionImagesPrompts => "session.images.prompts",
+            Permission::ComposerPrefill => "composer.prefill",
+            Permission::ImagesConversation => "images.conversation",
+            Permission::DesignAgent => "opencode.designAgent",
+            Permission::PanelPreferences => "panel.preferences",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Permission::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+/// One call a script makes through `@codenomad`, as `codenomad.<namespace>.<function>(input)`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Method {
+    ImagesStatus,
+    ImagesList,
+    ComposerPrefill,
+    ConversationStatus,
+    ConversationOpen,
+    ConversationStartNew,
+    PreferencesGet,
+    PreferencesSet,
+}
+
+/// Where each method lives in `@codenomad` and the permission that puts it there.
+const METHODS: [(Permission, &str, &str, Method); 8] = [
+    (
+        Permission::SessionImagesRead,
+        "images",
+        "status",
+        Method::ImagesStatus,
+    ),
+    (
+        Permission::SessionImagesRead,
+        "images",
+        "list",
+        Method::ImagesList,
+    ),
+    (
+        Permission::ComposerPrefill,
+        "composer",
+        "prefill",
+        Method::ComposerPrefill,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "status",
+        Method::ConversationStatus,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "open",
+        Method::ConversationOpen,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "startNew",
+        Method::ConversationStartNew,
+    ),
+    (
+        Permission::PanelPreferences,
+        "preferences",
+        "get",
+        Method::PreferencesGet,
+    ),
+    (
+        Permission::PanelPreferences,
+        "preferences",
+        "set",
+        Method::PreferencesSet,
+    ),
+];
+
+/// What every panel reads: `codenomad.context()`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Context {
+    pub session_id: Option<String>,
+    pub locale: String,
+    pub dark: bool,
+}
+
+impl Context {
+    fn data(&self) -> Data {
+        map([
+            (
+                "sessionId",
+                self.session_id.clone().map_or(Data::Nil, Data::String),
+            ),
+            ("locale", Data::String(self.locale.clone())),
+            (
+                "appearance",
+                Data::from(if self.dark { "dark" } else { "light" }),
+            ),
+        ])
+    }
+}
+
+/// A JSON answer as the plain value a script receives.
+pub fn data(value: &serde_json::Value) -> Data {
+    Data::from_json(value)
+}
+
+fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
+    Data::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+/// The application's side of the permissions. A call reaches it only from a panel whose
+/// manifest holds the method's permission; a `Completer` dropped unfinished answers `null`.
+pub trait Services {
+    fn call(&self, method: Method, input: Data, done: Completer);
+    /// `codenomad.formatTime(ms, style)` for every panel: a time in the user's language, as a
+    /// `"date"`, a `"time"` or both (`"medium"`).
+    fn format_time(&self, ms: i64, style: &str) -> String;
+    /// `session.images.read`: one image of the displayed conversation for `ui.image`, once
+    /// the application holds it.
+    fn image(&self, target: &Data, thumbnail: bool) -> Option<rune::Image>;
+}
+
+const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
+const IMAGES_CHANGED: &str = "codenomad.images.changed";
+const REDRAW: &str = "codenomad.redraw";
+
+const MAX_CALL_INPUT_DEPTH: usize = 16;
+const MAX_CALL_INPUT_NODES: usize = 4_096;
+const MAX_CALL_INPUT_BYTES: usize = 256 * 1024;
+
+fn check_js_input_budget(
+    ctx: &HostCtx<'_>,
+    value: Val,
+    depth: usize,
+    nodes: &mut usize,
+    bytes: &mut usize,
+) -> JsResult<()> {
+    if depth > MAX_CALL_INPUT_DEPTH {
+        return Err(JsError::runtime("panel call input exceeds depth limit"));
+    }
+    *nodes = nodes.saturating_add(1);
+    if *nodes > MAX_CALL_INPUT_NODES {
+        return Err(JsError::runtime("panel call input exceeds value limit"));
+    }
+    if let Some(text) = ctx.as_str(value) {
+        *bytes = bytes.saturating_add(text.len());
+        if *bytes > MAX_CALL_INPUT_BYTES {
+            return Err(JsError::runtime("panel call input exceeds byte limit"));
+        }
+        return Ok(());
+    }
+    if let Some(raw) = ctx.as_bytes(value) {
+        *bytes = bytes.saturating_add(raw.len());
+        if *bytes > MAX_CALL_INPUT_BYTES {
+            return Err(JsError::runtime("panel call input exceeds byte limit"));
+        }
+        return Ok(());
+    }
+    if let Some(len) = ctx.array_len(value) {
+        for index in 0..len {
+            let item = ctx.array_get(value, index).unwrap_or(Val::UNDEFINED);
+            check_js_input_budget(ctx, item, depth + 1, nodes, bytes)?;
+        }
+        return Ok(());
+    }
+    if value.is_obj_ref() && !ctx.is_fn(value) {
+        let mut failed: Option<JsError> = None;
+        ctx.obj_for_each(value, |key, item| {
+            if failed.is_some() || item.is_undefined() || ctx.is_fn(item) {
+                return;
+            }
+            *bytes = bytes.saturating_add(key.len());
+            if *bytes > MAX_CALL_INPUT_BYTES {
+                failed = Some(JsError::runtime("panel call input exceeds byte limit"));
+                return;
+            }
+            if let Err(err) = check_js_input_budget(ctx, item, depth + 1, nodes, bytes) {
+                failed = Some(err);
+            }
+        });
+        if let Some(err) = failed {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+/// One running panel script.
+pub struct Panel {
+    script: Script,
+    context: Rc<RefCell<Context>>,
+}
+
+impl Panel {
+    /// Starts `sources` in an application whose state is `S`, with the services `permissions`
+    /// name. Colours are the theme's roles and controls the theme's own: `ui.button(label,
+    /// { onPress, disabled })`, `ui.choice({ label, options, selected, onChange })` (0-based),
+    /// and with the images permission `ui.image({ target, thumbnail, label }, fallback)`.
+    pub fn new<S: 'static>(
+        name: &str,
+        sources: Sources,
+        permissions: &[Permission],
+        context: Context,
+        services: Rc<dyn Services>,
+    ) -> Self {
+        let context = Rc::new(RefCell::new(context));
+        let (read, held) = (context.clone(), permissions.to_vec());
+        let format = services.clone();
+        let mut options = ScriptOptions::new()
+            .palette(Rc::new(panel_script::color))
+            .node(
+                HostNode::new("button", |args| {
+                    let name = args.string("label").map(str::to_owned);
+                    let caption = args
+                        .content()
+                        .map(str::to_owned)
+                        .or(name.clone())
+                        .unwrap_or_default();
+                    let press = args.press_later("onPress");
+                    let button =
+                        layout::button_tx::<S>(&caption, args.flag("disabled"), move |s, tx| {
+                            if let Some(press) = &press {
+                                press.run(s, tx, Vec::new());
+                            }
+                        });
+                    Ok(match name {
+                        Some(name) => button.label(name),
+                        None => button,
+                    })
+                })
+                .props(|name| matches!(name, "label" | "onPress")),
+            );
+        options = options.node(
+            HostNode::new("choice", |args| {
+                let listed = match args.data("options") {
+                    Some(Data::List(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_owned))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+                let selected = args
+                    .number("selected")
+                    .filter(|n| *n >= 0.0)
+                    .map(|n| n as usize);
+                let press = args.press_later("onChange");
+                Ok(panel_script::choice::<S>(
+                    args.string("label").unwrap_or_default(),
+                    &listed,
+                    selected,
+                    move |s, index, tx| {
+                        if let Some(press) = &press {
+                            press.run(s, tx, vec![("index", Data::Integer(index as i64))]);
+                        }
+                    },
+                ))
+            })
+            .props(|name| matches!(name, "label" | "options" | "selected" | "onChange")),
+        );
+        if held.contains(&Permission::SessionImagesRead) {
+            let lend = services.clone();
+            options = options.node(
+                HostNode::new("image", move |args| {
+                    let target = args.data("target").unwrap_or_default();
+                    let image = lend.image(&target, args.flag("thumbnail"));
+                    let Some((image, [width, height])) =
+                        image.and_then(|image| image.size().map(|size| (image, size)))
+                    else {
+                        return Ok(rune::col().children(std::mem::take(&mut args.children)));
+                    };
+                    let picture = rune::el()
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                        .role("img")
+                        .label(args.string("label").unwrap_or_default().to_owned());
+                    let ratio = width as f32 / height.max(1) as f32;
+                    Ok(match args.number("size") {
+                        Some(side) => picture.w(side as f32).h(side as f32),
+                        None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
+                        None => picture.w_full().aspect_ratio(ratio),
+                    })
+                })
+                .props(|name| {
+                    matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")
+                }),
+            );
+        }
+        let options = options.setup(move |host| {
+            let context_changed = host.signal(CONTEXT_CHANGED)?;
+            let redraw_signal = host.signal(REDRAW)?;
+            let images_changed = held
+                .contains(&Permission::SessionImagesRead)
+                .then(|| host.signal(IMAGES_CHANGED))
+                .transpose()?;
+
+            let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
+            for (permission, table, function, method) in METHODS {
+                if !held.contains(&permission) {
+                    continue;
+                }
+                let lend = services.clone();
+                let call =
+                    host.async_function(&format!("{table}.{function}"), move |ctx, args, done| {
+                        let input = args.into_iter().next().map_or(
+                            Ok::<Data, JsError>(Data::Nil),
+                            |value| {
+                                let (mut nodes, mut bytes) = (0usize, 0usize);
+                                check_js_input_budget(ctx, value, 0, &mut nodes, &mut bytes)?;
+                                Ok(Data::from_val(ctx, value))
+                            },
+                        )?;
+                        lend.call(method, input, done);
+                        Ok(())
+                    })?;
+                bound.push((table, function, call));
+            }
+
+            let ctx = host.ctx();
+            // A connection that does nothing: firing it runs script code, which is what makes
+            // the panel draw again when the application holds something new for a host node.
+            let connect = ctx
+                .obj_get_str(redraw_signal, "Connect")
+                .ok_or_else(|| JsError::runtime("redraw signal missing Connect"))?;
+            let noop = ctx.new_local_fn("redrawNoop", |_, _| Ok(Val::UNDEFINED));
+            ctx.call_fn_val(connect, redraw_signal, &[noop])
+                .map_err(|err| JsError::runtime(ctx.format_val(err)))?;
+
+            let module = ctx.new_object(8);
+            let read = read.clone();
+            let context_fn = ctx.new_local_fn("context", move |ctx, _| {
+                Ok(read.borrow().data().to_val(ctx))
+            });
+            ctx.obj_set_str(module, "context", context_fn);
+            ctx.obj_set_str(module, "contextChanged", context_changed);
+
+            let format = format.clone();
+            let format_time = ctx.new_local_fn("formatTime", move |ctx, args| {
+                let Some(time) = args.get(0).as_f64() else {
+                    return Err(ctx.type_error("formatTime expects a numeric timestamp"));
+                };
+                let style = ctx.as_str(args.get(1));
+                let formatted =
+                    format.format_time(time as i64, style.as_deref().unwrap_or("medium"));
+                Ok(ctx.new_str(&formatted))
+            });
+            ctx.obj_set_str(module, "formatTime", format_time);
+
+            for (table, function, call) in bound {
+                let group = match ctx.obj_get_str(module, table) {
+                    Some(group) if !group.is_nullish() => group,
+                    _ => {
+                        let group = ctx.new_object(4);
+                        ctx.obj_set_str(module, table, group);
+                        group
+                    }
+                };
+                ctx.obj_set_str(group, function, call);
+            }
+            if let Some(changed) = images_changed
+                && let Some(images) = ctx.obj_get_str(module, "images")
+            {
+                ctx.obj_set_str(images, "changed", changed);
+            }
+
+            host.register_module("@codenomad", module);
+            Ok(())
+        });
+        Panel {
+            script: Script::with_options(name, sources, options),
+            context,
+        }
+    }
+
+    /// The script: its view, poll, waker, error and log.
+    pub fn script(&self) -> &Script {
+        &self.script
+    }
+
+    /// Publishes a new context; an unchanged one wakes nothing.
+    pub fn set_context(&self, context: Context) {
+        if *self.context.borrow() == context {
+            return;
+        }
+        let data = context.data();
+        *self.context.borrow_mut() = context;
+        self.script.fire(CONTEXT_CHANGED, [data]);
+    }
+
+    /// Draws the panel again: the application holds something new for one of its nodes, such
+    /// as an image that arrived.
+    pub fn redraw(&self) {
+        self.script.fire(REDRAW, []);
+    }
+
+    /// Tells the panel what to read again: the gallery from its first page, the status, or both.
+    pub fn images_changed(&self, gallery: bool, status: bool) {
+        self.script.fire(
+            IMAGES_CHANGED,
+            [map([
+                ("gallery", gallery.into()),
+                ("status", status.into()),
+            ])],
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, Env, Runtime};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Lent(RefCell<Vec<(Method, Data)>>);
+
+    impl Services for Lent {
+        fn call(&self, method: Method, input: Data, done: Completer) {
+            self.0.borrow_mut().push((method, input));
+            done.complete(map([("cursor", Data::from("next"))]));
+        }
+        fn image(&self, _: &Data, _: bool) -> Option<rune::Image> {
+            None
+        }
+        fn format_time(&self, ms: i64, _: &str) -> String {
+            ms.to_string()
+        }
+    }
+
+    const SOURCE: &str = r#"
+        const codenomad = require("@codenomad");
+        let page = null;
+        const seen = [];
+        codenomad.contextChanged.Connect((context) => {
+            seen.push(context.sessionId ?? "none");
+        });
+        module.exports = {
+            async load() {
+                page = await codenomad.images.list("c1");
+            },
+            page() {
+                return page;
+            },
+            tables() {
+                const found = [];
+                for (const name of Object.keys(codenomad)) {
+                    const value = codenomad[name];
+                    if (value && typeof value === "object" && name !== "contextChanged") {
+                        found.push(name);
+                    }
+                }
+                found.sort();
+                return found.join(" ");
+            },
+            session() {
+                return codenomad.context().sessionId;
+            },
+            seen() {
+                return seen.join(",");
+            },
+            reach() {
+                const found = [];
+                if (typeof process !== "undefined") found.push("process");
+                if (typeof fs !== "undefined") found.push("fs");
+                if (typeof fetch !== "undefined") found.push("fetch");
+                if (typeof XMLHttpRequest !== "undefined") found.push("XMLHttpRequest");
+                if (typeof WebSocket !== "undefined") found.push("WebSocket");
+                if (typeof Deno !== "undefined") found.push("Deno");
+                if (typeof Bun !== "undefined") found.push("Bun");
+                for (const mod of ["fs", "os", "child_process", "http", "net"]) {
+                    try {
+                        require(mod);
+                        found.push("require:" + mod);
+                    } catch (_) {}
+                }
+                return found.join(" ");
+            },
+        };
+    "#;
+
+    fn panel(permissions: &[Permission], lent: Rc<Lent>) -> Runtime<Panel> {
+        let context = Context {
+            session_id: Some("s1".into()),
+            locale: "fr".into(),
+            dark: true,
+        };
+        let panel =
+            Panel::new::<Panel>("probe", Sources::single(SOURCE), permissions, context, lent);
+        assert!(
+            panel.script().error().is_none(),
+            "{:?}",
+            panel.script().error()
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |_: &Panel, _: &mut Cx<Panel>| rune::el(),
+            (100.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn text(rt: &Runtime<Panel>, export: &str) -> String {
+        rt.state
+            .script()
+            .query(export, [])
+            .unwrap()
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_script_has_no_way_to_files_processes_or_the_environment() {
+        assert_eq!(
+            text(
+                &panel(&[Permission::SessionContext], Rc::default()),
+                "reach"
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_script_button_names_its_glyph_with_the_explicit_accessible_label() {
+        let panel = Panel::new::<Panel>(
+            "design",
+            Sources::single(
+                r#"
+                const ui = require("@rune/ui");
+                module.exports = {
+                    render() {
+                        return ui.button("↻", { label: "Actualiser", onPress() {} });
+                    },
+                };
+                "#,
+            ),
+            &[Permission::SessionContext],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "fr".into(),
+                dark: true,
+            },
+            Rc::new(Lent::default()),
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |panel, cx| rune_theme_codenomad::layout::render(cx, |cx| panel.script().view(cx)),
+            (160.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.label.as_deref() == Some("Actualiser"))
+        );
+        assert!(rt.accessibility_json().to_string().contains("Actualiser"));
+    }
+
+    #[test]
+    fn a_panel_holds_only_the_services_its_permissions_name() {
+        assert_eq!(
+            text(
+                &panel(&[Permission::SessionContext], Rc::default()),
+                "tables"
+            ),
+            ""
+        );
+        let design = [
+            Permission::SessionContext,
+            Permission::SessionImagesRead,
+            Permission::PanelPreferences,
+        ];
+        assert_eq!(
+            text(&panel(&design, Rc::default()), "tables"),
+            "images preferences"
+        );
+        assert_eq!(
+            text(&panel(&Permission::ALL, Rc::default()), "tables"),
+            "composer conversation images preferences"
+        );
+    }
+
+    #[test]
+    fn a_permitted_call_reaches_the_application_and_answers_the_script() {
+        let lent = Rc::new(Lent::default());
+        let mut rt = panel(
+            &[Permission::SessionContext, Permission::SessionImagesRead],
+            lent.clone(),
+        );
+        rt.state.script().call("load", []).unwrap();
+        rt.frame(0.1);
+        assert_eq!(*lent.0.borrow(), [(Method::ImagesList, Data::from("c1"))]);
+        assert_eq!(
+            rt.state
+                .script()
+                .query("page", [])
+                .unwrap()
+                .get("cursor")
+                .as_str(),
+            Some("next")
+        );
+    }
+
+    #[test]
+    fn a_panel_follows_the_displayed_session() {
+        let mut rt = panel(&[Permission::SessionContext], Rc::default());
+        assert_eq!(text(&rt, "session"), "s1");
+        rt.state.set_context(Context {
+            session_id: None,
+            locale: "fr".into(),
+            dark: true,
+        });
+        rt.state.set_context(Context {
+            session_id: None,
+            locale: "fr".into(),
+            dark: true,
+        });
+        rt.frame(0.1);
+        assert_eq!(rt.state.script().query("session", []).unwrap(), Data::Nil);
+        assert_eq!(text(&rt, "seen"), "none");
+    }
+
+    #[test]
+    fn rejects_repeated_string_references_exceeding_input_byte_budget() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const codenomad = require("@codenomad");
+            let failed = false;
+            module.exports = {
+                async bomb() {
+                    const chunk = "x".repeat(32768);
+                    const items = [];
+                    for (let i = 0; i < 16; i += 1) {
+                        items.push(chunk);
+                    }
+                    try {
+                        await codenomad.images.list({ items });
+                    } catch (_) {
+                        failed = true;
+                    }
+                },
+                did_fail() {
+                    return failed;
+                },
+                render() {
+                    return require("@rune/ui").col({});
+                },
+            };
+        "#;
+        let panel = Panel::new::<()>(
+            "budget",
+            Sources::single(src),
+            &[Permission::SessionImagesRead],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "en".into(),
+                dark: false,
+            },
+            lent.clone(),
+        );
+        panel.script().call("bomb", []).unwrap();
+        assert_eq!(
+            panel.script().query("did_fail", []).unwrap(),
+            Data::Bool(true)
+        );
+        assert!(lent.0.borrow().is_empty());
+    }
+}

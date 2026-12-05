@@ -3,39 +3,38 @@
 ## Fenêtres, onglets et service partagé {#windows-tabs}
 
 1. Utilisez **Nouvelle instance** pour ouvrir un onglet vide dans la fenêtre actuelle, puis choisissez un projet.
-2. Utilisez le menu natif **Fenêtre → Nouvelle fenêtre** (`Ctrl+Shift+N` ou `Cmd+Shift+N`) pour une fenêtre d’application séparée.
-3. Dans **Paramètres → Avancé**, activez **Focaliser la fenêtre existante au second lancement** si un autre lancement doit focaliser la dernière fenêtre utilisée au lieu d’en ouvrir une nouvelle.
+2. Utilisez **Fenêtre → Nouvelle fenêtre** pour ouvrir une fenêtre séparée : `Ctrl+Shift+N` sous Windows, `Ctrl+Alt+N` sous Linux ou `Cmd+Option+N` sur macOS.
+3. Dans **Paramètres → Avancé**, activez **Focaliser la fenêtre existante au second lancement** pour revenir à une fenêtre ouverte au lieu d’en ouvrir une nouvelle.
+
+Pour un projet local, le menu **Fichier** et la **Palette de commandes** ouvrent l’arbre de travail actif dans le gestionnaire de fichiers, le terminal ou un éditeur compatible. Les actions de ligne de **Fichiers → Espace de travail** ouvrent un fichier ou un dossier sur votre système.
 
 Les onglets de projet, conversations sélectionnées et dispositions appartiennent à une fenêtre. Les sessions/messages OpenCode appartiennent au service natif OpenCode partagé : une autre fenêtre peut voir la même conversation. Fermer un onglet de projet ferme ce projet dans CodeNomad, pas ses sessions OpenCode ; rouvrez-le pour les retrouver. Une autre fenêtre qui affiche la même connexion de projet ferme aussi son onglet et affiche une notification ; les onglets ouverts séparément sur le même dossier ne sont pas concernés. Fermer une fenêtre entière, quitter ou recharger conserve les connexions de projet pour la restauration ; voir [Projets](projects.md). Ne considérez pas la fermeture des fenêtres comme une preuve qu’un agent ou une Mission planifiée s’est arrêté.
-
-Les menus natifs de l’application utilisent la langue de l’interface de CodeNomad dès qu’une fenêtre est chargée ; ils restent en anglais jusque-là. **Aide → À propos de CodeNomad** (aussi dans le menu de l’application sur macOS) ouvre **Paramètres → Info** avec la version, les mises à jour et les diagnostics. **Aide → Soutenir CodeNomad** ouvre la page [Soutenir CodeNomad](sponsor.md) dans votre navigateur.
 
 L’automatisation reste dans la fenêtre inspectée par l’agent, même si vous changez de fenêtre. L’agent peut lister les fenêtres locales disponibles avec `codenomad.inspect({targets:true})` et en inspecter une autre par son identifiant.
 Dans la fenêtre de l’application, la souris et le clavier ne ciblent que la page principale. Pour l’aperçu web d’une conversation, utilisez les outils d’aperçu.
 
+Les menus de l’application utilisent la langue de l’interface de CodeNomad dès qu’une fenêtre est chargée. **Aide → À propos de CodeNomad** ouvre **Paramètres → Info** avec la version, les mises à jour et les diagnostics. **Aide → Soutenir CodeNomad** ouvre la page [Soutenir CodeNomad](sponsor.md) dans votre navigateur.
+
 ## Arguments de lancement de l’application {#desktop-cli}
 
-Placez ces arguments après **l’exécutable desktop** (Tauri ou Electron), dans un terminal ou dans le champ **Cible** d’un raccourci Windows. Remplacez les chemins d’exemple par celui de votre exécutable.
+Placez ces arguments après l’exécutable de bureau (`codenomad-rune`), dans un terminal ou dans le champ **Cible** d’un raccourci Windows. Remplacez les chemins d’exemple par celui de votre exécutable.
 
 | Argument | Effet |
 | --- | --- |
-| `--connect-server <name-or-url>` | Ouvre une fenêtre distante séparée, quelle que soit la valeur de `multiBackend`, avec une URL HTTP(S), un nom ou un identifiant enregistré. Voir [les connexions distantes](remote-access.md#connect-server). |
-| `--folder <path>` | Ouvre un dossier de projet existant. Répétez l’argument pour plusieurs dossiers ; les chemins relatifs partent du répertoire de lancement. |
-| `<path> ...` | Ouvre des dossiers de projet sans écrire `--folder`. **Tauri Windows, si l’application est déjà ouverte :** utilisez `--folder` devant chaque dossier. Mélanger des chemins seuls avec `--folder` annule aussi toute la demande d’ouverture de dossiers. |
-| `--new-window` | Demande une nouvelle fenêtre, même lorsqu’un second lancement devrait normalement sélectionner la fenêtre existante. |
-
-Les formes `--connect-server=<name-or-url>` et `--folder=<path>` fonctionnent aussi. Entourez de guillemets les chemins ou noms contenant des espaces. Pour ouvrir uniquement la fenêtre distante, utilisez `--connect-server` seul, sans dossier ni `--new-window`. Une fenêtre locale déjà ouverte traite la demande ; au démarrage, la restauration locale est différée sauf si la connexion échoue.
+| `--new-window` | Demande une nouvelle fenêtre d’application dans le même profil (rattachée au backend local actif), même lorsque **Focaliser la fenêtre existante au second lancement** est activé. |
+| `--uninstall` *(Windows)* | Supprime une installation Windows par utilisateur. Ajoutez `--quiet` pour une désinstallation silencieuse. |
 
 Dans **PowerShell** :
 
 ```powershell
-& "C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"
-& "C:\path\to\CodeNomad.exe" --new-window --folder "D:\Projects\demo"
+& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
 ```
 
-Dans la **Cible** du raccourci Windows, placez `"C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"` (le `&` appartient à PowerShell). Sous Linux, utilisez l’AppImage, par exemple `./CodeNomad.AppImage --connect-server "https://server.example:9898"`.
+Dans la **Cible** du raccourci Windows, placez `"C:\path\to\codenomad-rune.exe" --new-window` (le `&` appartient à PowerShell). Sous Linux, utilisez l’exécutable AppImage, par exemple `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
 
-Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et `CLI_CONFIG` avant le lancement ; voir [Profils de données](#data-profiles). Les options d’écoute, TLS et d’authentification du backend sont dans la [référence CLI du serveur](server.md#cli-reference). Sous Tauri Windows, les arguments contenant `|` sont refusés ; utilisez une URL ou renommez le serveur enregistré.
+Pour vous connecter à un autre serveur CodeNomad ou ouvrir des projets locaux et distants dans des onglets, utilisez **Parcourir** dans un onglet vide ou **Paramètres → Serveurs** ; voir [serveurs enregistrés](remote-access.md#saved-servers) et [onglets de projet distants](remote-access.md#remote-project-tabs).
+
+Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et `CLI_CONFIG` avant le lancement ; voir [Profils de données](#data-profiles). Les options d’écoute, TLS et d’authentification du backend sont dans la [référence CLI du serveur](server.md#cli-reference).
 
 ## Préférences et restauration au démarrage {#preferences-startup}
 
@@ -72,10 +71,10 @@ Pour une configuration serveur indépendante, définissez aussi `CLI_CONFIG` ver
 | Isolé par un profil de données de bureau | Non isolé automatiquement |
 | --- | --- |
 | État de restauration fenêtres/onglets, brouillons non envoyés et portée singleton/backend du bureau | Sessions, messages, identifiants fournisseurs et exécution OpenCode |
-| Stockage natif Chromium/WebView associé au profil, sous les limites de plateforme | Configuration/préférences CodeNomad, clés vocales, SideCars et activation d’extensions si la configuration est partagée |
-| Stockage d’aperçu natif dans son hôte/profil | Fichiers des projets ouverts ; données des serveurs distants |
+| Stockage d’aperçu WebView intégré et SideCar associé à ce profil, sous les limites du système | Configuration/préférences CodeNomad, clés vocales, SideCars et activation d’extensions si la configuration est partagée |
+| Stockage d’aperçu natif dans sa portée de profil/configuration | Fichiers des projets ouverts ; données des serveurs distants |
 
-Sur Tauri macOS, les profils délimités partagent le stockage WebKit système, les connexions et le cache ; n’utilisez pas les noms de profil comme isolation de sécurité des comptes. Electron stocke les données web dans son profil. La version installée et **Flux de mises à jour** ne sélectionnent jamais un autre profil. Les lancements de développement non empaquetés utilisent `dev` sauf sélection explicite.
+Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les SideCars utilisent des conteneurs `WKWebsiteDataStore` par profil gérés par macOS en dehors des dossiers de profil ; les versions antérieures de macOS sans stockages identifiés reviennent au stockage WebKit partagé. N’utilisez pas les noms de profil comme isolation de sécurité des comptes. La version installée et **Flux de mises à jour** ne sélectionnent jamais un autre profil. Les builds de débogage non empaquetés utilisent le profil `dev` sauf sélection explicite.
 
 ## Supprimer un profil enregistré {#delete-profiles}
 
@@ -85,14 +84,14 @@ Sur Tauri macOS, les profils délimités partagent le stockage WebKit système, 
 
 La suppression retire onglets, brouillons, disposition et stockage web/cache/connexions détenus de ce profil, y compris un profil listé depuis une autre configuration. Elle préserve le profil ouvert, les conversations OpenCode et les fichiers de projet. Un profil ouvert ou dans un état inconnu ne peut pas être supprimé ; fermez les fenêtres CodeNomad concernées, actualisez la liste et réessayez. Le contenu non reconnu est conservé et signalé plutôt que supprimé largement.
 
-Le stockage web, les connexions et le cache partagés de Tauri sur macOS sont conservés. Ce nettoyage n’est pas annulable : une conversation native survivante ne restaure pas un brouillon non envoyé supprimé. **Effacer l’état de démarrage enregistré** est l’action plus limitée pour seulement réinitialiser la fenêtre actuelle.
+Sur macOS, les conteneurs de stockage WebKit gérés par le système sont conservés en dehors des dossiers de profil. Ce nettoyage n’est pas annulable : une conversation native survivante ne restaure pas un brouillon non envoyé supprimé. **Effacer l’état de démarrage enregistré** est l’action plus limitée pour seulement réinitialiser la fenêtre actuelle.
 
 ## Zoom et géométrie des panneaux {#zoom-panels}
 
-1. Utilisez les commandes natives **Affichage → Zoom avant**, **Zoom arrière** ou **Taille réelle** ; clavier/molette suivent aussi la prise en charge de l’hôte.
+1. Utilisez **Affichage → Zoom avant**, **Zoom arrière** ou **Taille réelle** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` sous Windows et Linux ; `Cmd++`, `Cmd+-`, `Cmd+0` sur macOS).
 2. Utilisez **Volet gauche** et **Volet droit** aux coins fixes extérieurs de l’en-tête pour basculer les panneaux. Épinglez/désépinglez les tiroirs si la disposition le permet.
 3. Si les commandes ne tiennent plus, réduisez le zoom ou élargissez la fenêtre ; les dispositions étroites déplacent les commandes dans les menus et ferment les panneaux qui ne tiennent plus.
 
-Les fenêtres principales locales et distantes réservent au moins 390 × 600 pixels CSS, mis à l’échelle par le zoom et bornés par la zone de travail du moniteur. Augmenter le zoom peut agrandir une fenêtre trop petite ; le diminuer ne réduit pas une fenêtre déjà plus grande. Preferences et les enfants d’aperçu navigateur ont leurs propres règles de taille.
+Les fenêtres principales de bureau imposent une taille de contenu minimale (480 × 360 pixels logiques) et le zoom de l’application varie entre 50 % et 200 %. Preferences et les fenêtres d’aperçu navigateur ont leurs propres règles de taille.
 
-Les panneaux laissent une largeur minimale de conversation. Un panneau ancré qui ne tient plus se ferme, le panneau droit en premier, puis revient quand la fenêtre a de nouveau la place, sauf si vous l’avez fermé pendant qu’il était ancré ; un panneau que vous ouvrez sans place flotte au-dessus de la conversation. Sous 420 pixels CSS de largeur de conversation, la chronologie se masque et les actions d’en-tête utilisent leur menu de débordement ; la préférence de chronologie est conservée. Ces changements géométriques ne modifient ni le brouillon ni la session native. Voir [Paramètres et disposition](settings.md) et [Aperçus navigateur et SideCars](browser-sidecars.md).
+Les panneaux conservent une largeur minimale de conversation (390 pixels). Un panneau ancré qui ne tient plus se ferme, le panneau droit en premier, puis revient quand la fenêtre a de nouveau la place, sauf si vous l’avez fermé pendant qu’il était ancré ; un panneau que vous ouvrez sans place flotte au-dessus de la conversation. Sous 420 pixels de largeur de conversation, la chronologie se masque et les actions d’en-tête utilisent leur menu de débordement ; la préférence de chronologie est conservée. Ces changements géométriques ne modifient ni le brouillon ni la session native. Voir [Paramètres et disposition](settings.md) et [Aperçus navigateur et SideCars](browser-sidecars.md).

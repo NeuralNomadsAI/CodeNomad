@@ -1,0 +1,644 @@
+use super::{
+    ImageSearch, code_block_index, codenomad_syntax_theme, diff_block_index,
+    highlight_cache::{
+        MAX_SYNTAX_CACHE_BYTES, MAX_SYNTAX_CACHE_ENTRIES, MAX_SYNTAX_ENTRY_SOURCE_BYTES,
+        cached_syntax_spans, clear_syntax_cache, syntax_cache_stats,
+    },
+    literal_breaks,
+    normalize::{literal_breaks_with_images, literal_breaks_with_images_uncached},
+    prose_with_images, search_code,
+    stream_cache::{
+        MAX_PREFIX_ENTRIES, MAX_PREFIX_ENTRY_BYTES, MAX_PREFIX_TOTAL_BYTES, clear_prefix_cache,
+        prefix_cache_stats,
+    },
+};
+use crate::{
+    kit,
+    palettes::{ColorField, ResolvedPalette, built_in, custom, increased_contrast, with_resolved},
+    tokens,
+};
+use rune_kit::syntax::{self, Syntax, SyntaxTheme};
+use std::{cell::RefCell, rc::Rc};
+
+fn uncached_syntax_spans(dark: bool, language: &str, source: &str) -> Vec<rune::Span> {
+    if source.is_empty() || !syntax::known(language) {
+        return Vec::new();
+    }
+    let k = kit(dark);
+    let theme = SyntaxTheme::from_kit(&k).with(Syntax::String, tokens(dark).color("text-primary"));
+    theme.spans(&syntax::highlight(Some(language), source), 0)
+}
+
+#[derive(Debug, PartialEq)]
+struct ElementSnap {
+    role: String,
+    key: Option<String>,
+    text: Option<String>,
+    text_color: Option<rune::Color>,
+    fill: rune::Color,
+    rect: [i32; 4],
+}
+
+#[derive(Debug, PartialEq)]
+struct FrameSnap {
+    raw_index: usize,
+    global_index: usize,
+    language: Option<String>,
+    source: String,
+    open: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct DiffSnap {
+    raw_index: usize,
+    global_index: usize,
+    source: String,
+    open: bool,
+}
+
+fn render_prose_snapshot(
+    source: &str,
+    streaming: bool,
+    query_terms: &[String],
+) -> (Vec<ElementSnap>, Vec<FrameSnap>, Vec<DiffSnap>) {
+    type CodeLog = Rc<RefCell<Vec<FrameSnap>>>;
+    type DiffLog = Rc<RefCell<Vec<DiffSnap>>>;
+
+    let codes: CodeLog = Rc::new(RefCell::new(Vec::new()));
+    let diffs: DiffLog = Rc::new(RefCell::new(Vec::new()));
+    let terms = query_terms.to_vec();
+
+    type RenderState = (String, bool, Vec<String>, CodeLog, DiffLog);
+    let mut rt = rune::Runtime::new(
+        (
+            source.to_owned(),
+            streaming,
+            terms,
+            codes.clone(),
+            diffs.clone(),
+        ),
+        |(src, streaming, terms, code_log, diff_log): &RenderState, cx| {
+            let code_log = code_log.clone();
+            let diff_log = diff_log.clone();
+            let streaming = *streaming;
+            let query = (!terms.is_empty()).then_some(crate::timeline::search::Query {
+                terms,
+                ranked: false,
+                active: true,
+                claimed: None,
+            });
+            crate::layout::render_with_dark(cx, true, |_| {
+                prose_with_images(
+                    src,
+                    streaming,
+                    false,
+                    true,
+                    query,
+                    |_: &mut RenderState, _, _| {},
+                    |_: &mut RenderState, _, _, _| {},
+                    |_| None,
+                    |_, _| true,
+                    move |card, frame| {
+                        code_log.borrow_mut().push(FrameSnap {
+                            raw_index: frame.index,
+                            global_index: code_block_index(frame.index),
+                            language: frame.language.map(str::to_owned),
+                            source: frame.source.to_owned(),
+                            open: frame.open,
+                        });
+                        card
+                    },
+                    move |card, frame| {
+                        diff_log.borrow_mut().push(DiffSnap {
+                            raw_index: frame.index,
+                            global_index: diff_block_index(frame.index),
+                            source: frame.source.to_owned(),
+                            open: frame.open,
+                        });
+                        card
+                    },
+                    &|src, liftable| {
+                        if src == "missing.png" && liftable {
+                            Some("Missing image".into())
+                        } else {
+                            None
+                        }
+                    },
+                    &|_| ImageSearch::Inline,
+                    |_| None,
+                    |el, _, _| el,
+                )
+            })
+        },
+        (720.0, 1200.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+
+    let elements = rt
+        .elements()
+        .into_iter()
+        .map(|el| ElementSnap {
+            role: el.role.to_owned(),
+            key: el.key,
+            text: el.text,
+            text_color: el.text_color,
+            fill: el.fill,
+            rect: [
+                (el.rect[0] * 10.0).round() as i32,
+                (el.rect[1] * 10.0).round() as i32,
+                (el.rect[2] * 10.0).round() as i32,
+                (el.rect[3] * 10.0).round() as i32,
+            ],
+        })
+        .collect();
+    let code_snaps = codes.borrow_mut().drain(..).collect();
+    let diff_snaps = diffs.borrow_mut().drain(..).collect();
+    (elements, code_snaps, diff_snaps)
+}
+
+fn char_step_offsets(s: &str, step: usize) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        let mut next = (i + step).min(s.len());
+        while next < s.len() && !s.is_char_boundary(next) {
+            next += 1;
+        }
+        offsets.push(next);
+        i = next;
+    }
+    if offsets.last().copied() != Some(s.len()) {
+        offsets.push(s.len());
+    }
+    offsets
+}
+
+#[test]
+fn streaming_prefix_equivalence_matches_uncached_parse_across_rich_markdown() {
+    let rich_doc = concat!(
+        "# Streaming Overview\n\n",
+        "Intro with **bold**, *italic*, `inline_code`, https://example.test/auto, ",
+        "[Guide](https://example.test/guide), $x^2 + \\alpha = \\beta$, and price $10.00.\n",
+        "Second line of intro with <b>HTML bold</b> and <kbd>Ctrl+K</kbd>.\n\n",
+        "```rust\n",
+        "fn compute<T: Copy>(items: &[T]) -> usize {\n",
+        "    let msg = \"hello <world>\";\n\n",
+        "    items.len() + msg.len()\n",
+        "}\n",
+        "```\n\n",
+        "- [x] Completed task\n",
+        "- [ ] Open task\n",
+        "  - Nested bullet item\n\n",
+        "- Loose item one\n\n",
+        "- Loose item two\n\n",
+        "Paragraph closing the loose list before an indented block.\n\n",
+        "    let indented_one = 1;\n\n",
+        "    let indented_two = 2;\n\n",
+        "> Blockquote line one\n",
+        ">\n",
+        "> Blockquote line two with `code`\n\n",
+        "| Col A | Col B | Col C |\n",
+        "|:------|:-----:|------:|\n",
+        "| one   | two   | three |\n",
+        "| four  | five  | six   |\n\n",
+        "```javascript\n",
+        "export function greet(name) {\n",
+        "  const label = `hi ${name}`;\n",
+        "  return label.toUpperCase();\n",
+        "}\n",
+        "```\n\n",
+        "$$\n",
+        "\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n\n",
+        "a + b = c\n",
+        "$$\n\n",
+        "<table><thead><tr><th>Key</th><th>Val</th></tr></thead>",
+        "<tbody><tr><td>A</td><td>B</td></tr></tbody></table>\n\n",
+        "```mermaid\n",
+        "graph TD\n",
+        "  A[Start] --> B[End]\n",
+        "```\n\n",
+        "```diff\n",
+        "-const oldVal = 1;\n",
+        "+const newVal = 2;\n",
+        "```\n\n",
+        "![Diagram](missing.png)\n\n",
+        "##### Deep Heading Five\n\n",
+        "Trailing text under H5 with compute keyword and final sentence.\n",
+    );
+
+    let ref_doc = concat!(
+        "Paragraph referencing [Alpha][a] and footnote style.\n\n",
+        "```rust\n",
+        "let x = 42;\n",
+        "```\n\n",
+        "Middle paragraph before definition arrives.\n\n",
+        "[a]: https://example.test/alpha \"Alpha Title\"\n",
+        "[^1]: Footnote body\n",
+    );
+
+    let fallback = |src: &str, liftable: bool| -> Option<String> {
+        if src == "missing.png" && liftable {
+            Some("Missing image".into())
+        } else {
+            None
+        }
+    };
+
+    for doc in [rich_doc, ref_doc] {
+        for truncated in [false, true] {
+            clear_prefix_cache();
+            for end in char_step_offsets(doc, 17) {
+                let prefix = &doc[..end];
+                let cached = literal_breaks_with_images(prefix, truncated, &fallback);
+                let uncached = literal_breaks_with_images_uncached(prefix, truncated, &fallback);
+                assert_eq!(
+                    cached.as_ref(),
+                    uncached.as_ref(),
+                    "normalization diverged at byte {end} (truncated={truncated})"
+                );
+            }
+        }
+    }
+
+    // Full rendered tree, code/diff indices, and search highlights equivalence at streaming
+    // milestones (warm incremental caches vs completely cleared caches).
+    let query_terms = vec!["compute".to_owned()];
+    clear_prefix_cache();
+    clear_syntax_cache();
+
+    let milestones = [
+        rich_doc.find("items.len()").unwrap(),
+        rich_doc.find("- [ ] Open task").unwrap(),
+        rich_doc.find("| four").unwrap(),
+        rich_doc.find("label.toUpperCase").unwrap(),
+        rich_doc.find("A[Start]").unwrap(),
+        rich_doc.find("Deep Heading Five").unwrap(),
+        rich_doc.len(),
+    ];
+
+    for &end in &milestones {
+        let prefix = &rich_doc[..end];
+        let warm = render_prose_snapshot(prefix, true, &query_terms);
+        clear_prefix_cache();
+        clear_syntax_cache();
+        let fresh = render_prose_snapshot(prefix, true, &query_terms);
+        assert_eq!(
+            warm, fresh,
+            "warm streaming render must match fresh uncached render at offset {end}"
+        );
+    }
+
+    // Reference-link document must also render identically when streamed with warm caches.
+    clear_prefix_cache();
+    clear_syntax_cache();
+    for end in char_step_offsets(ref_doc, 23) {
+        let prefix = &ref_doc[..end];
+        let warm = render_prose_snapshot(prefix, true, &[]);
+        clear_prefix_cache();
+        let fresh = render_prose_snapshot(prefix, true, &[]);
+        assert_eq!(
+            warm, fresh,
+            "reference-link doc render diverged at offset {end}"
+        );
+    }
+}
+
+#[test]
+fn streaming_prefix_and_syntax_caches_eliminate_redundant_work() {
+    clear_prefix_cache();
+    clear_syntax_cache();
+
+    let completed_rust = concat!(
+        "fn fibonacci(n: u64) -> u64 {\n",
+        "    match n {\n",
+        "        0 | 1 => n,\n",
+        "        _ => fibonacci(n - 1) + fibonacci(n - 2),\n",
+        "    }\n",
+        "}\n",
+    );
+    let completed_js = concat!(
+        "export async function loadItems(url) {\n",
+        "  const res = await fetch(url);\n",
+        "  return res.json();\n",
+        "}\n",
+    );
+
+    // Build a realistic multi-block response and stream 40 trailing deltas into its final block.
+    let prefix_blocks = format!(
+        "# Architecture\n\nFirst paragraph explaining <Vec<String>> and $x + y$ math.\n\n\
+         ```rust\n{completed_rust}```\n\n\
+         Middle explanation paragraph with **strong** emphasis.\n\n\
+         ```javascript\n{completed_js}```\n\n\
+         | Metric | Value |\n| --- | --- |\n| Latency | 4ms |\n\n"
+    );
+    let trailing_text = "Streaming trailing explanation sentence ".repeat(15);
+    let full = format!("{prefix_blocks}{trailing_text}");
+
+    let mut total_input_bytes = 0usize;
+    let mut streamed = String::from(&prefix_blocks);
+    let _ = literal_breaks(&streamed);
+    total_input_bytes += streamed.len();
+
+    for chunk in trailing_text.as_bytes().chunks(16) {
+        streamed.push_str(std::str::from_utf8(chunk).expect("ascii chunk"));
+        total_input_bytes += streamed.len();
+        let cached = literal_breaks(&streamed);
+        let uncached = literal_breaks_with_images_uncached(&streamed, false, &|_, _| None);
+        assert_eq!(cached.as_ref(), uncached.as_ref());
+    }
+    assert_eq!(streamed, full);
+
+    let pstats = prefix_cache_stats();
+    assert!(
+        pstats.prefix_hits >= 30,
+        "expected repeated streaming deltas to hit committed prefix cache, got {pstats:?}"
+    );
+    assert_eq!(
+        pstats.entries, 1,
+        "a single growing stream should reuse one prefix cache slot instead of piling up prefixes: {pstats:?}"
+    );
+    assert!(
+        pstats.normalized_bytes * 2 < total_input_bytes,
+        "incremental prefix normalization must process far fewer bytes than quadratic full re-normalizations: normalized={} vs total_input={total_input_bytes}",
+        pstats.normalized_bytes
+    );
+
+    // Syntax cache effectiveness: a completed code block highlighted once hits on every
+    // subsequent trailing delta without re-highlighting.
+    let expected_rust = uncached_syntax_spans(true, "rust", completed_rust);
+    assert!(!expected_rust.is_empty());
+
+    let first = cached_syntax_spans(true, "rust", completed_rust);
+    assert_eq!(first, expected_rust);
+    assert_eq!(syntax_cache_stats().misses, 1);
+    assert_eq!(syntax_cache_stats().hits, 0);
+
+    for _ in 0..25 {
+        let again = cached_syntax_spans(true, "rust", completed_rust);
+        assert_eq!(again, expected_rust);
+        let _ = crate::layout::with_appearance(true, || {
+            search_code(completed_rust, "rust", true, true, None)
+        });
+    }
+    let sstats = syntax_cache_stats();
+    assert_eq!(
+        sstats.misses, 1,
+        "completed code block must not be re-highlighted on subsequent deltas: {sstats:?}"
+    );
+    assert_eq!(
+        sstats.hits, 50,
+        "all 25 direct + 25 search_code calls must hit the syntax cache: {sstats:?}"
+    );
+}
+
+#[test]
+fn syntax_cache_isolates_dark_mode_palettes_high_contrast_and_custom_palettes() {
+    clear_syntax_cache();
+
+    let sample = "fn greet(name: &str) -> String { format!(\"hi {name}\") }\n";
+    let dark_a = built_in()
+        .iter()
+        .find(|p| p.dark)
+        .expect("first dark palette");
+    let dark_b = built_in()
+        .iter()
+        .find(|p| p.dark && p.id != dark_a.id)
+        .expect("second dark palette");
+    let dark_hc = increased_contrast(Some(dark_a), true).expect("high-contrast dark palette");
+    let light_a = built_in()
+        .iter()
+        .find(|p| !p.dark)
+        .expect("first light palette");
+    let custom_a = custom(Some("syntax-test"), true, false, dark_a.colors());
+    let custom_b = custom(
+        Some("syntax-test"),
+        true,
+        false,
+        dark_a
+            .colors()
+            .with(ColorField::TextPrimary, "#aaffcc")
+            .expect("valid hex"),
+    );
+
+    let check = |dark: bool, palette: Option<ResolvedPalette>| {
+        with_resolved(palette, || {
+            let expected = uncached_syntax_spans(dark, "rust", sample);
+            let actual = cached_syntax_spans(dark, "rust", sample);
+            assert_eq!(actual, expected);
+            // Also verify codenomad_syntax_theme matches fresh calculation.
+            let k = kit(dark);
+            let expected_theme =
+                SyntaxTheme::from_kit(&k).with(Syntax::String, tokens(dark).color("text-primary"));
+            assert_eq!(codenomad_syntax_theme(&k, dark), expected_theme);
+            actual
+        })
+    };
+
+    let spans_dark_a = check(true, Some(ResolvedPalette::BuiltIn(dark_a)));
+    assert_eq!(syntax_cache_stats().misses, 1);
+
+    // Repeating same palette hits cache.
+    let spans_dark_a_again = check(true, Some(ResolvedPalette::BuiltIn(dark_a)));
+    assert_eq!(spans_dark_a_again, spans_dark_a);
+    assert_eq!(syntax_cache_stats().hits, 1);
+
+    // Switching built-in dark palette misses and computes fresh colors.
+    let _spans_dark_b = check(true, Some(ResolvedPalette::BuiltIn(dark_b)));
+    assert_eq!(syntax_cache_stats().misses, 2);
+
+    // Toggling high-contrast misses and isolates colors.
+    let _spans_dark_hc = check(true, Some(ResolvedPalette::BuiltIn(dark_hc)));
+    assert_eq!(syntax_cache_stats().misses, 3);
+
+    // Switching to light mode misses and changes colors.
+    let spans_light = check(false, Some(ResolvedPalette::BuiltIn(light_a)));
+    assert_eq!(syntax_cache_stats().misses, 4);
+    assert_ne!(
+        spans_light, spans_dark_a,
+        "light and dark syntax spans must differ"
+    );
+
+    // Switching to custom palette A, then editing custom palette color to B isolates both.
+    let spans_custom_a = check(true, Some(custom_a));
+    assert_eq!(syntax_cache_stats().misses, 5);
+    let spans_custom_b = check(true, Some(custom_b));
+    assert_eq!(syntax_cache_stats().misses, 6);
+    assert_ne!(
+        spans_custom_a, spans_custom_b,
+        "editing custom TextPrimary must change cached string span colors"
+    );
+
+    // Switching back to dark_a hits the previously cached entry with exact colors.
+    let spans_dark_a_restored = check(true, Some(ResolvedPalette::BuiltIn(dark_a)));
+    assert_eq!(spans_dark_a_restored, spans_dark_a);
+    assert_eq!(syntax_cache_stats().hits, 2);
+    assert_eq!(syntax_cache_stats().misses, 6);
+}
+
+#[test]
+fn image_fallback_changes_invalidate_cached_prefix_accurately() {
+    clear_prefix_cache();
+
+    let source = "![Chart](local.png)\n\nStreaming tail paragraph.";
+    let loading = |src: &str, liftable: bool| {
+        (src == "local.png" && liftable).then(|| "Loading chart".to_owned())
+    };
+    let loaded = |_: &str, _: bool| None;
+    let missing = |src: &str, liftable: bool| {
+        (src == "local.png" && liftable).then(|| "Missing chart".to_owned())
+    };
+
+    for f in [
+        &loading as &dyn Fn(&str, bool) -> Option<String>,
+        &loaded,
+        &missing,
+        &loaded,
+    ] {
+        let cached = literal_breaks_with_images(source, false, f);
+        let uncached = literal_breaks_with_images_uncached(source, false, f);
+        assert_eq!(cached.as_ref(), uncached.as_ref());
+    }
+}
+
+#[test]
+fn caches_enforce_strict_entry_and_byte_bounds() {
+    clear_syntax_cache();
+    clear_prefix_cache();
+
+    // 1. Syntax cache: 400 distinct code blocks stay strictly bounded.
+    for i in 0..400usize {
+        let code =
+            format!("fn item_{i}(v: usize) -> usize {{ let s = \"val-{i}\"; v + s.len() }}\n");
+        let spans = cached_syntax_spans(true, "rust", &code);
+        assert!(!spans.is_empty());
+        let stats = syntax_cache_stats();
+        assert!(
+            stats.entries <= MAX_SYNTAX_CACHE_ENTRIES,
+            "syntax cache exceeded entry cap: {stats:?}"
+        );
+        assert!(
+            stats.total_bytes <= MAX_SYNTAX_CACHE_BYTES,
+            "syntax cache exceeded byte budget: {stats:?}"
+        );
+    }
+
+    // 2. Oversized code block bypasses cache without bloating memory.
+    let before_oversized = syntax_cache_stats();
+    let huge_line = "let alpha = \"beta\";\n";
+    let huge_code = huge_line.repeat(MAX_SYNTAX_ENTRY_SOURCE_BYTES / huge_line.len() + 16);
+    assert!(huge_code.len() > MAX_SYNTAX_ENTRY_SOURCE_BYTES);
+    let spans_a = cached_syntax_spans(true, "rust", &huge_code);
+    let spans_b = cached_syntax_spans(true, "rust", &huge_code);
+    assert_eq!(spans_a, spans_b);
+    let after_oversized = syntax_cache_stats();
+    assert_eq!(
+        after_oversized.misses,
+        before_oversized.misses + 2,
+        "oversized block must bypass syntax cache"
+    );
+    assert_eq!(
+        after_oversized.entries, before_oversized.entries,
+        "oversized block must not evict or bloat syntax cache"
+    );
+    assert!(after_oversized.total_bytes <= MAX_SYNTAX_CACHE_BYTES);
+
+    // 3. Streaming prefix cache: 200 distinct multi-block documents stay strictly bounded.
+    for i in 0..200usize {
+        let doc = format!(
+            "Document {i} intro paragraph with **bold**.\n\n```rust\nlet x_{i} = {i};\n```\n\nTail {i}."
+        );
+        let out = literal_breaks(&doc);
+        let expected = literal_breaks_with_images_uncached(&doc, false, &|_, _| None);
+        assert_eq!(out.as_ref(), expected.as_ref());
+        let pstats = prefix_cache_stats();
+        assert!(
+            pstats.entries <= MAX_PREFIX_ENTRIES,
+            "prefix cache exceeded entry cap: {pstats:?}"
+        );
+        assert!(
+            pstats.total_bytes <= MAX_PREFIX_TOTAL_BYTES,
+            "prefix cache exceeded byte budget: {pstats:?}"
+        );
+    }
+
+    // 4. Oversized prefix bypasses cache cleanly while preserving exact output.
+    let big_block = "word ".repeat(MAX_PREFIX_ENTRY_BYTES / 5 + 32);
+    let huge_doc = format!("{big_block}\n\nSmall tail.");
+    let out = literal_breaks(&huge_doc);
+    let expected = literal_breaks_with_images_uncached(&huge_doc, false, &|_, _| None);
+    assert_eq!(out.as_ref(), expected.as_ref());
+    assert!(prefix_cache_stats().total_bytes <= MAX_PREFIX_TOTAL_BYTES);
+}
+
+#[test]
+fn streaming_trailing_whitespace_display_math_matches_uncached() {
+    let doc = "$$ \na + b\n\n$$ \n\nHello\n\n$$\nc + d\n$$";
+    clear_prefix_cache();
+
+    // Reproduces the exact two-delta sequence (commit before trailing bare `$$\n` arrives).
+    let delta1 = "$$ \na + b\n\n$$ \n\nHello";
+    assert_eq!(
+        literal_breaks(delta1).as_ref(),
+        literal_breaks_with_images_uncached(delta1, false, &|_, _| None).as_ref(),
+        "delta 1 must match uncached normalization"
+    );
+    assert_eq!(
+        literal_breaks(doc).as_ref(),
+        literal_breaks_with_images_uncached(doc, false, &|_, _| None).as_ref(),
+        "delta 2 must match uncached normalization"
+    );
+
+    // Also verify byte-by-byte streaming across the full document.
+    clear_prefix_cache();
+    for end in 1..=doc.len() {
+        let prefix = &doc[..end];
+        assert_eq!(
+            literal_breaks(prefix).as_ref(),
+            literal_breaks_with_images_uncached(prefix, false, &|_, _| None).as_ref(),
+            "trailing-whitespace display math diverged at byte {end}"
+        );
+    }
+}
+
+#[test]
+fn streaming_bare_path_rewriting_preserves_prefix_cache_locality_and_equivalence() {
+    clear_prefix_cache();
+    let doc = concat!(
+        "Opened src/app.ts:10:5 and `docs/算法.md#L10-L20` first.\n\n",
+        "```rust\nlet keep = \"src/app.ts\";\n```\n\n",
+        "Then check README.md#L12 and 看看src/my_file.rs吧."
+    );
+    let resolve = |href: &str, _: bool| {
+        let (base, _) = super::bare_paths::split_line_anchor(href);
+        matches!(
+            base,
+            "src/app.ts" | "docs/算法.md" | "README.md" | "src/my_file.rs"
+        )
+        .then(|| href.to_owned())
+    };
+    let mut prev_hits = 0usize;
+    for (idx, ch) in doc.char_indices() {
+        let end = idx + ch.len_utf8();
+        let prefix = &doc[..end];
+        let cached_norm = literal_breaks(prefix);
+        let uncached_norm = literal_breaks_with_images_uncached(prefix, false, &|_, _| None);
+        assert_eq!(
+            cached_norm.as_ref(),
+            uncached_norm.as_ref(),
+            "prefix cache diverged at byte {end}"
+        );
+        let cached_rewritten = super::bare_paths::rewrite_markdown(&cached_norm, &resolve);
+        let uncached_rewritten = super::bare_paths::rewrite_markdown(&uncached_norm, &resolve);
+        assert_eq!(
+            cached_rewritten.as_ref(),
+            uncached_rewritten.as_ref(),
+            "bare-path rewrite diverged at byte {end}"
+        );
+        prev_hits = prefix_cache_stats().prefix_hits;
+    }
+    assert!(
+        prev_hits > 0,
+        "streaming with bare paths must still hit the streaming prefix cache"
+    );
+}

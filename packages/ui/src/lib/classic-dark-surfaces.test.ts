@@ -7,7 +7,7 @@ it("preserves Classic's historical message tint, roles and borders without overr
   const colors = normalizeColorScheme("classic").colors!
   assert.equal(colors.accentPrimary, "#4D7AFE")
   assert.equal(colors.userAccent, "#2196F3")
-  assert.equal(colors.agentAccent, "#D97706")
+  assert.equal(colors.agentAccent, "#D96906")
   assert.equal(colors.compactionAccent, "#C084FC")
   assert.deepEqual(classicDarkSurfaces(colors), {
     "--message-user-bg": "#202734",

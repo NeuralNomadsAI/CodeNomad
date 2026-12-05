@@ -6,7 +6,7 @@
 2. 输入操作名。面板包括应用操作和当前 Location 自定义命令；可用性取决于活动视图。
 3. 运行**打开帮助**，在外部浏览器上下文以当前界面语言打开本指南。原生 **帮助 → CodeNomad 帮助** 打开同一指南。**赞助 CodeNomad**（原生 **帮助 → 赞助 CodeNomad**）以同样方式打开[赞助 CodeNomad](sponsor.md)页面。
 
-帮助不改变应用视图和草稿。命令可发现不代表可自定义快捷键：快捷键管理器覆盖固定目录中的 75 项渲染器操作，而非所有命令面板或原生菜单操作。其中包括**压缩会话**、**撤销上一条消息**或**打开帮助**等初始为**未设置快捷键**的命令面板命令；项目文件夹、终端和编辑器操作只在本地桌面窗口中运行。
+帮助不改变应用视图和草稿。命令可发现不代表可自定义快捷键：快捷键管理器覆盖全客户端通用的 68 项核心可配置操作以及 7 项本地桌面操作（文件夹浏览、项目文件夹、终端和编辑器），共计 75 项，而非所有命令面板或菜单操作。其中包括**压缩会话**、**删除会话工具和推理**、**撤销上一条消息**、**重做上一条消息**、**打开帮助**、**赞助 CodeNomad** 和**关于 CodeNomad** 等初始为**未设置快捷键**的命令面板命令。
 
 ## 录制、禁用和重置 {#customize}
 
@@ -15,7 +15,7 @@
 3. 使用**清除快捷键**（×）移除该操作的渲染器绑定，**重置**恢复默认值，或**全部重置**恢复所有渲染器绑定。
 4. 解决每一行冲突警告；冲突会被报告，不会静默禁用。
 
-绑定保存在 CodeNomad 界面配置中，影响共享配置的客户端。不会编辑 OpenCode CLI/TUI 绑定或原生菜单快捷键。录制抑制应用渲染器快捷键，但无法抑制操作系统或原生菜单。**取消**、失焦、关闭部分或离开窗口都会结束录制。单独修饰键和输入法组合输入会忽略；普通 Tab/Shift+Tab 移动焦点。
+绑定保存在 CodeNomad 界面配置中，影响共享配置的客户端。不会编辑 OpenCode CLI/TUI 绑定或原生菜单快捷键。录制抑制应用渲染器快捷键，但无法抑制操作系统或原生菜单。**取消**、失焦、关闭部分或离开窗口都会结束录制。单独修饰键和输入法组合输入会忽略；普通 Tab/Shift+Tab 移动焦点，单独的 `F6`/`Shift+F6` 保留用于在界面区域和浮动面板之间循环切换焦点。
 
 ## 渲染器默认值 {#renderer-defaults}
 
@@ -29,7 +29,7 @@
 | 上一个 / 下一个应用标签页 | `Mod+[` / `Mod+]` |
 | 应用标签页 1-9 | `Mod+1` 至 `Mod+9` |
 | 重命名实例（标签页上下文） | `F2` |
-| 新建会话 | `Mod+Shift+N` |
+| 新建会话 | `Ctrl+Alt+N`（Windows）或 `Mod+Shift+N`（Linux、macOS） |
 | 关闭会话 | `Mod+Shift+W` |
 | 上一个 / 下一个会话 | `Mod+Shift+[` / `Mod+Shift+]` |
 | 会话标签页 1-9 | `Mod+Shift+1` 至 `Mod+Shift+9` |
@@ -54,19 +54,19 @@
 
 ## 原生按键与平台拦截 {#native-keys}
 
-原生按键固定，在更改或禁用对应渲染器绑定后仍有效。尤其是原生 **New Window** 使用 `Mod+Shift+N`，也是渲染器新建会话的默认值。原生菜单拦截时，请使用可见的新建会话控件，或重新绑定渲染器操作。同样，原生 `Mod+W` 可能关闭窗口，而非仅应用标签页。
+原生按键固定，更改或禁用渲染器绑定后仍然有效。在 Windows 上，原生**新建窗口**使用 `Ctrl+Shift+N`，因此**新建会话**默认为 `Ctrl+Alt+N`。`Mod+W` 仍用于**关闭应用标签页**，而原生**关闭窗口**在 Linux 上为 `Ctrl+Alt+W`，在 macOS 上为 `Cmd+Option+W`。单独的 `F6` 和 `Shift+F6` 始终保留用于区域焦点导航。
 
-| 原生操作 | Electron | Tauri |
-| --- | --- | --- |
-| New Window | `Mod+Shift+N` | `Mod+Shift+N` |
-| New Instance / Command Palette | `Mod+N` / `Mod+Shift+P` | `Mod+N` / `Mod+Shift+P` |
-| Reload / Force Reload | `Mod+R` / `Mod+Shift+R` | `Mod+R` / `Mod+Shift+R` |
-| Actual Size | `Mod+0` | `Mod+0` |
-| Zoom | `Mod+Plus` / `Mod+-` | View 菜单控件及平台 WebView 缩放输入 |
-| Full Screen | Windows/Linux 为 `F11`；macOS 为 `Ctrl+Cmd+F` | macOS 菜单快捷键 `Ctrl+Cmd+F`；其他平台使用菜单 |
-| Developer Tools | Windows/Linux 为 `Ctrl+Shift+I`；macOS 为 `Alt+Cmd+I` | `Alt+Mod+I` |
+| 原生操作 | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| 新建窗口 | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| 关闭窗口 | 菜单 / 关闭窗口 | `Ctrl+Alt+W` | `Cmd+Option+W` |
+| 最小化 | 窗口控件 | 窗口控件 | `Cmd+M` |
+| 重新加载 / 强制重新加载 | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| 实际大小 / 缩放 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
+| 全屏 | `F11` | `F11` | `Ctrl+Cmd+F` |
+| 开发者工具 | `Ctrl+Alt+I` | — | — |
 
-普通浏览器窗口也保留浏览器快捷键。绑定始终无法传到 CodeNomad 时，请选择其他组合，而非禁用安全功能或更改操作系统全局按键。
+在普通网页浏览器标签页中，浏览器保留的默认快捷键（`Mod+N`、`Mod+W`、`Mod+Shift+N`、`Mod+Shift+W`、`Mod+1`–`9`、`F5`、`F12` 和 `Mod+V`）仍归浏览器处理，除非在**设置 → 键盘快捷键**中重新映射或在已安装的应用窗口中运行；在网页输入框中，无修饰键或仅带 Alt 的可打印按键仍用于文本输入。绑定始终无法传到 CodeNomad 时，请选择其他组合，而非禁用安全功能或更改操作系统全局按键。
 
 ## 键盘布局与文本输入 {#layouts-ime}
 

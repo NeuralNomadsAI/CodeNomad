@@ -256,7 +256,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   await tick(() => entries.length === presenceRpcs.length && completedWrites.has(`${a}.ready`))
   assert.deepEqual(entries.map(entry => entry.id), presenceRpcs)
   assert.deepEqual(entries[0].methods, ["assetRead", "assets", "history", "historyRanked", "imageRead", "imageReference", "images", "imagesConversation",
-    "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowUserFilesV1"])
+    "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowFilteredV1", "windowUserFilesV1"])
   assert.deepEqual(entries[1].methods, ["snapshot"])
   assert.deepEqual(entries[2].methods, ["list"])
   assert.equal(tools.length, 1)

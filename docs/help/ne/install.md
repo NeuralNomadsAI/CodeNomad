@@ -1,54 +1,50 @@
 # CodeNomad स्थापना गर्नुहोस्
 
-स्थानीय डेस्कटप होस्ट रोज्नुहोस् वा [स्वतन्त्र सर्भर](server.md) चलाउनुहोस्। दुवै अवस्थामा साझा नेटिभ सेवा र इतिहास OpenCode को स्वामित्वमा हुन्छन्।
+नेटिभ डेस्कटप एप (बन्डल गरिएको `codenomad-rs` ब्याकएन्डसहितको `codenomad-rune`), नेटिभ Android रिमोट एप स्थापना गर्नुहोस्, वा [स्वतन्त्र सर्भर](server.md) (`codenomad-rs`) चलाउनुहोस्। हरेक अवस्थामा साझा नेटिभ सेवा र इतिहास OpenCode को स्वामित्वमा हुन्छन्।
 
 ## डेस्कटप डाउनलोड {#desktop-downloads}
 
-1. [डाउनलोड पृष्ठ](download.md) खोल्नुहोस्।
-2. आफ्नो अपरेटिङ सिस्टम र प्रोसेसरसँग मिल्ने build रोज्नुहोस्।
-3. ZIP निकाल्नुहोस् वा प्लेटफर्म प्याकेज स्थापना/चलाउनुहोस्, त्यसपछि CodeNomad सुरु गर्नुहोस्।
+1. [डाउनलोड पृष्ठ](download.md) वा [GitHub रिलिजहरू](https://github.com/NeuralNomadsAI/CodeNomad/releases) खोल्नुहोस्।
+2. आफ्नो अपरेटिङ सिस्टम र प्रोसेसरसँग मिल्ने प्याकेज रोज्नुहोस्।
+3. इन्स्टलर चलाउनुहोस्, अर्काइभ निकाल्नुहोस्, वा AppImage लाई कार्यान्वयनयोग्य बनाउनुहोस्, त्यसपछि CodeNomad सुरु गर्नुहोस्।
 
-| प्लेटफर्म | Electron रिलिज | Tauri रिलिज | प्लेटफर्म टिप्पणी |
+| प्लेटफर्म | प्याकेज | आर्किटेक्चर | प्लेटफर्म टिप्पणी |
 | --- | --- | --- | --- |
-| macOS | ZIP, Intel वा Apple Silicon | ZIP, Intel वा Apple Silicon | Tauri: macOS 14 वा पछिको; Electron: macOS 13.5 वा पछिको। |
-| Windows | ZIP, x64 | Installer, x64 | Windows 10 वा पछिको; Tauri ले WebView2 प्रयोग गर्छ। |
-| Linux | Debian प्याकेज, x64 | AppImage, x64 | Ubuntu 24.04 मा build र परीक्षण गरिएको; पुराना वितरणसँग अनुकूलता सुनिश्चित छैन। |
+| Windows | इन्स्टलर (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 वा पछिको; एम्बेडेड पूर्वावलोकनले WebView2 प्रयोग गर्छ। |
+| macOS | अर्काइभ (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड पूर्वावलोकनले WKWebView प्रयोग गर्छ (macOS 14+ मा प्रति-प्रोफाइल स्टोर)। |
+| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) र Ubuntu 24.04 (`arm64`, glibc 2.39+) मा build गरिएको; Vulkan/OpenGL ड्राइभर र एम्बेडेड पूर्वावलोकनका लागि WebKitGTK 4.1 चाहिन्छ। |
+| Android | हस्ताक्षरित APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) वा पछिको; चलिरहेको CodeNomad होस्टसँग जोडिने रिमोट क्लाइन्ट ([मोबाइल र PWA](mobile.md) हेर्नुहोस्)। |
+| iPhone, iPad | हस्ताक्षर नगरिएको एप (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 वा पछिको; तपाईंको Apple खाताले हस्ताक्षर गर्ने साइडलोडिङ उपकरणबाट स्थापना हुन्छ; रिमोट क्लाइन्ट ([मोबाइल र PWA](mobile.md#ios-app) हेर्नुहोस्)। |
 
-डेस्कटप रिलिजमा ब्याकएन्ड र OpenCode installer लाई चाहिने रनटाइम स्रोत समावेश छन्, त्यसैले प्रयोग गर्न छुट्टै Node.js/npm स्थापना चाहिँदैन। Git समावेश छैन। एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन Electron र Tauri मा Windows, macOS तथा Linux मा समर्थित छ। macOS/Linux मा Tauri ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit पूर्वावलोकन र नेटिभ मोबाइल प्रोफाइलहरू प्रयोग गर्छ; [ब्राउजर पूर्वावलोकन](browser-sidecars.md#signins-automation) हेर्नुहोस्।
+डेस्कटप रिलिजमा नेटिभ डेस्कटप एप, नेटिभ `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल समावेश हुन्छन्, त्यसैले तिनलाई चलाउन Node.js वा npm स्थापना चाहिँदैन। Git समावेश छैन। एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन Windows, macOS र Linux डेस्कटपमा समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit पूर्वावलोकन प्रयोग गर्छन्; [ब्राउजर पूर्वावलोकन](browser-sidecars.md#signins-automation) हेर्नुहोस्।
 
 प्रमाणित डाउनलोड सुरु गर्दा रोकिएमा [प्लेटफर्म समस्या समाधान](troubleshooting.md#desktop-launch) हेर्नुहोस्। चेतावनी छल्नकै लागि अविश्वसनीय archive कहिल्यै नचलाउनुहोस्।
 
 ## Linux मा स्थापना {#linux-install}
 
-डाउनलोड गरिएको रिलिज भएको फोल्डरबाट यसको वास्तविक संस्करण र फाइल नाम राख्नुहोस्:
+डाउनलोड गरिएको AppImage भएको फोल्डरबाट यसको वास्तविक आर्किटेक्चर (`x64` वा `arm64`) र संस्करण राख्नुहोस्:
 
 ```sh
-sudo apt install ./CodeNomad-Electron-linux-x64-<version>.deb
-```
-
-Tauri AppImage का लागि:
-
-```sh
-chmod +x CodeNomad-Tauri-linux-x64-<version>.AppImage
-./CodeNomad-Tauri-linux-x64-<version>.AppImage
+chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
 FUSE उपलब्ध नभए AppImage को extraction-and-run मोड प्रयोग गर्नुहोस्:
 
 ```sh
-./CodeNomad-Tauri-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron Debian स्थापनाले Chromium sandbox कन्फिगर गर्छ। स्थापना समस्याको उपायका रूपमा sandbox अक्षम नगर्नुहोस्। Linux Tauri graphics समस्याका लागि [लक्षित WebKit उपाय](troubleshooting.md#desktop-launch) छ।
+Linux ग्राफिक्स ड्राइभर वा FUSE सुरुवात समस्याका लागि [Linux graphics र FUSE](troubleshooting.md#linux-graphics) हेर्नुहोस्।
 
 ## आवश्यकता {#requirements}
 
 | आवश्यकता | कहाँ उपलब्ध हुनुपर्छ | हालको आवश्यकता |
 | --- | --- | --- |
 | OpenCode CLI | चयन गरिएको कार्यान्वयन होस्ट, लागू भए चयन गरिएको WSL वितरणसमेत | न्यूनतम **2.4.2**; **2.4.3** सिफारिस/योग्यता जाँच गरिएको लक्ष्य हो। नयाँ वा अनुकूलित संस्करणलाई परीक्षण नभएको भन्दै निषेध नगरी contract जाँच गरिन्छ। |
-| Git | CodeNomad ब्याकएन्ड खाताको `PATH` | रिपोजिटरी पहिचान, Git कार्य र worktree का लागि आवश्यक। |
-| Node.js/npm | स्वतन्त्र सर्भर र स्रोत-build होस्ट | Node.js 24 LTS; पुनरुत्पादनयोग्य स्रोत build ले `.node-version` मा pinned संस्करण प्रयोग गर्छन्। डेस्कटप रिलिजमा आफ्नै हुन्छ: Electron को integrated Node वा Tauri को bundled Node, npm सहित। |
-| कार्यस्थान फोल्डर | ब्याकएन्डले पहुँच गर्न सक्ने डिस्क | स्पष्ट रूपमा खोलिएको भौतिक फोल्डर, रिमोट ब्राउजरले अनुमान गरेको उपकरण-स्थानीय फोल्डर होइन। |
+| Git | CodeNomad ब्याकएन्ड खाताको `PATH` | रिपोजिटरी पहिचान, Git कार्य र worktree का लागि आवश्यक। CodeNomad सँग बन्डल गरिएको छैन। |
+| कार्यस्थान फोल्डर | ब्याकएन्डले पहुँच गर्न सक्ने डिस्क | स्पष्ट रूपमा खोलिएको भौतिक फोल्डर, रिमोट ब्राउजर वा फोनले अनुमान गरेको उपकरण-स्थानीय फोल्डर होइन। |
+| Build टुलचेन *(स्रोत build का लागि मात्र)* | Build होस्ट | Rust `1.99.1`, Git, र बन्डलिङ तथा मद्दत स्क्रिप्टका लागि `.node-version` मा pinned Node.js; [स्रोतबाट build गर्नुहोस्](support.md#build-from-source) हेर्नुहोस्। डेस्कटप रिलिज र स्वतन्त्र `codenomad-rs` बाइनरीलाई Node.js वा npm चाहिँदैन। |
 
 Windows मा command-line/third-party पहुँच सक्षम गरेर [Git for Windows](https://gitforwindows.org/) स्थापना गर्नुहोस्। प्रयोगकर्ताले लेख्न सक्ने per-user स्थापना पर्याप्त छ। macOS/Linux मा [Git का प्लेटफर्म निर्देशन](https://git-scm.com/downloads) प्रयोग गर्नुहोस्।
 
@@ -66,6 +62,6 @@ CodeNomad ले `PATH` का अनुकूल executable प्राथम�
 
 ## सट्टामा ब्राउजर प्रयोग गर्नुहोस् {#browser-install}
 
-सर्भर होस्टमा Node.js/npm, Git र OpenCode स्थापना गरी [सर्भर सुरु गर्ने प्रक्रिया](server.md) प्रयोग गर्नुहोस्। छापिएको ठेगाना, कन्फिगर गरिएको प्रमाणीकरण र विश्वसनीय प्रमाणपत्रबाट जोडिनुहोस्। ब्राउजर/PWA लाई चलिरहेको ब्याकएन्ड चाहिन्छ; यो परियोजनाको अफलाइन प्रतिलिपि होइन।
+सर्भर होस्टमा Git र OpenCode स्थापना गर्नुहोस्, `codenomad-rs` सर्भर बाइनरी र यसको `public/` WebAssembly UI बन्डल तयार पार्नुहोस्, र [सर्भर सुरु गर्ने प्रक्रिया](server.md) पालना गर्नुहोस्। छापिएको ठेगाना, कन्फिगर गरिएको प्रमाणीकरण र विश्वसनीय प्रमाणपत्रबाट जोडिनुहोस्। ब्राउजर/PWA वा Android एपलाई चलिरहेको ब्याकएन्ड चाहिन्छ; यो परियोजनाको अफलाइन प्रतिलिपि होइन।
 
 पोर्ट, binding र TLS का लागि [प्रत्यक्ष पहुँच](remote-access.md) प्रयोग गर्नुहोस्। inbound पोर्ट नखोली उपकरण जोड्न [Remote Control](remote-control.md) प्रयोग गर्नुहोस्। विकास र प्याकेजिङ आदेशका लागि [स्रोत build](support.md#build-from-source) हेर्नुहोस्।

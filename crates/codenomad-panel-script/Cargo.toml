@@ -1,0 +1,22 @@
+[package]
+name = "codenomad-panel-script"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Right-panel extensions written in JavaScript/TypeScript (PsychoScript): the manifest, the permission-scoped host services and the script that draws the panel with Rune's own elements."
+
+[dependencies]
+rune = { workspace = true }
+rune-psychoscript = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fdd103be393cd9728d16ffdc533f07515abcb329", default-features = false, features = ["serde"] }
+rune-theme-codenomad = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+# The author's preview reloads a panel when its files are saved. Opt-in: the file watcher's
+# packages stay out of the workspace's default dependency graph, which packaging reads offline.
+preview = ["rune-psychoscript/watch"]
+
+[[example]]
+name = "panel-preview"
+required-features = ["preview"]

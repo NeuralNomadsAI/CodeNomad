@@ -29,20 +29,16 @@ Para problemas de configuración nativa de OpenCode en lugar de controles de Cod
 
 ## Compilar desde el código fuente {#build-from-source}
 
-Usa la versión de Node.js fijada en `.node-version`, npm, Git y una CLI OpenCode compatible. Ejecuta los comandos desde una copia de desarrollo:
+Usa Rust `1.99.1` (`rustup`), Git, una CLI OpenCode compatible y la versión de Node.js fijada en `.node-version` (para scripts de empaquetado y ayuda). En equipos de escritorio x86_64 y en Linux, instala `nasm` para el ensamblado AVIF; Linux requiere además cabeceras de desarrollo de Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 y `pkg-config`. Ejecuta los comandos desde una copia de desarrollo:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` inicia el anfitrión de desarrollo Electron. Para usar Tauri, instala primero sus [requisitos de compilación de la plataforma](https://v2.tauri.app/start/prerequisites/), incluida la cadena de herramientas Rust, y ejecuta:
-
-```sh
-npm run dev:tauri
-```
+Para el paquete WebAssembly de navegador, añade el destino `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), instala la versión de `wasm-bindgen-cli` fijada en `Cargo.lock`, compila con `--profile wasm-dist` y empaquétalo con `node scripts/rune/bundle-web.mjs`. Para Android, añade `aarch64-linux-android`, configura el SDK/NDK de Android, compila el ejemplo de biblioteca `android` con `--features android` y genera el APK con `node scripts/rune/bundle-android.mjs`.
 
 El empaquetado nativo necesita las herramientas adecuadas del destino; prefiere compilar en el sistema operativo de destino.
 
@@ -50,27 +46,29 @@ El empaquetado nativo necesita las herramientas adecuadas del destino; prefiere 
 
 | Comando, desde la raíz del repositorio | Finalidad |
 | --- | --- |
-| `npm run build` | Compilar los recursos de la aplicación Electron. |
-| `npm run build:tauri` | Compilar la aplicación Tauri con sus requisitos nativos. |
-| `npm run build:ui` | Compilar la interfaz de navegador. |
-| `npm run build --workspace @neuralnomads/codenomad` | Compilar el servidor independiente y los recursos incluidos. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Empaquetar la versión Debian de Electron. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Empaquetar una AppImage de Tauri para Linux. |
-| `npm run typecheck` | Comprobar los espacios de trabajo TypeScript configurados en la raíz. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Compilar el cliente de escritorio (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Compilar el servidor Rust independiente (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Compilar el cliente WebAssembly para navegador y móvil. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Compilar la biblioteca Android arm64 (empaquetada con `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | Ejecutar las pruebas del cliente Rust y los crates compartidos. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Ejecutar las pruebas del servidor Rust. |
+| `cargo fmt --all -- --check` | Comprobar el formato del espacio de trabajo Rust (`--manifest-path packages/server-rs/Cargo.toml` para el servidor). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Ejecutar los avisos de corrección y código sospechoso de Clippy. |
+| `cargo run --locked -p rune-style-policy` | Verificar el cumplimiento de tokens de tema y política de estilo. |
 | `npm run test:help` | Validar todos los idiomas y enlaces de la ayuda pública. |
 | `npm run build:help` | Compilar la ayuda pública independiente en `dist/help`. |
 
-La compilación de ayuda no necesita un servicio CodeNomad u OpenCode en ejecución. Consulta [BUILD.md](../../../BUILD.md) para detalles de empaquetado y [CONTRIBUTING.md](../../../CONTRIBUTING.md) para validación acotada y convenciones de PR; usa los scripts realmente presentes en el paquete de destino.
+La compilación de ayuda no necesita un servicio CodeNomad u OpenCode en ejecución. Consulta [BUILD.md](../../../BUILD.md) para detalles de empaquetado y [CONTRIBUTING.md](../../../CONTRIBUTING.md) para validación acotada y convenciones de PR.
 
 ## Mapa de paquetes y contribución {#contribute}
 
-| Paquete | Responsabilidad |
+| Paquete / crate | Responsabilidad |
 | --- | --- |
-| `packages/server` | Controles de espacio de trabajo/API/Git, conexión OpenCode, autenticación, eventos y voz. |
-| `packages/ui` | Espacio de trabajo SolidJS, controles, localización y punto de entrada a la ayuda desde el navegador. |
-| `packages/electron-app` | Ventanas Electron, integración nativa y empaquetado. |
-| `packages/tauri-app` | Ventanas Tauri, integración de plataforma y empaquetado. |
-| `packages/remote-tunnel` | Entorno de transporte OpenTunnel del backend. |
+| `packages/rune-app` (`codenomad-rune-app`) | Cliente nativo de escritorio, WebAssembly y Android: espacio de trabajo, controles y adaptadores de plataforma. |
+| `packages/server-rs` (`codenomad-rs`) | Servidor Rust: controles de espacio de trabajo/API/Git, conexión OpenCode, autenticación, Control remoto, eventos y voz. |
+| `crates/rune-theme-codenomad` | Tokens de tema, componentes compartidos de interfaz, renderizado de Markdown/matemáticas y catálogos en diez idiomas. |
+| `crates/codenomad-*` | Protocolo cliente (`codenomad-client`), motor de scripts PsychoScript (`codenomad-panel-script`), vistas web de escritorio, proceso anfitrión, actualizador, instaladores y notificaciones. |
+| `crates/rune-style-policy` | Comprobador en compilación de tema y política de estilo. |
 
 1. Comenta el ámbito en la incidencia correspondiente antes de implementar trabajo que se solape.
 2. Crea una rama desde `dev` y mantén el cambio centrado.

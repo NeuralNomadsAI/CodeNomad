@@ -1,0 +1,526 @@
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+mod view;
+
+use crate::{
+    State,
+    launcher::recent,
+    settings,
+    shell::{Panels, directory_browser, shortcuts, temporary},
+    workspace::{self, Tab},
+};
+use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
+use std::{collections::HashSet, rc::Rc};
+
+pub(crate) use view::append_overlay;
+
+pub(super) const DIALOG_KEY: &str = "new-instance-launcher";
+pub(super) const SCRIM_KEY: &str = "new-instance-launcher-scrim";
+pub(super) const SEARCH_FIELD: &str = "new-instance-launcher-search";
+pub(super) const LIST_KEY: &str = "new-instance-launcher-list";
+pub(super) const TEMPORARY_BUTTON: &str = "new-instance-launcher-temporary";
+pub(crate) const NEW_TAB_KEY: &str = "project-tabs-new";
+const OPEN_BADGE_PREFIX: &str = "new-instance-launcher-open-";
+
+pub(super) fn item_key(index: usize) -> String {
+    format!("new-instance-launcher-item-{index}")
+}
+
+pub(super) fn open_badge_key(index: usize) -> String {
+    format!("{OPEN_BADGE_PREFIX}{index}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecentKind {
+    Local,
+    SideCar,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RecentEntry {
+    pub(super) kind: RecentKind,
+    pub(super) key: String,
+    pub(super) label: String,
+    pub(super) path: String,
+    pub(super) display_path: String,
+    pub(super) open_tab_index: Option<usize>,
+    pub(super) open_elsewhere: bool,
+    pub(super) last_accessed: Option<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct LauncherMenu {
+    open: bool,
+    scope: Option<Rc<()>>,
+    connection_generation: Option<u64>,
+    query: TextEdit,
+    selected_key: Option<String>,
+    ignore_pointer_hover: bool,
+    last_pointer_pos: Option<(f32, f32)>,
+    return_focus: Option<String>,
+    pending_restore_focus: Option<String>,
+    viewport: (f32, f32),
+}
+
+impl LauncherMenu {
+    pub(crate) fn dismiss(&mut self) {
+        self.open = false;
+        self.scope = None;
+        self.connection_generation = None;
+        self.query = TextEdit::new("");
+        self.selected_key = None;
+        self.ignore_pointer_hover = false;
+        self.last_pointer_pos = None;
+        self.return_focus = None;
+        self.pending_restore_focus = None;
+    }
+}
+
+pub(super) fn blocked_by_higher_modal(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::chat::authentication::open(s) {
+        return true;
+    }
+    shortcuts::authentication_required(s)
+}
+
+fn blocked_for_open(s: &State) -> bool {
+    blocked_by_higher_modal(s) || shortcuts::modal_open(s)
+}
+
+pub(crate) fn is_open(s: &State) -> bool {
+    s.shell.new_instance_launcher.open
+        && s.shell
+            .new_instance_launcher
+            .scope
+            .as_ref()
+            .is_some_and(|scope| s.current_scope(scope))
+}
+
+pub(crate) fn is_composing(s: &State) -> bool {
+    is_open(s) && s.shell.new_instance_launcher.query.is_composing()
+}
+
+pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx) -> bool {
+    let viewport = &mut s.shell.new_instance_launcher.viewport;
+    if *viewport != (width, height) {
+        *viewport = (width, height);
+        if is_open(s) {
+            tx.instant();
+        }
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if let Some(target) = s.shell.new_instance_launcher.pending_restore_focus.take() {
+        if !is_open(s) && tx.focused().is_none() {
+            tx.return_focus(target, tx.focus_visible());
+        }
+        changed = true;
+    }
+    if !is_open(s) {
+        if s.shell.new_instance_launcher.open {
+            s.shell.new_instance_launcher.dismiss();
+            return true;
+        }
+        return changed;
+    }
+    let current_conn_gen = s.screen.launcher().map(|l| l.connection_generation());
+    if blocked_by_higher_modal(s)
+        || current_conn_gen != s.shell.new_instance_launcher.connection_generation
+    {
+        s.shell.new_instance_launcher.dismiss();
+        tx.instant();
+        return true;
+    }
+    if settings::can_pick_sidecar(s) {
+        changed |= settings::ensure_sidecars_loaded(s);
+    }
+    changed
+}
+
+#[cfg(test)]
+pub(crate) fn open(s: &mut State, tx: &mut Tx) -> bool {
+    open_with_return_focus(s, None, tx)
+}
+
+pub(crate) fn open_with_return_focus(
+    s: &mut State,
+    explicit_return: Option<String>,
+    tx: &mut Tx,
+) -> bool {
+    if is_open(s) || blocked_for_open(s) || s.workspace.is_none() {
+        return false;
+    }
+    let return_focus = explicit_return.or_else(|| {
+        tx.focused()
+            .filter(|key| !key.starts_with("command-palette-"))
+            .map(str::to_owned)
+            .or_else(|| Some(NEW_TAB_KEY.to_owned()))
+    });
+    Panels::dismiss_outside(s, tx);
+    if settings::can_pick_sidecar(s) {
+        settings::ensure_sidecars_loaded(s);
+    }
+    let scope = s.input_scope.clone();
+    let connection_generation = s.screen.launcher().map(|l| l.connection_generation());
+    let menu = &mut s.shell.new_instance_launcher;
+    menu.dismiss();
+    menu.open = true;
+    menu.scope = Some(scope);
+    menu.connection_generation = connection_generation;
+    menu.query = TextEdit::new("");
+    menu.query.focused = true;
+    menu.ignore_pointer_hover = true;
+    menu.return_focus = return_focus;
+    tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
+    tx.focus_when_shown(SEARCH_FIELD, true);
+    tx.instant();
+    true
+}
+
+pub(crate) fn close(s: &mut State, tx: &mut Tx) {
+    if !is_open(s) {
+        return;
+    }
+    let target = s.shell.new_instance_launcher.return_focus.take();
+    s.shell.new_instance_launcher.dismiss();
+    if let Some(target) = target {
+        tx.return_focus(target, tx.focus_visible());
+    }
+    tx.instant();
+}
+
+pub(super) fn dismiss_outside(s: &mut State, tx: &mut Tx) {
+    if !is_open(s) {
+        return;
+    }
+    s.shell.new_instance_launcher.dismiss();
+    tx.instant();
+}
+
+pub(crate) fn open_from_strip(s: &mut State, tx: &mut Tx) {
+    open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
+}
+
+pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    let recent_rows = crate::settings::recent_folders(s);
+    if let Some(ui) = &s.workspace {
+        for (index, w) in ui.open_recent_workspaces() {
+            if !w.folder.trim().is_empty() {
+                let key = directory_browser::normalize_folder_key(&w.folder);
+                if seen.insert(key) {
+                    let label = w
+                        .project_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| codenomad_client::server_path_basename(&w.folder))
+                        .to_owned();
+                    let last_accessed = recent_rows
+                        .iter()
+                        .find(|(folder, _, _)| {
+                            codenomad_client::same_server_path(folder, &w.folder)
+                        })
+                        .and_then(|(_, ts, _)| *ts);
+                    entries.push(RecentEntry {
+                        kind: RecentKind::Local,
+                        key: format!("local:{}", w.folder),
+                        label,
+                        display_path: recent::display_path(&w.folder),
+                        path: w.folder.clone(),
+                        open_tab_index: Some(index),
+                        open_elsewhere: false,
+                        last_accessed,
+                    });
+                }
+            }
+        }
+    }
+    let launcher = s.screen.launcher();
+    for (folder, last_accessed, saved_name) in recent_rows {
+        if folder.trim().is_empty() {
+            continue;
+        }
+        if launcher.is_some_and(|l| {
+            l.removed_recents
+                .iter()
+                .any(|removed| codenomad_client::same_server_path(removed, &folder))
+        }) {
+            continue;
+        }
+        let key = directory_browser::normalize_folder_key(&folder);
+        if crate::workspace::temporary_recent_folder(s, &folder) {
+            continue;
+        }
+        if seen.insert(key) {
+            let custom_name = launcher.and_then(|l| {
+                l.custom_names
+                    .iter()
+                    .find(|(p, _)| codenomad_client::same_server_path(p, &folder))
+                    .map(|(_, name)| name.as_str())
+            });
+            let label = custom_name
+                .or(saved_name.as_deref())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
+                .to_owned();
+            let open_elsewhere = launcher.is_some_and(|l| {
+                l.projects
+                    .iter()
+                    .any(|project| codenomad_client::same_server_path(&project.path, &folder))
+            });
+            entries.push(RecentEntry {
+                kind: RecentKind::Local,
+                key: format!("local:{folder}"),
+                label,
+                display_path: recent::display_path(&folder),
+                path: folder,
+                open_tab_index: None,
+                open_elsewhere,
+                last_accessed,
+            });
+        }
+    }
+    if settings::can_pick_sidecar(s) {
+        let open_sidecars: Vec<(usize, String)> = s
+            .workspace
+            .as_ref()
+            .map(|ui| {
+                ui.snapshot()
+                    .tabs
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, tab)| match tab {
+                        Tab::SideCar(id) => Some((index, id)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for sidecar in settings::sidecars_snapshot(s) {
+            if !sidecar.status.is_running() {
+                continue;
+            }
+            let open_tab_index = open_sidecars
+                .iter()
+                .find(|(_, id)| *id == sidecar.id)
+                .map(|(index, _)| *index);
+            entries.push(RecentEntry {
+                kind: RecentKind::SideCar,
+                key: format!("sidecar:{}", sidecar.id),
+                label: sidecar.name,
+                path: sidecar.id,
+                display_path: String::new(),
+                open_tab_index,
+                open_elsewhere: false,
+                last_accessed: None,
+            });
+        }
+    }
+    entries
+}
+
+pub(super) fn filtered_entries(s: &State) -> (Vec<RecentEntry>, bool) {
+    let all = all_entries(s);
+    let has_any = !all.is_empty();
+    let needle = s
+        .shell
+        .new_instance_launcher
+        .query
+        .text
+        .trim()
+        .to_lowercase();
+    if needle.is_empty() {
+        return (all, has_any);
+    }
+    let filtered = all
+        .into_iter()
+        .filter(|entry| {
+            entry.label.to_lowercase().contains(&needle)
+                || entry.path.to_lowercase().contains(&needle)
+                || entry.display_path.to_lowercase().contains(&needle)
+        })
+        .collect();
+    (filtered, has_any)
+}
+
+pub(super) fn explicit_selection(
+    entries: &[RecentEntry],
+    selected_key: Option<&str>,
+) -> Option<usize> {
+    selected_key.and_then(|key| entries.iter().position(|entry| entry.key == key))
+}
+
+pub(super) fn resolved_selection(
+    entries: &[RecentEntry],
+    selected_key: Option<&str>,
+) -> Option<usize> {
+    if entries.is_empty() {
+        return None;
+    }
+    explicit_selection(entries, selected_key).or(Some(0))
+}
+
+pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
+    let (entries, _) = filtered_entries(s);
+    let Some(entry) = entries.into_iter().find(|entry| entry.key == entry_key) else {
+        return;
+    };
+    let return_focus = s.shell.new_instance_launcher.return_focus.take();
+    s.shell.new_instance_launcher.dismiss();
+    match entry.kind {
+        RecentKind::Local => {
+            if !directory_browser::open_workspace_folder(s, &entry.path, tx)
+                && let Some(target) = return_focus
+            {
+                tx.return_focus(target, tx.focus_visible());
+            }
+        }
+        RecentKind::SideCar => {
+            if settings::can_pick_sidecar(s) && workspace::can_new(s) {
+                workspace::open_sidecar_tab(s, &entry.path, tx);
+            } else if let Some(target) = return_focus {
+                tx.return_focus(target, tx.focus_visible());
+            }
+        }
+    }
+    tx.instant();
+}
+
+pub(super) fn join_open_tab(s: &mut State, index: usize, tx: &mut Tx) {
+    s.shell.new_instance_launcher.dismiss();
+    workspace::select_index(s, index, tx);
+    tx.instant();
+}
+
+pub(super) fn open_temporary(s: &mut State, tx: &mut Tx) {
+    if !is_open(s) || !temporary::can_create(s) {
+        return;
+    }
+    let return_focus = s.shell.new_instance_launcher.return_focus.take();
+    s.shell.new_instance_launcher.dismiss();
+    if !temporary::create(s, tx)
+        && let Some(target) = return_focus
+    {
+        tx.return_focus(target, tx.focus_visible());
+    }
+    tx.instant();
+}
+
+fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
+    let (entries, _) = filtered_entries(s);
+    if entries.is_empty() {
+        s.shell.new_instance_launcher.selected_key = None;
+        return;
+    }
+    let next = match explicit_selection(
+        &entries,
+        s.shell.new_instance_launcher.selected_key.as_deref(),
+    ) {
+        Some(current) => (current as isize + delta).rem_euclid(entries.len() as isize) as usize,
+        None if delta >= 0 => 0,
+        None => entries.len() - 1,
+    };
+    s.shell.new_instance_launcher.selected_key = Some(entries[next].key.clone());
+    s.shell.new_instance_launcher.ignore_pointer_hover = true;
+    tx.scroll_into_view_in(LIST_KEY, item_key(next));
+}
+
+fn select_edge(s: &mut State, last: bool, tx: &mut Tx) {
+    let (entries, _) = filtered_entries(s);
+    if entries.is_empty() {
+        return;
+    }
+    let next = if last { entries.len() - 1 } else { 0 };
+    s.shell.new_instance_launcher.selected_key = Some(entries[next].key.clone());
+    s.shell.new_instance_launcher.ignore_pointer_hover = true;
+    tx.scroll_into_view_in(LIST_KEY, item_key(next));
+}
+
+pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !is_open(s) {
+        if !blocked_for_open(s)
+            && s.workspace.is_some()
+            && tx.focused() == Some(NEW_TAB_KEY)
+            && event.key == Key::Down
+            && (event.mods == Mods::default()
+                || event.mods
+                    == (Mods {
+                        alt: true,
+                        ..Mods::default()
+                    }))
+        {
+            if !tx.key_repeat() {
+                open_from_strip(s, tx);
+            }
+            return true;
+        }
+        return false;
+    }
+    if is_composing(s) || blocked_by_higher_modal(s) {
+        return false;
+    }
+    if event.key == Key::Escape && event.mods == Mods::default() {
+        if !tx.key_repeat() {
+            close(s, tx);
+        }
+        return true;
+    }
+    if event.mods != Mods::default() {
+        return false;
+    }
+    match event.key {
+        Key::Down => {
+            move_selection(s, 1, tx);
+            true
+        }
+        Key::Up => {
+            move_selection(s, -1, tx);
+            true
+        }
+        Key::Home if !tx.focus_within(SEARCH_FIELD) => {
+            select_edge(s, false, tx);
+            true
+        }
+        Key::End if !tx.focus_within(SEARCH_FIELD) => {
+            select_edge(s, true, tx);
+            true
+        }
+        Key::Enter
+            if !tx.focused().is_some_and(|focused| {
+                focused == TEMPORARY_BUTTON || focused.starts_with(OPEN_BADGE_PREFIX)
+            }) =>
+        {
+            if !tx.key_repeat() {
+                let (entries, _) = filtered_entries(s);
+                if let Some(index) = resolved_selection(
+                    &entries,
+                    s.shell.new_instance_launcher.selected_key.as_deref(),
+                ) {
+                    let key = entries[index].key.clone();
+                    select_entry(s, &key, tx);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn set_query_for_test(s: &mut State, text: &str) {
+    s.shell.new_instance_launcher.query.replace_text(text);
+    s.shell.new_instance_launcher.selected_key = None;
+}

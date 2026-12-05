@@ -25,6 +25,9 @@
 
 ## UI and extensions
 
+- [Rune application](RUNE.md): code style, UI rules, crate ownership, module contracts and platform qualification for `codenomad-rune`.
+- [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
+- [Rune switchover and rollback](RUNE_SWITCHOVER.md): branch topology (`main`, `dev`, `legacy`), pre-cutover gates, coexistence and final cutover steps, and rollback procedure.
 - [UI conventions](UI_CONVENTIONS.md): dialogs, utility windows, icon toggles, surfaces and scrollbars.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
 - [Composer](COMPOSER.md): context selectors, height, focus, delivery, attachments and mentions.
@@ -55,9 +58,12 @@
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
 - [Desktop dictation](DESKTOP_SPEECH.md): device preference, native authority and driver contract.
-- [Tauri updates](TAURI_UPDATER.md): signed updates, the update feed and Linux AppImage distribution.
+- [Desktop updates](TAURI_UPDATER.md#rune): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
 - [Remote Control](REMOTE_CONTROL.md): OpenTunnel transport, pairing and device admission.
+- [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
+- [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks, pixel comparison and latency benchmarks.
+- [Rune web shell packaging](../scripts/rune/web-README.md): WebAssembly bundling, Brotli serving and browser/Android test harnesses.
 - [Vendored Tauri crates](../packages/tauri-app/vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.
-- [Build guide](../BUILD.md): packaging and platform build commands.
+- [Build guide](../BUILD.md): Rust, WebAssembly and Android packaging and platform build commands.
 - [Code signing policy](../CODE_SIGNING.md): Windows SignPath signing in the release workflows, its configuration and approvals.
 - [Contributing](../CONTRIBUTING.md): development and test workflows.

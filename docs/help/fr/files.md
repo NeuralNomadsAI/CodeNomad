@@ -17,7 +17,7 @@ L’onglet **Fichiers** du panneau droit réunit la navigation dans les copies d
 
 Les dossiers développés le restent lors des changements de mode. Les dossiers visibles du Workspace reflètent d’eux-mêmes les fichiers créés, modifiés, renommés ou supprimés sur l’hôte du backend, au plus une fois toutes les cinq secondes pendant une activité continue ; les dossiers repliés et les autres worktrees ne sont relus que lorsque vous les affichez.
 
-Les actions de ligne incluent **Copier le chemin** et, lorsque le client peut ouvrir les chemins du backend, des actions de gestionnaire de fichiers/éditeur/terminal comme **Ouvrir avec l'application par défaut**, **Afficher dans le dossier**, **Ouvrir dans le gestionnaire de fichiers** et **Ouvrir un terminal ici**. Les actions peuvent passer dans **Plus d'actions pour {name}** si l’espace manque ; le nom du fichier ou dossier remplace `{name}`. Un navigateur distant ne peut pas supposer qu’un chemin serveur est local à l’appareil ; voir [Contrôle à distance](remote-control.md).
+Les actions de ligne incluent **Copier le chemin** et, lorsque le client peut ouvrir les chemins du backend, des actions de gestionnaire de fichiers/éditeur/terminal comme **Ouvrir avec l'application par défaut**, **Afficher dans le dossier**, **Ouvrir dans le gestionnaire de fichiers** et **Ouvrir un terminal ici**. Les actions peuvent passer dans **Plus d'actions pour {name}** si l’espace manque ; le nom du fichier ou dossier remplace `{name}`. Un navigateur distant ne peut pas supposer qu’un chemin serveur est local à l’appareil ; voir [Contrôle à distance](remote-control.md). Sur Android, joindre des fichiers de l’appareil et enregistrer des pièces jointes ou des diagnostics ouvrent le sélecteur de fichiers système natif (Storage Access Framework).
 
 Les fichiers `.mmd` du Workspace s’ouvrent en diagramme. **Afficher la source** permet de modifier le texte et **Afficher le diagramme** prévisualise le brouillon ; l’enregistrement reste explicite. Les mêmes [formats et limites Mermaid](conversations.md#mermaid) s’appliquent.
 
@@ -27,7 +27,9 @@ Les fichiers `.html` et `.htm` du Workspace s’ouvrent en aperçu rendu. **Affi
 
 1. Ouvrez un fichier texte du Workspace avec son œil.
 2. Pour Markdown, choisissez **Afficher la source** pour modifier, ou **Aperçu Markdown** pour lire le rendu.
-3. Modifiez et choisissez **Enregistrer**, ou appuyez sur **Ctrl/Cmd+S** lorsque l’éditeur a le focus.
+3. Modifiez et choisissez **Enregistrer**, ou appuyez sur **Ctrl/Cmd+S** lorsque l’éditeur a le focus. Modifiez ou effacez **Enregistrer le fichier** dans les [Raccourcis clavier](shortcuts.md).
+
+Si l’application de bureau ouvre une fenêtre de récupération des brouillons, utilisez **Copier** pour conserver les modifications listées avant de la fermer.
 4. Si le fichier a changé à l’extérieur, examinez la confirmation d’écrasement ; choisissez **Annuler** pour conserver votre brouillon sans écraser ce changement.
 
 L’enregistrement écrit le fichier réel dans la copie parcourue, y compris un worktree lié ; il n’envoie pas de prompt et n’indexe/ne valide pas la modification. Le dialogue de conflit indique **Le fichier a été modifié par l'agent. Écraser les modifications de l'agent ?** ; traitez les changements de tout auteur externe avec la même prudence. L’enregistrement vérifie la version du fichier avant de le remplacer ; si une modification est détectée pendant l’enregistrement, celui-ci est refusé et votre brouillon est conservé pour vous permettre d’**Actualiser** ou d’**Enregistrer** à nouveau.
@@ -38,7 +40,13 @@ Fermer le lecteur avec son bouton de fermeture final revient à la conversation 
 
 Remplacer ou fermer le lecteur affecte uniquement l’onglet de projet courant. Des onglets ouverts sur le même projet peuvent lire des fichiers différents ou garder un fichier à côté du chat, du web ou d’un contenu de Mission. Le choix source/rendu, la sélection dans l’éditeur et le défilement sont conservés lors des changements d’onglet tant que la cible et le modèle restent en mémoire. Le mode Fichiers est restauré par onglet ; les préférences de diff et de retour à la ligne restent partagées.
 
+Le lecteur de source garde le retour à la ligne d’un fichier ou d’un onglet à l’autre et le rétablit avec l’état de la fenêtre.
+Rouvrir un fichier source récent dans le même onglet de projet rétablit la sélection et la position de défilement.
+La première ligne source visible reste à l’écran lors de l’actualisation du fichier ou du redimensionnement du lecteur.
+
 ## Aperçus bornés et en lecture seule {#preview-limits}
+
+Dans l’aperçu Markdown rendu, sélectionnez le titre d’une section de détails pour la déplier ou la replier. Les détails sont repliés par défaut, sauf si le fichier indique `open`.
 
 1. Ouvrez une image, un fichier binaire ou un changement historique avec l’œil.
 2. Pour un diff, utilisez **Passer à la vue côte à côte** / **Passer à la vue unifiée**, le retour à la ligne et les commandes des régions inchangées au besoin.

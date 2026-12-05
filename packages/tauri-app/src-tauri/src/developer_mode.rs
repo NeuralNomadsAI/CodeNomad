@@ -39,6 +39,8 @@ pub(crate) struct DeveloperMode {
     run_id: String,
     native_identity: String,
     devtools_active_port: Option<PathBuf>,
+    /// The Rust server: this host drives its own windows (`automation::window`), with no debugging port.
+    in_process: bool,
     previous_restart: Option<(DeveloperRestart, Instant)>,
     launch_scope: Option<(PathBuf, crate::identity::LaunchProfile, Option<String>)>,
 }
@@ -82,14 +84,23 @@ pub(crate) fn webview2_arguments(value: Option<&str>, port: Option<u16>) -> Stri
 }
 
 impl DeveloperMode {
-    pub(crate) fn new(native_identity: String, devtools_active_port: Option<PathBuf>) -> Self {
+    pub(crate) fn new(
+        native_identity: String,
+        devtools_active_port: Option<PathBuf>,
+        in_process: bool,
+    ) -> Self {
         Self {
             run_id: uuid::Uuid::new_v4().to_string(),
             native_identity,
             devtools_active_port,
+            in_process,
             previous_restart: None,
             launch_scope: None,
         }
+    }
+
+    pub(crate) fn run_id(&self) -> &str {
+        &self.run_id
     }
 
     pub(crate) fn with_launch_scope(
@@ -132,7 +143,7 @@ impl DeveloperMode {
     }
 
     fn status(&self, port: Option<u16>, window_id: Option<String>) -> DeveloperTargetStatus {
-        let ready = port.is_some() && window_id.is_some();
+        let ready = (self.in_process || port.is_some()) && window_id.is_some();
         DeveloperTargetStatus {
             state: if ready {
                 DeveloperTargetState::Ready
@@ -203,7 +214,7 @@ impl DeveloperMode {
             return Err("Native automation requires the Tauri Windows runtime".to_string());
         }
         let port = self.discovered_port();
-        let windows = if port.is_some() {
+        let windows = if self.in_process || port.is_some() {
             Self::automation_windows(app)
         } else {
             Vec::new()
@@ -407,7 +418,7 @@ mod tests {
             "snapshot regression",
             "Paramètre incorrect. (0x80070057)",
         );
-        let mode = DeveloperMode::new("tauri:test".into(), None);
+        let mode = DeveloperMode::new("tauri:test".into(), None, false);
         let snapshot = mode.snapshot(None, None);
         assert!(snapshot["logs"]
             .as_array()
@@ -420,7 +431,7 @@ mod tests {
     fn normal_startup_prepares_stable_profile_and_clears_only_stale_endpoint() {
         let root = tempfile::tempdir().unwrap();
         let port_file = root.path().join("local/EBWebView/DevToolsActivePort");
-        let mode = DeveloperMode::new("tauri:test".to_string(), Some(port_file.clone()));
+        let mode = DeveloperMode::new("tauri:test".to_string(), Some(port_file.clone()), false);
         mode.prepare_profile().unwrap();
         let cookie_file = port_file.with_file_name("Cookies");
         std::fs::write(&cookie_file, b"persisted").unwrap();
@@ -465,7 +476,7 @@ mod tests {
             format!("{port}\n/devtools/browser/test\n"),
         )
         .unwrap();
-        let mut mode = DeveloperMode::new("tauri:test".into(), Some(devtools_active_port));
+        let mut mode = DeveloperMode::new("tauri:test".into(), Some(devtools_active_port), false);
         mode.run_id = "run-1".into();
         assert_eq!(
             json!(mode.status(mode.discovered_port(), Some("window-1".to_string()))),
@@ -489,8 +500,21 @@ mod tests {
     }
 
     #[test]
+    fn in_process_automation_is_ready_without_a_debugging_port() {
+        let mode = DeveloperMode::new("tauri:test".into(), None, true);
+        assert_eq!(
+            json!(mode.status(None, Some("window-1".into()))),
+            json!({ "state": "ready", "runId": mode.run_id(), "nativeIdentity": "tauri:test", "windowId": "window-1" })
+        );
+        assert_eq!(
+            mode.status(None, None).state,
+            DeveloperTargetState::Starting
+        );
+    }
+
+    #[test]
     fn native_restart_requires_the_inspected_run_scope_and_window() {
-        let mode = DeveloperMode::new("tauri:test".into(), None);
+        let mode = DeveloperMode::new("tauri:test".into(), None, true);
         let mut expected = DeveloperRestart {
             run_id: mode.run_id.clone(),
             native_identity: "tauri:test".into(),
@@ -515,7 +539,7 @@ mod tests {
     fn reconnect_receipt_survives_lost_ack_but_expires_even_during_a_snapshot() {
         use std::cell::Cell;
 
-        let mut mode = DeveloperMode::new("tauri:test".into(), None);
+        let mut mode = DeveloperMode::new("tauri:test".into(), None, true);
         let restart = DeveloperRestart {
             run_id: "old".into(),
             native_identity: "tauri:test".into(),
@@ -551,7 +575,7 @@ mod tests {
     fn startup_enables_local_instrumentation_without_a_marker_or_global_remote_flags() {
         let source = include_str!("main.rs");
         assert!(source.contains("configure_developer_environment();"));
-        assert!(source.contains("configure_developer_webview(&scope)"));
+        assert!(source.contains("configure_developer_webview(&scope, in_process_automation)"));
         assert!(source.contains("Some(developer_mode::webview2_arguments(None, Some(0)))"));
         assert!(source.contains("scope.webview_data_directory.join(\"developer-mode\")"));
         assert!(!source.contains("developer_mode_active"));

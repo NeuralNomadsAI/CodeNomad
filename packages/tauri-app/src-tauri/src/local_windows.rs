@@ -450,6 +450,15 @@ impl LocalWindows {
         })
     }
 
+    #[cfg(windows)]
+    pub(crate) fn automation_matches(&self, label: &str, instance: &str) -> bool {
+        self.registry.lock().ok().is_some_and(|registry| {
+            registry.records.get(label).is_some_and(|record| {
+                !record.connect_only && record.renderer_ready && record.automation_instance == instance
+            })
+        })
+    }
+
     pub(crate) fn mark_focused(&self, app: &AppHandle, label: &str) {
         let id = self
             .registry

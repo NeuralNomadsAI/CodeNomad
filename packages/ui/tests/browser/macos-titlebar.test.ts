@@ -60,13 +60,15 @@ test("macOS leaves menus and window controls native and puts app actions in the 
       assert.ok(button.y >= tabBar.y && button.y + button.height <= tabBar.y + tabBar.height, `${name} fits in the tab bar`)
     }
     const actionsBox = (await actions.boundingBox())!
-    assert.ok(actionsBox.x + actionsBox.width >= WIDTH - 8 && actionsBox.x + actionsBox.width <= WIDTH, "the actions end the bar")
+    const paddingRight = await page.locator(".tab-bar-instance .tab-container").evaluate(el => parseFloat(getComputedStyle(el).paddingRight))
+    assert.ok(Math.abs(tabBar.x + tabBar.width - actionsBox.x - actionsBox.width - paddingRight) < 0.5, "the actions end the bar inside its padding")
 
     await actions.getByRole("button", { name: "Notification History", exact: true }).click()
     const panel = (await page.locator(".toast-history-panel").boundingBox())!
     assert.ok(panel.y >= bar.y + bar.height, "the history opens below the title bar")
     assert.ok(panel.x >= 0 && panel.x + panel.width <= WIDTH, "the history stays in the window")
-    assert.equal(await page.locator(".toast-history-panel").evaluate(element => getComputedStyle(element).userSelect), "text", "history text stays selectable")
+    await page.locator(".toast-history-panel").getByRole("heading", { name: "Notification History", exact: true }).dblclick()
+    assert.match(await page.evaluate(() => window.getSelection()?.toString() ?? ""), /Notification|History/, "history text stays selectable")
     await page.keyboard.press("Escape")
     await page.locator(".toast-history-panel").waitFor({ state: "detached" })
     assert.deepEqual(errors, [])

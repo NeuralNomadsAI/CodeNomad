@@ -1,0 +1,373 @@
+//! Right-panel Status: Background Shells row primitives and output window,
+//! aligned with Solid `background-shell-row.tsx`, `status-shells.css`, `shell-output-dialog.tsx`,
+//! and `output-window.tsx`.
+
+use crate::{
+    Space, TextRole, ansi,
+    icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
+    kit,
+    layout::{self, Layout, enter_action},
+    output_window, status_panel, tokens,
+};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use std::rc::Rc;
+
+const ROW_HEIGHT: f32 = 28.0;
+const COMPACT_ICON_BTN: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellRowState {
+    Running,
+    Exited,
+    Failed,
+    Timeout,
+    Killed,
+}
+
+/// Compact refresh toolbar row for the Background Shells Status section.
+pub fn background_shells_toolbar<S: 'static>(
+    refresh_label: &str,
+    refreshing: bool,
+    on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let k = kit(layout::dark());
+    let action = Rc::new(on_refresh);
+    let click = action.clone();
+    let btn = IconButton::new(&REFRESH_CW)
+        .label(refresh_label)
+        .help(refresh_label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .disabled(refreshing)
+        .on_press_tx(move |s: &mut S, tx| click(s, tx))
+        .build(&k)
+        .on_key(enter_action(action))
+        .w(COMPACT_ICON_BTN)
+        .h(COMPACT_ICON_BTN)
+        .key("background-shells-refresh");
+    row().full_width().items_center().child(btn)
+}
+
+/// Collapse multi-line or padded commands into one visual line, matching HTML whitespace
+/// collapsing inside Solid `.status-process-label` (`white-space: nowrap; truncate`).
+fn single_line_command(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    for part in command.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// One Background Shell row matching Solid `.status-process-card` (`background-shell-row.tsx`).
+#[allow(clippy::too_many_arguments)]
+pub fn background_shell_row<S: 'static>(
+    id: &str,
+    program: Option<&str>,
+    args: Option<&str>,
+    full_command: &str,
+    status_label: &str,
+    state: ShellRowState,
+    tooltip: &str,
+    remove_label: &str,
+    removing: bool,
+    on_open: impl Fn(&mut S, &mut Tx) + 'static,
+    on_remove: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let k = kit(layout::dark());
+
+    let indicator = match state {
+        ShellRowState::Running => el()
+            .w(6.0)
+            .h(6.0)
+            .radius(3.0)
+            .fill(t.color("status-ready-fg"))
+            .mx(2.0),
+        ShellRowState::Killed => icon(&MINUS, 10.0).color(t.color("text-muted")),
+        ShellRowState::Failed | ShellRowState::Timeout => {
+            icon(&X_MARK, 10.0).color(t.color("status-error-fg"))
+        }
+        ShellRowState::Exited => icon(&CHECK, 10.0).color(t.color("text-muted")),
+    };
+
+    let font_size = t.number("font-size-xs").px();
+    let regular = TextStyle::new(font_size, t.number("font-weight-regular").px());
+    let semibold = TextStyle::new(font_size, t.number("font-weight-semibold").px());
+
+    let mut label_row = row().grow(1.0).shrink().min_w(0.0).items_center().gap(4.0);
+    if let Some(prog) = program {
+        label_row = label_row.child(
+            text(prog)
+                .font(semibold)
+                .color(t.color("text-primary"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+        if let Some(rest) = args.filter(|s| !s.is_empty()) {
+            label_row = label_row.child(
+                text(rest)
+                    .font(regular)
+                    .color(t.color("text-secondary"))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            );
+        }
+    } else {
+        label_row = label_row.child(
+            text(single_line_command(full_command))
+                .font(regular)
+                .color(t.color("text-primary"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    }
+
+    let open_action = Rc::new(on_open);
+    let open_click = open_action.clone();
+    let accessible = format!("{full_command} — {status_label}");
+    let command_key = format!("background-shell-open-{id}");
+    let command_btn = row()
+        .key(&command_key)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h(ROW_HEIGHT)
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .fill(t.color("surface-control"))
+        .hover(t.color("surface-hover-overlay"))
+        .border(1.0, t.color("border-base").alpha(0.5))
+        .border_layout()
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .role("button")
+        .label(accessible)
+        .description(tooltip)
+        .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
+        .child(indicator)
+        .child(label_row);
+    // The full command may itself contain line breaks.
+    let metadata = tooltip
+        .strip_prefix(full_command)
+        .and_then(|details| details.strip_prefix('\n'))
+        .unwrap_or(tooltip);
+    let command_btn = status_panel::overlays::row_hint(
+        &command_key,
+        command_btn,
+        full_command,
+        metadata,
+        open_action,
+        status_panel::overlays::HintKind::Command,
+    );
+
+    let remove_action = Rc::new(on_remove);
+    let remove_click = remove_action.clone();
+    let remove_btn = IconButton::new(&status_panel::TRASH_2)
+        .label(remove_label)
+        .help(remove_label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .disabled(removing)
+        .on_press_tx(move |s: &mut S, tx| remove_click(s, tx))
+        .build(&k)
+        .on_key(enter_action(remove_action))
+        .w(COMPACT_ICON_BTN)
+        .h(COMPACT_ICON_BTN)
+        .key(format!("background-shell-remove-{id}"));
+
+    row()
+        .key(format!("background-shell-row-{id}"))
+        .full_width()
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .role("group")
+        .label(full_command)
+        .child(command_btn)
+        .child(remove_btn)
+}
+
+/// Background shell actions and ANSI output inside the diagnostic window.
+#[allow(clippy::too_many_arguments)]
+pub fn shell_output_dialog<S: 'static>(
+    title: &str,
+    command: &str,
+    close_label: &str,
+    copy_label: &str,
+    refresh_label: &str,
+    stop_label: Option<&str>,
+    loading_notice: Option<&str>,
+    truncated_notice: Option<&str>,
+    error_notice: Option<&str>,
+    output_text: &str,
+    loading: bool,
+    stopping: bool,
+    position: &output_window::Position,
+    return_focus: Option<&str>,
+    on_copy: impl Fn(&mut S, &mut Tx) + 'static,
+    on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
+    on_stop: Option<Box<dyn Fn(&mut S, &mut Tx)>>,
+    on_close: impl Fn(&mut S) + 'static,
+    layer: &mut Vec<El>,
+) {
+    let t = tokens(layout::dark());
+    let mut toolbar_actions = output_window::actions()
+        .child(
+            layout::button_tx(copy_label, output_text.is_empty(), on_copy).key("shell-output-copy"),
+        )
+        .child(layout::button_tx(refresh_label, loading, on_refresh).key("shell-output-refresh"));
+    if let (Some(label), Some(handler)) = (stop_label, on_stop) {
+        toolbar_actions = toolbar_actions.child(
+            layout::button_tx(label, stopping, move |s: &mut S, tx| handler(s, tx))
+                .key("shell-output-stop"),
+        );
+    }
+
+    let mut body = col().full_width().separate(Space::Sm);
+
+    if let Some(msg) = loading_notice {
+        body = body.child(
+            text(msg)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .role("status")
+                .key("shell-output-loading"),
+        );
+    }
+    if let Some(msg) = truncated_notice {
+        body = body.child(
+            text(msg)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .key("shell-output-truncated"),
+        );
+    }
+    if let Some(err) = error_notice {
+        body = body.child(
+            text(err)
+                .text_role(TextRole::Small)
+                .color(t.color("status-error-fg"))
+                .role("alert")
+                .wrap()
+                .key("shell-output-error"),
+        );
+    } else if loading_notice.is_none() {
+        let code_body = ansi::code(output_text, true);
+        body = body.child(
+            col()
+                .key("shell-output-content")
+                .full_width()
+                .min_h(120.0)
+                .inset_surface()
+                .border(1.0, t.color("border-base"))
+                .border_layout()
+                .pad(Space::Md)
+                .child(code_body),
+        );
+    }
+
+    layer.push(output_window::view(
+        "shell-output-dialog",
+        title,
+        Some(command),
+        close_label,
+        return_focus,
+        position,
+        toolbar_actions,
+        body,
+        on_close,
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn background_shell_row_and_output_dialog_expose_accessible_controls() {
+        let mut rt = Runtime::new(
+            (false, output_window::Position::default()),
+            |(dialog_open, position), _| {
+                layout::with_appearance(true, || {
+                    let row_el = background_shell_row(
+                        "sh_1",
+                        Some("npm run dev"),
+                        Some("--port 3000"),
+                        "npm run dev --port 3000",
+                        "Running",
+                        ShellRowState::Running,
+                        "npm run dev --port 3000\nRunning",
+                        "Stop and remove",
+                        false,
+                        |_: &mut (bool, output_window::Position), _| {},
+                        |_: &mut (bool, output_window::Position), _| {},
+                    );
+                    let mut overlays = Vec::new();
+                    if *dialog_open {
+                        shell_output_dialog(
+                            "Background Output",
+                            "npm run dev --port 3000",
+                            "Close",
+                            "Copy",
+                            "Refresh",
+                            Some("Stop and remove"),
+                            None,
+                            Some("Output truncated for display."),
+                            None,
+                            "\x1b[32mready\x1b[0m\n",
+                            false,
+                            false,
+                            position,
+                            None,
+                            |_: &mut (bool, output_window::Position), _| {},
+                            |_: &mut (bool, output_window::Position), _| {},
+                            Some(Box::new(|_: &mut (bool, output_window::Position), _| {})),
+                            |_: &mut (bool, output_window::Position)| {},
+                            &mut overlays,
+                        );
+                    }
+                    layout::with_overlays(col().w_full().h_full().child(row_el), overlays)
+                })
+            },
+            (1280.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let row_a11y = rt.accessibility_json().to_string();
+        assert!(
+            row_a11y.contains("npm run dev --port 3000 — Running"),
+            "{row_a11y}"
+        );
+        assert!(row_a11y.contains("Stop and remove"), "{row_a11y}");
+
+        rt.update(|(open, _), tx| {
+            *open = true;
+            tx.instant();
+        });
+        rt.frame(1.0);
+        let dialog_a11y = rt.accessibility_json().to_string();
+        assert!(dialog_a11y.contains("Background Output"), "{dialog_a11y}");
+        assert!(
+            dialog_a11y.contains("npm run dev --port 3000"),
+            "{dialog_a11y}"
+        );
+        assert!(
+            dialog_a11y.contains("Output truncated for display."),
+            "{dialog_a11y}"
+        );
+        assert!(dialog_a11y.contains("ready"), "{dialog_a11y}");
+        assert!(dialog_a11y.contains("Copy"), "{dialog_a11y}");
+        assert!(dialog_a11y.contains("Refresh"), "{dialog_a11y}");
+        assert!(dialog_a11y.contains("Stop and remove"), "{dialog_a11y}");
+        assert!(dialog_a11y.contains("Close"), "{dialog_a11y}");
+    }
+}

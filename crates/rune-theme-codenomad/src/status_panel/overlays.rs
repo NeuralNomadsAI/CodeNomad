@@ -1,0 +1,546 @@
+use crate::{Space, TextRole, kit, layout, settings::INFO_ICON, tokens};
+use rune::{El, Key, Mods, Span, Tx, col, icon, text};
+use rune_kit::{Placement, popover};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+const MOUSE_HOLD_SECONDS: f64 = 0.5;
+
+#[derive(Clone, Default)]
+pub struct Hints(Rc<RefCell<ActiveHints>>);
+
+#[derive(Default)]
+struct ActiveHints {
+    hover: Option<String>,
+    surface_hover: Option<String>,
+    focus: Option<String>,
+    focus_wins: bool,
+    pinned: Option<String>,
+    mouse_press: Option<(String, f64)>,
+}
+
+impl Hints {
+    pub fn dismiss(&self) -> bool {
+        let mut hints = self.0.borrow_mut();
+        let shown = hints.hover.is_some()
+            || hints.surface_hover.is_some()
+            || hints.focus.is_some()
+            || hints.pinned.is_some();
+        *hints = ActiveHints::default();
+        shown
+    }
+
+    fn pinned(&self, key: &str) -> bool {
+        self.0.borrow().pinned.as_deref() == Some(key)
+    }
+
+    fn toggle(&self, key: &str) {
+        if self.pinned(key) {
+            self.dismiss();
+        } else {
+            self.pin(key);
+        }
+    }
+
+    fn pin(&self, key: &str) {
+        self.0.borrow_mut().pinned = Some(key.to_owned());
+    }
+}
+
+struct Layer {
+    hints: Hints,
+    surfaces: Vec<El>,
+}
+
+thread_local! {
+    static STATUS_LAYER: RefCell<Option<Layer>> = const { RefCell::new(None) };
+}
+
+/// Attach status popovers outside the panel's scroll clip, including in the floating drawer.
+pub fn collect_overlays(hints: &Hints, view: impl FnOnce() -> El) -> (El, Vec<El>) {
+    struct Restore(Option<Layer>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STATUS_LAYER.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(STATUS_LAYER.replace(Some(Layer {
+        hints: hints.clone(),
+        surfaces: Vec::new(),
+    })));
+    let panel = view();
+    let surfaces = STATUS_LAYER
+        .take()
+        .map_or_else(Vec::new, |layer| layer.surfaces);
+    (panel, surfaces)
+}
+
+pub(crate) fn push(surface: El) {
+    STATUS_LAYER.with_borrow_mut(|layer| {
+        if let Some(layer) = layer {
+            layer.surfaces.push(surface);
+        }
+    });
+}
+
+fn set_active(slot: &mut Option<String>, key: &str, active: bool) {
+    if active {
+        *slot = Some(key.to_owned());
+    } else if slot.as_deref() == Some(key) {
+        *slot = None;
+    }
+}
+
+fn current_hints() -> Option<Hints> {
+    STATUS_LAYER.with_borrow(|scope| scope.as_ref().map(|scope| scope.hints.clone()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HintKind {
+    Info,
+    Summary,
+    Command,
+}
+
+fn hint(
+    key: &str,
+    trigger: El,
+    hints: &Hints,
+    paragraphs: &[(&str, &str)],
+    kind: HintKind,
+) -> (El, Option<String>) {
+    let shown = {
+        let state = hints.0.borrow();
+        let hovered = state.surface_hover.as_ref().or(state.hover.as_ref());
+        let transient = if state.focus_wins {
+            state.focus.as_ref().or(hovered)
+        } else {
+            hovered.or(state.focus.as_ref())
+        };
+        state
+            .pinned
+            .as_ref()
+            .or(transient)
+            .is_some_and(|id| id == key)
+    };
+    let content_key = format!("{key}-content");
+    if shown {
+        let t = tokens(layout::dark());
+        let k = kit(layout::dark());
+        let paragraphs = col()
+            .padding(t.space(Space::Md).px())
+            .gap(t.space(Space::Xs).px())
+            .children(paragraphs.iter().enumerate().map(|(index, &(term, body))| {
+                let paragraph = match (term, body) {
+                    ("", body) => body.to_owned(),
+                    (term, "") => term.to_owned(),
+                    (term, body) => format!("{term} - {body}"),
+                };
+                let paragraph = text(paragraph);
+                let paragraph = if term.is_empty() {
+                    paragraph
+                } else {
+                    paragraph.spans(vec![Span::new(0, term.len()).bold()])
+                };
+                let paragraph = if kind == HintKind::Command && index == 0 {
+                    paragraph.dir(rune::Direction::Ltr)
+                } else {
+                    paragraph
+                };
+                paragraph
+                    .font(t.text(TextRole::Small))
+                    .color(t.color("text-primary"))
+                    .wrap_anywhere()
+            }));
+        let hover = hints.clone();
+        let hover_key = key.to_owned();
+        let content = col()
+            .key(&content_key)
+            .w(if kind == HintKind::Command {
+                512.0
+            } else {
+                320.0
+            })
+            .min_w(0.0)
+            .min_h(0.0)
+            .role("tooltip")
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .border_layout()
+            .radius(0.0)
+            .child(popover::fit_scroll(paragraphs).key(format!("{content_key}-scroll")))
+            .on_hover_change_any(move |inside, _| {
+                set_active(&mut hover.0.borrow_mut().surface_hover, &hover_key, inside);
+            });
+        push(
+            popover::anchored(
+                &k,
+                k.elevate(content, &k.elevation.floating),
+                key,
+                if kind == HintKind::Summary && key == super::goal::SUMMARY_KEY {
+                    Placement::BottomStart
+                } else {
+                    Placement::Top
+                },
+                t.popover_gap(),
+            )
+            .transition(rune::Transition::identity()),
+        );
+    }
+    let hover_key = key.to_owned();
+    let focus_key = key.to_owned();
+    let hover = hints.clone();
+    let focus = hints.clone();
+    let trigger = trigger
+        .hover_delays(Duration::from_millis(200), Duration::from_millis(180))
+        .on_hover_change_any(move |inside, _| {
+            let mut state = hover.0.borrow_mut();
+            if inside {
+                state.focus_wins = false;
+            }
+            set_active(&mut state.hover, &hover_key, inside);
+        })
+        .on_focus_change_any(move |inside, tx| {
+            let mut state = focus.0.borrow_mut();
+            let keyboard_focus = inside && tx.focus_visible();
+            if keyboard_focus {
+                state.focus_wins = true;
+            }
+            set_active(&mut state.focus, &focus_key, keyboard_focus);
+            if !inside && state.pinned.as_deref() == Some(focus_key.as_str()) {
+                set_active(&mut state.pinned, &focus_key, false);
+                set_active(&mut state.hover, &focus_key, false);
+                set_active(&mut state.surface_hover, &focus_key, false);
+            }
+        });
+    (trigger, shown.then(|| format!("{content_key}-scroll")))
+}
+
+fn scroll_key(scroll: Option<&str>, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    let Some(key) = scroll.filter(|_| event.mods == Mods::default()) else {
+        return false;
+    };
+    match event.key {
+        Key::Up | Key::PageUp => tx.scroll_page(key, -1),
+        Key::Down | Key::PageDown => tx.scroll_page(key, 1),
+        Key::Home => tx.scroll_to_y(key, 0.0),
+        Key::End => tx.scroll_to_bottom_instant(key),
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, reason: &str) -> El {
+    let Some(hints) = current_hints() else {
+        let trigger = trigger.help(body);
+        return if reason.is_empty() {
+            trigger
+        } else {
+            trigger.help_row(reason)
+        };
+    };
+    let paragraphs = [("", body), ("", reason)];
+    let count = if reason.is_empty() { 1 } else { 2 };
+    let (trigger, scroll) = hint(
+        key,
+        trigger,
+        &hints,
+        &paragraphs[..count],
+        HintKind::Summary,
+    );
+    trigger.on_key(move |_: &mut S, event, tx| scroll_key(scroll.as_deref(), event, tx))
+}
+
+/// A rich description for a row whose primary action already opens its own detail view.
+pub(crate) fn row_hint<S: 'static>(
+    key: &str,
+    trigger: El,
+    heading: &str,
+    details: &str,
+    activate: Rc<impl Fn(&mut S, &mut Tx) + 'static>,
+    kind: HintKind,
+) -> El {
+    let Some(hints) = current_hints() else {
+        return trigger
+            .help(format!("{heading}\n{details}"))
+            .on_key(layout::enter_action(activate));
+    };
+    let paragraphs: Vec<_> = std::iter::once((heading, ""))
+        .chain(details.lines().map(|line| ("", line)))
+        .collect();
+    let (mut trigger, scroll) = hint(key, trigger, &hints, &paragraphs, kind);
+    if kind == HintKind::Command {
+        let secondary_key = key.to_owned();
+        let secondary = hints.clone();
+        let watch = hints.clone();
+        let press_key = key.to_owned();
+        trigger = trigger
+            .on_secondary_press(move |_: &mut S, _, tx| {
+                secondary.toggle(&secondary_key);
+                tx.focus(&secondary_key, false);
+            })
+            .on_any_press(move |_: &mut S, button, point, tx| {
+                if button == rune::PointerButton::Primary
+                    && (0.0..point.w).contains(&point.x)
+                    && (0.0..point.h).contains(&point.y)
+                {
+                    watch.0.borrow_mut().mouse_press = Some((press_key.clone(), tx.clock()));
+                }
+            });
+    }
+    let press_key = key.to_owned();
+    let keyboard_key = key.to_owned();
+    let shortcut_hints = hints.clone();
+    let activate = Rc::new(move |s: &mut S, tx: &mut Tx| {
+        let press = hints.0.borrow_mut().mouse_press.take();
+        if kind == HintKind::Command
+            && tx.press_point().is_some()
+            && !tx.touch_tap()
+            && press.is_some_and(|(key, start)| {
+                key == press_key && tx.clock() - start >= MOUSE_HOLD_SECONDS
+            })
+        {
+            hints.pin(&press_key);
+            return;
+        }
+        hints.dismiss();
+        activate(s, tx);
+    });
+    let enter = layout::enter_action(activate.clone());
+    let trigger = trigger.on_press_tx(move |s, tx| activate(s, tx));
+    trigger.on_key(move |s, event, tx| {
+        if kind == HintKind::Command
+            && event.key == Key::Down
+            && event.mods
+                == (Mods {
+                    alt: true,
+                    ..Mods::default()
+                })
+        {
+            shortcut_hints.pin(&keyboard_key);
+            return true;
+        }
+        scroll_key(scroll.as_deref(), event, tx) || enter(s, event, tx)
+    })
+}
+
+pub fn info_tip<S: 'static>(
+    label: &str,
+    paragraphs: &[(&str, &str)],
+    open: bool,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let description = paragraphs
+        .iter()
+        .flat_map(|&(term, body)| [term, body])
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    // Keep the caller's key on the button and anchor the tooltip to its icon.
+    let key = format!("status-hint-{label}");
+    let hints = current_hints();
+    let open = hints.as_ref().map_or(open, |hints| hints.pinned(&key));
+    let activate: crate::primitives::TxAction<S> = {
+        let hints = hints.clone();
+        let key = key.clone();
+        Rc::new(move |s: &mut S, _: &mut Tx| match &hints {
+            Some(hints) => hints.toggle(&key),
+            None => toggle(s),
+        })
+    };
+    let idle_opacity = t.number("icon-button-idle-opacity").px();
+    let mut glyph = icon(&INFO_ICON, 12.0)
+        .key(&key)
+        .color(t.color(if open { "text-secondary" } else { "text-muted" }))
+        .group_color(t.color("text-secondary"))
+        .a11y_hidden();
+    if !open {
+        glyph = glyph.group_opacity(idle_opacity, 1.0);
+    }
+    let button = crate::primitives::info_button_base(
+        label,
+        &description,
+        t.color("focus-ring-color"),
+        glyph,
+        activate.clone(),
+    )
+    .expanded(open)
+    .hover_group();
+    let enter = layout::enter_action(activate);
+    match hints {
+        Some(hints) => {
+            let (button, scroll) = hint(&key, button, &hints, paragraphs, HintKind::Info);
+            button.on_key(move |s, event, tx| {
+                scroll_key(scroll.as_deref(), event, tx) || enter(s, event, tx)
+            })
+        }
+        None => button.help(description).help_open(open).on_key(enter),
+    }
+}
+
+pub(crate) fn in_status() -> bool {
+    STATUS_LAYER.with_borrow(Option::is_some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    #[test]
+    fn info_opens_from_keyboard_or_pointer_and_dismisses() {
+        #[derive(Default)]
+        struct State {
+            hints: Hints,
+            underlying_escape: bool,
+        }
+        let mut rt = Runtime::new(
+            State::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let (panel, overlays) = collect_overlays(&s.hints, || {
+                        col()
+                            .child(
+                                info_tip(
+                                    "Permissions",
+                                    &[("Supervised", "Asks first.")],
+                                    false,
+                                    |_: &mut State| {},
+                                )
+                                .key("info"),
+                            )
+                            .child(
+                                layout::button("Next", false, |_: &mut State| {})
+                                    .key("next")
+                                    .on_key(|s: &mut State, event, _| {
+                                        if event.key == Key::Escape {
+                                            s.underlying_escape = true;
+                                        }
+                                        false
+                                    }),
+                            )
+                    });
+                    layout::with_overlays(
+                        panel.on_key_preview(|s: &mut State, event, _| {
+                            event.key == Key::Escape && s.hints.dismiss()
+                        }),
+                        overlays,
+                    )
+                })
+            },
+            (360.0, 300.0),
+            Env::new(false, 1.0),
+        );
+        rt.on_key = Some(|s, event, _| event.key == Key::Escape && s.hints.dismiss());
+        let tooltip = "status-hint-Permissions-content";
+        let shown = |rt: &Runtime<State>| {
+            rt.elements()
+                .iter()
+                .any(|element| !element.exiting && element.key.as_deref() == Some(tooltip))
+        };
+        let key = |key| KeyEvent {
+            key,
+            mods: Mods::default(),
+        };
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("info", true));
+        rt.frame(0.1);
+        assert!(shown(&rt), "keyboard focus shows the hint");
+        rt.key(key(Key::Enter));
+        rt.frame(0.2);
+        assert!(rt.state.hints.pinned("status-hint-Permissions"));
+        rt.key(key(Key::Enter));
+        rt.frame(0.25);
+        assert!(!shown(&rt), "a second activation closes the hint");
+        rt.key(key(Key::Enter));
+        rt.frame(0.27);
+        rt.key(key(Key::Escape));
+        rt.frame(0.3);
+        assert!(!shown(&rt));
+
+        rt.pointer_down(10.0, 10.0);
+        rt.pointer_up(10.0, 10.0);
+        rt.frame(0.4);
+        assert!(rt.state.hints.pinned("status-hint-Permissions"));
+        rt.pointer_down(300.0, 250.0);
+        rt.pointer_up(300.0, 250.0);
+        rt.frame(0.5);
+        assert!(!shown(&rt), "clicking outside dismisses the pinned hint");
+        rt.update(|_, tx| tx.focus("next", true));
+        rt.frame(0.6);
+        rt.pointer_move(10.0, 10.0);
+        rt.frame(1.0);
+        rt.frame(1.4);
+        assert!(shown(&rt), "pointer hover shows the hint");
+        rt.key(key(Key::Escape));
+        rt.frame(1.5);
+        assert!(!shown(&rt), "Escape dismisses a hover-only hint");
+        assert!(!rt.state.underlying_escape);
+    }
+
+    #[test]
+    fn long_shell_details_scroll_from_the_focused_trigger() {
+        type State = (Hints, bool);
+        let mut rt = Runtime::new(
+            State::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let (panel, overlays) = collect_overlays(&s.0, || {
+                        let command = "printf 'line'\n".repeat(80);
+                        col().child(row_hint(
+                            "shell",
+                            layout::button("Shell", false, |_: &mut State| {}).key("shell"),
+                            &command,
+                            "Exit code: 0",
+                            Rc::new(|s: &mut State, _: &mut Tx| s.1 = true),
+                            HintKind::Command,
+                        ))
+                    });
+                    layout::with_overlays(panel, overlays)
+                })
+            },
+            (360.0, 240.0),
+            Env::new(false, 1.0),
+        );
+        let detail_y = |rt: &Runtime<State>| {
+            rt.elements()
+                .iter()
+                .find(|e| e.text.as_deref() == Some("Exit code: 0"))
+                .unwrap()
+                .rect[1]
+        };
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("shell", true));
+        rt.frame(0.1);
+        let original_y = detail_y(&rt);
+        rt.key(KeyEvent {
+            key: Key::End,
+            mods: Mods::default(),
+        });
+        rt.frame(0.2);
+        assert!(detail_y(&rt) < original_y && detail_y(&rt) < 240.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("shell") && e.focused)
+        );
+
+        let [x, y, w, h] = rt.presented("shell").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.touch(1, rune::TouchPhase::Started, x, y, 0.3);
+        rt.frame(0.9);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, 1.0);
+        rt.frame(1.0);
+        assert!(rt.state.0.pinned("shell"));
+        assert!(
+            !rt.state.1,
+            "a long press shows details without opening output"
+        );
+
+        rt.touch(2, rune::TouchPhase::Started, x, y, 1.2);
+        rt.touch(2, rune::TouchPhase::Ended, x, y, 1.25);
+        rt.frame(1.25);
+        assert!(rt.state.1, "a tap still opens output");
+        assert!(!rt.state.0.pinned("shell"));
+    }
+}

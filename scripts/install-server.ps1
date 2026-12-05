@@ -2,7 +2,7 @@
 .SYNOPSIS
   Install standalone CodeNomad Rust server (`codenomad-rs.exe` + `public/` + `plugins/`) on Windows x64.
 .EXAMPLE
-  irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+  irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/rust/scripts/install-server.ps1 | iex
 #>
 param(
   [ValidateSet('stable', 'preview', 'alpha')]

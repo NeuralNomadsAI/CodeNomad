@@ -26,7 +26,7 @@ Pour le Contrôle à distance, **Aperçus web** est activé par défaut dans **P
 
 ## Connexions partagées et limites d’automatisation {#signins-automation}
 
-Sur Electron et Tauri pour Windows, le redémarrage automatisé (`codenomad.act`, `restart`) relance le même exécutable avec le profil et la configuration inspectés. Il réinspecte la fenêtre d’origine si elle est restaurée ; sinon, il signale son absence sans inspecter d’autre fenêtre. Une inspection réussie pendant la reconnexion reste prioritaire.
+Le redémarrage automatisé du bureau (`codenomad.act`, `restart`) relance le même exécutable avec le profil et la configuration inspectés. Il réinspecte la fenêtre d’origine si elle est restaurée ; sinon, il signale son absence sans inspecter d’autre fenêtre. Une inspection réussie pendant la reconnexion reste prioritaire.
 
 Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.inspect` et `targets: true`, puis inspectez la fenêtre voulue avec son `target`.
 
@@ -34,31 +34,28 @@ Les aperçus natifs partagent cookies, connexions et stockage de site entre proj
 
 Chaque session a un seul aperçu natif. Si un onglet dupliqué affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver ou **L’ouvrir ici** pour le déplacer dans la même fenêtre. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire permet de rouvrir l’aperçu ailleurs.
 
-Tant qu’une fenêtre de bureau affiche une conversation, ses agents peuvent piloter son aperçu avec les outils de navigateur d’OpenCode (OpenCode 2.4 ou ultérieur) ; l’exécution de scripts dans la page est refusée et, dans l’app Tauri sous macOS et Linux, ils ne peuvent ni revenir en arrière, ni avancer, ni recharger. Dans Electron et l’app Tauri Windows, ils peuvent aussi lire les messages de console et les requêtes réseau de l’aperçu ; ils voient les en-têtes et les corps textuels des requêtes et réponses tant que l’aperçu les conserve, sauf les valeurs des en-têtes de cookies et d’autorisation. L’agent ouvre l’aperçu dans son onglet propriétaire ou, à défaut, dans le dernier onglet utilisé pour la session. Les actions sur la page ciblent l’aperçu natif visible. Les pages se chargent par le réseau de cet ordinateur, comme dans l’aperçu affiché : `localhost` désigne donc cet ordinateur, même quand OpenCode tourne dans WSL.
+Tant qu’une fenêtre de bureau affiche une conversation, ses agents peuvent ouvrir, naviguer dans et capturer l’instantané de l’aperçu natif visible avec les outils de navigateur d’OpenCode (OpenCode 2.4 ou ultérieur) ; l’exécution arbitraire de scripts dans la page est refusée. L’agent ouvre l’aperçu dans son onglet propriétaire ou, à défaut, dans le dernier onglet utilisé pour la session. Les actions sur la page ciblent l’aperçu natif visible. Les pages se chargent par le réseau de cet ordinateur, comme dans l’aperçu affiché : `localhost` désigne donc cet ordinateur, même quand OpenCode tourne dans WSL.
 
 L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer. Si l’aperçu change, la commande s’arrête au lieu de viser un autre aperçu.
 
-| Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Modèles mobiles |
+| Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |
-| Electron sur les plateformes de bureau prises en charge | Invité Chromium natif ; pop-ups OAuth, téléchargements et dialogues | Prise en charge pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité |
-| Tauri Windows | Enfant WebView2 natif ; pop-ups OAuth, téléchargements et dialogues | Prise en charge pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité |
-| Tauri macOS (14+) | Vue enfant WKWebView native ; pop-ups OAuth, téléchargements et dialogues | Prise en charge pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites de saisie natives |
-| Tauri Linux | Vue enfant WebKitGTK native ; pop-ups OAuth, téléchargements et dialogues | Prise en charge pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
-| Navigateur ordinaire/vue distante | Iframe de repli | Aucune cible locale d’aperçu natif | Dimensions seules |
+| Bureau Windows | Aperçu intégré WebView2 ; pop-ups OAuth, téléchargements et dialogues | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Émulation d’identité Android/Chromium, tactile et densité de pixels |
+| Bureau macOS et Linux | Aperçu intégré WKWebView (macOS) ou WebKitGTK (Linux) ; pop-ups OAuth, téléchargements et dialogues | Ouverture, navigation et instantané pour l’aperçu de session détenu visible | Identité mobile WebKit et viewport CSS ; limites natives de densité/saisie |
+| Application Android | Aperçu intégré Android WebView | Aucune cible locale de bureau | S’adapte à la zone d’aperçu disponible |
+| Navigateur web / vue distante | Iframe de repli | Aucune cible locale de bureau | Dimensions seules |
 
-Les commentaires sur éléments sont indisponibles en mode natif. Sous GTK, la lecture du presse-papiers passe par Ctrl+V explicite ; écriture et copier/coller natifs fonctionnent. Pour les sites bloquant l’iframe, utilisez un navigateur externe.
+Activez le **Mode commentaire** dans la barre d’outils de l’aperçu (disponible dans les aperçus de bureau et web), sélectionnez un élément sur la page, saisissez votre note, puis choisissez **Ajouter le commentaire** pour l’insérer dans le brouillon de la conversation. Pour les sites bloquant l’iframe dans une vue navigateur, ouvrez-les dans un navigateur externe.
 
-Les pop-ups natifs partagent les connexions de l’aperçu, conservent `opener`/`postMessage` et se ferment avec leur page d’origine. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans Téléchargements, avec des noms assainis et uniques, sans écrasement ni ouverture automatique. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Tauri et Electron prennent en charge `alert`/`confirm`/`prompt` ; le dialogue prompt d’Electron couvre les pages principales de l’aperçu, les pop-ups et les sous-frames.
+Les pop-ups natifs partagent les connexions de l’aperçu, conservent `opener`/`postMessage` et se ferment avec leur page d’origine. Les adresses saisies/restaurées acceptent HTTP(S) sans identifiants ; les sites peuvent aussi ouvrir des documents vierges et blob de même origine. Les schémas de fichiers et applicatifs sont bloqués. Les téléchargements vont dans Téléchargements, avec des noms assainis et uniques, sans écrasement ni ouverture automatique. Caméra, microphone, localisation et notifications sont refusés ; les permissions classifiées demandent un consentement, les requêtes inconnues affichent une erreur. Les aperçus de bureau gèrent les dialogues de page `alert`, `confirm` et `prompt` (bloqués dans les aperçus distants restreints).
 
-Les sites peuvent demander confirmation à la fermeture d’un pop-up natif. Les versions de WebKitGTK affectées par [WebKit 323277](https://bugs.webkit.org/show_bug.cgi?id=323277), dont 2.52.6, nécessitent le sélecteur de fichiers de la page pour les envois : l’accès aux fichiers déposés est bloqué pour des raisons de sécurité. Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
-
-Sur Tauri macOS/Linux, donnez le focus à l’aperçu pour le zoomer avec ⌘/Ctrl +, − ou 0, ou avec le menu de zoom de l’application. Si le focus est ailleurs, ces commandes de menu zooment l’application.
+Les sites peuvent demander confirmation à la fermeture d’un pop-up natif. Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeNomad qui l’héberge.
 
 ## Choisir parmi six modèles de zone d’affichage {#templates}
 
-1. Ouvrez le menu de zone d’affichage de l’aperçu.
-2. Sélectionnez un modèle ci-dessous. Utilisez directement les entrées portrait/paysage ; aucune commande de rotation séparée.
-3. Sur Electron et Tauri Windows, attendez-vous à un rechargement natif en entrant/changeant l’émulation mobile ou en revenant à un modèle de dimensions seules.
+1. Ouvrez le déclencheur compact **Taille du viewport** dans la barre d’outils de l’aperçu (affiché sous la forme d’une icône d’appareil et d’un chevron).
+2. Sélectionnez un préréglage dans la liste au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au déclencheur). Utilisez directement les préréglages portrait et paysage ; aucune commande de rotation séparée.
+3. Sur les aperçus de bureau, attendez-vous à un rechargement lors de l’entrée, du changement ou de la sortie de l’émulation mobile.
 
 | Modèle | Zone d’affichage CSS |
 | --- | --- |
@@ -69,7 +66,7 @@ Sur Tauri macOS/Linux, donnez le focus à l’aperçu pour le zoomer avec ⌘/Ct
 | Zone mobile | 390 × 844 |
 | Mobile paysage | 844 × 390 |
 
-Sur Electron et Tauri Windows, les modèles mobiles définissent identité Android/Chromium, orientation, tactile et DPR 2.75 sur l’invité détenu seulement. Revenir à adaptatif/bureau/tablette efface ces remplacements et recharge. Tauri macOS/Linux appliquent une identité mobile WebKit générique en HTTP et JavaScript et ajustent les viewports CSS indépendamment du zoom/DPI de l’application, avec rechargement au changement ou à la réinitialisation. macOS utilise un DPR natif de 2,75 si disponible ; la densité GTK suit le zoom d’ajustement et le moniteur. L’iframe de repli redimensionne seulement. Ces profils servent de références de disposition ; claviers téléphoniques, barres système et réglages de texte mobile restent hors périmètre. Enregistrez le travail de page avant de changer de modèle, car le rechargement peut perdre l’état non envoyé.
+Sur Windows, les préréglages mobiles définissent identité Android/Chromium, orientation, tactile et densité de pixels (DPR 2,75) sur l’aperçu détenu uniquement, avec rechargement à l’entrée, au changement ou à la sortie de l’émulation mobile. Sur macOS et Linux, les préréglages mobiles appliquent une identité mobile WebKit et ajustent les viewports CSS indépendamment du zoom de l’application, avec rechargement à l’entrée ou à la sortie de l’émulation mobile ; les limites natives de densité et de saisie s’appliquent. Dans l’iframe de repli d’un navigateur web, les préréglages redimensionnent uniquement les dimensions. Ces profils servent de références de disposition ; claviers téléphoniques, barres système et réglages de texte mobile restent hors périmètre. Enregistrez le travail de page avant de changer de préréglage, car un rechargement peut perdre l’état non envoyé.
 
 ## Enregistrer un SideCar {#register-sidecar}
 

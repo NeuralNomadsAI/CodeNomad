@@ -6,7 +6,7 @@
 2. Type an action name. The palette includes application actions and the current Location's custom commands; availability depends on the active view.
 3. Run **Open help** to open this guide in the current UI language in an external browser context. Native **Help → CodeNomad Help** opens the same guide. **Support CodeNomad** (native **Help → Support CodeNomad**) opens the [Support CodeNomad](sponsor.md) page the same way.
 
-Help leaves the application view and draft untouched. A command being discoverable does not mean it has a customizable shortcut: the shortcut manager covers a fixed catalog of 75 renderer actions, not every palette or native-menu action. It includes palette commands such as **Compact Session**, **Undo Last Message** or **Open help** that start with **No shortcut**; project-folder, terminal and editor actions run only in local desktop windows.
+Help leaves the application view and draft untouched. A command being discoverable does not mean it has a customizable shortcut: the shortcut manager covers 68 core configurable actions across clients plus 7 local desktop actions (folder browsing, project-folder, terminal and editor commands), 75 in total, rather than every palette or menu action. It includes palette commands such as **Compact Session**, **Remove Session Tools and Reasoning**, **Undo Last Message**, **Redo Last Message**, **Open help**, **Support CodeNomad** and **About CodeNomad** that start with **No shortcut**.
 
 ## Record, disable and reset {#customize}
 
@@ -15,7 +15,7 @@ Help leaves the application view and draft untouched. A command being discoverab
 3. Use **Clear shortcut** (×) to remove that action's renderer binding, **Reset** to restore its default, or **Reset all** for all renderer bindings.
 4. Resolve warnings on every conflicting row; conflicts are reported, not silently disabled.
 
-Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus.
+Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus, and bare `F6`/`Shift+F6` are reserved for cycling focus between UI regions and floating panels.
 
 ## Renderer defaults {#renderer-defaults}
 
@@ -29,7 +29,7 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Previous / next app tab | `Mod+[` / `Mod+]` |
 | App tab 1–9 | `Mod+1` through `Mod+9` |
 | Rename instance (tab context) | `F2` |
-| New session | `Mod+Shift+N` |
+| New session | `Ctrl+Alt+N` (Windows) or `Mod+Shift+N` (Linux, macOS) |
 | Close session | `Mod+Shift+W` |
 | Previous / next session | `Mod+Shift+[` / `Mod+Shift+]` |
 | Session tab 1–9 | `Mod+Shift+1` through `Mod+Shift+9` |
@@ -54,19 +54,19 @@ For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `
 
 ## Native keys and platform interception {#native-keys}
 
-Native keys are fixed and remain active even after you change or disable the corresponding renderer binding. In particular, native **New Window** uses `Mod+Shift+N`, the renderer's default for New session. Use a visible New Session control or rebind the renderer action if the native menu intercepts it. Likewise, native `Mod+W` can close the window rather than just an app tab.
+Native keys are fixed and remain active even after you change or disable renderer bindings. On Windows, native **New Window** uses `Ctrl+Shift+N`, so **New session** defaults to `Ctrl+Alt+N`. `Mod+W` stays assigned to **Close app tab**, while native **Close Window** uses `Ctrl+Alt+W` on Linux and `Cmd+Option+W` on macOS. Bare `F6` and `Shift+F6` are always reserved for region focus navigation.
 
-| Native action | Electron | Tauri |
-| --- | --- | --- |
-| New Window | `Mod+Shift+N` | `Mod+Shift+N` |
-| New Instance / Command Palette | `Mod+N` / `Mod+Shift+P` | `Mod+N` / `Mod+Shift+P` |
-| Reload / Force Reload | `Mod+R` / `Mod+Shift+R` | `Mod+R` / `Mod+Shift+R` |
-| Actual Size | `Mod+0` | `Mod+0` |
-| Zoom | `Mod+Plus` / `Mod+-` | View-menu controls and platform webview zoom input |
-| Full Screen | `F11` on Windows/Linux; `Ctrl+Cmd+F` on macOS | `Ctrl+Cmd+F` menu accelerator on macOS; use the menu on other platforms |
-| Developer Tools | `Ctrl+Shift+I` on Windows/Linux; `Alt+Cmd+I` on macOS | `Alt+Mod+I` |
+| Native action | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| New Window | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| Close Window | Menu / window close | `Ctrl+Alt+W` | `Cmd+Option+W` |
+| Minimize | Window control | Window control | `Cmd+M` |
+| Reload / Force Reload | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| Actual Size / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
+| Full Screen | `F11` | `F11` | `Ctrl+Cmd+F` |
+| Developer Tools | `Ctrl+Alt+I` | — | — |
 
-Plain browser windows also retain their browser shortcuts. If a binding never reaches CodeNomad, choose another combination rather than disabling security or changing OS-wide keys.
+In an ordinary web browser tab, browser-reserved defaults (`Mod+N`, `Mod+W`, `Mod+Shift+N`, `Mod+Shift+W`, `Mod+1`–`9`, `F5`, `F12` and `Mod+V`) stay with the browser unless remapped in **Settings → Keyboard shortcuts** or run in an installed app window; inside the web composer, bare or Alt-only printable keys stay with text entry. If a binding never reaches CodeNomad, choose another combination rather than disabling security or changing OS-wide keys.
 
 ## Keyboard layouts and text entry {#layouts-ime}
 

@@ -42,7 +42,7 @@ mod open;
 #[path = "browser_open_navigation.rs"]
 mod open_navigation;
 #[path = "browser_controller_page.rs"]
-mod page;
+pub(crate) mod page;
 #[path = "browser_diagnostics.rs"]
 mod diagnostics;
 use open::OpenClaim;
@@ -152,6 +152,8 @@ pub(crate) struct BrowserController {
     registration_sequence: Arc<AtomicU64>,
     run_id: Arc<String>,
     pub(crate) embedded_views: EmbeddedViews,
+    /// Refs of each session's snapshots (`browser-page.ts`), one operation at a time per session.
+    page_refs: Arc<Mutex<page::Refs>>,
     diagnostics: Arc<diagnostics::Buffers>,
 }
 
@@ -168,6 +170,7 @@ impl BrowserController {
             registration_sequence: Arc::new(AtomicU64::new(1)),
             run_id: Arc::new(uuid::Uuid::new_v4().to_string()),
             embedded_views: EmbeddedViews::default(),
+            page_refs: Default::default(),
             diagnostics: Arc::default(),
         }
     }
@@ -1098,7 +1101,7 @@ impl BrowserController {
                 self.check_capture(app, &registration, document, deadline, fence)?;
                 Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
             }
-            _ => Err("Invalid browser command".to_string()),
+            _ => self.page_action(app, session_id, &command, target, deadline, fence),
         }
     }
 
@@ -1629,7 +1632,7 @@ fn validate_id(value: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn request_deadline(deadline_ms: u64) -> Result<Instant, String> {
+pub(crate) fn request_deadline(deadline_ms: u64) -> Result<Instant, String> {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Native request expired before execution".to_string())?
@@ -2029,7 +2032,7 @@ fn cdp_guarded_in(
 }
 
 #[cfg(windows)]
-fn cdp_guarded_inner(
+pub(crate) fn cdp_guarded_inner(
     webview: &tauri::Webview,
     session: Option<String>,
     method: &str,

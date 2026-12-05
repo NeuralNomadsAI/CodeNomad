@@ -6,6 +6,7 @@ import { qualifiedServerDisplayName } from "../lib/codenomad-link"
 import { allowsPlainNavigation, withHotkey } from "../lib/hotkeys"
 import { sameServerSelection, type ServerSelectionIntent } from "../lib/native/server-selection-intent"
 import { getServerMeta, serversManageable, sidecarsAllowed } from "../lib/server-meta"
+import { hostSupports } from "../lib/backend-capabilities"
 import ServerAddField from "./server-add-field"
 import { RemoteServerBrowser } from "./remote-server-browser"
 import { useConfig } from "../stores/preferences"
@@ -156,11 +157,13 @@ export default function BrowseMenu(props: BrowseMenuProps) {
               </div>
             }}
           </For>
-          <button type="button" class="browse-menu-row" data-browse-nav disabled={props.isLoading}
-            onClick={() => void openSettingsRow("sidecars", "sidecar-add")}>
-            <Plus class="w-4 h-4 icon-muted shrink-0" aria-hidden="true" />
-            <span class="browse-menu-name">{t("folderSelection.newSidecar")}</span>
-          </button>
+          <Show when={hostSupports("sidecars")}>
+            <button type="button" class="browse-menu-row" data-browse-nav disabled={props.isLoading}
+              onClick={() => void openSettingsRow("sidecars", "sidecar-add")}>
+              <Plus class="w-4 h-4 icon-muted shrink-0" aria-hidden="true" />
+              <span class="browse-menu-name">{t("folderSelection.newSidecar")}</span>
+            </button>
+          </Show>
           </Show>
         </div>
         <div class="browse-menu-footer"><AddField /></div>

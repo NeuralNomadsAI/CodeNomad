@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">QR कोड स्क्यान गर्नुहोस्</string>
+    <string name="qr_scan_close">बन्द गर्नुहोस्</string>
+    <string name="qr_scan_torch_on">टर्च बाल्नुहोस्</string>
+    <string name="qr_scan_torch_off">टर्च निभाउनुहोस्</string>
+</resources>

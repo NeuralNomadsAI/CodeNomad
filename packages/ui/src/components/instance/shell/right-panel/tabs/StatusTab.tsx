@@ -25,6 +25,8 @@ import { ConversationPermissions, ConversationPermissionsInfo, ConversationPermi
 import InstanceServiceStatus from "../../../../instance-service-status"
 import { applyRightPanelItemCustomization, CONVERSATION_PERMISSIONS_SECTION_ID, reorderStatusSections, type RightPanelCustomization, type RightPanelSectionModule } from "../registry"
 import { createCoreStatusSectionManifest } from "../core-plugin"
+import { supportsStatusSection } from "../status-capabilities"
+import { supportsWorkspaceCapability } from "../../../../../stores/workspace-capabilities"
 import { shellStore } from "../../../../../stores/shells"
 import { showConfirmDialog } from "../../../../../stores/alerts"
 import { showToastNotification } from "../../../../../lib/notifications"
@@ -109,6 +111,7 @@ const StatusTab: Component<StatusTabProps> = (props) => {
   const isSectionExpanded = (id: string) => props.expandedItems().includes(id)
   const permissionSession = createMemo(() =>
     props.isActive() && !props.customization().hiddenStatusSectionIds.includes(CONVERSATION_PERMISSIONS_SECTION_ID)
+      && supportsStatusSection(props.instanceId, CONVERSATION_PERMISSIONS_SECTION_ID)
       ? props.activeSession()?.id : undefined,
   )
   const permissions = createMemo(() => {
@@ -122,7 +125,7 @@ const StatusTab: Component<StatusTabProps> = (props) => {
   const [removingShells, setRemovingShells] = createSignal<ReadonlySet<string>>(new Set())
 
   createEffect(() => {
-    if (!props.isActive() || !isSectionExpanded("background-processes")
+    if (!props.isActive() || !supportsStatusSection(props.instanceId, "background-processes") || !isSectionExpanded("background-processes")
       || props.customization().hiddenStatusSectionIds.includes("background-processes")) return
     const { directory, workspaceID } = shellLocation()
     onCleanup(shellStore.watch(props.instanceId, directory, workspaceID))
@@ -237,7 +240,8 @@ const StatusTab: Component<StatusTabProps> = (props) => {
         />
       ),
     }).statusSections ?? [])
-  const allStatusSections = createMemo<RightPanelSectionModule[]>(() => [...coreSections, ...(props.extraSections ?? [])])
+  const allStatusSections = createMemo<RightPanelSectionModule[]>(() => [...coreSections, ...(props.extraSections ?? [])]
+    .filter(section => supportsStatusSection(props.instanceId, section.id)))
   const statusSections = createMemo<RightPanelSectionModule[]>(() =>
     applyRightPanelItemCustomization(
       allStatusSections(),
@@ -284,7 +288,9 @@ const StatusTab: Component<StatusTabProps> = (props) => {
       <Show when={props.activeSession()?.id}>
         {(sessionId) => (
           <>
-            <SessionGoalLine instanceId={props.instanceId} sessionId={sessionId()} active={props.isActive()} />
+            <Show when={supportsWorkspaceCapability(props.instanceId, "session-goals")}>
+              <SessionGoalLine instanceId={props.instanceId} sessionId={sessionId()} active={props.isActive()} />
+            </Show>
             <SessionAutomationsBlock instanceId={props.instanceId} sessionId={sessionId()} active={props.isActive()} />
           </>
         )}

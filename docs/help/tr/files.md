@@ -17,7 +17,7 @@
 
 Genişletilmiş klasörler mod değişikliklerinden etkilenmez. Görünür Çalışma alanı klasörleri, arka uç ana bilgisayarında oluşturulan, düzenlenen, yeniden adlandırılan veya silinen dosyaları kendiliğinden algılar; sürekli etkinlik sırasında bu en fazla beş saniyede bir olur. Daraltılmış klasörler ve diğer çalışma ağaçları yalnızca onları gösterdiğinizde yeniden okunur.
 
-Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının açılmasını desteklediği durumlarda **Varsayılan uygulamayla aç**, **Klasörde göster**, **Dosya yöneticisinde aç** ve **Burada terminal aç** gibi dosya yöneticisi/düzenleyici/terminal eylemleri bulunur. Alan sınırlı olduğunda eylemler **{name} için daha fazla eylem** öğesine taşınabilir; dosya veya klasör adı `{name}`'nin yerine geçer. Uzak bir tarayıcı, sunucu yolunun yerel aygıt yolu olduğunu varsayamaz; bkz. [Uzaktan Kontrol](remote-control.md).
+Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının açılmasını desteklediği durumlarda **Varsayılan uygulamayla aç**, **Klasörde göster**, **Dosya yöneticisinde aç** ve **Burada terminal aç** gibi dosya yöneticisi/düzenleyici/terminal eylemleri bulunur. Alan sınırlı olduğunda eylemler **{name} için daha fazla eylem** öğesine taşınabilir; dosya veya klasör adı `{name}`'nin yerine geçer. Uzak bir tarayıcı, sunucu yolunun yerel aygıt yolu olduğunu varsayamaz; bkz. [Uzaktan Kontrol](remote-control.md). Android'de aygıt dosyası eklemek ve ekleri veya tanılama raporlarını kaydetmek yerel Android sistem dosya seçicisini (Storage Access Framework) açar.
 
 Workspace `.mmd` dosyaları diyagram olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı önizlemek için **Diyagramı göster** kullanın; Kaydet açık bir işlem olarak kalır. Aynı [Mermaid biçimleri ve sınırları](conversations.md#mermaid) geçerlidir.
 
@@ -27,7 +27,9 @@ Workspace'teki `.html` ve `.htm` dosyaları işlenmiş bir önizleme olarak aç�
 
 1. Çalışma Alanındaki bir metin dosyasını göz simgesiyle açın.
 2. Markdown için düzenleme yapmak üzere **Kaynağı göster**, işlenmiş görünümü okumak üzere **Markdown'ı önizle** eylemini seçin.
-3. Düzenleyin ve **Kaydet** öğesini seçin veya düzenleyici odaklanmışken **Ctrl/Cmd+S** tuşuna basın.
+3. Düzenleyin ve **Kaydet** öğesini seçin veya düzenleyici odaklanmışken **Ctrl/Cmd+S** tuşuna basın. **Dosyayı kaydet** atamasını [Klavye kısayolları](shortcuts.md) bölümünde değiştirin veya kaldırın.
+
+Masaüstü uygulaması bir taslak kurtarma penceresi açarsa pencereyi kapatmadan önce listedeki değişiklikleri **Kopyala** ile saklayın.
 4. Dosya harici olarak değiştiyse üzerine yazma onayını inceleyin; taslağınızı bu değişikliğin üzerine yazmadan saklamak için **İptal** öğesini seçin.
 
 Kaydetme, bağlantılı çalışma ağacı dahil göz atılan çalışma kopyasındaki gerçek dosyaya yazar; istem göndermez veya düzenlemeyi stage/commit etmez. Çakışma penceresi **Dosya agent tarafından değiştirildi. Agent'ın değişikliklerinin üzerine yazılsın mı?** der; diğer harici yazıcıların değişikliklerine de aynı özeni gösterin. Kaydetme, dosyayı değiştirmeden önce sürümünü denetler; kaydetme sırasında bir değişiklik algılanırsa kaydetme reddedilir ve taslağınız korunur; böylece **Yenile** veya yeniden **Kaydet** seçebilirsiniz.
@@ -38,7 +40,13 @@ Okuyucunun sonundaki kapatma düğmesi konuşmaya döner; ileti düzenleyicisi o
 
 Okuyucunun değiştirilmesi ve kapatılması yalnızca geçerli proje sekmesini etkiler. Aynı projeye ait sekmeler farklı dosyaları okuyabilir veya bir dosyayı sohbet, web ya da Görev içeriğinin yanında tutabilir. Hedef ve model bellekte tutulduğu sürece kaynak/işlenmiş görünüm tercihi, düzenleyici seçimi ve kaydırma konumu sekme geçişlerinde korunur. Dosyalar modu sekme başına geri yüklenir; diff ve satır kaydırma tercihleri ortak kalır.
 
+Kaynak okuyucu, dosya veya proje sekmesi değiştiğinde satır kaydırma tercihini korur ve pencere durumuyla birlikte geri yükler.
+Yakın zamanda görüntülenen bir kaynak dosyayı aynı proje sekmesinde yeniden açtığınızda seçim ve kaydırma konumu geri yüklenir.
+Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görünen kaynak satırı ekranda kalır.
+
 ## Salt okunur ve sınırlı önizlemeler {#preview-limits}
+
+İşlenmiş Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır.
 
 1. Göz eylemiyle bir görüntüyü, ikili dosyayı veya geçmiş değişikliği açın.
 2. Bir fark için, gerektiği şekilde **Bölünmüş görünüme geç** / **Birleşik görünüme geç**, sözcük kaydırma ve değişmemiş bölge kontrollerini kullanın.

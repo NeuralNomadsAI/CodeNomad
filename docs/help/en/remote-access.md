@@ -16,6 +16,8 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 
 ## Enable direct access {#enable-direct-access}
 
+In CodeNomad Rune, turn on **Allow connections from other IPs**, choose **Confirm**, then quit all windows of that profile and reopen Rune. Use **Create HTTPS pairing link** in **Remote Control** to connect another device. Direct HTTPS requires pairing even with the tunnel stopped. `CODENOMAD_REMOTE_CONTROL=disabled` disables pairing.
+
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Under **Server password**, choose **Set password** or **Change password**, enter **New password** and **Confirm password**, then **Save password**. Runtime-supplied passwords cannot be changed here; see [Security](security.md).
 3. Turn on **Allow connections from other IPs** under **Listening mode**. Read the restart warning and choose **Restart now** only when ready for the temporary interruption.

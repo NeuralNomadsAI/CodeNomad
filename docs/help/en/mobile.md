@@ -1,14 +1,30 @@
 # Mobile and PWA
 
-Use the browser UI on a phone or tablet to continue work on the backend host. Installing the PWA changes how the UI opens, not where projects, credentials or agent execution live.
+Continue work on your CodeNomad backend host from a phone or tablet using either the native Android app or a mobile browser / installed PWA. Both clients connect to your host; projects, credentials and agent execution stay on the host.
+
+## Android app {#android-app}
+
+1. Download and install the signed Android `arm64` APK from CodeNomad releases.
+2. Connect using the built-in QR scanner next to **Server address or link** (which handles both initial pairing and re-pairing), or paste a pairing link or trusted HTTPS server URL.
+3. To update, open **Settings → Info → Updates** (or follow the in-app update notification) and choose **Install and restart** when a newer signed release is available. The first time, allow CodeNomad to install apps when Android asks; on Android 12 and later, later updates usually install without confirmation. Some phones, such as Xiaomi with HyperOS, open Android's installer instead, which asks you to confirm each update. The app closes once the update is installed; open it again.
+
+Attaching files to prompts and saving downloads or diagnostic reports use Android's native system file picker (Storage Access Framework). Embedded web previews and SideCars open inside an Android WebView. Voice features (dictation, playback and live voice conversation) and system notifications are unavailable in the Android app; in-app notifications and notification history remain available.
+
+## iPhone and iPad app {#ios-app}
+
+1. From a CodeNomad Rune release, download the unsigned `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
+2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way. On iOS 16 and later, turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) before opening it the first time.
+3. Connect by entering a pairing link or trusted HTTPS server URL in **Server address or link**.
+
+Attaching a device file or saving a download or report opens the system file picker. The iPhone app does not show embedded previews, scan QR codes or update itself; voice features and system notifications are unavailable.
 
 ## Connect from a phone or tablet {#connect}
 
-Saved servers are available from **Browse** in an empty tab and Settings → Servers. [Restore remote tabs](projects.md#restore-remote-tabs).
+Saved servers are available from **Browse** in an empty tab and **Settings → Servers**. [Restore remote tabs](projects.md#restore-remote-tabs).
 
 1. On the host, open **Settings → Remote Access → Remote Control**, then choose **Start Remote Control**.
-2. Scan the pairing QR code with your mobile device and open the link in the browser you intend to keep using.
-3. Alternatively, configure [direct access](remote-access.md), open the host's reachable trusted HTTPS URL, and sign in with its server password.
+2. In the Android app, tap the QR scanner button beside **Server address or link** to scan the pairing QR code. In a mobile browser, scan the QR code with your device and open the link in the browser you intend to keep using.
+3. Alternatively, configure [direct access](remote-access.md), enter or open the host's reachable trusted HTTPS URL, and sign in with its server password.
 
 Remote Control requires device pairing; direct connections require routing, a reachable listener and authentication. Do not use `localhost` on the phone to reach your workstation. Losing site data or switching browser profiles can require sign-in or pairing again; see [Remote Control](remote-control.md). Where the tunnel is blocked, pair over a trusted HTTPS address instead; see [Pair over direct HTTPS](remote-control.md#direct-https).
 
@@ -34,14 +50,14 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 
 ## Capability and connectivity limits {#limits}
 
-| Capability | Mobile browser / PWA |
-| --- | --- |
-| Projects, conversations, files and permissions | Operate on the connected backend host, subject to its access controls. Device attachments upload from the phone; project references resolve on the host. |
-| Native desktop windows, OS menus and host-native automation | Not supplied by installing the PWA. |
-| Browser preview | Does not acquire native guest-browser capabilities; fallback rendering remains browser-limited. |
-| SideCar content and WebSockets | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). |
-| Microphone, clipboard, notifications and install prompt | Depend on browser/OS support, secure context and user permissions. |
-| Offline work | No offline backend or cached API history. Static UI assets may be cached, but documents and API responses are not an offline workspace. |
+| Capability | Android app | Mobile browser / PWA |
+| --- | --- | --- |
+| Projects, conversations, files and permissions | Operate on the connected backend host. Device attachments and saving downloads or diagnostics use Android's native system file picker (Storage Access Framework); project references resolve on the host. | Operate on the connected backend host, subject to its access controls. Device attachments upload from the phone; project references resolve on the host. |
+| Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
+| Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
+| SideCar content and WebSockets | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). | Depend on connection path; Remote Control blocks the SideCar content proxy and serves web previews, with their WebSockets, while the host allows them. See its [exact restrictions](remote-control.md). |
+| Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard, notifications and install prompt depend on browser/OS support, secure context and user permissions. |
+| Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | Not supplied by installing the PWA. Static UI assets may be cached, but documents and API responses are not an offline workspace. |
 
 Keep the backend reachable. Check whether an action completed before retrying it. Closing the PWA does not stop a standalone backend; quitting the host desktop app and its backend makes Remote Control unavailable until the next launch.
 

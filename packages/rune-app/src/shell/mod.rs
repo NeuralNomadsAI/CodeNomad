@@ -1,0 +1,500 @@
+pub(crate) mod blank_cleanup;
+pub(crate) mod command_palette;
+pub(crate) mod directory_browser;
+pub(crate) mod new_instance_launcher;
+pub(crate) mod notifications;
+mod panels;
+pub(crate) use panels::HEADER_MENU_TRIGGER;
+pub(crate) mod render;
+mod right_panel;
+pub(crate) mod right_panel_customize;
+pub(crate) mod session_actions;
+pub(crate) mod shortcuts;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) use shortcuts::open_help_home;
+pub(crate) use shortcuts::{
+    global_blocked as shortcut_blocked, occludes_preview, open_sponsor_page,
+};
+mod sidebar;
+#[cfg(test)]
+mod sidebar_filters_tests;
+pub(crate) mod status_automations;
+pub(crate) mod status_background_shells;
+pub(crate) mod status_goal;
+pub(crate) mod status_permissions;
+pub(crate) mod status_services;
+pub(crate) mod status_usage;
+pub(crate) mod tab_rename;
+pub(crate) mod temporary;
+#[cfg(target_arch = "wasm32")]
+mod web_orientation;
+pub(crate) mod workspace_open;
+pub(crate) mod worktree_dialogs;
+
+use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
+use rune::{Cx, El, Tx, col, text};
+use rune_theme_codenomad::{
+    Space,
+    layout::{self, Layout},
+};
+
+pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
+    shortcuts::modal_open(s) || shortcuts::authentication_required(s)
+}
+
+pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
+pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
+
+pub(crate) fn host_supports_remote_control(s: &State) -> bool {
+    let backend = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.clone())
+        .or_else(|| crate::settings::bound_backend(s));
+    backend
+        .is_none_or(|b| b.client.server_identity().is_none() || b.client.supports("remote-control"))
+}
+
+pub(crate) fn remote_control_entry(s: &State, touch: bool, skip_tab: bool) -> Option<El> {
+    if !host_supports_remote_control(s) {
+        return None;
+    }
+    Some(
+        rune_theme_codenomad::tabs::BarAction::Remote
+            .button_tx(
+                touch,
+                t("instanceTabs.remote.ariaLabel"),
+                t("instanceTabs.remote.title"),
+                false,
+                |s: &mut State, tx| {
+                    Panels::dismiss_outside(s, tx);
+                    crate::settings::open_remote(s);
+                },
+            )
+            .tab_index(if skip_tab { -1 } else { 0 })
+            .key("open-remote-control"),
+    )
+}
+
+fn direct_remote_control_entry(s: &State, touch: bool, skip_tab: bool) -> Option<El> {
+    if s.workspace.is_some() || crate::settings::bound_backend(s).is_none() {
+        return None;
+    }
+    remote_control_entry(s, touch, skip_tab)
+}
+
+fn touch_controls(s: &State, cx: &Cx<State>) -> bool {
+    let _ = s;
+    #[cfg(test)]
+    if s.shell.touch_override {
+        return true;
+    }
+    cx.touch_controls()
+}
+
+pub fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
+) -> El {
+    let touch = touch_controls(s, cx);
+    let skip_tab = s.shell.has_floating();
+    let mut root = col()
+        .key("application-shell")
+        .full_width()
+        .full_height()
+        .reading_surface()
+        .child(rune_theme_codenomad::shell::viewport_probe(
+            touch,
+            move |s: &mut State, [_, _, width, height], tx| {
+                let overlay = crate::git::panel_overlay_open(s);
+                if s.shell.measure(width, height, touch, overlay, tx) == Some(1) {
+                    crate::git::dismiss_panel_overlays(s, tx);
+                }
+            },
+        ));
+    if crate::platform::titlebar::available() {
+        root = root.child(crate::platform::titlebar::view(s, cx));
+    }
+    if let Some(ui) = &s.workspace {
+        root = root.child(
+            workspace::strip(s, touch, skip_tab).on_background_press_tx(Panels::dismiss_outside),
+        );
+        let primary = workspace::status(s);
+        let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));
+        if let Some(error) = primary {
+            let mut banner = col()
+                .full_width()
+                .pad(Space::Sm)
+                .separate(Space::Sm)
+                .child(text(t(error)).wrap().role("alert"));
+            if let Some(draft_error) = secondary {
+                banner = banner.child(text(t(draft_error)).wrap().role("alert"));
+            }
+            if ui.can_retry_persistence() {
+                banner = banner.child(
+                    layout::action_row().child(
+                        button_tx(
+                            "workspace-retry",
+                            t("sessionList.loadError.retry"),
+                            false,
+                            crate::screen::action_tx(&s.input_scope, workspace::retry),
+                        )
+                        .tab_index(if skip_tab { -1 } else { 0 }),
+                    ),
+                );
+            }
+            root = root.child(banner);
+        }
+        let body = body(s, cx, conversation).key(format!("tab-body-{}", ui.active_key()));
+        root.child(body.remaining())
+    } else {
+        root.child(
+            rune::row()
+                .full_width()
+                .on_background_press_tx(Panels::dismiss_outside)
+                .child(crate::settings::direct_entry(s, touch, skip_tab))
+                .child(notifications::direct_history_entry(s, touch, skip_tab))
+                .children(direct_remote_control_entry(s, touch, skip_tab)),
+        )
+        .child(body(s, cx, conversation).remaining())
+    }
+}
+
+fn body(
+    s: &State,
+    cx: &mut Cx<State>,
+    conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
+) -> El {
+    if crate::preview::is_active_sidecar(s) {
+        return crate::preview::view::view_with_toolbar(
+            s,
+            rune_theme_codenomad::web_preview::compact_toolbar(s.shell.width()),
+        );
+    }
+    if launcher_replaces_project(s) {
+        return launcher_view::view(s, cx);
+    }
+    let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
+    let body = match &s.screen {
+        _ if crate::launcher::pending_selection(s).is_some() => {
+            crate::chat::view::pending_selection_view(s, cx)
+        }
+        Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
+        Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
+        Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
+        Screen::Chat { .. } => conversation(s, cx),
+    };
+    panels::view(s, touch_controls(s, cx), has_project, body)
+}
+
+pub(crate) fn history_loading() -> El {
+    let loading = t("history.navigation.loading");
+    rune_theme_codenomad::shell::loading_conversation(loading)
+}
+
+pub(crate) fn panel_reads_deferred(s: &State) -> bool {
+    crate::launcher::pending_selection(s).is_some()
+        || (!s.screen.is_launcher()
+            && s.reader
+                .as_ref()
+                .is_some_and(|reader| reader.awaiting_first_draw().is_some()))
+}
+
+pub(crate) fn launcher_replaces_project(s: &State) -> bool {
+    s.screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required && !l.renewing_managed_session())
+        || matches!(&s.screen, Screen::Launcher(l) if l.project.is_none())
+}
+
+pub(crate) fn right_panel_visible(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return false;
+    }
+    !launcher_replaces_project(s)
+        && s.screen.launcher().is_some_and(|l| l.project.is_some())
+        && s.shell.visible(1)
+}
+
+pub fn reader(
+    s: &State,
+    layout: rune_theme_codenomad::interruption::SessionLayout,
+    compact_preview: bool,
+    history: impl FnOnce() -> El,
+) -> El {
+    if crate::preview::has_active_preview(s) {
+        rune_theme_codenomad::web_preview::in_session(
+            crate::preview::view::view_with_toolbar(s, compact_preview),
+            layout,
+            compact_preview,
+        )
+    } else if crate::git::has_preview(s) {
+        crate::git::reader(s)
+    } else if crate::files::has_preview(s) {
+        crate::files::view::in_shell(s)
+    } else if workspace::mission_has_reader(s) {
+        workspace::mission_reader(s).remaining()
+    } else {
+        history()
+    }
+}
+
+pub fn sync(s: &mut State) {
+    crate::git::show(s, s.shell.visible(1) && workspace::files_tab(s));
+}
+
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let overlay = crate::git::panel_overlay_open(s);
+    let wake = s.wake.clone();
+    let (mut changed, dismissed) = s.shell.poll(&wake, overlay, tx);
+    if dismissed == Some(1) {
+        crate::git::dismiss_panel_overlays(s, tx);
+    }
+    changed |= directory_browser::poll(s, tx);
+    changed |= new_instance_launcher::poll(s, tx);
+    changed |= worktree_dialogs::poll(s, tx);
+    changed |= command_palette::poll(s, tx);
+    changed
+}
+
+pub(crate) use panels::context_avail_tokens;
+
+fn connection(s: &State) -> &'static str {
+    t(match s.phase {
+        Phase::Loading if s.loading_from_connected_workspace && !s.stream_offline => {
+            "instanceShell.connection.connected"
+        }
+        Phase::Loading | Phase::Reconnecting | Phase::StreamDisconnected { .. } => {
+            "instanceShell.connection.connecting"
+        }
+        Phase::Ready | Phase::Streaming => "instanceShell.connection.connected",
+        Phase::Failed => "instanceShell.connection.disconnected",
+        #[cfg(target_arch = "wasm32")]
+        Phase::WorkspaceMissing => "instanceShell.connection.connecting",
+        #[cfg(target_arch = "wasm32")]
+        Phase::RestoreFailed => "rune.restore_error",
+    })
+}
+
+fn dismiss_status_hint(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    event.key == rune::Key::Escape
+        && event.mods == rune::Mods::default()
+        && !tx.key_repeat()
+        && s.shell.status_hints.dismiss()
+}
+
+pub(super) fn panel_keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::{Key, Mods};
+    if shortcuts::modal_open(s) || crate::git::overlay_open(s) {
+        return false;
+    }
+    if crate::timeline::search::close_key(s, event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape && crate::timeline::dismiss_preview(s) {
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.status_services.dismiss_confirm(tx)
+    {
+        return true;
+    }
+    if event.key == Key::Tab && !event.mods.ctrl && !event.mods.cmd && !event.mods.alt {
+        if s.shell.wrap_floating_focus(event.mods.shift, tx) {
+            return true;
+        }
+        if !s.screen.is_launcher() && s.agent.is_some() {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        return false;
+    }
+    if event.key == Key::Function(6) && s.shell.has_floating() {
+        return !event.mods.ctrl && !event.mods.cmd && !event.mods.alt;
+    }
+    !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.shell.close_floating(tx)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn set_zoom(s: &mut State, zoom: f32, tx: &mut Tx) {
+    let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
+    if (s.ui_zoom - clamped).abs() >= 1e-4 {
+        s.ui_zoom = clamped;
+        crate::platform::window_placement::set_live_zoom(clamped);
+        tx.instant();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn zoom_in(s: &mut State, tx: &mut Tx) {
+    let next = ((s.ui_zoom + rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
+    set_zoom(s, next, tx);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn zoom_out(s: &mut State, tx: &mut Tx) {
+    let next = ((s.ui_zoom - rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
+    set_zoom(s, next, tx);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn zoom_reset(s: &mut State, tx: &mut Tx) {
+    set_zoom(s, 1.0, tx);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_zoom_key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_zoom_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::Key;
+    if !event.mods.primary() || event.mods.alt {
+        return false;
+    }
+    let action: Option<(fn(&mut State, &mut Tx), bool)> = match &event.key {
+        Key::Command('=') | Key::Command('+') => Some((zoom_in, true)),
+        Key::Text(ch) if ch == "=" || ch == "+" => Some((zoom_in, true)),
+        Key::Command('-') | Key::Command('_') => Some((zoom_out, true)),
+        Key::Text(ch) if ch == "-" || ch == "_" => Some((zoom_out, true)),
+        Key::Command('0') if !event.mods.shift => Some((zoom_reset, false)),
+        Key::Text(ch) if ch == "0" && !event.mods.shift => Some((zoom_reset, false)),
+        _ => None,
+    };
+    let Some((run, allow_repeat)) = action else {
+        return false;
+    };
+    if allow_repeat || !tx.key_repeat() {
+        run(s, tx);
+    }
+    true
+}
+
+pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::{Key, Mods};
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.titlebar_menu.dismiss()
+    {
+        tx.instant();
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.agent.as_ref().is_some_and(|a| a.picker)
+    {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.picker = false;
+        }
+        s.composer.model_picker_active = None;
+        tx.focus("composer-model-selector", true);
+        tx.instant();
+        return true;
+    }
+    if blank_cleanup::handle_key(s, event, tx)
+        || temporary::handle_key(s, event, tx)
+        || directory_browser::handle_key(s, event, tx)
+        || new_instance_launcher::handle_key(s, event, tx)
+        || session_actions::handle_key(s, event, tx)
+        || worktree_dialogs::handle_key(s, event, tx)
+        || tab_rename::handle_key(s, event, tx)
+        || command_palette::handle_key(s, event, tx)
+    {
+        return true;
+    }
+    if dismiss_status_hint(s, event, tx) {
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.shell.touch()
+        && s.status_services.plugins.dismiss_actions(tx)
+    {
+        return true;
+    }
+    if shortcuts::modal_open(s) {
+        return false;
+    }
+    if crate::settings::transcript_filters::handle_escape(s, event, tx) {
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.status_services
+            .background_shells
+            .output_dialog
+            .take()
+            .is_some()
+    {
+        return true;
+    }
+    if panel_keys(s, event, tx) {
+        return true;
+    }
+    if crate::composer::btw::handle_escape(s, event, tx) {
+        return true;
+    }
+    if !tx.key_repeat() && event.mods == Mods::default() && event.key == Key::Escape {
+        if crate::git::has_preview(s) {
+            crate::git::close_preview(s);
+            tx.instant();
+            crate::git::restore_reading_if_closed(s, true, tx);
+            return true;
+        }
+        if crate::files::has_preview(s) && !s.screen.is_launcher() {
+            if let Some(files) = &mut s.files {
+                files.close_reader();
+            }
+            crate::chat::reading::restore_position(s, tx);
+            return true;
+        }
+        if workspace::mission_has_reader(s) {
+            let back = workspace::close_mission_reader(s);
+            if s.screen.is_launcher() {
+                tx.instant();
+            } else {
+                crate::chat::reading::restore_position(s, tx);
+            }
+            workspace::restore_mission_reader_focus(s, back, tx);
+            return true;
+        }
+    }
+    if crate::timeline::search::open_key(s, event, tx) {
+        return true;
+    }
+    #[cfg(windows)]
+    if crate::platform::titlebar::handle_new_window_key(s, event, tx) {
+        return true;
+    }
+    if shortcuts::dispatch(s, event, tx) {
+        return true;
+    }
+    if handle_zoom_key(s, event, tx) {
+        return true;
+    }
+    if crate::platform::titlebar::handle_key(s, event, tx) {
+        return true;
+    }
+    if shortcuts::type_to_focus(s, event, tx) {
+        return true;
+    }
+    crate::chat::reading::history_paging_key(s, event, tx)
+}
+
+#[cfg(test)]
+mod mobile_drawer_tests;
+#[cfg(test)]
+mod shortcuts_tests;
+#[cfg(test)]
+mod tests;

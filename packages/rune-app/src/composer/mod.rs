@@ -1,0 +1,55 @@
+//! Session composer view and input ownership.
+mod actions;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod aside_and_focus_tests;
+mod auto_session;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod auto_session_tests;
+pub(crate) mod btw;
+#[cfg(test)]
+mod chrome_tests;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod clipboard;
+pub(crate) mod command_receipts;
+pub(crate) mod device;
+pub(crate) mod draft;
+pub(crate) mod draft_storage;
+pub(crate) mod literal;
+pub(crate) mod live_voice;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod live_voice_tests;
+mod long_paste;
+pub(crate) mod menu;
+mod model_picker;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod p95_composer_tests;
+#[cfg(test)]
+mod parity_batch3_tests;
+mod picker;
+pub(crate) mod recall;
+mod selectors;
+#[cfg(test)]
+mod shell_mode_tests;
+mod shortcuts;
+#[cfg(test)]
+mod shortcuts_tests;
+pub(crate) mod slash_builtin;
+pub(crate) mod speech;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod speech_tests;
+mod tokens;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod typing_perf_tests;
+pub(crate) mod view;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_bang;
+#[cfg(any(test, all(not(target_arch = "wasm32"), feature = "test-support")))]
+pub(crate) use actions::command_held;
+pub(crate) use actions::{
+    Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, confirm_shell,
+    confirm_unconfirmed_id, confirmed_rows, current_session_instructions, interrupt, observe_shell,
+    poll_queued_input, reconcile, send, settle_pending,
+};
+pub(crate) use auto_session::{
+    AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,
+};

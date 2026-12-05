@@ -1,6 +1,6 @@
 # Unterhaltungen
 
-Nachrichten stellen Markdown, Code, Diffs und unterstützte Bilder aus Werkzeugergebnissen dar. Patches mit mehreren Dateien zeigen Änderungen pro Datei bis zur Anzeigegrenze; beim Kopieren der Werkzeugausgabe werden alle Dateien berücksichtigt. **Nachrichteninhalt** ändert die Sichtbarkeit, ohne gespeicherte Teile zu löschen; [Verlauf](history.md#operation-reference) unterscheidet Anzeigeeinstellungen und Bereinigung.
+Nachrichten stellen Markdown, Unicode-LaTeX-Mathematik, Code, Diffs und unterstützte Bilder aus Werkzeugergebnissen dar. Inline- (`$...$`, `\(...\)`) und Block-LaTeX-Formeln (`$$...$$`, `\[...\]`) werden als lesbare Unicode-Typografie gerendert, während Währungsbeträge, Shell-Variablen und Code unverändert bleiben. Patches mit mehreren Dateien zeigen Änderungen pro Datei bis zur Anzeigegrenze; beim Kopieren der Werkzeugausgabe werden alle Dateien berücksichtigt. **Nachrichteninhalt** ändert die Sichtbarkeit, ohne gespeicherte Teile zu löschen; [Verlauf](history.md#operation-reference) unterscheidet Anzeigeeinstellungen und Bereinigung.
 
 Kopfzeilen von Denkprozessen und Werkzeugen zeigen, wie lange jeder Schritt gedauert hat, und zählen live mit, solange er läuft; Dauern unter einer Sekunde werden nicht angezeigt. Wenn **Tokens** in **Nachrichteninhalt** angezeigt wird (die Voreinstellung **Alles** zeigt sie), endet jede Agentennachricht nach ihrem letzten Text mit einer Token- und Kostenzeile. Diese Zeile summiert die Nachricht und die Nachrichten mit den Werkzeugen und Denkprozessen, die ihre Aktion **Tools und Denkprozesse aus dieser Antwort entfernen** abdeckt, innerhalb des geladenen Verlaufs; klappen Sie sie für Denk- und Cache-Zähler auf.
 
@@ -43,11 +43,15 @@ Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu beh
 2. Falls das Modell Varianten anbietet, wählen Sie den Aufwand unter **Denken**; **Standard** verwendet weiterhin den nativen Standard.
 3. Senden Sie den nächsten Prompt und prüfen Sie zur Diagnose eines Ergebnisses die Agenten-/Modellmetadaten der Antwort.
 
-Eine neue Unterhaltung beginnt mit dem Agenten, den OpenCode als Standard auflöst und den ein Plugin festlegen kann, sofern Sie keinen anderen wählen. Die Tooltips der Auswahlfelder zeigen ihre Tastenkürzel.
+Eine neue Unterhaltung beginnt mit dem Agenten, den OpenCode als Standard auflöst und den ein Plugin festlegen kann, sofern Sie keinen anderen wählen. Unteragenten-Profile tragen in der Agentenauswahl und im `@`-Auswahlmenü das Abzeichen **Unteragent**. Die Tooltips der Auswahlfelder zeigen ihre Tastenkürzel.
 
 Dies sind Ausführungsentscheidungen für spätere Eingaben, keine Änderungen an früheren Antworten. Das Lesen einer alten Timeline-Passage ersetzt die aktuelle Auswahl im Eingabefeld nicht durch historische Metadaten. Modellsichtbarkeit, Favoriten und Anbieterverbindungen werden unter [Anbieter](providers.md) verwaltet.
 
 ## Entwürfe und Anhänge {#drafts-attachments}
+
+Bei aktivierter Startwiederherstellung stellt die Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
+
+Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie eine größere Ansicht.
 
 1. Schreiben Sie in der ausgewählten Unterhaltung. Ein Unterhaltungswechsel behält deren Entwurf, statt ihn zu senden.
 2. Wählen Sie für Dateien dieses Geräts **Datei anhängen…** im Menü **Weitere Aktionen** des Eingabefelds oder legen Sie sie ab bzw. fügen Sie sie ein; oder geben Sie `@` ein, um Projektdateien, Agenten oder Skills auszuwählen.
@@ -79,7 +83,7 @@ Entwürfe sind clientseitiger Arbeitszustand, keine gemeinsamen nativen Nachrich
 ## Befehle und Shell-Modus {#commands-shell}
 
 1. Geben Sie `/` ein, wählen Sie einen gefundenen benutzerdefinierten Befehl und geben Sie dessen Argumente an.
-2. Für einen direkten Shell-Befehl geben Sie am Anfang eines leeren Eingabefelds `!` ein, um den **Shell-Modus** zu aktivieren.
+2. Für einen direkten Shell-Befehl geben Sie `!` am Anfang eines leeren Eingabefelds ein — oder beim Lesen der Unterhaltung bei leerem Eingabefeld —, um es zu fokussieren und den **Shell-Modus** zu aktivieren.
 3. Senden Sie den Befehl. Der Befehl und seine Ausgabe erscheinen wie ein Shell-Aufruf des Agents im Gespräch. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
 
 Nur bekannte Slash-Befehlsnamen nehmen den Weg für benutzerdefinierte Befehle; unbekanntes `/text` ist ein normaler Prompt. Datei-/Bildanhänge werden auf diesem Weg nicht gesendet und bleiben für einen späteren Prompt erhalten; eingefügter Text in Argumenten wird in diese aufgelöst.
@@ -107,7 +111,7 @@ Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unm
 
 Dies ist eine separate Modellanfrage mit dem Sitzungskontext. Sie führt keine Werkzeugschleife und keine Aktionen aus und hängt Frage/Antwort nicht an die Unterhaltung an. Datei-/Bildanhänge bleiben im Eingabefeld; eingefügter Text in der Frage wird als Text einbezogen.
 
-Schließen bricht die wartende Nebenanfrage ab, ohne die Hauptsitzung zu unterbrechen. Das Verlassen der aktiven Unterhaltung leert dieses flüchtige Fenster; kopieren Sie benötigte Inhalte vorher.
+Das Zwischenfrage-Fenster schwebt als nicht-modales Overlay über der Unterhaltung, ohne das Eingabefeld zu verschieben; drücken Sie **Escape** zum Schließen und senden Sie `/btw` erneut, um die letzte Antwort ohne neue Modellanfrage wieder zu öffnen. Schließen bricht eine wartende Nebenanfrage ab, ohne die Hauptsitzung zu unterbrechen. Das Verlassen der aktiven Unterhaltung leert dieses flüchtige Fenster; kopieren Sie benötigte Inhalte vorher.
 
 ## Mit /goal auf ein Ziel hinarbeiten {#goal}
 
@@ -127,6 +131,8 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
+Rückgängig setzt den ursprünglichen Text in ein leeres Eingabefeld. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
+
 1. Wählen Sie an einer Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um nach diesem Punkt eine Unterhaltung anzulegen, ohne das Original zu ersetzen.
 2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** und **Letzte Nachricht wiederherstellen** für die vorgemerkte Rücknahme. Rückgängigmachen ist ohne rücknehmbare Benutzernachricht deaktiviert; Wiederherstellen ist ohne vorgemerkte Rücknahme deaktiviert.
 3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
@@ -134,3 +140,5 @@ Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann
 Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeugt keinen Git-Worktree und isoliert keine Dateien. Zurücksetzen ist nicht bloß Navigation. Prüfen Sie vor dem Fortfahren Dateiauswirkungen und Rücknahmegrenze; nutzen Sie einen Fork für eine alternative Diskussion ohne Umschreiben des ursprünglichen Verlaufs.
 
 Ein Status **Wiederholung** mit Countdown bedeutet, dass OpenCode einen Anbieterfehler selbstständig erneut versucht; warten Sie darauf oder stoppen Sie die Sitzung, statt erneut zu senden. Ein fehlgeschlagener Lauf kann bereits Werkzeuge ausgeführt haben: Prüfen Sie vor dem Wiederholen [Dateien](files.md), offene [Anfragen](permissions.md) und native Aktivität. **Sitzung stoppen** unterbricht die Ausführung, macht aber keine Datei- oder externen Dienständerungen rückgängig.
+
+Das Senden bleibt in der geöffneten Unterhaltung auch bei einer Trennung des Ereignisstreams verfügbar. Ein abgelehnter Versand behält den Entwurf samt Fehlermeldung; ein unbestätigter Prompt bleibt gesperrt, bis die Quittung eintrifft oder der Verlauf abgeglichen ist, ein unbestätigter Slash-Befehl bleibt bis zur Quittung gesperrt, und eine Wiederverbindung sendet keinen von beiden erneut.

@@ -15,9 +15,15 @@ Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalışt
 3. Yayıncıyı doğrulayın ve mümkünse özeti güvenilir bir kanal aracılığıyla karşılaştırın.
 4. Yalnızca koda güveniyorsanız **Bu pakete ve yazarına güveniyorum** öğesini, ardından **Devre dışı yükle** öğesini seçin.
 
-İnceleme seçilen paketi indirir/yeniden doğrular; yazar kodu incelemeyle yürütülmez. Özet, yazarın kimliğini değil, tam baytları tanımlar. Katalog paketleri rastgele bir URL'den değil, tam olarak bildirilen GitHub sürüm varlığından gelir. Manuel paketler yalnızca `manifest.json` ve bağımsız `panel.html` içeren ZIP'lerdir; geçersiz veya desteklenmeyen paketler reddedilir.
+İnceleme seçilen paketi indirir/yeniden doğrular; yazar kodu incelemeyle yürütülmez. Özet, yazarın kimliğini değil, tam baytları tanımlar. Katalog paketleri rastgele bir URL'den değil, tam olarak bildirilen GitHub sürüm varlığından gelir. Manuel paketler `manifest.json`, giriş modülü (`init.js`, `init.ts`, `init.jsx` veya `init.tsx`) ve eşlik eden `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modüllerini içeren Rune ZIP'leridir; geçersiz veya desteklenmeyen paketler reddedilir.
 
 Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi hiçbir zaman otomatik olarak sağlamaz.
+
+## Rune paketleri ve HTML geçişi {#rune}
+
+Panel uzantıları masaüstü ve mobil uygulamalarda yerel olarak JavaScript/TypeScript paketleri (`manifest.json` ve `init.js`/`init.ts`/`init.jsx`/`init.tsx`, ayrıca isteğe bağlı modüller) biçiminde çalışır. Yerel ZIP dosyaları çevrimiçi katalog olmadan çalışır: **ZIP dosyasından yükle…** öğesini seçin, izinleri inceleyip pakete güvendiğinizi onayladıktan sonra **Devre dışı yükle** seçeneğini kullanın. Bir Rune uzantısını tarayıcıdan yükleyip masaüstü veya mobil uygulamada etkinleştirebilirsiniz.
+
+Bu sunucu profilinde HTML (`panel.html`) tabanlı bir uzantı varsa ve katalogda Rune karşılığı listeleniyorsa **Rune sürümünü yükle…** seçeneğiyle inceleyin. Karşılığı yoksa **Rune sürümü yok** görünür. Mevcut HTML uzantıları, kayıtlı ayarlar ve notlar bozulmadan kalır.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
@@ -26,7 +32,7 @@ Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi h
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
 
-Uzantı deposu seçili CodeNomad yapılandırmasının yanındaki `panel-extensions/` dizinidir. Ayrı masaüstü veri profilleri aynı yapılandırma dizinini kullanıyorsa uzantıları **yalıtmaz**. Ayrım için [Masaüstü pencereleri ve verileri](desktop.md) sayfasına bakın.
+Uzantı verileri seçili CodeNomad yapılandırmasının yanında saklanır (`panel-scripts.json` ve taşınan veriler için `panel-extensions/`). Ayrı masaüstü veri profilleri aynı yapılandırma dizinini kullanıyorsa uzantıları **yalıtmaz**. Ayrım için [Masaüstü pencereleri ve verileri](desktop.md) sayfasına bakın.
 
 Özelleştirmede **Sıfırla** yalnızca yerleşik düzeni geri yükler ve uzantıları etkinleştirmez, devre dışı bırakmaz veya kaldırmaz.
 
@@ -66,7 +72,7 @@ Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı ol
 
 Bağlantılı dal, CodeNomad'ın bir öğe için oluşturduğu daldır: geçerli commit'ten `issue-N` ya da aynı remote'tan alınan pull request başındaki `pr-N` (fork'lar dahil). Git bağlantıyı dalla birlikte tutar ve dal silinince kaldırır; CodeNomad'ın oluşturmadığı aynı adlı bir dal asla yeniden kullanılmaz. Bir uzantı yalnızca isteyebilir: CodeNomad öğeyi adlandıran kendi iletişim kutusunu gösterir, ardından gerekirse dalı ve worktree'yi oluşturur ve görüntülenen konuşmayı ve alt ajan konuşmalarını oraya taşır. `pr-N` dalının upstream'i yoktur; her zamanki Git komutunuzla gönderin.
 
-Yazar kodu güvenilir uygulama arayüzünde değil, kısıtlanmış iframe içinde çalışır. Native/OpenCode köprüsü, kimlik bilgilerine erişim, genel RPC, form gönderimi, açılır pencere veya indirme yetkisi almaz; ağ API'leri ve dış kaynaklar kısıtlıdır. Uzantılar [OpenCode eklentileri](integrations.md) değil, arayüz eklentileridir.
+Yazar kodu sınırsız uygulama ayrıcalıklarıyla değil, korumalı bir PsychoScript (JavaScript/TypeScript) çalışma zamanında çalışır. Betikler CodeNomad'a yalnızca onaylanan manifest izinlerinin `@codenomad` üzerinde sunduğu yöntemlerle erişir; doğrudan dosya sistemi, ağ, kimlik bilgisi veya OpenCode köprüsü erişimi almaz. Uzantılar [OpenCode eklentileri](integrations.md) değil, arayüz eklentileridir.
 
 Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu garantisi değildir. Kötü amaçlı uzantı kendi arayüz sürecini aksatabilir. Yalnızca güvenilir yazarların paketlerini yükleyin, sırlarınızı vermeyin ve beklenmedik davranışta eklentiyi devre dışı bırakın/kaldırın.
 

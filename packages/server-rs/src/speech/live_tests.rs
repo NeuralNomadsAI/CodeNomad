@@ -1,0 +1,543 @@
+//! Parity tests for `/api/speech/conversation/live` WebSocket gateway:
+//! Gemini Live + OpenAI Realtime handshakes, tool calls, truncation, cancel race,
+//! busy/unconfigured close codes, secret redaction, origin/protocol guards, revocation, and remote admission.
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Extension,
+    extract::{Request, State},
+    http::{StatusCode as Status, header},
+    middleware::from_fn_with_state,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio_tungstenite::{
+    accept_hdr_async, connect_async,
+    tungstenite::{
+        Message as WsMessage,
+        client::IntoClientRequest,
+        handshake::server::{Request as ServerRequest, Response as ServerResponse},
+    },
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    App, Shared,
+    auth::{Principal, devices, remote, tls},
+    opencode::Native,
+    settings::{Settings, document::Location},
+    speech::{self, live::TestOverrides},
+};
+
+struct LiveHarness {
+    dir: PathBuf,
+    app: Shared,
+}
+
+impl Drop for LiveHarness {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl LiveHarness {
+    fn new(label: &str, config_yaml: &str) -> Self {
+        let dir = crate::shared::test_dir(label);
+        let config_path = dir.join("config.yaml");
+        std::fs::write(&config_path, config_yaml).unwrap();
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = Settings::new(Location::resolve(config_path.to_str().unwrap()));
+        settings.set_desktop_voice_env_for_test(None, "stable".into());
+        settings.set_speech_env_for_test(None, None);
+        let dev = devices::open_for_test(&dir, "https://10.0.0.5:9898".into(), vec!["https://10.0.0.5:9898".into()]);
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            Native::connect("opencode").unwrap(),
+            PathBuf::new(),
+            Some(dev),
+            crate::files::watch::Watches::new(tx),
+        ));
+        Self { dir, app }
+    }
+
+    async fn serve(&self, cancel: CancellationToken) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let router = speech::routes()
+            .layer(axum::middleware::from_fn(move |mut req: Request, next: axum::middleware::Next| {
+                let c = cancel.clone();
+                async move {
+                    req.extensions_mut().insert(Principal(c));
+                    next.run(req).await
+                }
+            }))
+            .with_state(self.app.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (addr, task)
+    }
+}
+
+fn ws_request(url: &str, origin: Option<&str>) -> tokio_tungstenite::tungstenite::http::Request<()> {
+    let mut req = url.into_client_request().unwrap();
+    if let Some(o) = origin {
+        req.headers_mut().insert(header::ORIGIN, o.parse().unwrap());
+    }
+    req
+}
+
+fn sample_start() -> Value {
+    json!({
+        "type": "start",
+        "context": {
+            "project": "codenomad",
+            "branch": "main",
+            "worktree": "/repo",
+            "title": "Test session",
+            "status": "idle"
+        }
+    })
+}
+
+async fn next_json<S>(ws: &mut S) -> Value
+where
+    S: futures_util::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap() {
+            WsMessage::Text(t) => return serde_json::from_str(&t).unwrap(),
+            WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
+            other => panic!("expected text message, got {other:?}"),
+        }
+    }
+}
+
+async fn next_close<S>(ws: &mut S) -> (u16, String)
+where
+    S: futures_util::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap() {
+            Some(Ok(WsMessage::Close(Some(frame)))) => return (frame.code.into(), frame.reason.to_string()),
+            Some(Ok(WsMessage::Text(_))) => continue,
+            Some(Ok(WsMessage::Ping(_) | WsMessage::Pong(_))) => continue,
+            other => panic!("expected close frame, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
+    let secret = "gemini-secret-sentinel-key-xyz";
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let seen_key = Arc::new(Mutex::new(None::<String>));
+    let seen_key_task = seen_key.clone();
+    let upstream_task = tokio::spawn(async move {
+        let (stream, _) = upstream_listener.accept().await.unwrap();
+        let mut ws = accept_hdr_async(stream, move |req: &ServerRequest, resp: ServerResponse| {
+            *seen_key_task.lock().unwrap() =
+                req.headers().get("x-goog-api-key").and_then(|v| v.to_str().ok()).map(str::to_owned);
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+
+        let setup: Value = next_json(&mut ws).await;
+        assert_eq!(setup["setup"]["model"], "models/gemini-live-2.5");
+        assert_eq!(
+            setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+            "Kore"
+        );
+        ws.send(WsMessage::Text(json!({ "setupComplete": {} }).to_string().into())).await.unwrap();
+
+        let audio_msg: Value = next_json(&mut ws).await;
+        assert_eq!(audio_msg["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
+        assert_eq!(audio_msg["realtimeInput"]["audio"]["data"], "AAA=");
+
+        // Emit speech start + tool call + audio + transcript + turnComplete.
+        ws.send(WsMessage::Text(
+            json!({ "voiceActivity": { "type": "ACTIVITY_START", "audioOffset": "0.5s" } }).to_string().into(),
+        ))
+        .await
+        .unwrap();
+        ws.send(WsMessage::Text(
+            json!({
+                "toolCall": {
+                    "functionCalls": [{ "id": "call_1", "name": "send_to_agent", "args": { "text": "Run tests" } }]
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        let tool_resp: Value = next_json(&mut ws).await;
+        assert_eq!(tool_resp["toolResponse"]["functionResponses"][0]["id"], "call_1");
+        assert_eq!(tool_resp["toolResponse"]["functionResponses"][0]["response"]["output"], "Queued");
+
+        ws.send(WsMessage::Text(
+            json!({
+                "serverContent": {
+                    "modelTurn": {
+                        "parts": [{ "inlineData": { "mimeType": "audio/pcm; rate=24000", "data": "AQIDBA==" } }]
+                    },
+                    "outputTranscription": { "text": "Done", "finished": true },
+                    "turnComplete": true
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+
+        // Attempt to echo the secret back to the client: gateway must terminate with provider-error.
+        ws.send(WsMessage::Text(
+            json!({
+                "serverContent": {
+                    "outputTranscription": { "text": format!("leaked {secret}"), "finished": true }
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    });
+
+    let h = LiveHarness::new(
+        "live-gemini",
+        &format!(
+            "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: {secret}\n      model: gemini-live-2.5\n      voice: Kore\n"
+        ),
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: Some(4000),
+        idle_ms: Some(4000),
+        absolute_ms: Some(10_000),
+    });
+    let cancel = CancellationToken::new();
+    let (addr, server) = h.serve(cancel).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+
+    client.send(WsMessage::Text(sample_start().to_string().into())).await.unwrap();
+    let ready = next_json(&mut client).await;
+    assert_eq!(ready, json!({ "type": "ready", "inputRate": 16000, "outputRate": 24000 }));
+    assert_eq!(seen_key.lock().unwrap().as_deref(), Some(secret));
+
+    client.send(WsMessage::Text(json!({ "type": "audio", "pcm": "AAA=" }).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut client).await, json!({ "type": "activity" }));
+    assert_eq!(next_json(&mut client).await, json!({ "type": "speech-start" }));
+    let tool_call = next_json(&mut client).await;
+    assert_eq!(
+        tool_call,
+        json!({ "type": "tool-call", "id": "call_1", "name": "send_to_agent", "arguments": { "text": "Run tests" } })
+    );
+    client
+        .send(WsMessage::Text(json!({ "type": "tool-result", "id": "call_1", "output": "Queued" }).to_string().into()))
+        .await
+        .unwrap();
+    assert_eq!(next_json(&mut client).await, json!({ "type": "audio", "pcm": "AQIDBA==" }));
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({ "type": "transcript", "role": "assistant", "text": "Done", "final": true })
+    );
+    assert_eq!(next_json(&mut client).await, json!({ "type": "turn-complete" }));
+
+    let (code, reason) = next_close(&mut client).await;
+    assert_eq!((code, reason.as_str()), (4000, "provider-error"));
+
+    upstream_task.await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn live_voice_openai_handshake_tool_truncate_and_cancel_race() {
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream_listener.local_addr().unwrap();
+    let (tool_seen_tx, tool_seen_rx) = tokio::sync::oneshot::channel::<()>();
+    let upstream_task = tokio::spawn(async move {
+        let (stream, _) = upstream_listener.accept().await.unwrap();
+        let mut ws = accept_hdr_async(stream, |req: &ServerRequest, resp: ServerResponse| {
+            assert_eq!(req.headers().get("authorization").and_then(|v| v.to_str().ok()), Some("Bearer sk-openai-live"));
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+
+        ws.send(WsMessage::Text(json!({ "type": "session.created", "session": {} }).to_string().into())).await.unwrap();
+        let update = next_json(&mut ws).await;
+        assert_eq!(update["type"], "session.update");
+        assert_eq!(update["session"]["audio"]["output"]["voice"], "marin");
+        ws.send(WsMessage::Text(json!({ "type": "session.updated", "session": {} }).to_string().into())).await.unwrap();
+
+        // Stream response created + 960 bytes of 24kHz PCM (20ms) + client interrupt + correlated cancel error.
+        ws.send(WsMessage::Text(
+            json!({ "type": "response.created", "response": { "id": "resp_1" } }).to_string().into(),
+        ))
+        .await
+        .unwrap();
+        let pcm_20ms = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, vec![0u8; 960]);
+        ws.send(WsMessage::Text(
+            json!({
+                "type": "response.output_audio.delta",
+                "item_id": "item_1",
+                "response_id": "resp_1",
+                "content_index": 0,
+                "delta": pcm_20ms,
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+
+        let cancel_msg = next_json(&mut ws).await;
+        assert_eq!(cancel_msg["type"], "response.cancel");
+        let cancel_event_id = cancel_msg["event_id"].as_str().unwrap().to_owned();
+        // Correlated cancel error must NOT kill the session.
+        ws.send(WsMessage::Text(
+            json!({ "type": "error", "error": { "event_id": cancel_event_id, "message": "already done" } })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+
+        let truncate_msg = next_json(&mut ws).await;
+        assert_eq!(
+            truncate_msg,
+            json!({ "type": "conversation.item.truncate", "item_id": "item_1", "content_index": 0, "audio_end_ms": 10 })
+        );
+
+        ws.send(WsMessage::Text(
+            json!({
+                "type": "response.done",
+                "response": {
+                    "id": "resp_2",
+                    "status": "completed",
+                    "output": [{
+                        "type": "function_call",
+                        "status": "completed",
+                        "call_id": "fc_1",
+                        "name": "get_session_status",
+                        "arguments": "{}"
+                    }]
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        let tool_out = next_json(&mut ws).await;
+        assert_eq!(tool_out["type"], "conversation.item.create");
+        assert_eq!(tool_out["item"]["call_id"], "fc_1");
+        let resp_create = next_json(&mut ws).await;
+        assert_eq!(resp_create["type"], "response.create");
+        let _ = tool_seen_tx.send(());
+        let _ = tokio::time::timeout(Duration::from_secs(2), ws.next()).await;
+    });
+
+    let h = LiveHarness::new(
+        "live-openai",
+        "server:\n  voiceConversation:\n    openaiRealtime:\n      apiKey: sk-openai-live\n      model: gpt-realtime\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: Some(format!("ws://{upstream_addr}")),
+        establish_ms: Some(4000),
+        idle_ms: Some(4000),
+        absolute_ms: Some(10_000),
+    });
+    let cancel = CancellationToken::new();
+    let (addr, server) = h.serve(cancel).await;
+    let url = format!("ws://{addr}/api/speech/conversation/live?engine=openai-realtime");
+    let (mut client, _) = connect_async(ws_request(&url, Some(&format!("http://{addr}")))).await.unwrap();
+
+    client.send(WsMessage::Text(sample_start().to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut client).await, json!({ "type": "ready", "inputRate": 24000, "outputRate": 24000 }));
+    assert_eq!(next_json(&mut client).await, json!({ "type": "thinking", "responseId": "resp_1" }));
+    let audio = next_json(&mut client).await;
+    assert_eq!(audio["type"], "audio");
+    assert_eq!(audio["itemId"], "item_1");
+
+    client
+        .send(WsMessage::Text(json!({ "type": "interrupt", "responseId": "resp_1" }).to_string().into()))
+        .await
+        .unwrap();
+    client
+        .send(WsMessage::Text(
+            json!({ "type": "truncate", "itemId": "item_1", "contentIndex": 0, "audioEndMs": 10 }).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({ "type": "tool-call", "id": "fc_1", "name": "get_session_status", "arguments": {}, "responseId": "resp_2" })
+    );
+    assert_eq!(next_json(&mut client).await, json!({ "type": "turn-complete" }));
+    client
+        .send(WsMessage::Text(json!({ "type": "tool-result", "id": "fc_1", "output": "idle" }).to_string().into()))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), tool_seen_rx).await.unwrap().unwrap();
+
+    client.send(WsMessage::Text(json!({ "type": "stop" }).to_string().into())).await.unwrap();
+    let (code, reason) = next_close(&mut client).await;
+    assert_eq!((code, reason.as_str()), (1000, "stopped"));
+
+    upstream_task.await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
+    let h = LiveHarness::new(
+        "live-guards",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: sk-gem\n      model: gemini-live\n",
+    );
+    h.app.live_voice.set_test_overrides(TestOverrides {
+        upstream_url: None,
+        establish_ms: Some(500),
+        idle_ms: Some(500),
+        absolute_ms: Some(2000),
+    });
+    let cancel = CancellationToken::new();
+    let (addr, server) = h.serve(cancel.clone()).await;
+    let client_http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // Missing origin -> 403; wrong query -> 404; subprotocol -> 404.
+    assert_eq!(
+        client_http
+            .get(format!("http://{addr}/api/speech/conversation/live?engine=gemini-live"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::FORBIDDEN
+    );
+    assert_eq!(
+        client_http
+            .get(format!("http://{addr}/api/speech/conversation/live?engine=classic"))
+            .header(header::ORIGIN, format!("http://{addr}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NOT_FOUND
+    );
+    assert_eq!(
+        client_http
+            .get(format!("http://{addr}/api/speech/conversation/live?engine=gemini-live"))
+            .header(header::ORIGIN, format!("http://{addr}"))
+            .header(header::SEC_WEBSOCKET_PROTOCOL, "evil")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NOT_FOUND
+    );
+
+    // Unconfigured provider closes with (4000, "unconfigured").
+    let (mut unconf, _) = connect_async(ws_request(
+        &format!("ws://{addr}/api/speech/conversation/live?engine=openai-realtime"),
+        Some(&format!("http://{addr}")),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_close(&mut unconf).await, (4000, "unconfigured".into()));
+
+    // First connection holds identity; second concurrent connection gets (4000, "busy").
+    let (mut first, _) = connect_async(ws_request(
+        &format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live"),
+        Some(&format!("http://{addr}")),
+    ))
+    .await
+    .unwrap();
+    // Yield briefly so server registers identity.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (mut second, _) = connect_async(ws_request(
+        &format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live"),
+        Some(&format!("http://{addr}")),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_close(&mut second).await, (4000, "busy".into()));
+
+    // Revoking principal closes active session with (4000, "revoked").
+    cancel.cancel();
+    assert_eq!(next_close(&mut first).await, (4000, "revoked".into()));
+    server.abort();
+
+    // Remote Control HTTPS admission accepts paired browser device upgrade on `/api/speech/conversation/live`.
+    let remote_h = LiveHarness::new("live-remote", "server:\n  speech: {}\n");
+    let origin = "https://10.0.0.5:9898";
+    let issued =
+        devices::issue(State(remote_h.app.clone()), axum::body::Bytes::from(format!(r#"{{"origin":"{origin}"}}"#)))
+            .await;
+    assert_eq!(issued.status(), Status::OK);
+    let link: Value = serde_json::from_slice(&axum::body::to_bytes(issued.into_body(), 4096).await.unwrap()).unwrap();
+    let code = link["url"].as_str().unwrap().strip_prefix(&format!("{origin}/remote-pair#")).unwrap().to_owned();
+    let channel = tls::Channel {
+        origin: origin.into(),
+        origins: Arc::from([origin.to_owned()]),
+        ingress: false,
+        socket: CancellationToken::new(),
+        principal: Arc::new(Mutex::new(None)),
+    };
+    let remote_router = crate::auth::remote_routes()
+        .merge(speech::routes())
+        .layer(from_fn_with_state((remote_h.app.clone(), None), remote::admit))
+        .layer(Extension(channel))
+        .with_state(remote_h.app.clone());
+    let r_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let r_addr = r_listener.local_addr().unwrap();
+    let r_server = tokio::spawn(async move { axum::serve(r_listener, remote_router).await.unwrap() });
+
+    let paired = client_http
+        .post(format!("http://{r_addr}/api/remote-control/pair"))
+        .header(header::HOST, "10.0.0.5:9898")
+        .header(header::ORIGIN, origin)
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), Status::OK);
+    let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+
+    let mut req =
+        format!("ws://{r_addr}/api/speech/conversation/live?engine=gemini-live").into_client_request().unwrap();
+    req.headers_mut().insert(header::HOST, "10.0.0.5:9898".parse().unwrap());
+    req.headers_mut().insert(header::ORIGIN, origin.parse().unwrap());
+    req.headers_mut().insert(header::COOKIE, cookie.parse().unwrap());
+    let (mut remote_ws, _) = connect_async(req).await.unwrap();
+    // Reaches gateway through remote admission and returns unconfigured close frame!
+    assert_eq!(next_close(&mut remote_ws).await, (4000, "unconfigured".into()));
+    r_server.abort();
+}

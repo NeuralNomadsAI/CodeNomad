@@ -4,6 +4,7 @@
 mod appimage_environment;
 #[cfg(target_os = "linux")]
 mod appimage_exit;
+mod automation;
 mod browser_controller;
 #[allow(dead_code)]
 mod cert_manager;
@@ -103,6 +104,8 @@ const REMOTE_WINDOW_CONTEXT_SCRIPT: &str =
 pub struct AppState {
     pub manager: CliProcessManager,
     pub(crate) developer_mode: developer_mode::DeveloperMode,
+    #[cfg(windows)]
+    pub(crate) window_automation: automation::window::WindowAutomation,
     pub(crate) browser_controller: browser_controller::BrowserController,
     pub wake_lock: Mutex<WakeLockState>,
     #[cfg(not(windows))]
@@ -346,6 +349,14 @@ pub(crate) fn handle_native_request(
         "developer.status" | "developer.targets" => state
             .developer_mode
             .native_snapshot(app, params, method == "developer.targets"),
+        #[cfg(windows)]
+        "developer.execute" => state.window_automation.execute(
+            app,
+            state.developer_mode.run_id(),
+            params,
+            browser_controller::request_deadline(deadline)?,
+            &fence,
+        ),
         "developer.restartScope" => state.developer_mode.request_restart(app, params, fence),
         "developer.reconnect" => state.developer_mode.reconnect(app, params),
         _ => Err(format!("Unsupported native request: {method}")),
@@ -1780,9 +1791,11 @@ fn set_windows_app_user_model_id(identifier: &str) -> bool {
     result >= 0 && registered
 }
 
+/// `in_process`: the Rust server, whose automation this host serves itself: no debugging port.
 #[cfg(windows)]
 fn configure_developer_webview(
     scope: &identity::IdentityScope,
+    in_process: bool,
 ) -> std::io::Result<(
     Option<std::path::PathBuf>,
     std::path::PathBuf,
@@ -1802,6 +1815,9 @@ fn configure_developer_webview(
     }
 
     std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
+    if in_process {
+        return Ok((None, profile, None));
+    }
     let devtools_active_port = Some(
         profile
             .join("local")
@@ -1815,6 +1831,7 @@ fn configure_developer_webview(
 #[cfg(not(windows))]
 fn configure_developer_webview(
     scope: &identity::IdentityScope,
+    _in_process: bool,
 ) -> std::io::Result<(
     Option<std::path::PathBuf>,
     std::path::PathBuf,
@@ -2013,22 +2030,37 @@ fn main() {
         .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
     let developer_identity = executable.as_deref().map_or_else(String::new, |path| {
         developer_relaunch::native_identity(
-            &scope.profile, &scope.config_identity, backend_config.as_deref(), path,
+            &scope.profile,
+            &scope.config_identity,
+            backend_config.as_deref(),
+            path,
         )
     });
-    if handoff.as_ref().is_some_and(|handoff| handoff.restart.native_identity != developer_identity) {
+    if handoff
+        .as_ref()
+        .is_some_and(|handoff| handoff.restart.native_identity != developer_identity)
+    {
         eprintln!("[tauri] CodeNomad automation relaunch scope changed");
         std::process::exit(1);
     }
+    let in_process_automation = cli_manager::uses_rust_server(
+        std::env::var("CODENOMAD_SERVER_IMPL").ok().as_deref(),
+        cli_manager::configured_implementation().as_deref(),
+    );
     let (devtools_active_port, webview_data_directory, developer_browser_arguments) =
-        configure_developer_webview(&scope).expect("configure native automation browser profile");
-    let developer_mode = developer_mode::DeveloperMode::new(developer_identity, devtools_active_port)
-        .with_launch_scope(
-            executable,
-            launch_profile,
-            backend_config.clone(),
-            handoff.map(|handoff| (handoff.restart, started_at)),
-        );
+        configure_developer_webview(&scope, in_process_automation)
+            .expect("configure native automation browser profile");
+    let developer_mode = developer_mode::DeveloperMode::new(
+        developer_identity,
+        devtools_active_port,
+        in_process_automation,
+    )
+    .with_launch_scope(
+        executable,
+        launch_profile,
+        backend_config.clone(),
+        handoff.map(|handoff| (handoff.restart, started_at)),
+    );
 
     // Before the single-instance plugin can forward a `|` that would split into other arguments.
     #[cfg(windows)]
@@ -2179,6 +2211,8 @@ fn main() {
                 backend_config.clone(),
             ),
             developer_mode,
+            #[cfg(windows)]
+            window_automation: Default::default(),
             browser_controller,
             wake_lock: Mutex::new(WakeLockState::default()),
             #[cfg(not(windows))]

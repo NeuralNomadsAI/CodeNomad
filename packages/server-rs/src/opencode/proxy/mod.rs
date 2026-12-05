@@ -1,0 +1,176 @@
+//! /workspaces/:id/instance/*: the allowlisted relay to the daemon, confined to the workspace's
+//! locations and sessions.
+#[cfg(test)]
+mod account_tests;
+pub(crate) mod active_sessions;
+mod admission;
+#[cfg(test)]
+mod background_tests;
+mod defer_media;
+mod dispatch;
+pub(crate) mod guards;
+#[cfg(test)]
+mod inbox_tests;
+mod mutation;
+#[cfg(test)]
+mod p95_contracts_tests;
+mod prepare;
+mod request;
+mod session_list;
+#[cfg(test)]
+mod session_patch_tests;
+#[cfg(test)]
+mod shell_proxy_tests;
+pub(crate) mod shells;
+#[cfg(test)]
+mod stack_tests;
+
+pub use guards::verify_mutation;
+pub(crate) use guards::verify_ordinary_session_at;
+
+use axum::{
+    extract::{Request, State},
+    http::{HeaderValue, Method, header},
+    response::{IntoResponse, Response},
+};
+
+use crate::{Error, Shared, Workspace};
+use guards::{is_account_no_store_route, safe_route};
+use prepare::{PreparedRelay, prepare_relay};
+
+pub(in crate::opencode) fn before_dispatch_error((status, body): Error) -> Response {
+    (status, [("x-codenomad-before-dispatch", "1")], body).into_response()
+}
+
+fn is_account_proxy_path(path: &str, method: &Method) -> bool {
+    let Some(suffix) =
+        path.strip_prefix("/workspaces/").and_then(|t| t.split_once('/')).and_then(|(_, s)| s.strip_prefix("instance"))
+    else {
+        return false;
+    };
+    if let Some(route) = safe_route(suffix) {
+        let route = route.trim_end_matches('/');
+        if is_account_no_store_route(route, method) {
+            return true;
+        }
+    }
+    let trimmed = suffix.trim_end_matches('/');
+    trimmed == "/api/credential"
+        || trimmed.starts_with("/api/credential/")
+        || (trimmed.starts_with("/api/integration/") && trimmed.contains("/connect/"))
+}
+
+pub async fn relay(State(app): State<Shared>, request: Request) -> Result<Response, Error> {
+    let no_store = is_account_proxy_path(request.uri().path(), request.method());
+    let result = Box::pin(relay_inner(app, request)).await;
+    if no_store {
+        let mut response = match result {
+            Ok(response) => response,
+            Err(err) => err.into_response(),
+        };
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Ok(response)
+    } else {
+        result
+    }
+}
+
+async fn relay_inner(app: Shared, request: Request) -> Result<Response, Error> {
+    let send_input = is_send_input_request(request.method(), request.uri().path());
+    match Box::pin(prepare_relay(app, request, send_input)).await {
+        Ok(PreparedRelay::Response(mut response)) => {
+            if send_input && !response.status().is_success() {
+                response.headers_mut().insert("x-codenomad-before-dispatch", header::HeaderValue::from_static("1"));
+            }
+            Ok(response)
+        }
+        Ok(PreparedRelay::Dispatch(ctx)) => Box::pin(dispatch::dispatch_upstream(*ctx)).await,
+        Err(err) if send_input => Ok(before_dispatch_error(err)),
+        Err(err) => Err(err),
+    }
+}
+
+fn is_send_input_request(method: &Method, path: &str) -> bool {
+    if *method != Method::POST {
+        return false;
+    }
+    let path = path.split(';').next().unwrap_or(path);
+    let Some(tail) = path.strip_prefix("/workspaces/") else {
+        return false;
+    };
+    let Some((_, suffix)) = tail.split_once('/') else {
+        return false;
+    };
+    let Some(suffix) = suffix.strip_prefix("instance") else {
+        return false;
+    };
+    let Some(route) = safe_route(suffix) else {
+        return false;
+    };
+    let route = route.strip_suffix('/').unwrap_or(&route);
+    route
+        .strip_prefix("/api/session/")
+        .and_then(|rest| {
+            rest.strip_suffix("/prompt")
+                .or_else(|| rest.strip_suffix("/command"))
+                .or_else(|| rest.strip_suffix("/shell"))
+        })
+        .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'))
+}
+
+async fn wait_workspace_closed(app: &Shared, id: &str, workspace: &Workspace) {
+    loop {
+        let notified = app.workspace_closed.notified();
+        if !app.workspace(id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path) {
+            return;
+        }
+        notified.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_send_input_request;
+    use super::prepare::allow_global_directory_session_list;
+    use axum::http::Method;
+
+    #[test]
+    fn global_directory_session_list_requires_literal_directory_without_subpath_or_cursor() {
+        assert!(allow_global_directory_session_list("global", true, None, false));
+        // Rejects `location[directory]`-only queries (`seen_literal_directory == false`) so
+        // upstream cannot list cross-workspace global sessions without a `directory` filter.
+        assert!(!allow_global_directory_session_list("global", false, None, false));
+        assert!(!allow_global_directory_session_list("global", true, Some("sub"), false));
+        assert!(!allow_global_directory_session_list("global", true, None, true));
+        assert!(!allow_global_directory_session_list("other", true, None, false));
+    }
+
+    #[test]
+    fn send_input_request_matches_routed_variants_and_rejects_double_slash() {
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/prompt"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/prompt/"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/prompt;v=1"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/%70rompt"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/command/"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/shell"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/shell/"));
+        assert!(is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/shell;v=1"));
+        assert!(!is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/shell//"));
+        assert!(!is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/a/b/shell"));
+        assert!(!is_send_input_request(&Method::GET, "/workspaces/w/instance/api/session/ses_1/shell"));
+        assert!(!is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/prompt//"));
+        assert!(!is_send_input_request(&Method::POST, "/workspaces/w/instance/api/session/ses_1/command//"));
+        assert!(!is_send_input_request(&Method::GET, "/workspaces/w/instance/api/session/ses_1/prompt"));
+    }
+
+    #[test]
+    fn fence_admit_reports_session_move_distinct_from_worktree_deletion() {
+        let session_key = crate::worktrees::fence::session("ses_admit_msg_test");
+        let _block = crate::worktrees::fence::try_block(std::slice::from_ref(&session_key)).unwrap();
+        let err = crate::worktrees::fence::admit(&["/repo/unused_admit_dir".into(), session_key])
+            .err()
+            .expect("session move block must refuse admit");
+        assert_eq!(err.0, axum::http::StatusCode::CONFLICT);
+        assert_eq!(err.1.0, serde_json::json!({ "error": "Session move is in progress" }));
+    }
+}

@@ -1,0 +1,353 @@
+//! Integration tests for `git-discard` and `git-commit-amend`.
+use super::{
+    discard::{Discard, discard},
+    *,
+};
+use crate::{App, Workspace, auth, files, opencode, settings};
+use axum::{
+    Router,
+    extract::Request,
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use uuid::Uuid;
+
+fn raw_git(dir: &Path, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(dir).args(args);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    let out = cmd
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+async fn fake_native(State(root): State<PathBuf>, req: Request) -> Response {
+    match req.uri().path() {
+        "/api/location" => Json(json!({
+            "directory": root,
+            "project": {"id": "proj_git_p95", "directory": root, "canonical": root}
+        }))
+        .into_response(),
+        "/api/worktree" => Json(json!([{"directory": root}])).into_response(),
+        "/api/worktree/refresh" => Status::NO_CONTENT.into_response(),
+        _ => Status::NOT_FOUND.into_response(),
+    }
+}
+
+struct RepoFixture {
+    dir: PathBuf,
+    root: PathBuf,
+    app: Shared,
+    id: String,
+    http: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for RepoFixture {
+    fn drop(&mut self) {
+        self.http.abort();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn setup_repo(label: &str) -> RepoFixture {
+    let dir = crate::shared::test_dir(label);
+    let repo = dir.join("repo");
+    let empty_hooks = dir.join("empty-hooks");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&empty_hooks).unwrap();
+    raw_git(&repo, &["init", "--quiet"]);
+    raw_git(&repo, &["config", "user.name", "Fixture"]);
+    raw_git(&repo, &["config", "user.email", "fixture@invalid"]);
+    raw_git(&repo, &["config", "commit.gpgSign", "false"]);
+    raw_git(&repo, &["config", "core.autocrlf", "false"]);
+    raw_git(&repo, &["config", "core.hooksPath", empty_hooks.to_str().unwrap()]);
+    let root = dunce::canonicalize(&repo).unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let native = opencode::Native::test_connection(listener.local_addr().unwrap());
+    let stub_root = root.clone();
+    let http = tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(any(fake_native)).with_state(stub_root)).await.unwrap();
+    });
+
+    let auth = auth::Auth::new(auth::Settings {
+        username: "opencode".into(),
+        password: None,
+        file: None,
+        cookie: "cn".into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let settings =
+        settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let app = Arc::new(App::new(
+        auth,
+        0,
+        dir.clone(),
+        dir.clone(),
+        false,
+        settings,
+        Value::Null,
+        native,
+        PathBuf::new(),
+        None,
+        files::watch::Watches::new(tx),
+    ));
+    let id = Uuid::new_v4();
+    app.inner.lock().unwrap().workspaces.push(Workspace {
+        id,
+        request_id: None,
+        path: root.clone(),
+        name: None,
+        status: "running",
+        proxy_path: format!("/workspaces/{id}/instance"),
+        binary_id: PathBuf::new(),
+        binary_label: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({"directory": root}),
+        temporary: None,
+    });
+    RepoFixture { dir, root, app, id: id.to_string(), http }
+}
+
+#[tokio::test]
+async fn commit_amend_updates_head_and_rejects_unborn_repo() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-amend").await;
+
+    // Amending with no commits yet must fail with 400.
+    std::fs::write(f.root.join("a.txt"), "one\n").unwrap();
+    let _ =
+        stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec!["a.txt".into()] }))
+            .await
+            .unwrap();
+    let err = commit_amend(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Commit { message: "amended".into() }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+
+    // Create initial commit, then amend it with additional staged change.
+    let first =
+        commit(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Commit { message: "initial".into() }))
+            .await
+            .unwrap();
+    let first_sha = first.0["commitSha"].as_str().unwrap().to_owned();
+
+    std::fs::write(f.root.join("a.txt"), "two\n").unwrap();
+    let _ =
+        stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec!["a.txt".into()] }))
+            .await
+            .unwrap();
+    let amended = commit_amend(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Commit { message: "updated message".into() }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(amended.0["ok"], true);
+    let second_sha = amended.0["commitSha"].as_str().unwrap().to_owned();
+    assert_ne!(first_sha, second_sha);
+    assert_eq!(raw_git(&f.root, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(raw_git(&f.root, &["log", "-1", "--pretty=%s"]), "updated message");
+}
+
+#[tokio::test]
+async fn discard_restores_unstaged_removes_untracked_handles_staged_and_rejects_directories() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-discard").await;
+
+    std::fs::write(f.root.join("tracked.txt"), "v1\n").unwrap();
+    std::fs::create_dir(f.root.join("sub")).unwrap();
+    std::fs::write(f.root.join("sub/nested.txt"), "keep\n").unwrap();
+    raw_git(&f.root, &["add", "tracked.txt", "sub/nested.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
+
+    // Stage v2 and write v3 unstaged; unstaged discard restores v2 without losing staged v2.
+    std::fs::write(f.root.join("tracked.txt"), "v2\n").unwrap();
+    raw_git(&f.root, &["add", "tracked.txt"]);
+    std::fs::write(f.root.join("tracked.txt"), "v3\n").unwrap();
+    std::fs::write(f.root.join("scratch.txt"), "temp\n").unwrap();
+
+    let res = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["tracked.txt".into(), "scratch.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.0["ok"], true);
+    assert_eq!(std::fs::read_to_string(f.root.join("tracked.txt")).unwrap(), "v2\n");
+    assert!(!f.root.join("scratch.txt").exists());
+
+    // Discarding with staged=true restores tracked.txt all the way back to HEAD (v1) and removes staged new file.
+    std::fs::write(f.root.join("new_staged.txt"), "staged\n").unwrap();
+    raw_git(&f.root, &["add", "new_staged.txt"]);
+    let res = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["tracked.txt".into(), "new_staged.txt".into()], staged: true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.0["ok"], true);
+    assert_eq!(std::fs::read_to_string(f.root.join("tracked.txt")).unwrap(), "v1\n");
+    assert!(!f.root.join("new_staged.txt").exists());
+    assert_eq!(raw_git(&f.root, &["status", "--porcelain"]), "");
+
+    // Directories are refused.
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["sub".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+
+    // Non-existent / clean unknown path is refused.
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["does-not-exist.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+
+    // Leading/trailing whitespace is refused rather than silently trimmed.
+    std::fs::write(f.root.join("tracked.txt"), "dirty\n").unwrap();
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec![" tracked.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(std::fs::read_to_string(f.root.join("tracked.txt")).unwrap(), "dirty\n");
+    raw_git(&f.root, &["checkout", "--", "tracked.txt"]);
+
+    // Ignored files cannot be discarded.
+    std::fs::write(f.root.join(".gitignore"), "ignored.log\n").unwrap();
+    std::fs::write(f.root.join("ignored.log"), "keep-me\n").unwrap();
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["ignored.log".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert!(f.root.join("ignored.log").exists());
+
+    // Dash-prefixed filename is handled literally (not as a git option).
+    std::fs::write(f.root.join("-weird.txt"), "temp\n").unwrap();
+    let res = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["-weird.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.0["ok"], true);
+    assert!(!f.root.join("-weird.txt").exists());
+
+    // Staged deletion with staged=false is refused and does not resurrect the file from HEAD.
+    raw_git(&f.root, &["rm", "--quiet", "tracked.txt"]);
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["tracked.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert!(!f.root.join("tracked.txt").exists());
+    // Staged deletion with staged=true restores from HEAD cleanly.
+    let res = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["tracked.txt".into()], staged: true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.0["ok"], true);
+    assert_eq!(std::fs::read_to_string(f.root.join("tracked.txt")).unwrap(), "v1\n");
+
+    // Worktree deletion fence returns 409 Conflict.
+    let key = crate::worktrees::fence::identity(&f.root);
+    let _fence_guard = crate::worktrees::fence::block(std::slice::from_ref(&key)).await.unwrap();
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["tracked.txt".into()], staged: false }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+}
+
+#[tokio::test]
+async fn discard_refuses_staged_submodule_without_deleting_nested_work_and_handles_unborn_head() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-discard-submodule-unborn").await;
+
+    // Unborn HEAD: staged-added and untracked files can both be discarded safely.
+    std::fs::write(f.root.join("first_staged.txt"), "draft\n").unwrap();
+    raw_git(&f.root, &["add", "first_staged.txt"]);
+    std::fs::write(f.root.join("first_untracked.txt"), "tmp\n").unwrap();
+    let res = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["first_staged.txt".into(), "first_untracked.txt".into()], staged: true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.0["ok"], true);
+    assert!(!f.root.join("first_staged.txt").exists());
+    assert!(!f.root.join("first_untracked.txt").exists());
+
+    // Create a nested git repo (gitlink) with uncommitted work and stage it in the superproject.
+    let nested = f.root.join("nested-sub");
+    std::fs::create_dir(&nested).unwrap();
+    raw_git(&nested, &["init", "--quiet"]);
+    raw_git(&nested, &["config", "user.name", "Fixture"]);
+    raw_git(&nested, &["config", "user.email", "fixture@invalid"]);
+    raw_git(&nested, &["config", "commit.gpgSign", "false"]);
+    std::fs::write(nested.join("base.txt"), "committed\n").unwrap();
+    raw_git(&nested, &["add", "base.txt"]);
+    raw_git(&nested, &["commit", "--quiet", "-m", "sub init"]);
+    std::fs::write(nested.join("wip.txt"), "uncommitted work\n").unwrap();
+    raw_git(&f.root, &["add", "nested-sub"]);
+
+    // Discarding the staged gitlink must be refused and leave uncommitted work untouched.
+    let err = discard(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        Json(Discard { paths: vec!["nested-sub".into()], staged: true }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(std::fs::read_to_string(nested.join("wip.txt")).unwrap(), "uncommitted work\n");
+}

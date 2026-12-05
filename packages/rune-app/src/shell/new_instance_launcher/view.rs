@@ -1,0 +1,213 @@
+use super::{
+    DIALOG_KEY, LIST_KEY, NEW_TAB_KEY, RecentKind, SCRIM_KEY, SEARCH_FIELD, TEMPORARY_BUTTON,
+    blocked_by_higher_modal, dismiss_outside, explicit_selection, filtered_entries, handle_key,
+    is_open, item_key, join_open_tab, open_badge_key, open_temporary, resolved_selection,
+    select_entry,
+};
+use crate::{
+    State,
+    launcher::recent,
+    screen,
+    shell::temporary,
+    strings::{locale, t, with_locale},
+};
+use rune::{El, Tx};
+use rune_theme_codenomad::{
+    launcher as launcher_theme, layout,
+    shell::{command_palette, new_instance_launcher as popover_theme},
+};
+
+pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
+pub(super) const QUERY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
+
+pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
+    if !is_open(s) || blocked_by_higher_modal(s) {
+        return;
+    }
+    let menu = &s.shell.new_instance_launcher;
+    let scope = menu.scope.clone().unwrap_or_else(|| s.input_scope.clone());
+    let render_locale = locale();
+    let title = t("newInstanceLauncher.recentTitle");
+    let description = t("newInstanceLauncher.description");
+    let (entries, has_any) = filtered_entries(s);
+    let highlighted = explicit_selection(&entries, menu.selected_key.as_deref());
+    let active_descendant =
+        resolved_selection(&entries, menu.selected_key.as_deref()).map(item_key);
+    let search_kit = command_palette::search_field_kit(layout::dark());
+
+    let search_field =
+        layout::hinted_field(&menu.query, t("newInstanceLauncher.searchPlaceholder"))
+            .label(t("newInstanceLauncher.searchLabel"))
+            .input_mode(QUERY_INPUT_MODE)
+            .autofill(QUERY_AUTOFILL)
+            .active_descendant(active_descendant)
+            .on_edit({
+                let scope = scope.clone();
+                move |s: &mut State| {
+                    if s.current_scope(&scope) {
+                        &mut s.shell.new_instance_launcher.query
+                    } else {
+                        &mut s.rejected_edit
+                    }
+                }
+            })
+            .on_change(screen::action_tx(&scope, |s, tx| {
+                s.shell.new_instance_launcher.selected_key = None;
+                s.shell.new_instance_launcher.ignore_pointer_hover = true;
+                tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
+            }))
+            .on_key({
+                let scope = scope.clone();
+                move |s: &mut State, event, tx| {
+                    s.current_scope(&scope)
+                        && with_locale(render_locale, || handle_key(s, event, tx))
+                }
+            })
+            .build(&search_kit)
+            .key(SEARCH_FIELD);
+
+    let now_ms = recent::now_epoch_ms();
+    let source_prefix = format!("{} · ", t("folderSelection.browseMenu.thisComputer"));
+    let sidecar_subtitle = t("folderSelection.recent.sidecar");
+    let open_elsewhere_label = t("folderSelection.recent.openElsewhere");
+
+    let mut rows = Vec::new();
+    if entries.is_empty() {
+        let message = if has_any {
+            t("newInstanceLauncher.noMatch")
+        } else {
+            t("newInstanceLauncher.empty")
+        };
+        rows.push(popover_theme::empty_state(message));
+    } else {
+        for (index, entry) in entries.iter().enumerate() {
+            let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {
+                RecentKind::Local => (
+                    &popover_theme::FOLDER,
+                    Some(source_prefix.as_str()),
+                    entry.display_path.as_str(),
+                    true,
+                    format!(
+                        "{} · {} · {}",
+                        entry.label,
+                        t("folderSelection.browseMenu.thisComputer"),
+                        entry.path
+                    ),
+                ),
+                RecentKind::SideCar => (
+                    &popover_theme::SIDECAR,
+                    None,
+                    sidecar_subtitle,
+                    false,
+                    entry.label.clone(),
+                ),
+            };
+            let trailing = if let Some(tab_index) = entry.open_tab_index {
+                let badge_a11y = format!(
+                    "{} · {}",
+                    t("folderSelection.recent.switchToOpenProject"),
+                    a11y_label
+                );
+                let badge_scope = scope.clone();
+                Some(launcher_theme::open_badge_button(
+                    &open_badge_key(index),
+                    t("folderSelection.recent.openBadge"),
+                    &badge_a11y,
+                    t("folderSelection.recent.switchToOpenProject"),
+                    false,
+                    move |s: &mut State, tx: &mut Tx| {
+                        if s.current_scope(&badge_scope) {
+                            with_locale(render_locale, || join_open_tab(s, tab_index, tx));
+                        }
+                    },
+                ))
+            } else {
+                let rel = entry
+                    .last_accessed
+                    .map(|ts| recent::format_relative_time(ts, now_ms));
+                let elsewhere = entry.open_elsewhere.then_some(open_elsewhere_label);
+                popover_theme::trailing_meta(rel.as_deref(), elsewhere)
+            };
+            let help = if entry.open_elsewhere {
+                open_elsewhere_label
+            } else {
+                a11y_label.as_str()
+            };
+            let entry_key = entry.key.clone();
+            let hover_key = entry_key.clone();
+            let move_key = entry_key.clone();
+            let hover_scope = scope.clone();
+            let move_scope = scope.clone();
+            let select_scope = scope.clone();
+            rows.push(popover_theme::recent_row(
+                item_key(index),
+                glyph,
+                &entry.label,
+                prefix,
+                subtitle,
+                literal_subtitle,
+                &a11y_label,
+                help,
+                highlighted == Some(index),
+                false,
+                trailing,
+                move |s: &mut State, hovered, _| {
+                    if hovered
+                        && s.current_scope(&hover_scope)
+                        && !s.shell.new_instance_launcher.ignore_pointer_hover
+                    {
+                        s.shell.new_instance_launcher.selected_key = Some(hover_key.clone());
+                    }
+                },
+                move |s: &mut State, pos| {
+                    if !s.current_scope(&move_scope) {
+                        return;
+                    }
+                    if s.shell.new_instance_launcher.last_pointer_pos != Some(pos) {
+                        s.shell.new_instance_launcher.last_pointer_pos = Some(pos);
+                        s.shell.new_instance_launcher.ignore_pointer_hover = false;
+                        s.shell.new_instance_launcher.selected_key = Some(move_key.clone());
+                    }
+                },
+                move |s: &mut State, tx: &mut Tx| {
+                    if s.current_scope(&select_scope) {
+                        with_locale(render_locale, || select_entry(s, &entry_key, tx));
+                    }
+                },
+            ));
+        }
+    }
+
+    let header_action = temporary::can_create(s).then(|| {
+        popover_theme::temporary_button(
+            TEMPORARY_BUTTON,
+            t("folderSelection.temporary.button"),
+            false,
+            screen::action_tx(&scope, open_temporary),
+        )
+    });
+
+    let key_scope = scope.clone();
+    let dismiss_scope = scope.clone();
+    popover_theme::popover(
+        DIALOG_KEY,
+        SCRIM_KEY,
+        NEW_TAB_KEY,
+        title,
+        description,
+        menu.viewport,
+        header_action,
+        search_field,
+        LIST_KEY,
+        rows,
+        move |s: &mut State, event, tx| {
+            s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
+        },
+        move |s: &mut State, tx: &mut Tx| {
+            if s.current_scope(&dismiss_scope) {
+                with_locale(render_locale, || dismiss_outside(s, tx));
+            }
+        },
+        layer,
+    );
+}

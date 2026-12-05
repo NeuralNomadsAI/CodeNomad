@@ -8,7 +8,7 @@ import { pruningDatabasePath } from "./database-path"
 import { readLocationRef, sameLocation } from "./location"
 import { historyQuerySchema, historyNativeResultSchema, pruneBatchSchema, pruneBatchResultSchema } from "./history-contract"
 import { queryBoundHistory, pruneBoundBatch } from "./history-service"
-import { navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlineResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "./navigation-contract"
+import { navigationWindowFilteredInputSchema, navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlineResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "./navigation-contract"
 import { readOutlinePreviews } from "./outline-preview"
 import { readNavigationWindow, readSessionOutline } from "./navigation-store"
 import { withHistoryDatabase } from "./history-database"
@@ -29,6 +29,7 @@ export const SessionPruningRpc = Rpc.define({ ...pruningRpcDefinition, methods: 
   pruneBatch: { input: pruneBatchSchema, output: pruneBatchResultSchema },
   window: { input: navigationWindowInputSchema, output: navigationWindowResultSchema },
   windowUserFilesV1: { input: navigationWindowInputSchema, output: navigationWindowResultSchema },
+  windowFilteredV1: { input: navigationWindowFilteredInputSchema, output: navigationWindowResultSchema },
   sessionAttachment: { input: sessionAttachmentInputSchema, output: sessionAttachmentResultSchema },
   outline: { input: outlineInputSchema, output: outlineResultSchema },
   // Versioned rather than extending `outline`, whose older callers reject new keys.
@@ -62,6 +63,8 @@ export default Plugin.define({
         (db, scope) => readNavigationWindow(db, scope, input.target, call.signal), { reuseBinding: true }),
       windowUserFilesV1: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
         (db, scope) => readNavigationWindow(db, scope, input.target, call.signal, true), { reuseBinding: true }),
+      windowFilteredV1: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
+        (db, scope) => readNavigationWindow(db, scope, input.target, call.signal, input.referenceFiles === true, input.filter), { reuseBinding: true }),
       sessionAttachment: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
         async (db, scope) => readStoredUserFile(db, scope, input, call.signal), { reuseBinding: true }),
       outline: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,

@@ -123,6 +123,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "Connexion requise",
   "folderSelection.browseMenu.title": "Parcourir",
   "folderSelection.browseMenu.thisComputer": "Cet ordinateur",
+  "folderSelection.browseMenu.pairedComputer": "Ordinateur appairé",
+  "folderSelection.browseMenu.remoteComputer": "Ordinateur distant",
   "folderSelection.newSidecar": "Nouveau SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "Actions du projet",

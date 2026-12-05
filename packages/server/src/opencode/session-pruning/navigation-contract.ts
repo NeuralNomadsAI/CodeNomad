@@ -12,6 +12,61 @@ export const navigationTargetSchema = z.discriminatedUnion("kind", [
 ])
 export type NavigationTarget = z.infer<typeof navigationTargetSchema>
 export const navigationWindowInputSchema = z.object({ sessionID: id, target: navigationTargetSchema }).strict()
+export const WINDOW_FILTER_TOOLS = [
+  "bash", "read", "write", "edit", "patch", "webfetch", "websearch",
+  "glob", "grep", "task", "execute", "skill", "question", "invalid", "other",
+] as const
+export type WindowFilterTool = typeof WINDOW_FILTER_TOOLS[number]
+const windowFilterToolSet = new Set<string>(WINDOW_FILTER_TOOLS)
+export const windowFilterSchema = z.object({
+  hideAllTools: z.boolean().optional(),
+  hideTools: z.array(z.enum(WINDOW_FILTER_TOOLS)).max(WINDOW_FILTER_TOOLS.length).optional(),
+  hideReasoning: z.boolean().optional(),
+  hideSystem: z.boolean().optional(),
+}).strict()
+export type WindowFilter = z.infer<typeof windowFilterSchema>
+export const navigationWindowFilteredInputSchema = z.object({
+  sessionID: id,
+  target: navigationTargetSchema,
+  referenceFiles: z.boolean().optional(),
+  filter: windowFilterSchema,
+}).strict()
+export const WINDOW_FILTER_HEADER = "x-codenomad-window-filter"
+export function parseWindowFilterHeader(raw: unknown): WindowFilter | undefined {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 256 || /\s/.test(raw)) return undefined
+  const seen = new Set<string>()
+  const filter: WindowFilter = {}
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=")
+    if (eq <= 0) return undefined
+    const key = part.slice(0, eq), value = part.slice(eq + 1)
+    if (seen.has(key)) return undefined
+    seen.add(key)
+    if (key === "tools") {
+      if (value === "all") {
+        filter.hideAllTools = true
+      } else {
+        const items = value.split(",")
+        if (items.length === 0 || items.length > WINDOW_FILTER_TOOLS.length) return undefined
+        const unique = new Set<WindowFilterTool>()
+        for (const item of items) {
+          if (!windowFilterToolSet.has(item) || unique.has(item as WindowFilterTool)) return undefined
+          unique.add(item as WindowFilterTool)
+        }
+        filter.hideTools = Array.from(unique)
+      }
+    } else if (key === "reasoning") {
+      if (value !== "1") return undefined
+      filter.hideReasoning = true
+    } else if (key === "system") {
+      if (value !== "1") return undefined
+      filter.hideSystem = true
+    } else {
+      return undefined
+    }
+  }
+  return (filter.hideAllTools || filter.hideTools?.length || filter.hideReasoning || filter.hideSystem) ? filter : undefined
+}
 export const sessionAttachmentInputSchema = z.object({
   sessionID: id, messageID: id, fileIndex: z.number().int().min(0).max(USER_FILE_COUNT - 1), sha256: z.string().length(64),
   confirm: z.literal(true).optional(),

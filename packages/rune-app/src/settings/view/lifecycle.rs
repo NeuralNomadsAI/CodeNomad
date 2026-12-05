@@ -1,0 +1,485 @@
+use super::{Section, Window, chrome, layout, t, view};
+use rune::{AppSpec, Cx, El, col, text};
+use rune_theme_codenomad::layout::Layout;
+
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+pub(in crate::settings) fn gallery_spec() -> AppSpec<Window> {
+    let base = spec();
+    AppSpec {
+        init: Window::gallery_init,
+        ..base
+    }
+}
+
+pub(in crate::settings) fn spec() -> AppSpec<Window> {
+    AppSpec {
+        setup: Some(|s, wake| {
+            let requested = {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.window_wake = Some(wake.clone());
+                std::mem::take(&mut prefs.open_section)
+            };
+            if let Some(requested) = requested {
+                s.apply_requested_section(requested, None);
+            }
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            s.start_gallery_backend(&wake);
+            let mut prefs = s.shared.borrow_mut();
+            prefs.memory.show(s.section == Section::General);
+            if prefs.backend.is_some() {
+                prefs.refresh();
+            }
+        }),
+        poll: Some(|s, now, tx| {
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            let gallery_connected = s.poll_gallery_backend();
+            #[cfg(not(all(feature = "test-support", not(target_arch = "wasm32"))))]
+            let gallery_connected = false;
+            let locale = s
+                .shared
+                .borrow()
+                .locale()
+                .unwrap_or_else(crate::strings::locale);
+            crate::strings::with_locale(locale, || {
+                let close_requested = !s.config_files.busy()
+                    && s.close_request
+                        .as_ref()
+                        .is_some_and(|request| request.requested.replace(false));
+                if close_requested {
+                    s.request_close(tx);
+                    return true;
+                }
+                let requested = std::mem::take(&mut s.shared.borrow_mut().open_section);
+                let jump = requested
+                    .is_some_and(|requested| s.apply_requested_section(requested, Some(tx)));
+                let mut prefs = s.shared.borrow_mut();
+                let notification_permission_changed = s.notification_permission.poll(
+                    s.section == Section::Notifications && !s.closing,
+                    prefs.window_wake.as_ref(),
+                );
+                let environment = s
+                    .environment
+                    .poll(&mut prefs, s.section == Section::Advanced && !s.closing);
+                let changed = prefs.poll();
+                let palette_settled = s.general.settle_save(&mut prefs);
+                s.sync_close_guard(&prefs);
+                let recording_ended = s.section == Section::Shortcuts
+                    && s.shortcut_capture
+                        .poll(&mut s.recording_shortcut, &prefs, tx);
+                if changed && let Some(wake) = &prefs.main_wake {
+                    wake();
+                }
+                let updated =
+                    prefs.revision != std::mem::replace(&mut s.seen_revision, prefs.revision);
+                if !s.general.dirty()
+                    || s.pending_section
+                        .is_some_and(|next| !s.can_open_section(&prefs, next))
+                {
+                    s.pending_section = None;
+                }
+                if let Some((epoch, _)) = s.after_palette_save
+                    && epoch != prefs.binding_epoch()
+                {
+                    s.after_palette_save = None;
+                }
+                if !s.general.busy(&prefs)
+                    && let Some((epoch, after)) = s.after_palette_save.take()
+                    && epoch == prefs.binding_epoch()
+                    && !s.general.dirty()
+                    && !prefs.palette_save_failed()
+                {
+                    match after {
+                        super::AfterPaletteSave::Close => {
+                            drop(prefs);
+                            s.request_close(tx);
+                            return true;
+                        }
+                        super::AfterPaletteSave::Section(next) => {
+                            let allowed = s.can_open_section(&prefs, next);
+                            drop(prefs);
+                            if allowed {
+                                s.switch_section(next);
+                                return true;
+                            }
+                            prefs = s.shared.borrow_mut();
+                        }
+                    }
+                }
+                if matches!(
+                    s.confirm_close,
+                    Some(super::CloseConfirm::Palette) if !s.general.dirty()
+                ) || matches!(
+                    s.confirm_close,
+                    Some(super::CloseConfirm::ConfigFiles) if !s.config_files.dirty()
+                ) || matches!(
+                    s.confirm_close,
+                    Some(super::CloseConfirm::Memory) if !s.memory_editor.has_unsaved()
+                ) {
+                    s.confirm_close = None;
+                }
+                if !prefs.transcript_ready() {
+                    s.transcript_picker.set(None);
+                }
+                let editor_changed = prefs
+                    .memory
+                    .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
+                let mut config_changed = false;
+                if let Some(wake) = prefs.window_wake.clone() {
+                    config_changed = s.host_support.poll(&prefs, &wake, !s.closing);
+                    let capable = s.host_support.config_files(&prefs);
+                    config_changed |= s.config_files.poll(
+                        &prefs,
+                        &wake,
+                        capable
+                            && s.section == Section::ConfigFiles
+                            && s.confirm_close.is_none()
+                            && !s.closing,
+                    );
+                    if s.section == Section::ConfigFiles
+                        && (s.host_support.config_files_unsupported(&prefs)
+                            || prefs.backend.is_none())
+                        && !s.config_files.dirty()
+                    {
+                        s.section = Section::General;
+                        prefs.memory.show(true);
+                        config_changed = true;
+                    }
+                }
+                if updated {
+                    tx.set_title(crate::strings::with_locale(
+                        prefs.locale().unwrap_or_else(crate::strings::locale),
+                        || t("settings.title"),
+                    ));
+                }
+                let servers_support = s.servers_support(&prefs);
+                let status_changed = s.section == Section::OpenCode
+                    && s.confirm_close.is_none()
+                    && !s.closing
+                    && prefs.window_wake.clone().is_some_and(|wake| {
+                        prefs.show_opencode()
+                            | s.opencode
+                                .step_with_servers(&mut prefs, servers_support, &wake)
+                    });
+                let remote_changed = s.section == Section::Remote
+                    && s.confirm_close.is_none()
+                    && !s.closing
+                    && prefs
+                        .window_wake
+                        .as_ref()
+                        .is_some_and(|wake| s.remote.poll(&prefs, wake));
+                let info_changed = s.section == Section::Info
+                    && s.confirm_close.is_none()
+                    && !s.closing
+                    && prefs.window_wake.as_ref().is_some_and(|wake| {
+                        let changed = s.info.poll(&prefs, wake);
+                        #[cfg(mobile)]
+                        let changed = changed
+                            | s.info
+                                .poll_apk_open(&prefs, tx, |s: &mut Window| Some(&mut *s.info));
+                        changed
+                    });
+                let stats_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    let leave =
+                        s.section == Section::Stats && !super::super::stats::supported(&prefs);
+                    if leave {
+                        s.section = Section::General;
+                        prefs.memory.show(true);
+                    }
+                    s.stats.poll(
+                        prefs.provider_target.as_ref().filter(|_| prefs.can_retry()),
+                        s.section == Section::Stats && s.confirm_close.is_none() && !s.closing,
+                        &wake,
+                        now,
+                        tx,
+                    ) | leave
+                });
+                let missions_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.missions.poll(
+                        &mut prefs,
+                        &wake,
+                        s.section == Section::Missions && s.confirm_close.is_none() && !s.closing,
+                    )
+                });
+                let speech_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.speech.poll(
+                        &mut prefs,
+                        &wake,
+                        s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
+                    )
+                });
+                let data_profiles_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.data_profiles.poll(
+                        s.section == Section::General && s.confirm_close.is_none() && !s.closing,
+                        &wake,
+                    )
+                });
+                let leave_servers = s.section == Section::Servers
+                    && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
+                if leave_servers {
+                    s.servers.close();
+                    s.section = Section::General;
+                    prefs.memory.show(true);
+                }
+                let servers_changed = s.servers.poll(
+                    &mut prefs,
+                    s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,
+                ) | leave_servers;
+                let sidecars_changed = s.sidecars.poll(
+                    &mut prefs,
+                    s.section == Section::SideCars && s.confirm_close.is_none() && !s.closing,
+                );
+                drop(prefs);
+                if s.servers.take_opened() {
+                    s.request_close(tx);
+                }
+                let providers_changed =
+                    if s.section == Section::Providers && s.confirm_close.is_none() && !s.closing {
+                        let prefs = s.shared.borrow();
+                        let target = prefs.provider_target.as_ref().filter(|_| prefs.can_retry());
+                        s.providers.poll(
+                            target,
+                            now,
+                            prefs.window_wake.as_ref(),
+                            tx,
+                            true,
+                            |s: &mut Window| &mut *s.providers,
+                        )
+                    } else {
+                        s.providers.cancel_on_hide()
+                    };
+                gallery_connected
+                    | jump
+                    | updated
+                    | palette_settled
+                    | status_changed
+                    | remote_changed
+                    | info_changed
+                    | stats_changed
+                    | missions_changed
+                    | speech_changed
+                    | data_profiles_changed
+                    | servers_changed
+                    | sidecars_changed
+                    | notification_permission_changed
+                    | providers_changed
+                    | editor_changed
+                    | environment
+                    | config_changed
+                    | recording_ended
+            })
+        }),
+        on_key: Some(|s, event, tx| {
+            if event.key != rune::Key::Escape {
+                return false;
+            }
+            if tx.key_repeat() {
+                return true;
+            }
+            if s.confirm_close.take().is_some() {
+                s.cancel_close_main();
+            } else if s.narrow.close_picker_focus(tx) {
+            } else if s.pending_section.take().is_some() || s.general.dismiss_overlay() {
+            } else if event.mods == rune::Mods::default()
+                && s.section == Section::OpenCode
+                && s.opencode.dismiss_overlays()
+            {
+            } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
+            } else if s.memory_editor.shown() {
+                s.memory_editor.dismiss();
+            } else if s.section == Section::General
+                && (s.shared.borrow_mut().memory.dismiss_overlay()
+                    || s.data_profiles.dismiss_overlay())
+            {
+            } else if s.section == Section::Missions && s.missions.cancel_confirm() {
+            } else if s.section == Section::Voice && s.speech.cancel_overlays() {
+            } else if s.section == Section::Servers && s.servers.dismiss_overlay() {
+            } else {
+                let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
+                if !cancelled {
+                    s.request_close_from_input(tx);
+                }
+            }
+            true
+        }),
+        #[cfg(any(test, feature = "test-support"))]
+        scenes: &[
+            ("settings", |s| s.shared.borrow_mut().fixture()),
+            ("general", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::General;
+            }),
+            ("picker-open", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::General;
+                s.narrow.open_picker_for_gallery();
+            }),
+            ("conversation", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Conversation;
+            }),
+            ("hotkeys", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Shortcuts;
+            }),
+            ("notifications", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Notifications;
+            }),
+            ("voice", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Voice;
+            }),
+            ("remote", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Remote;
+            }),
+            ("servers", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_servers(crate::strings::locale());
+                s.servers.fixture();
+                s.section = Section::Servers;
+            }),
+            ("general-bench", |s| {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.fixture_servers(crate::strings::locale());
+                prefs.provider_target = Some(super::providers::Target::fixture_online());
+                prefs.memory.fixture_project_badges();
+                drop(prefs);
+                s.servers.fixture();
+                s.data_profiles.fixture_dev(false);
+                s.section = Section::General;
+            }),
+            ("general-profiles-open", |s| {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.fixture_servers(crate::strings::locale());
+                prefs.provider_target = Some(super::providers::Target::fixture_online());
+                prefs.memory.fixture_project_badges();
+                drop(prefs);
+                s.servers.fixture();
+                s.data_profiles.fixture_dev(true);
+                s.section = Section::General;
+            }),
+            ("opencode", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_opencode(crate::strings::locale());
+                s.section = Section::OpenCode;
+                s.opencode.fixture();
+            }),
+            ("providers", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Providers;
+            }),
+            ("missions", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Missions;
+            }),
+            ("stats", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Stats;
+            }),
+            ("advanced", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Advanced;
+            }),
+            ("info", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Info;
+            }),
+        ],
+        ..chrome::spec(t("settings.title"), Window::default, view)
+    }
+}
+
+pub(in crate::settings) fn focus(s: &mut Window, focused: bool, _: &mut rune::Tx) {
+    s.focused.set(focused);
+    if focused {
+        s.notification_permission.invalidate();
+        if let Some(wake) = &s.shared.borrow().window_wake {
+            wake();
+        }
+    }
+}
+
+pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
+    use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
+    close_secondary(SETTINGS_WINDOW_ID);
+    s.focused.set(false);
+    crate::platform::preferences_placement::closed();
+    {
+        let mut prefs = s.shared.borrow_mut();
+        prefs.hide_opencode();
+        prefs.show_speech(false);
+    }
+    s.speech.close();
+    if !s.retain_editor_on_native_close() {
+        s.close(crate::settings::warn_save_failed);
+        if let Some(request) = &s.close_request {
+            #[cfg(windows)]
+            request.preferences_guard.borrow_mut().take();
+            if let Some(exit) = request.close_main_after.take() {
+                request.close_main_now.set(Some(exit));
+                if let Some(wake) = &s.shared.borrow().main_wake {
+                    wake();
+                }
+            }
+        }
+    }
+}
+
+pub(in crate::settings) fn save_warning(locale: &&'static str, cx: &mut Cx<&'static str>) -> El {
+    settings_warning(locale, cx, "settings.preferenceSaveFailed")
+}
+
+#[cfg(windows)]
+pub(in crate::settings) fn quit_blocked(locale: &&'static str, cx: &mut Cx<&'static str>) -> El {
+    settings_warning(locale, cx, "rune.quitBlocked")
+}
+
+fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str) -> El {
+    use rune_theme_codenomad::Space;
+    crate::strings::with_locale(locale, || {
+        layout::render(cx, |_| {
+            col()
+                .full_width()
+                .full_height()
+                .reading_surface()
+                .pad(Space::Lg)
+                .separate(Space::Md)
+                .child(text(t(key)).role("alert"))
+                .child(layout::button_tx(
+                    t("alertDialog.actions.ok"),
+                    false,
+                    |_: &mut &str, tx| {
+                        tx.close_window();
+                    },
+                ))
+        })
+        .locale_direction(locale)
+    })
+}

@@ -1,0 +1,122 @@
+//! Programmed Missions ("calendars") inline detail (inside an expanded mission row)
+//! and run history. Mirrors Solid `MissionProgramming` (`mission-programming.tsx`):
+//! its toolbar (Barre 2) commands Pause/Resume, Stop programming, and Edit.
+use super::{
+    editor_view::editor_view,
+    summary::{
+        describe_criteria, describe_rule_trigger, format_epoch_ms, format_history_entry,
+        next_due_label_key, next_due_millis, primary_zone,
+    },
+};
+use crate::{
+    missions::{directory::Panel, view::Scoped},
+    strings::{locale, t},
+};
+use codenomad_client::missions::{CalendarLaunch, CalendarView};
+use rune::{El, Tx};
+use rune_theme_codenomad::{
+    document_reader::editor as modal, git_panel as theme, layout, missions as mtheme,
+};
+
+fn criteria_text(calendar: &CalendarView, loc: &str) -> String {
+    match &calendar.launch {
+        Some(CalendarLaunch::Criteria(policy)) => describe_criteria(policy, loc).join("; "),
+        Some(CalendarLaunch::Opaque(_)) | None => calendar
+            .rules
+            .iter()
+            .map(|rule| describe_rule_trigger(&rule.trigger, loc))
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
+}
+
+/// Inline programming detail rendered inside an expanded programmed mission row
+/// (mirrors Solid `MissionProgramming` inside `.mission-detail`).
+pub(crate) fn inline_detail<S: 'static>(
+    ui: &Panel,
+    calendar: &CalendarView,
+    owner: Scoped<S>,
+) -> El {
+    let loc = locale();
+    let busy = ui.calendars.busy_mutation();
+    let editing = ui
+        .calendars
+        .editor
+        .as_ref()
+        .is_some_and(|ed| ed.calendar_id == calendar.id);
+
+    let zone = primary_zone(calendar);
+    let criteria = criteria_text(calendar, loc);
+    let desired_state = t(if calendar.paused {
+        "missions.scheduleList.state.paused"
+    } else {
+        "missions.scheduleList.state.running"
+    });
+    let next_due = next_due_millis(calendar)
+        .map(|ms| format_epoch_ms(ms, loc, zone))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| t("missions.scheduleList.none").to_owned());
+    let launches = calendar
+        .last
+        .as_ref()
+        .and_then(|last| last.launches)
+        .unwrap_or(0)
+        .to_string();
+
+    let mut detail = mtheme::programming_section(t("missions.scheduling.title"))
+        .key("mission-calendar-detail")
+        .child(
+            mtheme::schedule_facts(&[
+                (t("missions.scheduling.when"), criteria.as_str()),
+                (t("missions.scheduleList.desired"), desired_state),
+                (t(next_due_label_key(calendar)), next_due.as_str()),
+                (t("missions.scheduleList.launched"), launches.as_str()),
+            ])
+            .key("mission-calendar-launch"),
+        );
+
+    if matches!(calendar.launch, Some(CalendarLaunch::Opaque(_))) {
+        detail = detail.child(theme::note(
+            t("missions.scheduling.retained.title"),
+            "status",
+        ));
+    }
+
+    if busy {
+        detail = detail.child(theme::note(
+            t("missions.control.mutation.pending"),
+            "status",
+        ));
+    } else if let Some(feedback) = ui.calendars.feedback {
+        detail = detail.child(theme::note(t(feedback), "alert").key("mission-calendar-feedback"));
+    }
+
+    if editing && let Some(editor) = ui.calendars.editor.as_ref() {
+        detail = detail.child(editor_view(editor, busy || ui.briefs.mode.is_some(), owner));
+    }
+    let runs: Vec<String> = calendar
+        .history()
+        .iter()
+        .rev()
+        .map(|entry| format_history_entry(entry, loc, zone))
+        .collect();
+    detail.child(mtheme::past_runs_section(
+        t("missionsPanel.pastRuns"),
+        t("missionsPanel.schedule.noRuns"),
+        &runs,
+    ))
+}
+
+pub(crate) fn delete_confirmation<S: 'static>(
+    panel: &Panel,
+    on_confirm: fn(&mut S, bool, &mut Tx),
+) -> Option<El> {
+    let _ = panel.calendars.pending_delete()?;
+    Some(modal::confirmation(
+        layout::dark(),
+        t("missions.scheduling.stopConfirm"),
+        t("missions.control.cancel"),
+        t("missions.scheduling.stop"),
+        on_confirm,
+    ))
+}

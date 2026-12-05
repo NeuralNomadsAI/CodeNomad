@@ -41,7 +41,7 @@ This is **not in-flight failover**. It neither retries failed requests nor repla
 
 1. Choose **Manage models** beside a model provider.
 2. Search by name/ID and change visibility; **Show all** and **Hide all** affect that provider's selector list. Drag across the checkboxes to change several models at once.
-3. In a conversation's **Model** selector, use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering.
+3. In a conversation's **Model** selector, search by model name, provider name or `provider_id/model_id`, and use **Add to favorites** or **Remove from favorites**; **Show all models** leaves favorites-only filtering. While a search query is entered, the favorites-only toggle is disabled (clear the search to switch it) and the current model remains shown.
 4. Use **Thinking** in the composer for variants the selected model exposes.
 
 Visibility and favorites organize CodeNomad's selectors; they do not uninstall models, remove credentials or prevent other OpenCode clients from using them. Thinking selects a model variant for subsequent sends, not the visibility of reasoning already in the transcript. Restore hidden models with **Manage models → Show all**.

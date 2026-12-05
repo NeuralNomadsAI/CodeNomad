@@ -1,0 +1,390 @@
+use super::*;
+
+#[cfg(test)]
+#[test]
+fn loopback_requires_an_explicit_http_scheme_and_literal_host() {
+    for host in ["localhost", "127.0.0.1", "[::1]", "127.1", "0.0.0.0"] {
+        assert!(is_loopback_http_url(&format!(
+            "http://{host}:9200/a%2Fb?mode=1#target"
+        )));
+    }
+    assert!(is_loopback_http_url(" http://127.0.0.1:8123/view "));
+    for raw in [
+        "https://127.0.0.1.example.org/",
+        "//localhost:8080/",
+        "http:localhost:8123/",
+        "mailto:local@example.org",
+        "http://alice:demo@localhost:8123/",
+        "http://alice@127.0.0.1:8123/",
+        "https://:demo@[::1]:8123/",
+        "http://@localhost:8123/",
+        "http://:@localhost:8123/",
+        "http://127.0.0.1:8123/ok\ncmd",
+        "http://127.0.0.1:8123/ok\tcmd",
+        "http://127.0.0.1:8123\\@evil.example/",
+    ] {
+        assert!(!is_loopback_http_url(raw), "{raw:?}");
+    }
+    for rejected in [
+        "http:localhost:8123/",
+        "http://alice:demo@localhost:8123/",
+        "http://@localhost:8123/",
+        "http://127.0.0.1:8123/ok\ncmd",
+        "http://127.0.0.1:8123\\@evil.example/",
+    ] {
+        assert!(external_http_url(rejected).is_none(), "{rejected:?}");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn session_cookie_helper_validates_tokens_and_formats_uuid_v4() {
+    let id = random_uuid_v4().unwrap();
+    assert_eq!(id.len(), 36);
+    assert_eq!(&id[14..15], "4");
+    assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
+    assert!(
+        id.bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+    );
+    assert!(Http::with_session_cookie("http://127.0.0.1:9/", "", "abc").is_err());
+    assert!(Http::with_session_cookie("http://127.0.0.1:9/", "name;bad", "abc").is_err());
+    assert!(Http::with_session_cookie("http://127.0.0.1:9/", "codenomad_session", "a;b").is_err());
+    assert!(Http::with_session_cookie("http://127.0.0.1:9/", "codenomad_session", "a\nb").is_err());
+    assert!(Http::with_session_cookie("http://example.com/", "codenomad_session", "abc").is_err());
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let other_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other_port = other_listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            req
+        });
+        let other_server = std::thread::spawn(move || {
+            let (mut stream, _) = other_listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nSet-Cookie: foreign=1; Path=/\r\nContent-Length: 2\r\n\r\nok",
+            );
+            req
+        });
+        let http = Http::with_session_cookie(
+            &format!("http://127.0.0.1:{port}"),
+            "codenomad_session_42",
+            "renewed_cookie_value_1234567890123456789012",
+        )
+        .unwrap();
+        assert_eq!(
+            http.cookies_for(&format!("http://127.0.0.1:{port}/sidecars/docs/")),
+            vec![(
+                "codenomad_session_42".to_owned(),
+                "renewed_cookie_value_1234567890123456789012".to_owned()
+            )]
+        );
+        assert!(
+            http.cookies_for(&format!("http://127.0.0.1:{other_port}/sidecars/docs/"))
+                .is_empty()
+        );
+        assert_eq!(
+            http.session_cookie(&format!("http://127.0.0.1:{port}/"), "codenomad_session_42")
+                .as_deref(),
+            Some("renewed_cookie_value_1234567890123456789012")
+        );
+        assert_eq!(
+            http.session_cookie(
+                &format!("http://127.0.0.1:{other_port}/"),
+                "codenomad_session_42"
+            ),
+            None
+        );
+        assert_eq!(
+            http.session_cookie("http://example.com:3000/", "codenomad_session_42"),
+            None
+        );
+        let res = http
+            .get(format!("http://127.0.0.1:{port}/api/meta"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let raw = server.join().unwrap();
+        assert!(
+            raw.to_ascii_lowercase().contains(
+                "cookie: codenomad_session_42=renewed_cookie_value_1234567890123456789012"
+            ),
+            "missing session cookie in request: {raw}"
+        );
+        let other_res = http
+            .get(format!("http://127.0.0.1:{other_port}/api/meta"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(other_res.status(), 200);
+        let other_raw = other_server.join().unwrap();
+        assert!(
+            !other_raw.to_ascii_lowercase().contains("cookie:"),
+            "cookie leaked to another loopback port: {other_raw}"
+        );
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn watched_streams_cannot_evict_and_stale_capability_generation_is_discarded() {
+    let http = Http::new().unwrap();
+    let (gen0, seq0, _) = http.begin_meta_probe();
+    assert!(http.observe_capabilities_at(gen0, seq0, true, true));
+    assert!(http.supports_atomic_settings_patches());
+    // Out-of-order probe in the same drop generation cannot re-enable atomic patches after downgrade.
+    let (gen_same, seq_old, _) = http.begin_meta_probe();
+    let (gen_same2, seq_new, _) = http.begin_meta_probe();
+    assert!(http.observe_capabilities_at(gen_same2, seq_new, true, false));
+    assert!(!http.supports_atomic_settings_patches());
+    assert!(!http.observe_capabilities_at(gen_same, seq_old, true, true));
+    assert!(!http.supports_atomic_settings_patches());
+    let (gen_re, seq_re, _) = http.begin_meta_probe();
+    assert!(http.observe_capabilities_at(gen_re, seq_re, true, true));
+    assert!(http.supports_atomic_settings_patches());
+    let guard_a = http.track_stream("stream-a");
+    let guard_b = http.track_stream("stream-b");
+    let watch_a = http.watch_drops(&["stream-a".to_owned()]);
+    let watch_healthy = http.watch_drops(&["stream-healthy".to_owned()]);
+    // Closing one of two open streams keeps attestation valid; closing the last open stream
+    // (even voluntarily during SSE handoff) bumps drop_generation and revokes attestation.
+    assert!(guard_a.try_mark_open(&http, true));
+    assert!(guard_b.try_mark_open(&http, true));
+    guard_b.close_and_revoke(&http, true, false);
+    assert!(http.supports_atomic_settings_patches());
+    assert!(!http.needs_capability_recheck());
+    // Start a probe with an admissible sequence (>= seq_re) right before the last stream drops.
+    let (gen_before_drop, seq_before_drop, _) = http.begin_meta_probe();
+    guard_a.close_and_revoke(&http, true, false);
+    let gen_after_drop = http.drop_generation();
+    assert_ne!(gen_after_drop, gen_before_drop);
+    assert!(!http.supports_atomic_settings_patches());
+    assert!(http.needs_capability_recheck());
+    // A probe started before the generation bump must be rejected by both CAS gates solely on
+    // generation mismatch without mutating drop_generation or setting server_identity_mismatch.
+    assert!(!http.revoke_server_attestation_at(gen_before_drop, seq_before_drop));
+    assert!(!http.record_server_identity_mismatch(gen_before_drop, seq_before_drop));
+    assert_eq!(http.drop_generation(), gen_after_drop);
+    assert!(!http.server_identity_mismatch());
+    http.record_transport_drop("stream-a", false);
+    assert_eq!(http.transport_drops("stream-a"), 1);
+    // Repeated failed SSE reconnect attempts (was_open=false while already in outage) must not
+    // keep incrementing transport_drops and starving slow HTTP revalidation reads during flush().
+    http.record_transport_drop("stream-a", false);
+    http.record_transport_drop("stream-a", false);
+    assert_eq!(http.transport_drops("stream-a"), 1);
+    http.mark_stream_opened("stream-a");
+    http.record_transport_drop("stream-a", true);
+    assert_eq!(http.transport_drops("stream-a"), 2);
+    // A delayed /api/meta response started at gen0 cannot re-enable atomic mode or set identity mismatch after the drop.
+    assert!(!http.observe_capabilities_at(gen0, seq0, true, true));
+    assert!(!http.record_server_identity_mismatch(gen0, seq0));
+    assert!(!http.server_identity_mismatch());
+    assert!(!http.supports_atomic_settings_patches());
+    assert!(http.needs_capability_recheck());
+    // A stale mismatch from an older probe sequence cannot revoke a newer confirmed attestation.
+    let (gen_cur, seq_stale, _) = http.begin_meta_probe();
+    let (gen_cur2, seq_fresh, drop_epoch_fresh) = http.begin_meta_probe();
+    assert!(http.has_unattested_stream_drop());
+    assert!(http.observe_capabilities_at(gen_cur2, seq_fresh, true, true));
+    http.mark_drop_epoch_attested(drop_epoch_fresh);
+    assert!(!http.has_unattested_stream_drop());
+    assert!(!http.revoke_server_attestation_at(gen_cur, seq_stale));
+    assert!(!http.record_server_identity_mismatch(gen_cur, seq_stale));
+    assert!(!http.server_identity_mismatch());
+    assert!(http.supports_atomic_settings_patches());
+    assert!(!http.needs_capability_recheck());
+    drop((guard_a, guard_b));
+    // Filling past MAX_TRACKED_DROPS never evicts watched stream-a.
+    let mut guards = Vec::new();
+    for i in 0..MAX_TRACKED_DROPS {
+        guards.push(http.track_stream(&format!("stream-other-{i}")));
+    }
+    assert_eq!(http.transport_drops_sum(&["stream-a".to_owned()]), 2);
+    // Once stream-a is unwatched and evicted, healthy streams stay at 0 drops with no false positive.
+    drop(watch_a);
+    let _extra = http.track_stream("stream-extra");
+    assert_eq!(http.transport_drops_sum(&["stream-healthy".to_owned()]), 0);
+    drop((guards, watch_healthy));
+}
+
+#[cfg(test)]
+#[test]
+fn archived_flags_ignore_unarchived_volume_and_preserve_archived_rows() {
+    let http = Http::new().unwrap();
+    let read = http.begin_session_archive_read();
+    let bulk_unarchived = (0..5_000).map(|i| (format!("active-{i}"), false));
+    http.record_archived_flags("ws", &read, bulk_unarchived);
+    http.record_archived_flags("ws", &read, [("archived-late".into(), true)]);
+    assert!(http.is_session_archived("ws", "archived-late"));
+    http.record_archived_flags("ws", &read, [("archived-late".into(), false)]);
+    assert!(!http.is_session_archived("ws", "archived-late"));
+}
+
+#[cfg(test)]
+#[test]
+fn session_children_cap_update_rename_and_recursive_remove() {
+    let http = Http::new().unwrap();
+    let initial: Vec<ChildSession> = (0..MAX_CHILD_SESSIONS)
+        .map(|i| ChildSession {
+            id: format!("c-{i}"),
+            title: format!("Child {i}"),
+            parent_id: if i == 0 {
+                "root".into()
+            } else if i == 1 {
+                "c-0".into()
+            } else {
+                "bulk".into()
+            },
+            updated: i as u64,
+        })
+        .collect();
+    http.record_session_children("ws", initial);
+    // At the MAX_CHILD_SESSIONS cap, brand-new children are skipped, but existing known children still update.
+    http.record_session_children(
+        "ws",
+        [
+            ChildSession {
+                id: "overflow".into(),
+                title: "Should Skip".into(),
+                parent_id: "root".into(),
+                updated: 9999,
+            },
+            ChildSession {
+                id: "c-0".into(),
+                title: "Updated Root Child".into(),
+                parent_id: "root".into(),
+                updated: 5000,
+            },
+        ],
+    );
+    let root_kids = http.session_children("ws", "root");
+    assert_eq!(root_kids.len(), 1);
+    assert_eq!(root_kids[0].id, "c-0");
+    assert_eq!(root_kids[0].title, "Updated Root Child");
+    assert_eq!(root_kids[0].updated, 5000);
+
+    http.rename_session_node("ws", "c-0", "Renamed Child");
+    assert_eq!(
+        http.session_children("ws", "root")[0].title,
+        "Renamed Child"
+    );
+    assert_eq!(http.session_children("ws", "c-0").len(), 1);
+
+    // Removing c-0 recursively prunes its grandchild bucket `c-0 -> [c-1]`.
+    http.remove_session_node("ws", "c-0");
+    assert!(http.session_children("ws", "root").is_empty());
+    assert!(http.session_children("ws", "c-0").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn archived_flags_do_not_fill_capacity_with_unarchived_sessions() {
+    let http = Http::new().unwrap();
+    let read = http.begin_session_archive_read();
+    // Simulate >11k unarchived subsessions followed by archived roots: unarchived rows must not
+    // consume slots or prevent recording archived flags.
+    let active_batch: Vec<(String, bool)> = (0..12_000)
+        .map(|i| (format!("ses_sub_{i}"), false))
+        .collect();
+    http.record_archived_flags("ws", &read, active_batch);
+    http.record_archived_flags(
+        "ws",
+        &read,
+        [
+            ("ses_arch_1".to_owned(), true),
+            ("ses_arch_2".to_owned(), true),
+        ],
+    );
+    assert!(http.is_session_archived("ws", "ses_arch_1"));
+    assert!(http.is_session_archived("ws", "ses_arch_2"));
+    assert!(!http.is_session_archived("ws", "ses_sub_0"));
+    // Unarchiving clears the stored flag cleanly.
+    http.record_archived_flags("ws", &read, [("ses_arch_1".to_owned(), false)]);
+    assert!(!http.is_session_archived("ws", "ses_arch_1"));
+    assert!(http.is_session_archived("ws", "ses_arch_2"));
+}
+
+#[cfg(test)]
+#[test]
+fn an_older_archive_read_cannot_revert_a_restore_or_a_new_catalogue_observation() {
+    let http = Http::new().unwrap();
+    let inventory = http.begin_session_archive_read();
+    http.set_session_archived_flag("ws", "id", false);
+    http.record_archived_flags(
+        "ws",
+        &inventory,
+        [("id".into(), true), ("unseen".into(), true)],
+    );
+    assert!(!http.is_session_archived("ws", "id"));
+    assert!(http.is_session_archived("ws", "unseen"));
+
+    let search = http.begin_session_archive_read();
+    let latest = http.begin_session_archive_read();
+    http.record_archived_flags("ws", &latest, [("id".into(), true)]);
+    drop(latest);
+    http.record_archived_flags("ws", &search, [("id".into(), false)]);
+    assert!(http.is_session_archived("ws", "id"));
+}
+
+#[cfg(test)]
+#[test]
+fn session_meta_records_directory_and_updated_and_clears_on_remove() {
+    let http = Http::new().unwrap();
+    http.record_session_meta(
+        "ws",
+        [
+            ("root".to_owned(), "D:/repo".to_owned(), 1_000),
+            ("child".to_owned(), "D:/repo-wt".to_owned(), 2_000),
+        ],
+    );
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "child".into(),
+            title: "Child".into(),
+            parent_id: "root".into(),
+            updated: 2_000,
+        }],
+    );
+    assert_eq!(
+        http.session_directory("ws", "root").as_deref(),
+        Some("D:/repo")
+    );
+    assert_eq!(http.session_updated("ws", "root"), 1_000);
+    assert_eq!(
+        http.session_directory("ws", "child").as_deref(),
+        Some("D:/repo-wt")
+    );
+    // Subsequent updates refresh directory and advance updated timestamp.
+    http.record_session_meta(
+        "ws",
+        [("root".to_owned(), "D:/repo-moved".to_owned(), 1_500)],
+    );
+    assert_eq!(
+        http.session_directory("ws", "root").as_deref(),
+        Some("D:/repo-moved")
+    );
+    assert_eq!(http.session_updated("ws", "root"), 1_500);
+    // Removing root prunes metadata for root and its child.
+    http.remove_session_node("ws", "root");
+    assert!(http.session_directory("ws", "root").is_none());
+    assert_eq!(http.session_updated("ws", "root"), 0);
+    assert!(http.session_directory("ws", "child").is_none());
+}

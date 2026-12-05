@@ -1,0 +1,636 @@
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Json,
+    extract::{Path, Request, State},
+    http::{StatusCode as Status, header},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    EXPECTED_SERVER, Generation, PROOF,
+    credentials::{
+        Credential, Destination, Secret, Ssh, credentials_path, erase_credential, normalize, profile,
+        read_credential_file, saved_origin,
+    },
+    deny, enabled, guard, id_ok, proof, refused, ssh,
+    upstream::{
+        attest_before_credentials, auth_status, is_tls_error, login, remote_metadata, server_id,
+        settle_reused_connection, transport_failure, verified_destination, verify_forward,
+    },
+};
+use crate::{Shared, auth::Principal};
+
+pub(super) fn ssh_failure(error: ssh::Error) -> Response {
+    let status = match error {
+        ssh::Error::Identity => Status::NOT_FOUND,
+        ssh::Error::Credentials => Status::CONFLICT,
+        _ => Status::BAD_GATEWAY,
+    };
+    endpoint_error(status, error.code())
+}
+
+pub(super) fn endpoint_error(status: Status, code: &str) -> Response {
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(json!({"error":code}))).into_response()
+}
+
+pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    let Some(p) = proof(request.headers()) else { return refused() };
+    let principal = request.extensions().get::<Principal>().unwrap();
+    let observe = async {
+        if !id_ok(&id) {
+            return None;
+        }
+        let lane = app.previews.owners.lane(&id);
+        let dest = saved_origin(&app, &id)?;
+        let admitted = lane.admit(&dest)?;
+        let _serialized = lane.serial.lock().await;
+        if p != "bootstrap" {
+            app.previews.owners.exact(&app, &id, p)?;
+        }
+        let (observed, credential) = profile(&app, &id)?;
+        if observed != dest {
+            return None;
+        }
+        if credential.unbound_ssh(&dest) {
+            return Some(ssh_failure(ssh::Error::Credentials));
+        }
+        let current = || {
+            !admitted.is_cancelled()
+                && enabled(&app)
+                && !app.previews.owners.closed.is_cancelled()
+                && profile(&app, &id)
+                    .is_some_and(|(current, saved)| current == dest && saved.digest() == credential.digest())
+        };
+        if !current() {
+            return None;
+        }
+        let action = async {
+            let forward = app.previews.owners.forward(&id, &dest)?;
+            let _trial = app.previews.owners.trial(&id, &forward);
+            verify_forward(&app, &id, &dest, &credential, &forward).await?;
+            let client = verified_destination(
+                &app,
+                &dest,
+                forward.as_deref(),
+                credential.server_id.as_deref(),
+                &credential,
+                true,
+            )
+            .await?;
+            if !current() {
+                return Err(ssh::Error::Identity);
+            }
+            let old = app
+                .previews
+                .owners
+                .generations
+                .lock()
+                .unwrap()
+                .get(&id)
+                .filter(|live| live.identity == credential.digest())
+                .cloned();
+            let mut cookie =
+                old.as_ref().and_then(|live| live.cookie.lock().unwrap().clone()).or_else(|| credential.cookie());
+            let mut meta = remote_metadata(&client, &dest, &credential, &cookie).await;
+            if !credential.legacy_identity
+                && meta == Err(ssh::Error::Credentials)
+                && current()
+                && let Secret::Password { username, password, .. } = &credential.secret
+            {
+                if dest.ssh.is_none()
+                    && let Some(server) = &credential.server_id
+                {
+                    attest_before_credentials(&client, &dest, server).await?;
+                }
+                cookie = Some(login(&client, &dest.origin, username, password, credential.server_id.as_deref()).await?);
+                meta = remote_metadata(&client, &dest, &credential, &cookie).await;
+            }
+            let meta = meta?;
+            if let Some(expected) = &credential.server_id
+                && server_id(&meta)? != expected
+            {
+                let _ = app.previews.owners.retire(&id);
+                return Err(ssh::Error::Identity);
+            }
+            if !current() || principal.0.is_cancelled() {
+                return Err(ssh::Error::Identity);
+            }
+            let owner = publish_generation(&app, &id, dest.clone(), &credential, &meta, cookie, forward)?;
+            Ok(([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(meta)).into_response())
+        };
+        tokio::select! {
+            biased;
+            _ = admitted.cancelled() => None,
+            result = action => Some(result.unwrap_or_else(ssh_failure)),
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => refused(),
+        r = tokio::time::timeout(Duration::from_secs(45), observe) => r.ok().flatten().unwrap_or_else(refused),
+    }
+}
+
+fn publish_generation(
+    app: &Shared,
+    id: &str,
+    dest: Destination,
+    credential: &Credential,
+    meta: &Value,
+    cookie: Option<String>,
+    forward: Option<Arc<ssh::Tunnel>>,
+) -> Result<Arc<Generation>, ssh::Error> {
+    let server = server_id(meta)?;
+    let identity = credential.digest();
+    let mut live = app.previews.owners.generations.lock().unwrap();
+    if app.previews.owners.closed.is_cancelled() || !enabled(app) || saved_origin(app, id).as_ref() != Some(&dest) {
+        return Err(ssh::Error::Identity);
+    }
+    if let Some(g) = live.get(id).filter(|g| g.destination() == dest) {
+        if g.server != server {
+            let old_identity = g.identity;
+            drop(live);
+            let _ = app.previews.owners.retire(id);
+            let _ = erase_credential(app, id, Some(&old_identity));
+            return Err(ssh::Error::Identity);
+        }
+        if g.identity == identity && g.current(app) {
+            *g.cookie.lock().unwrap() = cookie;
+            *g.forward.lock().unwrap() = forward;
+            return Ok(g.clone());
+        }
+    }
+    let mut entropy = [0_u8; 32];
+    getrandom::fill(&mut entropy).map_err(|_| ssh::Error::Network)?;
+    let signal = CancellationToken::new();
+    let g = Arc::new(Generation {
+        id: id.to_owned(),
+        origin: dest.origin,
+        skip_tls: dest.skip,
+        proof: URL_SAFE_NO_PAD.encode(entropy),
+        identity,
+        server: server.to_owned(),
+        transfers: Mutex::new(signal.child_token()),
+        signal,
+        cookie: Mutex::new(cookie),
+        ssh: dest.ssh,
+        forward: Mutex::new(forward),
+    });
+    if let Some(prior) = live.insert(id.to_owned(), g.clone()) {
+        prior.signal.cancel();
+    }
+    Ok(g)
+}
+
+pub(super) async fn forget(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    if !id_ok(&id) {
+        return refused();
+    }
+    let lane = app.previews.owners.lane(&id);
+    let _revoked = lane.forget();
+    let _ = app.previews.owners.retire(&id);
+    let _serialized = lane.serial.lock().await;
+    let _ = app.previews.owners.retire(&id);
+    if !guard(&app, &request) {
+        return deny();
+    }
+    if erase_credential(&app, &id, None).is_err() {
+        return refused();
+    }
+    let forwards: Vec<_> = app
+        .previews
+        .owners
+        .closing_tunnels
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(owner, _)| owner == &id)
+        .map(|(_, forward)| forward.clone())
+        .collect();
+    if tokio::time::timeout(Duration::from_secs(5), async {
+        futures_util::future::join_all(forwards.iter().map(|forward| forward.closed())).await;
+    })
+    .await
+    .is_err()
+    {
+        return endpoint_error(Status::BAD_GATEWAY, "unreachable");
+    }
+    Json(json!({"ok":true})).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeRequest {
+    base_url: String,
+    #[serde(default)]
+    skip_tls_verify: bool,
+}
+
+pub(super) async fn probe(State(app): State<Shared>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    let principal = request.extensions().get::<Principal>().unwrap().0.clone();
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), 16 * 1024).await else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "Invalid request" }))).into_response();
+    };
+    let Ok(body) = serde_json::from_slice::<ProbeRequest>(&bytes) else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "Invalid request" }))).into_response();
+    };
+    let Some(origin) = normalize(body.base_url.trim()) else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "invalid" }))).into_response();
+    };
+    let normalized = origin.origin().ascii_serialization();
+    let skip = body.skip_tls_verify;
+    let Ok(client) = super::super::proxy::pinned_client(&app, &origin, skip, true).await else {
+        return Json(json!({
+            "ok": false,
+            "reachable": false,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "unreachable"
+        }))
+        .into_response();
+    };
+    let Some(url) = origin.join("/api/auth/status").ok() else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "invalid" }))).into_response();
+    };
+    let fut = client.get(url).header(header::ACCEPT, "application/json").timeout(Duration::from_secs(8)).send();
+    let response = tokio::select! {
+        biased;
+        () = principal.cancelled() => return refused(),
+        res = fut => res,
+    };
+    let response = match response {
+        Ok(resp) => resp,
+        Err(err) => {
+            let code = if !skip && is_tls_error(&err) { "tls_error" } else { "unreachable" };
+            return Json(json!({
+                "ok": false,
+                "reachable": false,
+                "normalizedUrl": normalized,
+                "skipTlsVerify": skip,
+                "requiresAuth": false,
+                "authenticated": false,
+                "errorCode": code
+            }))
+            .into_response();
+        }
+    };
+    if !response.status().is_success() {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "error": format!("Remote server returned HTTP {}", response.status().as_u16()),
+            "errorCode": "http_error"
+        }))
+        .into_response();
+    }
+    let Some(payload) = crate::opencode::read_json(response, 16 * 1024).await.ok() else {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "invalid_server"
+        }))
+        .into_response();
+    };
+    let Some(authenticated) = payload["authenticated"].as_bool() else {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "invalid_server"
+        }))
+        .into_response();
+    };
+    Json(json!({
+        "ok": true,
+        "reachable": true,
+        "normalizedUrl": normalized,
+        "skipTlsVerify": skip,
+        "requiresAuth": !authenticated,
+        "authenticated": authenticated
+    }))
+    .into_response()
+}
+
+pub(super) async fn ssh_hosts(State(app): State<Shared>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    let hosts = tokio::task::spawn_blocking(ssh::hosts).await.unwrap_or_default();
+    Json(json!({ "hosts": hosts })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Connect {
+    username: Option<String>,
+    password: Option<String>,
+    pairing_link: Option<String>,
+    expected: Option<Expected>,
+    expected_server_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Expected {
+    base_url: String,
+    skip_tls_verify: bool,
+    ssh: Option<Ssh>,
+}
+
+impl Expected {
+    fn matches(&self, dest: &Destination) -> bool {
+        normalize(&self.base_url).as_ref() == Some(&dest.origin)
+            && self.skip_tls_verify == dest.skip
+            && self.ssh.as_ref().map(|ssh| &ssh.host) == dest.ssh.as_ref()
+    }
+}
+
+pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    let request_proof = if request.headers().contains_key(PROOF) {
+        let Some(p) = proof(request.headers()) else { return refused() };
+        Some(p.to_owned())
+    } else {
+        None
+    };
+    if !id_ok(&id) || !enabled(&app) {
+        return refused();
+    }
+    let Some(dest) = saved_origin(&app, &id) else { return refused() };
+    let lane = app.previews.owners.lane(&id);
+    let Some(admitted) = lane.admit(&dest) else { return refused() };
+    let principal = request.extensions().get::<Principal>().unwrap().0.clone();
+    let action = async {
+        let body = axum::body::to_bytes(request.into_body(), 24 * 1024).await.ok()?;
+        let body: Connect = serde_json::from_slice(&body).ok()?;
+        let _write = lane.serial.lock().await;
+        if request_proof
+            .as_deref()
+            .is_some_and(|p| p != "bootstrap" && app.previews.owners.exact(&app, &id, p).is_none())
+        {
+            return None;
+        }
+        let (observed, saved) = profile(&app, &id)?;
+        if observed != dest || admitted.is_cancelled() || !enabled(&app) || app.previews.owners.closed.is_cancelled() {
+            return None;
+        }
+        if body.expected.as_ref().is_some_and(|expected| !expected.matches(&dest)) {
+            return Some(endpoint_error(Status::NOT_FOUND, "unknown_server"));
+        }
+        let origin = &dest.origin;
+        let (login_input, pairing) = match (body.username, body.password, body.pairing_link) {
+            (None, None, Some(link)) if origin.scheme() == "https" && !dest.skip => {
+                let marker = format!("{}/remote-pair#", origin.origin().ascii_serialization());
+                let Some(code) = link.strip_prefix(&marker).filter(|code| {
+                    code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                }) else {
+                    return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
+                };
+                (None, Some(code.to_owned()))
+            }
+            (Some(username), Some(password), None)
+                if !username.is_empty() && username.len() <= 1024 && !password.is_empty() && password.len() <= 8192 =>
+            {
+                (Some((username, password)), None)
+            }
+            (None, None, None) => (None, None),
+            _ => return Some(endpoint_error(Status::BAD_REQUEST, "invalid")),
+        };
+        if body.expected_server_id.as_ref().is_some_and(|requested| {
+            saved.server_id.as_ref().is_some_and(|saved| requested != saved) || saved.unbound_ssh(&dest)
+        }) {
+            return Some(ssh_failure(ssh::Error::Identity));
+        }
+        if login_input.is_none() && pairing.is_none() && saved.unbound_ssh(&dest) {
+            return Some(ssh_failure(ssh::Error::Credentials));
+        }
+        let forward = match app.previews.owners.forward(&id, &dest) {
+            Ok(forward) => forward,
+            Err(error) => return Some(ssh_failure(error)),
+        };
+        let mut trial = app.previews.owners.trial(&id, &forward);
+        let target_identity = saved.server_id.clone().or_else(|| body.expected_server_id.clone());
+        let mut legacy_session_valid = false;
+        let client =
+            match verified_destination(&app, &dest, forward.as_deref(), target_identity.as_deref(), &saved, true).await
+            {
+                Ok(client) => {
+                    legacy_session_valid = saved.legacy_identity
+                        && saved.server_id.is_some()
+                        && saved.ssh_key.is_some()
+                        && forward.is_some();
+                    client
+                }
+                Err(ssh::Error::Credentials)
+                    if saved.legacy_identity && (login_input.is_some() || pairing.is_some()) && forward.is_some() =>
+                {
+                    let forward = forward.as_deref()?;
+                    match forward.attach_once(super::super::proxy::client_builder(dest.skip, true).await).await {
+                        Ok(client) => client,
+                        Err(error) => return Some(ssh_failure(error)),
+                    }
+                }
+                Err(error) if forward.is_some() => return Some(ssh_failure(error)),
+                Err(_) => return Some(endpoint_error(Status::BAD_GATEWAY, "unreachable")),
+            };
+        let current = || {
+            !admitted.is_cancelled()
+                && saved_origin(&app, &id).as_ref() == Some(&dest)
+                && enabled(&app)
+                && !app.previews.owners.closed.is_cancelled()
+                && forward.as_ref().is_none_or(|forward| !forward.failed())
+                && !principal.is_cancelled()
+        };
+        if !current() {
+            return None;
+        }
+        let known_recovery = match verify_forward(&app, &id, &dest, &saved, &forward).await {
+            Ok(()) => false,
+            Err(ssh::Error::Credentials) if login_input.is_some() || pairing.is_some() => true,
+            Err(error) => return Some(ssh_failure(error)),
+        };
+        if !current() {
+            return None;
+        }
+        let restore_password = login_input.is_none() && pairing.is_none();
+        let secret = match (login_input, pairing) {
+            (None, Some(code)) => {
+                let request = client
+                    .post(origin.join("/api/remote-control/server-pair").ok()?)
+                    .header("x-codenomad-server-pairing", "1")
+                    .json(&json!({"code":code,"hostName":"CodeNomad"}))
+                    .timeout(Duration::from_secs(8));
+                let request =
+                    if let Some(server) = &target_identity { request.header(EXPECTED_SERVER, server) } else { request };
+                let response = match request.send().await {
+                    Ok(response) => response,
+                    Err(error) => return Some(ssh_failure(transport_failure(error))),
+                };
+                if !response.status().is_success() {
+                    let code = match response.status() {
+                        Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED => "pairing_unavailable",
+                        Status::TOO_MANY_REQUESTS => "pairing_rate_limited",
+                        _ => "pairing_expired",
+                    };
+                    return Some(endpoint_error(Status::CONFLICT, code));
+                }
+                let receipt = crate::opencode::read_json(response, 16 * 1024).await.ok()?;
+                settle_reused_connection().await;
+                let cookie = receipt["credential"].as_str().filter(|s| super::sound_proof(s))?;
+                Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) }
+            }
+            (Some(_), None) if legacy_session_valid => saved.secret,
+            (Some((username, password)), None) => {
+                let cookie = match login(&client, origin, &username, &password, target_identity.as_deref()).await {
+                    Ok(cookie) => cookie,
+                    Err(error) => return Some(ssh_failure(error)),
+                };
+                Secret::Password { username, password, cookie: Some(cookie) }
+            }
+            (None, None) => saved.secret,
+            _ => return None,
+        };
+        let mut credential = Credential {
+            origin: dest.scope(),
+            skip_tls_verify: dest.skip,
+            server_id: target_identity.clone(),
+            ssh_key: forward.as_deref().and_then(ssh::Tunnel::host_key).map(|key| URL_SAFE_NO_PAD.encode(key)),
+            legacy_identity: saved.legacy_identity,
+            secret,
+        };
+        let mut authenticated = auth_status(&client, &dest, &credential).await;
+        if restore_password
+            && !credential.legacy_identity
+            && authenticated == Ok(false)
+            && current()
+            && let Secret::Password { username, password, cookie } = &mut credential.secret
+        {
+            *cookie = match login(&client, origin, username, password, target_identity.as_deref()).await {
+                Ok(cookie) => Some(cookie),
+                Err(error) => return Some(ssh_failure(error)),
+            };
+            if current() {
+                authenticated = auth_status(&client, &dest, &credential).await;
+            }
+        }
+        match authenticated {
+            Ok(true) => {}
+            Ok(false) => return Some(ssh_failure(ssh::Error::Credentials)),
+            Err(error) => return Some(ssh_failure(error)),
+        }
+        if !current() {
+            return None;
+        }
+        let meta = if body.expected.is_some()
+            || body.expected_server_id.is_some()
+            || known_recovery
+            || dest.ssh.is_some() && !matches!(credential.secret, Secret::None)
+        {
+            match remote_metadata(&client, &dest, &credential, &credential.cookie()).await {
+                Ok(meta)
+                    if server_id(&meta)
+                        .is_ok_and(|id| target_identity.as_deref().is_none_or(|expected| id == expected)) =>
+                {
+                    Some(meta)
+                }
+                Ok(_) => return Some(ssh_failure(ssh::Error::Identity)),
+                Err(error) => return Some(ssh_failure(error)),
+            }
+        } else {
+            None
+        };
+        if !current() {
+            return None;
+        }
+        if let Some(meta) = &meta {
+            let old = app.previews.owners.generations.lock().unwrap().get(&id).cloned();
+            if let Some(old) = old.filter(|old| old.destination() == dest && server_id(meta).ok() != Some(&old.server))
+            {
+                let _ = app.previews.owners.retire(&id);
+                let _ = erase_credential(&app, &id, Some(&old.identity));
+                return Some(ssh_failure(ssh::Error::Identity));
+            }
+            credential.server_id = server_id(meta).ok().map(str::to_owned);
+            credential.legacy_identity = forward.is_some()
+                && !meta["capabilities"]
+                    .as_array()
+                    .is_some_and(|caps| caps.iter().any(|cap| cap == "saved-profile-open"));
+        }
+        if !matches!(credential.secret, Secret::None) {
+            let file = credentials_path(&app);
+            let _locked = app.previews.owners.credentials.lock().unwrap();
+            if !current() {
+                return None;
+            }
+            let mut stored = if std::fs::symlink_metadata(&file).is_ok() {
+                read_credential_file(&app).ok()?
+            } else {
+                json!({"servers":{}})
+            };
+            stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
+            crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
+        }
+        if let Some(meta) = meta {
+            return Some(
+                match publish_generation(
+                    &app,
+                    &id,
+                    dest.clone(),
+                    &credential,
+                    &meta,
+                    credential.cookie(),
+                    forward.clone(),
+                ) {
+                    Ok(owner) if body.expected.is_some() => {
+                        ([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(json!({"ok":true})))
+                            .into_response()
+                    }
+                    Ok(_) => Json(json!({"ok":true})).into_response(),
+                    Err(error) => ssh_failure(error),
+                },
+            );
+        }
+        app.previews.owners.reconcile(&app);
+        trial.keep();
+        Some(Json(json!({"ok":true})).into_response())
+    };
+    let cancel = principal.clone();
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => deny(),
+        _ = admitted.cancelled() => refused(),
+        r = tokio::time::timeout(Duration::from_secs(45), action) => r.ok().flatten().unwrap_or_else(refused),
+    }
+}

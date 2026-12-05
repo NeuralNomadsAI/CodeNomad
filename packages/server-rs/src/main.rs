@@ -1,0 +1,386 @@
+//! CodeNomad server in Rust: `codenomad-rs serve [options]` as Tauri launches the reference,
+//! the bench's positional launch, or `codenomad-rs opencode …` (OpenCode installation). Start-up, then every domain's routes behind the loopback
+//! password session and, with HTTPS configured, behind the paired-device admission.
+mod app;
+mod auth;
+mod automation;
+mod bench;
+mod config;
+mod events;
+mod extensions;
+mod files;
+mod git;
+mod host;
+mod integrations;
+mod memory;
+mod meta;
+mod native_browser;
+#[rustfmt::skip] // Frozen while its contract is redesigned: moved, never reformatted.
+mod missions;
+mod opencode;
+mod opencode_settings;
+mod plugin_controls;
+mod previews;
+mod provider_usage;
+mod remote_control;
+mod search;
+mod service;
+mod sessions;
+mod settings;
+mod shared;
+mod sidecars;
+mod speech;
+mod storage;
+mod subagent_depth;
+mod temporary_workspaces;
+mod usage;
+mod workspace_clone;
+mod workspaces;
+mod worktrees;
+
+use std::{env, fs, sync::Arc};
+
+use axum::{Router, extract::Request, middleware::from_fn, middleware::from_fn_with_state};
+use tokio_util::sync::CancellationToken;
+
+use app::{App, Error, Shared, Workspace, error, not_found, now, unavailable};
+use shared::{data_owner, panic_guard};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    automation::diagnostics::install();
+    bench::panic_on_start();
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "opencode") {
+        std::process::exit(opencode::install::command(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "upgrade") {
+        let options = match host::upgrade::parse_subcommand(&args[1..]) {
+            Ok(opts) => opts,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        };
+        std::process::exit(host::upgrade::command(options).await);
+    }
+    let launch = if host::cli::serves(&args) {
+        match host::cli::parse(&args) {
+            Ok(host::cli::Command::Serve(launch)) => *launch,
+            Ok(host::cli::Command::Upgrade(opts)) => std::process::exit(host::upgrade::command(opts).await),
+            Ok(host::cli::Command::Print(text)) => return Ok(println!("{text}")),
+            Err(message) => {
+                eprintln!("error: {message}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        bench::positional(&args)?
+    };
+    let serve = launch.serve;
+    host::log_file::init(&launch);
+    let complete = match run(launch).await {
+        Ok(complete) => complete,
+        Err(err) => {
+            host::log_file::error("app", &format!("CLI server crashed err={err}"));
+            return Err(err);
+        }
+    };
+    if serve {
+        host::finish(complete);
+    }
+    host::log_file::info("app", "Shutdown complete");
+    Ok(())
+}
+
+/// Serves until a stop request; true when every listener and task stopped cleanly.
+async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
+    if launch.serve {
+        config::set_serve();
+    }
+    let root = dunce::canonicalize(&launch.root)?;
+    if !root.is_dir() {
+        return Err("Workspace root must be a directory".into());
+    }
+    if !root.to_str().is_some_and(files::paths::local_absolute) {
+        return Err("Workspace root must be a local absolute path".into());
+    }
+    let auth = auth::Auth::new(launch.auth)?;
+    if let Some(token) = auth.bootstrap_token().filter(|_| launch.serve) {
+        host::line(&format!("CODENOMAD_BOOTSTRAP_TOKEN:{token}"));
+    }
+    if !launch.serve && config::service_record_named() {
+        return Err("CNRS_OPENCODE_SERVICE_FILE is not supported: run the install again".into());
+    }
+    let listener = launch.http.listen().await?;
+    let port = listener.local_addr()?.port();
+    let (identity, data) = (launch.identity.as_deref(), launch.data);
+    fs::create_dir_all(&data)?;
+    data_owner::protect(&data)?;
+    git::empty_hooks(&data.join("git-empty-hooks"))?;
+    let identity_ok = match identity {
+        Some(path) => match data_owner::foreign(path) {
+            Ok(true) => {
+                eprintln!(
+                    "Stable server identity unavailable; backend compatibility falls back: Identity file is owned by another account"
+                );
+                false
+            }
+            Ok(false) => true,
+            Err(err) => {
+                eprintln!("Stable server identity unavailable; backend compatibility falls back: {err}");
+                false
+            }
+        },
+        None => {
+            eprintln!(
+                "Stable server identity unavailable; backend compatibility falls back: Settings path could not be resolved"
+            );
+            false
+        }
+    };
+    let tls = match launch.https {
+        Some(settings) => Some(auth::tls::Listener::open(settings).await?),
+        None => None,
+    };
+    let devices = Some(auth::devices::open(&data, tls.as_ref())?);
+    let settings = settings::Settings::open(launch.settings)?;
+    let server_id = if identity_ok {
+        match settings.server_id() {
+            Ok(id) => Some(id),
+            Err(err) => {
+                eprintln!("Stable server identity unavailable; backend compatibility falls back: {err}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
+    let positional = launch.binary.to_string_lossy();
+    let binary = if !positional.is_empty() {
+        opencode::launch::resolve(&positional).await
+    } else if launch.serve
+        && let Some(configured) = opencode::launch::custom_binary(&settings).await
+    {
+        configured
+    } else {
+        opencode::launch::resolve(&opencode::install::plan::resolve_default().await.0).await
+    };
+    let native = opencode::Native::connect(&binary)?;
+    if !positional.is_empty() {
+        native.pin_binary();
+    }
+    let (watch_tx, watch_rx) = tokio::sync::mpsc::channel(512);
+    let watches = files::watch::Watches::new(watch_tx);
+    let state = Arc::new(App::new(
+        auth,
+        port,
+        data,
+        root,
+        launch.unrestricted,
+        settings,
+        meta,
+        native,
+        binary.into(),
+        devices,
+        watches,
+    ));
+
+    let shutdown = CancellationToken::new();
+    let routes = Router::new()
+        .merge(meta::routes())
+        .merge(auth::routes())
+        .merge(temporary_workspaces::routes())
+        .merge(workspaces::routes())
+        .merge(files::routes())
+        .merge(search::routes())
+        .merge(git::routes())
+        .merge(worktrees::routes())
+        .merge(storage::routes())
+        .merge(settings::routes())
+        .merge(memory::routes())
+        .merge(subagent_depth::routes())
+        .merge(opencode_settings::routes())
+        .merge(plugin_controls::routes())
+        .merge(integrations::routes())
+        .merge(sessions::routes(shutdown.clone()))
+        .merge(events::routes())
+        .merge(extensions::routes())
+        .merge(missions::routes())
+        .merge(sidecars::routes())
+        .merge(speech::routes())
+        .merge(usage::routes())
+        .merge(provider_usage::routes())
+        .merge(previews::routes())
+        .merge(native_browser::routes())
+        .merge(opencode::routes())
+        .merge(opencode::install::routes());
+
+    service::stop_on_terminate(shutdown.clone());
+    // One stdin reader serves the stop command and native responses (also under a bench host).
+    if launch.serve || host::native_parent::available() {
+        host::read_stdin(shutdown.clone(), state.clone());
+    } else {
+        bench::stop_on_stdin(shutdown.clone());
+    }
+    let (bridge, bridge_record) = match automation::publish(&state, shutdown.clone()).await {
+        Some((task, record)) => (Some(task), Some(record)),
+        None => (None, None),
+    };
+    let plugins_stop = CancellationToken::new();
+    let plugins = extensions::lifecycle::start(&state, plugins_stop.clone())?;
+    let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
+    let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
+    tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
+    let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
+    let remote_router = routes
+        .clone()
+        .merge(auth::remote_routes())
+        .fallback(|| async { unavailable() })
+        .layer(from_fn(panic_guard::catch))
+        .layer(from_fn_with_state((state.clone(), launch.ui.remote_bundle()), auth::remote::admit))
+        .layer(from_fn(bench::refusal_trace))
+        .with_state(state.clone());
+    state.remote_control.attach_router(remote_router.clone());
+    tokio::spawn(auth::devices::sweep(state.clone(), shutdown.clone()));
+    let remote = tls.map(|tls| {
+        if !launch.serve {
+            println!("HTTPS {}", tls.origin);
+        }
+        tokio::spawn(tls.serve(remote_router, shutdown.clone()))
+    });
+    let resume_state = state.clone();
+    tokio::spawn(async move {
+        resume_state.remote_control.resume(&resume_state).await;
+    });
+    let ui = Arc::new(launch.ui);
+    tokio::spawn(sidecars::probe(state.clone()));
+    let local = routes
+        .merge(auth::local_routes())
+        .merge(sidecars::proxy::routes(ui.clone()))
+        .fallback({
+            let ui = ui.clone();
+            let app = state.clone();
+            move |req: Request| {
+                let (ui, app) = (ui.clone(), app.clone());
+                async move {
+                    match previews::fallback(&app, req).await {
+                        Ok(response) => response,
+                        Err(req) => host::ui::serve(&ui, req).await,
+                    }
+                }
+            }
+        })
+        .layer(from_fn_with_state(state.clone(), auth::admit))
+        .layer(from_fn_with_state(state.clone(), previews::admit_local))
+        .layer(from_fn(panic_guard::catch))
+        .with_state(state.clone());
+    tokio::spawn(auth::Auth::sweep(state.clone()));
+    tokio::spawn(events::bridge(state.clone(), shutdown.clone()));
+    tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
+    let local_url = format!("http://127.0.0.1:{port}");
+    if launch.serve {
+        // The remote listener is HTTPS when enabled, else the (then visible) HTTP one.
+        host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());
+    } else {
+        println!("{local_url}");
+    }
+    let done = shutdown.clone();
+    let local_state = state.clone();
+    let rc_state = state.clone();
+    let rc_shutdown = shutdown.clone();
+    let remote_control_shutdown = tokio::spawn(async move {
+        rc_shutdown.cancelled().await;
+        rc_state.remote_control.shutdown(&rc_state).await;
+    });
+    let served = shared::serve_local(listener, local, done, move || {
+        // Event streams end, as `closeSseClients` does, so the drain can finish.
+        local_state.events.shutdown.cancel();
+        // Fail pending native-parent calls immediately so local/automation handlers don't block shutdown.
+        host::native_parent::close();
+    })
+    .await;
+    shutdown.cancel();
+    host::native_parent::close();
+    browser_holds.await?;
+    // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
+    // to finish within their own contractual deadlines before tearing down plugin leases and
+    // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
+    let (remote, _, bridge_ok, previews_ok) = tokio::join!(
+        async {
+            match remote {
+                Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
+                None => Ok(()),
+            }
+        },
+        async {
+            let _ = remote_control_shutdown.await;
+        },
+        async {
+            match bridge {
+                Some(task) => matches!(task.await, Ok(Ok(()))),
+                None => true,
+            }
+        },
+        async { matches!(previews.await, Ok(true)) }
+    );
+    // Drain local, remote, and automation bridge HTTP listeners before tearing down plugin leases
+    // and removing the bridge registration (TS `index.ts:753-767`, `shutdown.ts:130-147`). Each
+    // internal lifecycle shutdown step has its own bounded timeout so awaiting completion never
+    // abandons lease disposal prematurely.
+    plugins_stop.cancel();
+    let (plugins_ok, bridge_removed_ok) = tokio::join!(
+        async {
+            match plugins {
+                Some(task) => matches!(task.await, Ok(Ok(()))),
+                None => true,
+            }
+        },
+        async {
+            const REMOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+            match bridge_record {
+                Some(mut record) => match tokio::time::timeout(
+                    REMOVE_TIMEOUT,
+                    tokio::task::spawn_blocking(move || {
+                        let res = record.remove();
+                        (res, record)
+                    }),
+                )
+                .await
+                {
+                    Ok(Ok((Ok(()), _record))) => true,
+                    Ok(Ok((Err(_), mut record))) => {
+                        // One more cleanup retry after plugin teardown settles, matching TS
+                        // `shutdown.ts:85-103` where the cleanup callback stays reusable.
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        matches!(
+                            tokio::time::timeout(REMOVE_TIMEOUT, tokio::task::spawn_blocking(move || record.remove()))
+                                .await,
+                            Ok(Ok(Ok(())))
+                        )
+                    }
+                    _ => false,
+                },
+                None => true,
+            }
+        }
+    );
+    let bridge_ok = bridge_ok && bridge_removed_ok;
+    host::native_parent::close();
+    if !launch.serve {
+        served?;
+        remote?;
+        if !bridge_ok {
+            return Err("automation bridge shutdown drain timed out".into());
+        }
+        if !plugins_ok {
+            return Err("plugin lease disposal failed".into());
+        }
+        if !previews_ok {
+            return Err("Saved-server forwards did not close in time".into());
+        }
+        return Ok(true);
+    }
+    Ok(served.is_ok() && remote.is_ok() && bridge_ok && plugins_ok && previews_ok)
+}

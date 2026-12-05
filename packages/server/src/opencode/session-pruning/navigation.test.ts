@@ -93,6 +93,22 @@ test("navigation enforces ownership, message membership and staged undo visibili
     if (outline.status === "outline") assert.equal(outline.total, 300)
   } finally { db.close() }
 })
+test("a staged undo hides by session order, whatever the message IDs", async () => {
+  // Earlier prompts with random IDs sort above the boundary; the native reply after it sorts below.
+  const db = fixture(0)
+  try {
+    const insert = db.prepare("INSERT INTO session_message(id,session_id,type,seq,data) VALUES (?,'s','user',?,?)")
+    const rows = ["msg_23a0", "msg_f000", "msg_23b0", "msg_e000", "msg_23c0"]
+    rows.forEach((row, n) => insert.run(row, n, JSON.stringify({ text: row, time: { created: n + 1 } })))
+    db.prepare("UPDATE session_v2 SET revert=?").run(JSON.stringify({ messageID: "msg_e000" }))
+    const latest = await readNavigationWindow(db, scope, { kind: "latest" }, signal())
+    if (latest.status !== "window") assert.fail("Expected a window")
+    assert.deepEqual(latest.messages.map(message => message.id), ["msg_23a0", "msg_f000", "msg_23b0"])
+    const outline = await readSessionOutline(db, scope, undefined, signal())
+    if (outline.status !== "outline") assert.fail("Expected an outline")
+    assert.deepEqual(outline.entries.map(entry => entry.id), ["msg_23a0", "msg_f000", "msg_23b0"])
+  } finally { db.close() }
+})
 test("oversized windows fail explicitly and cancelled reads release their transaction", async () => {
   const db = fixture(1)
   try {
@@ -323,5 +339,144 @@ test("changed checkpoints with deletion holes never exceed the RPC page limit", 
       cursor = page.cursor ?? undefined
     } while (cursor)
     assert.equal(count, 17999)
+  } finally { db.close() }
+})
+
+test("filtered windows count visible messages, skip hidden tool payloads and preserve partIndex", async () => {
+  const { parseWindowFilterHeader } = await import("./navigation-contract")
+  assert.deepEqual(parseWindowFilterHeader("tools=all;reasoning=1;system=1"), {
+    hideAllTools: true, hideReasoning: true, hideSystem: true,
+  })
+  assert.deepEqual(parseWindowFilterHeader("tools=read,grep;reasoning=1"), {
+    hideTools: ["read", "grep"], hideReasoning: true,
+  })
+  assert.equal(parseWindowFilterHeader(""), undefined)
+  assert.equal(parseWindowFilterHeader("tools=unknown_tool"), undefined)
+  assert.equal(parseWindowFilterHeader("tools=read,read"), undefined)
+  assert.equal(parseWindowFilterHeader("reasoning=0"), undefined)
+  assert.equal(parseWindowFilterHeader("tools=all;tools=read"), undefined)
+
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT,time_updated INTEGER DEFAULT 0);
+      CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id,seq);
+      INSERT INTO session_v2 VALUES ('s','/repo','p',NULL,NULL);`)
+    const insert = db.prepare("INSERT INTO session_message(id,session_id,type,seq,data) VALUES (?,'s',?,?,?)")
+    const heavyOutput = "x".repeat(120 * 1024)
+    let seq = 1
+    // 25 conversation turns separated by 18 tool-only/reasoning-only assistant steps each (>450 raw rows, >50 MiB raw tool output).
+    for (let turn = 0; turn < 25; turn++) {
+      insert.run(`u-${String(turn).padStart(3, "0")}`, "user", seq++, JSON.stringify({
+        text: `Prompt ${turn}`, time: { created: seq },
+      }))
+      for (let step = 0; step < 18; step++) {
+        insert.run(`t-${String(turn).padStart(3, "0")}-${String(step).padStart(2, "0")}`, "assistant", seq++, JSON.stringify({
+          time: { created: seq, completed: seq + 1 },
+          content: [
+            { type: "reasoning", text: `Internal thought ${turn}:${step}` },
+            { type: "tool", id: `call-${turn}-${step}`, name: step % 2 === 0 ? "read" : "bash", state: { status: "completed", content: [{ type: "text", text: heavyOutput }] } },
+          ],
+        }))
+      }
+      insert.run(`a-${String(turn).padStart(3, "0")}`, "assistant", seq++, JSON.stringify({
+        time: { created: seq, completed: seq + 1 },
+        content: [
+          { type: "reasoning", text: `Final thought ${turn}` },
+          { type: "tool", id: `mixed-${turn}`, name: "grep", state: { status: "completed", content: [{ type: "text", text: heavyOutput }] } },
+          { type: "text", text: `Visible answer ${turn}` },
+        ],
+      }))
+    }
+    // Add an active in-flight tool row at the tail — must always stay visible even under "nothing".
+    insert.run("a-live-tool", "assistant", seq++, JSON.stringify({
+      time: { created: seq },
+      content: [{ type: "tool", id: "live-call", name: "bash", state: { status: "running" } }],
+    }))
+
+    const nothingFilter = { hideAllTools: true, hideReasoning: true, hideSystem: true }
+    const latest = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, nothingFilter)
+    assert.equal(latest.status, "window")
+    if (latest.status !== "window") return
+    // All 25 user + 25 assistant answers + 1 in-flight tool = 51 visible rows in one fast page!
+    assert.equal(latest.messages.length, 51)
+    assert.equal(latest.older, null)
+    assert.equal(latest.newer, null)
+    assert.equal(latest.latest, true)
+    assert.equal(latest.messages[0].id, "u-000")
+    assert.equal(latest.messages.at(-1)?.id, "a-live-tool")
+    const mixed = latest.messages.find(m => m.id === "a-024") as { content?: Array<{ type: string; partIndex?: number }> } | undefined
+    assert(mixed && Array.isArray(mixed.content))
+    assert.equal(mixed.content.length, 1, "hidden reasoning and tool parts must be stripped before transfer")
+    assert.equal(mixed.content[0].type, "text")
+    assert.equal(mixed.content[0].partIndex, 2, "native partIndex must be preserved after stripping preceding parts")
+
+    // Selective filter hiding only `read` and `grep` keeps `bash` tool rows and skips `read`-only rows.
+    const selective = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, {
+      hideTools: ["read", "grep"], hideReasoning: true, hideSystem: true,
+    })
+    assert.equal(selective.status, "window")
+    if (selective.status !== "window") return
+    assert(selective.messages.some(m => m.id === "t-024-01"), "visible bash step must be kept")
+    assert(!selective.messages.some(m => m.id === "t-024-00"), "hidden read-only step must be skipped")
+
+    // Filtered `around` and `before` preserve anchor and overlap continuity.
+    const around = await readNavigationWindow(db, scope, { kind: "around", messageID: "u-010" }, signal(), true, nothingFilter)
+    assert.equal(around.status, "window")
+    if (around.status !== "window") return
+    assert(around.messages.some(m => m.id === "u-010"))
+
+    // Verify B1 (native partIndex on deferred media), M2 (native toolOrdinal/textRunOrdinal) and M4 (priorTurnUsage).
+    const bigPng = `data:image/png;base64,${"A".repeat(40 * 1024)}`
+    insert.run("u-meta", "user", seq++, JSON.stringify({ text: "Check metadata", time: { created: seq } }))
+    insert.run("a-tech-1", "assistant", seq++, JSON.stringify({
+      time: { created: seq, completed: seq + 1 },
+      tokens: { input: 100, output: 20, reasoning: 10, cache: { read: 50, write: 5 } },
+      cost: 0.01,
+      content: [
+        { type: "reasoning", text: "Step 1 thought" },
+        { type: "tool", id: "tech-1", name: "read", state: { status: "completed", content: [{ type: "text", text: "ok" }] } },
+      ],
+    }))
+    insert.run("a-final-meta", "assistant", seq++, JSON.stringify({
+      time: { created: seq, completed: seq + 1 },
+      tokens: { input: 200, output: 40, reasoning: 0, cache: { read: 80, write: 0 } },
+      cost: 0.02,
+      content: [
+        { type: "text", text: "First text run" },
+        { type: "reasoning", text: "Hidden middle thought" },
+        { type: "text", text: "Second text run" },
+        { type: "tool", id: "c-bash", name: "bash", state: { status: "completed", content: [{ type: "file", mime: "image/png", uri: bigPng }] } },
+        { type: "tool", id: "c-read", name: "read", state: { status: "completed", content: [{ type: "text", text: "hidden read" }] } },
+        { type: "tool", id: "c-edit", name: "edit", state: { status: "completed", content: [{ type: "text", text: "visible edit" }] } },
+      ],
+    }))
+    const metaWin = await readNavigationWindow(db, scope, { kind: "latest" }, signal(), true, {
+      hideTools: ["read"], hideReasoning: true, hideSystem: true,
+    })
+    assert.equal(metaWin.status, "window")
+    if (metaWin.status !== "window") return
+    const finalRow = metaWin.messages.find(m => m.id === "a-final-meta") as {
+      priorTurnUsage?: { tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }; cost: number }
+      content?: Array<{ type: string; partIndex?: number; textRunOrdinal?: number; toolOrdinal?: number; state?: { content?: Array<{ uri?: string }> } }>
+    } | undefined
+    assert(finalRow && Array.isArray(finalRow.content))
+    assert.deepEqual(finalRow.priorTurnUsage, {
+      tokens: { input: 100, output: 20, reasoning: 10, cache: { read: 50, write: 5 } },
+      cost: 0.01,
+    })
+    // [text0, (stripped reasoning1), text2(run=1), bash3(tool=0), (stripped read4), edit5(tool=2)]
+    assert.equal(finalRow.content.length, 4)
+    assert.equal(finalRow.content[1].partIndex, 2)
+    assert.equal(finalRow.content[1].textRunOrdinal, 1)
+    assert.equal(finalRow.content[2].partIndex, 3)
+    assert.equal(finalRow.content[2].toolOrdinal, 0)
+    assert.equal(finalRow.content[3].partIndex, 5)
+    assert.equal(finalRow.content[3].toolOrdinal, 2)
+    // TS deferToolMedia must emit native partIndex 3 (not array index 2) for c-bash's screenshot.
+    const { deferToolMedia } = await import("../session-media")
+    deferToolMedia(metaWin.messages, { workspaceId: "ws1", sessionId: scope.sessionID! })
+    const deferredUri = finalRow.content[2].state?.content?.[0]?.uri ?? ""
+    assert(deferredUri.startsWith(`/api/workspaces/ws1/session-media/${scope.sessionID}/a-final-meta/3/0/`), `unexpected deferredUri: ${deferredUri}`)
   } finally { db.close() }
 })

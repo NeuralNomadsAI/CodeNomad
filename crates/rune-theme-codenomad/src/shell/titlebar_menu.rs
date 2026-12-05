@@ -1,0 +1,680 @@
+//! In-window dropdown menus for the Windows desktop titlebar.
+//!
+//! Rendered inside the Rune overlay layer (`surface-overlay`, square corners, keyboard navigation,
+//! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
+//! native modal loop lockups that leave pointer presses cancelled.
+use crate::{
+    Space, TextRole, kit,
+    layout::{self, enter_action},
+    shell::icons,
+    tokens,
+};
+use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover, scrim_tx};
+use std::rc::Rc;
+
+const MENU_MIN_WIDTH: f32 = 220.0;
+const SUBMENU_MIN_WIDTH: f32 = 160.0;
+const ITEM_HEIGHT: f32 = 28.0;
+const CHECK_SLOT_WIDTH: f32 = 16.0;
+
+pub type MenuAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+pub type SubmenuToggle<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
+
+pub fn focused_titlebar_editor(elements: &[rune::ElementInfo]) -> Option<(String, String)> {
+    let field = elements
+        .iter()
+        .find(|el| el.focused && !el.inert && (el.role == "textbox" || el.edit_range.is_some()))?;
+    // Text inputs often share the leaf key `input`; focus the nearest unique
+    // owner whose first focusable control is this exact field.
+    let inside = |path: &str, parent: &str| {
+        path == parent
+            || path
+                .strip_prefix(parent)
+                .is_some_and(|tail| tail.starts_with('/'))
+    };
+    let anchor = elements.iter().rev().find_map(|el| {
+        let key = el.key.as_ref()?;
+        if !inside(&field.path, &el.path)
+            || elements
+                .iter()
+                .any(|other| other.key.as_ref() == Some(key) && other.path != el.path)
+        {
+            return None;
+        }
+        let first = elements
+            .iter()
+            .find(|child| child.focusable && !child.inert && inside(&child.path, &el.path))?;
+        (first.path == field.path).then(|| key.clone())
+    })?;
+    Some((anchor, field.path.clone()))
+}
+
+pub enum TitlebarMenuEntry<S> {
+    Item {
+        id: &'static str,
+        label: String,
+        enabled: bool,
+        checked: Option<bool>,
+        shortcut: Option<String>,
+        on_select: MenuAction<S>,
+    },
+    Submenu {
+        id: &'static str,
+        label: String,
+        enabled: bool,
+        open: bool,
+        on_open: SubmenuToggle<S>,
+        items: Vec<TitlebarMenuEntry<S>>,
+    },
+    Separator,
+}
+
+/// Top-level titlebar menu trigger button with active state and optional hover-switch.
+pub fn titlebar_menu_button<S: 'static>(
+    key: &'static str,
+    label: &str,
+    active: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let activate = Rc::new(activate);
+    let press = activate.clone();
+    let mut k = kit(dark).clone();
+    if active {
+        k.c.text_muted = t.color("text-primary");
+        k.c.hover = t.color("menu-item-hover-bg");
+    }
+    let btn = Button::new(label)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press_tx(move |s, tx| press(s, tx))
+        .build(&k)
+        .key(key)
+        .expanded(active)
+        .has_popup(rune::HasPopup::Menu)
+        .preserve_focus_on_press(true)
+        .on_hover_change(on_hover)
+        .on_key(enter_action(activate));
+    if active {
+        btn.fill(t.color("menu-item-hover-bg"))
+    } else {
+        btn
+    }
+}
+
+/// Anchored in-window titlebar dropdown menu with optional nested submenu support.
+#[allow(clippy::too_many_arguments)]
+pub fn titlebar_menu_popover<S: 'static>(
+    anchor: &'static str,
+    return_focus: &str,
+    label: &str,
+    entries: Vec<TitlebarMenuEntry<S>>,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    on_nav: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    layer: &mut Vec<El>,
+) {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut submenus: Vec<(
+        &'static str,
+        String,
+        SubmenuToggle<S>,
+        Vec<TitlebarMenuEntry<S>>,
+    )> = Vec::new();
+    let close_sub: Option<SubmenuToggle<S>> = entries.iter().find_map(|entry| {
+        if let TitlebarMenuEntry::Submenu { on_open, .. } = entry {
+            Some(on_open.clone())
+        } else {
+            None
+        }
+    });
+    for (idx, entry) in entries.into_iter().enumerate() {
+        match entry {
+            TitlebarMenuEntry::Separator => {
+                rows.push(
+                    el().key(format!("titlebar-sep-{idx}"))
+                        .w_full()
+                        .h(1.0)
+                        .my(t.space(Space::Xxs).px())
+                        .fill(t.color("border-divider"))
+                        .a11y_hidden(),
+                );
+            }
+            TitlebarMenuEntry::Item {
+                id,
+                label,
+                enabled,
+                checked,
+                shortcut,
+                on_select,
+            } => {
+                let close_other = close_sub.clone();
+                rows.push(build_item_row(
+                    id,
+                    &label,
+                    enabled,
+                    checked,
+                    shortcut,
+                    false,
+                    false,
+                    Some(on_select),
+                    move |s: &mut S, inside: bool, tx: &mut Tx| {
+                        if inside && let Some(close) = &close_other {
+                            close(s, false, tx);
+                        }
+                    },
+                ));
+            }
+            TitlebarMenuEntry::Submenu {
+                id,
+                label,
+                enabled,
+                open,
+                on_open,
+                items,
+            } => {
+                let hover_open = on_open.clone();
+                let click_open = on_open.clone();
+                let key_open = on_open.clone();
+                let first_sub_id = items.iter().find_map(|sub| match sub {
+                    TitlebarMenuEntry::Item {
+                        id, enabled: true, ..
+                    } => Some(*id),
+                    _ => None,
+                });
+                let click_first = first_sub_id;
+                let mut item = build_item_row(
+                    id,
+                    &label,
+                    enabled,
+                    None,
+                    None,
+                    true,
+                    open,
+                    None,
+                    move |s: &mut S, inside: bool, tx: &mut Tx| {
+                        if inside && enabled {
+                            hover_open(s, true, tx);
+                        }
+                    },
+                );
+                if enabled {
+                    item = item
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                            click_open(s, true, tx);
+                            if let Some(first) = click_first {
+                                tx.focus(first, false);
+                            }
+                        })
+                        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                            if ev.mods != Mods::default() {
+                                return false;
+                            }
+                            let rtl = tx.key_direction() == rune::Direction::Rtl;
+                            let open_key = if rtl { Key::Left } else { Key::Right };
+                            let close_key = if rtl { Key::Right } else { Key::Left };
+                            let activate = ev.key == Key::Enter
+                                || matches!(&ev.key, Key::Text(ch) if ch == " ");
+                            if ev.key == open_key || activate {
+                                if !tx.key_repeat() {
+                                    key_open(s, true, tx);
+                                    if let Some(first) = first_sub_id {
+                                        tx.focus(first, true);
+                                    }
+                                }
+                                true
+                            } else if ev.key == close_key && open {
+                                if !tx.key_repeat() {
+                                    key_open(s, false, tx);
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                }
+                rows.push(item);
+                if enabled && open {
+                    submenus.push((id, label, on_open, items));
+                }
+            }
+        }
+    }
+
+    let dismiss_key = Rc::new(dismiss);
+    let dismiss_scrim = Rc::clone(&dismiss_key);
+    layer.push(scrim_tx(
+        "titlebar-menu-scrim",
+        move |s: &mut S, tx: &mut Tx| {
+            dismiss_scrim(s, tx);
+        },
+    ));
+
+    let surface = col()
+        .key("titlebar-menu-popover")
+        .role("menu")
+        .label(label)
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .focus_return(return_focus)
+        .min_w(MENU_MIN_WIDTH)
+        .py(t.space(Space::Xxs).px())
+        .radius(0.0)
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .on_press(|_: &mut S| {})
+        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.mods != Mods::default() {
+                return false;
+            }
+            match ev.key {
+                Key::Escape => {
+                    dismiss_key(s, tx);
+                    true
+                }
+                Key::Left => {
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    on_nav(s, rtl, tx);
+                    true
+                }
+                Key::Right => {
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    on_nav(s, !rtl, tx);
+                    true
+                }
+                _ => false,
+            }
+        })
+        .children(rows);
+
+    let elevated = k.elevate(surface, &k.elevation.md);
+    layer.push(popover::anchored(
+        &k,
+        elevated,
+        anchor,
+        Placement::BottomStart,
+        crate::tokens::POPOVER_ATTACHED_GAP,
+    ));
+
+    for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
+        let mut sub_rows = Vec::with_capacity(sub_items.len());
+        for (idx, entry) in sub_items.into_iter().enumerate() {
+            if let TitlebarMenuEntry::Item {
+                id,
+                label,
+                enabled,
+                checked,
+                shortcut,
+                on_select,
+            } = entry
+            {
+                sub_rows.push(build_item_row(
+                    id,
+                    &label,
+                    enabled,
+                    checked,
+                    shortcut,
+                    false,
+                    false,
+                    Some(on_select),
+                    |_: &mut S, _, _| {},
+                ));
+            } else if matches!(entry, TitlebarMenuEntry::Separator) {
+                sub_rows.push(
+                    el().key(format!("titlebar-sub-sep-{idx}"))
+                        .w_full()
+                        .h(1.0)
+                        .my(t.space(Space::Xxs).px())
+                        .fill(t.color("border-divider"))
+                        .a11y_hidden(),
+                );
+            }
+        }
+        let sub_surface = col()
+            .key(format!("titlebar-submenu-{sub_anchor}"))
+            .role("menu")
+            .label(sub_label)
+            .focus_group()
+            .min_w(SUBMENU_MIN_WIDTH)
+            .py(t.space(Space::Xxs).px())
+            .radius(0.0)
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .on_press(|_: &mut S| {})
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.mods != Mods::default() {
+                    return false;
+                }
+                let rtl = tx.key_direction() == rune::Direction::Rtl;
+                let close_key = if rtl { Key::Right } else { Key::Left };
+                if ev.key == close_key || ev.key == Key::Escape {
+                    sub_toggle(s, false, tx);
+                    tx.focus(sub_anchor, true);
+                    true
+                } else {
+                    false
+                }
+            })
+            .children(sub_rows);
+        let elevated_sub = k.elevate(sub_surface, &k.elevation.md);
+        layer.push(popover::anchored(
+            &k,
+            elevated_sub,
+            sub_anchor,
+            Placement::RightStart,
+            crate::tokens::POPOVER_ATTACHED_GAP,
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_item_row<S: 'static>(
+    id: &'static str,
+    label: &str,
+    enabled: bool,
+    checked: Option<bool>,
+    shortcut: Option<String>,
+    has_submenu: bool,
+    submenu_open: bool,
+    on_select: Option<MenuAction<S>>,
+    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let role = if checked.is_some() {
+        "menuitemcheckbox"
+    } else {
+        "menuitem"
+    };
+    let ink = if enabled {
+        t.color("text-primary")
+    } else {
+        t.color("text-muted")
+    };
+    let check_slot = el()
+        .w(CHECK_SLOT_WIDTH)
+        .h(CHECK_SLOT_WIDTH)
+        .center()
+        .a11y_hidden()
+        .children(
+            checked
+                .filter(|&c| c)
+                .map(|_| rune::icon(k.glyph.check, 12.0).color(t.color("accent-primary"))),
+        );
+    let mut item = row()
+        .key(id)
+        .w_full()
+        .min_h(ITEM_HEIGHT)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .role(role)
+        .label(label)
+        .disabled(!enabled)
+        .aria_disabled(!enabled)
+        .focusable(enabled)
+        .no_focus_ring()
+        .child(check_slot)
+        .child(
+            text(label)
+                .font(t.text(TextRole::Small))
+                .color(ink)
+                .grow(1.0)
+                .shrink()
+                .truncate()
+                .a11y_hidden(),
+        );
+    if let Some(is_checked) = checked {
+        item = item.checked(is_checked);
+    }
+    if let Some(hint) = shortcut {
+        item = item.child(
+            text(hint)
+                .font(t.text(TextRole::Small))
+                .color(t.color("text-muted"))
+                .ml(t.space(Space::Md).px())
+                .a11y_hidden(),
+        );
+    }
+    if has_submenu {
+        item = item
+            .expanded(submenu_open)
+            .has_popup(rune::HasPopup::Menu)
+            .child(
+                rune::icon(&icons::FORWARD, 12.0)
+                    .color(t.color("text-muted"))
+                    .mirror_in_rtl()
+                    .a11y_hidden(),
+            );
+    }
+    if submenu_open {
+        item = item.fill(t.color("menu-item-hover-bg"));
+    }
+    if !enabled {
+        item = item.opacity(0.45);
+    } else {
+        item = item
+            .cursor(rune::Cursor::Pointer)
+            .hover(t.color("menu-item-hover-bg"))
+            .focus_highlight(t.color("menu-item-hover-bg"))
+            .on_hover_change(on_hover);
+        if let Some(action) = on_select {
+            let press = action.clone();
+            item = item
+                .on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx))
+                .on_key(crate::primitives::enter_or_space_action(action));
+        }
+    }
+    item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Direction, Env, Runtime};
+
+    #[derive(Default)]
+    struct MenuApp {
+        sub_open: bool,
+        selected: usize,
+        nav_dirs: Vec<bool>,
+    }
+
+    #[test]
+    fn titlebar_menu_rtl_arrows_and_space_activation() {
+        let mut rt = Runtime::new(
+            MenuApp::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let entries = vec![
+                        TitlebarMenuEntry::Item {
+                            id: "item-act",
+                            label: "Action".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: None,
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        },
+                        TitlebarMenuEntry::Submenu {
+                            id: "item-sub",
+                            label: "More".into(),
+                            enabled: true,
+                            open: s.sub_open,
+                            on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
+                            items: vec![TitlebarMenuEntry::Item {
+                                id: "sub-first",
+                                label: "Nested".into(),
+                                enabled: true,
+                                checked: None,
+                                shortcut: None,
+                                on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 10),
+                            }],
+                        },
+                    ];
+                    titlebar_menu_popover(
+                        "menu-anchor",
+                        "menu-anchor",
+                        "File",
+                        entries,
+                        |_: &mut MenuApp, _| {},
+                        |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
+                        &mut layers,
+                    );
+                    let mut root = col()
+                        .w(400.0)
+                        .h(300.0)
+                        .dir(Direction::Rtl)
+                        .child(el().key("menu-anchor").size(40.0, 24.0).focusable(true));
+                    for layer in layers {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (400.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        // Space activates regular menu item.
+        rt.update(|_, tx| tx.focus("item-act", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.selected, 1, "Space must activate menu item");
+
+        // In RTL, Left on a non-submenu item navigates to next menu (forward = true).
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.nav_dirs, vec![true]);
+
+        let focused_key = |rt: &mut Runtime<MenuApp>| -> Option<String> {
+            let mut out = None;
+            rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+            out
+        };
+
+        // In RTL, Left on submenu item opens the submenu and focuses first child; Right closes it.
+        rt.update(|_, tx| tx.focus("item-sub", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert!(rt.state.sub_open, "Left in RTL must open submenu");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("sub-first"));
+
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert!(!rt.state.sub_open, "Right in RTL must close submenu");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("item-sub"));
+    }
+
+    #[test]
+    fn titlebar_submenu_enter_and_space_open_with_visible_keyboard_focus() {
+        let mut rt = Runtime::new(
+            MenuApp::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let entries = vec![TitlebarMenuEntry::Submenu {
+                        id: "item-sub",
+                        label: "More".into(),
+                        enabled: true,
+                        open: s.sub_open,
+                        on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
+                        items: vec![TitlebarMenuEntry::Item {
+                            id: "sub-first",
+                            label: "Nested".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: None,
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        }],
+                    }];
+                    titlebar_menu_popover(
+                        "menu-anchor",
+                        "menu-anchor",
+                        "File",
+                        entries,
+                        |_: &mut MenuApp, _| {},
+                        |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
+                        &mut layers,
+                    );
+                    let mut root = col()
+                        .w(400.0)
+                        .h(300.0)
+                        .child(el().key("menu-anchor").size(40.0, 24.0).focusable(true));
+                    for layer in layers {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (400.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let focus_state = |rt: &mut Runtime<MenuApp>| -> (Option<String>, bool) {
+            let mut key = None;
+            let mut visible = false;
+            rt.update(|_, tx| {
+                key = tx.focused().map(str::to_owned);
+                visible = tx.focus_visible();
+            });
+            (key, visible)
+        };
+
+        for (initial_visible, trigger_key, label) in [
+            (false, Key::Enter, "Enter after pointer focus"),
+            (true, Key::Enter, "Enter after keyboard focus"),
+            (false, Key::Text(" ".into()), "Space after pointer focus"),
+            (true, Key::Text(" ".into()), "Space after keyboard focus"),
+        ] {
+            rt.update(|s, tx| {
+                s.sub_open = false;
+                tx.focus("item-sub", initial_visible);
+            });
+            rt.frame(0.016);
+            let ev = KeyEvent {
+                key: trigger_key,
+                mods: Mods::default(),
+            };
+            rt.key(ev.clone());
+            rt.key_up(ev);
+            rt.frame(0.016);
+            rt.frame(0.016);
+            assert!(rt.state.sub_open, "{label} must open submenu");
+            let (focused, visible) = focus_state(&mut rt);
+            assert_eq!(
+                focused.as_deref(),
+                Some("sub-first"),
+                "{label} must focus first submenu item"
+            );
+            assert!(
+                visible,
+                "{label} must show visible keyboard focus highlight on first submenu item"
+            );
+        }
+    }
+}

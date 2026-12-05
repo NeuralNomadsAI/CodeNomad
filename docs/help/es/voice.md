@@ -1,5 +1,7 @@
 # Dictado, reproducción y conversación por voz
 
+Las funciones de voz (dictado, reproducción y conversación de voz en directo) no están disponibles en la aplicación de Android.
+
 ## Configurar Voz {#configure}
 
 Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
@@ -35,13 +37,11 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 ## Dictar un mensaje {#dictate}
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
-2. En **Más acciones**, marca **Modo de dictado**. Desmarca el modo activo antes de elegir el otro.
+2. En **Más acciones**, marca **Modo de dictado**. Desmarca el modo activo antes de elegir el otro. En CodeNomad Rune, marcar cualquiera de los modos cambia directamente a él y muestra su botón junto a **Más acciones**.
 3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
-Si la API recurre a WAV en Tauri para Linux, el dictado y la prueba de entrada detienen la grabación a los 24 segundos. El fragmento queda en este dispositivo hasta que elijas **Transcribir** para enviarlo al proveedor de voz o **Cancelar** para descartarlo.
-
-Las grabaciones comprimidas para la API también se detienen al alcanzar el límite de tamaño y ofrecen **Transcribir** o **Cancelar**.
+Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
 ### Elegir un motor en el escritorio {#desktop-dictation}
 
@@ -57,10 +57,6 @@ Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene list
 
 El reconocimiento local funciona sin conexión, también en proyectos WSL abiertos en la aplicación local. En una ventana remota compatible, pulsa el micrófono para abrir **Dictar en este dispositivo**. Comprueba el destino y usa los controles de grabación e inserción de esa ventana. Solo vuelve el texto al borrador. El proyecto remoto sigue necesitando conexión con su servidor.
 
-En una ventana remota de Tauri en Linux, **Probar entrada por API** comprueba la API de voz del servidor sin cambiar el motor de dictado. Comprueba la dirección del servidor en el cuadro de diálogo nativo del micrófono antes de confirmar cada grabación para la API. La captura usa PulseAudio o el servicio PulseAudio de PipeWire y siempre se aplica el límite de WAV de 24 segundos descrito arriba.
-
-Gemini Live y OpenAI Realtime no están disponibles en las ventanas remotas de Tauri en Linux: esas ventanas usan la grabadora nativa para el dictado y las pruebas de entrada, y WebKit bloquea el acceso directo al micrófono.
-
 ## Leer mensajes en voz alta {#playback}
 
 1. Usa **Reproducir mensaje** en un mensaje, o la misma acción en una llamada a herramienta, cuando TTS esté disponible.
@@ -75,8 +71,8 @@ Gemini Live y OpenAI Realtime solo están disponibles para las sesiones del serv
 
 En **Conversación**, elige el **Motor de conversación**:
 
-- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones**. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
-- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, elige **Modo de conversación** en **Más acciones** y, cuando aparezca el aviso del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
+- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones**. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues. En CodeNomad Rune, usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo.
+- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, elige **Modo de conversación** en **Más acciones** y, cuando aparezca el aviso del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono. En CodeNomad Rune, marcar el modo muestra un botón de altavoz junto a **Más acciones**; actívalo para abrir el diálogo de consentimiento.
 
 Si el proveedor deja de estar disponible mientras el aviso sigue abierto, elige **Ajustes de voz** para abrir la tarjeta de conversación.
 

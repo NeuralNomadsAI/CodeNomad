@@ -109,6 +109,8 @@ export const folderSelectionMessages = {
   "remoteBrowse.connectionRequired": "Oturum açılması gerekiyor",
   "folderSelection.browseMenu.title": "Gözat",
   "folderSelection.browseMenu.thisComputer": "Bu bilgisayar",
+  "folderSelection.browseMenu.pairedComputer": "Eşleştirilmiş bilgisayar",
+  "folderSelection.browseMenu.remoteComputer": "Uzak bilgisayar",
   "folderSelection.newSidecar": "Yeni SideCar",
   "folderSelection.recent.sidecar": "SideCar",
   "folderSelection.recent.actions": "Proje işlemleri",

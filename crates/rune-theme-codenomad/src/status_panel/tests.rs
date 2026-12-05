@@ -1,0 +1,613 @@
+use super::*;
+use crate::{Length, layout, tokens};
+use rune::{Env, Runtime, col};
+
+#[test]
+fn plugin_menu_scrolls_to_actions_when_the_window_is_short() {
+    let mut rt = Runtime::new(
+        true,
+        |open, cx| {
+            layout::render(cx, |_| {
+                let (body, overlays) = collect_overlays(&Hints::default(), || {
+                    let items = (0..6)
+                        .map(|index| {
+                            plugin_action(
+                                &format!("action-{index}"),
+                                "Plugin action",
+                                &MORE_HORIZONTAL,
+                                false,
+                                |open: &mut bool, _| *open = false,
+                            )
+                        })
+                        .collect();
+                    col().pt(50.0).child(plugin_actions(
+                        "plugin-popup".into(),
+                        "trigger",
+                        "Actions for example",
+                        PluginMenuTrigger::Row,
+                        *open,
+                        false,
+                        false,
+                        None,
+                        items,
+                        |open, _, _| {
+                            *open = true;
+                            true
+                        },
+                        |open, _| *open = false,
+                    ))
+                });
+                layout::with_overlays(body, overlays)
+            })
+        },
+        (360.0, 140.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let [x, y, _, h] = rt.presented("plugin-popup").unwrap().0;
+    let last = |rt: &Runtime<bool>| rt.presented("action-5").unwrap().0[1];
+    let before = last(&rt);
+    rt.wheel(x + 20.0, y + h * 0.5, -240.0);
+    rt.frame(0.2);
+    rt.frame(0.4);
+    assert!(rt.state, "a wheel inside the menu keeps it open");
+    assert!(last(&rt) < before, "the wheel reveals later actions");
+}
+
+#[test]
+fn status_panel_controls_expose_accessible_labels_and_roles() {
+    let mut rt = Runtime::new(
+        false,
+        |checked, _| {
+            layout::with_appearance(true, || {
+                let trigger = customize_trigger("Customize", false, false, |_: &mut bool, _| {});
+                let tabs = crate::shell::panel_tabs(
+                    "Right panel",
+                    &["Status", "Files"],
+                    0,
+                    |_: &mut bool, _, _| {},
+                );
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(right_panel_header(false, true, false, trigger, tabs))
+                    .child(token_metrics_row(
+                        "chips",
+                        [token_metric_chip("Entrée", "669K", "669 000").key("chip-in")],
+                    ))
+                    .child(
+                        success_switch(
+                            "Plugin — Global",
+                            *checked,
+                            false,
+                            false,
+                            |state: &mut bool| {
+                                *state = !*state;
+                            },
+                        )
+                        .key("green-switch"),
+                    )
+            })
+        },
+        (360.0, 180.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let a11y = rt.accessibility_json().to_string();
+    assert!(a11y.contains("Entrée: 669 000"));
+    assert!(a11y.contains("Plugin — Global"));
+    assert!(a11y.contains("Customize"));
+
+    let elements = rt.elements();
+    let customize_idx = elements
+        .iter()
+        .position(|e| e.key.as_deref() == Some("right-panel-customize-toggle"))
+        .expect("customize trigger");
+    let tab0_idx = elements
+        .iter()
+        .position(|e| e.key.as_deref() == Some("right-panel-tab-0"))
+        .expect("tab 0");
+    assert!(
+        customize_idx < tab0_idx,
+        "customize trigger must precede tabs in element order"
+    );
+}
+
+#[test]
+fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() {
+    let mut rt = Runtime::new(
+        true,
+        |checked, _| {
+            layout::with_appearance(true, || {
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(
+                        activation_switch(
+                            "Blender — Global",
+                            *checked,
+                            false,
+                            false,
+                            SwitchTone::Accent,
+                            |state: &mut bool| *state = !*state,
+                        )
+                        .key("integration-switch"),
+                    )
+                    .child(
+                        activation_switch(
+                            "Plugin — Global",
+                            *checked,
+                            false,
+                            false,
+                            SwitchTone::Success,
+                            |state: &mut bool| *state = !*state,
+                        )
+                        .key("plugin-switch"),
+                    )
+            })
+        },
+        (200.0, 100.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let thumb_fill = |key: &str| {
+        let sw = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .expect("switch mounted");
+        let prefix = format!("{}/", sw.path);
+        elements
+            .iter()
+            .find(|el| {
+                el.path.starts_with(&prefix)
+                    && (el.rect[2] - 14.0).abs() <= 0.5
+                    && (el.rect[3] - 14.0).abs() <= 0.5
+            })
+            .expect("14px thumb")
+            .fill
+    };
+    let accent_thumb = thumb_fill("integration-switch");
+    let success_thumb = thumb_fill("plugin-switch");
+    assert!(
+        accent_thumb.b > accent_thumb.g && accent_thumb.b > accent_thumb.r,
+        "integration switch must be blue: {accent_thumb:?}"
+    );
+    assert!(
+        success_thumb.g > success_thumb.r && success_thumb.g > success_thumb.b,
+        "plain plugin switch must be green: {success_thumb:?}"
+    );
+    let (x, y) = rt.find("integration-switch").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(!rt.state, "clicking activation_switch must toggle state");
+}
+
+#[test]
+fn status_panel_batch2_rectangular_chips_headers_and_ghost_overflow() {
+    let mut rt = Runtime::new(
+        (),
+        |_, _| {
+            layout::with_appearance(true, || {
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(status_section_header(
+                        "plugins",
+                        "Plugins",
+                        true,
+                        None,
+                        None,
+                        None,
+                        "Reorder Plugins",
+                        false,
+                        |_: &mut (), _| {},
+                        |_: &mut (), _, _| {},
+                        |_: &mut (), _, _| {},
+                    ))
+                    .child(token_metric_chip("Input", "669K", "669,000").key("token-chip"))
+                    .child(
+                        compact_ghost_icon_button(
+                            &MORE_HORIZONTAL,
+                            "Details",
+                            false,
+                            false,
+                            |_: &mut (), _| {},
+                        )
+                        .key("ghost-more"),
+                    )
+            })
+        },
+        (360.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let chip = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("token-chip"))
+        .expect("token chip");
+    assert_eq!(chip.radius, tokens(true).length(Length::ChipRadius).px());
+    let trigger = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("trigger"))
+        .expect("section header trigger");
+    assert!(
+        trigger.rect[3] >= 36.0,
+        "section header must match Solid ~38-40px height, got {}",
+        trigger.rect[3]
+    );
+    let ghost = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("ghost-more"))
+        .expect("ghost overflow trigger");
+    assert_eq!(
+        ghost.border_color, None,
+        "plugin overflow trigger must be borderless"
+    );
+}
+
+#[test]
+fn status_panel_ba36_ba26_and_mcp_empty_note_parity() {
+    let mut rt = Runtime::new(
+        (),
+        |_, _| {
+            layout::with_appearance(true, || {
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(status_section_header(
+                        "permissions",
+                        "Permissions",
+                        true,
+                        None,
+                        None,
+                        None,
+                        "Reorder Permissions",
+                        false,
+                        |_: &mut (), _| {},
+                        |_: &mut (), _, _| {},
+                        |_: &mut (), _, _| {},
+                    ))
+                    .child(plugin_control_row(
+                        "plugin-anti-slop".into(),
+                        "anti-slop",
+                        None,
+                        "anti-slop plugin",
+                        None,
+                        None,
+                        compact_icon_button(
+                            &MORE_HORIZONTAL,
+                            "Details",
+                            false,
+                            false,
+                            |_: &mut (), _| {},
+                        ),
+                        Some(success_switch(
+                            "Global",
+                            true,
+                            false,
+                            false,
+                            |_: &mut ()| {},
+                        )),
+                        Some(success_switch(
+                            "Project",
+                            false,
+                            false,
+                            false,
+                            |_: &mut ()| {},
+                        )),
+                        None,
+                    ))
+                    .child(empty_state_note("Aucun serveur MCP détecté.").key("mcp-empty"))
+            })
+        },
+        (320.0, 260.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let t = tokens(true);
+
+    // Section header title is regular (400) gray (text-secondary).
+    let perm_title = elements
+        .iter()
+        .find(|el| el.text.as_deref() == Some("Permissions"))
+        .expect("Permissions section title");
+    assert_eq!(
+        perm_title.text_color,
+        Some(t.color("text-secondary")),
+        "section title must use text-secondary gray"
+    );
+    assert_eq!(
+        perm_title.text_style.as_ref().map(|f| f.weight),
+        Some(400.0),
+        "section title must be regular weight (400)"
+    );
+
+    // Plugin row height is 33px and name matches Solid `text-xs font-medium` (11px, 500).
+    let plugin_row = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("plugin-anti-slop"))
+        .expect("plugin row");
+    assert!(
+        (plugin_row.rect[3] - 33.0).abs() <= 0.5,
+        "single-line plugin row must measure ~33px tall, got {:?}",
+        plugin_row.rect
+    );
+    let plugin_name = elements
+        .iter()
+        .find(|el| el.text.as_deref() == Some("anti-slop"))
+        .expect("plugin name");
+    assert_eq!(
+        plugin_name.text_style.as_ref().map(|f| (f.size, f.weight)),
+        Some((11.0, 500.0)),
+        "plugin name must match Solid text-xs (11px) font-medium (500)"
+    );
+
+    // MCP empty state: flush-left gray italic, no card fill or border.
+    let mcp_empty = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mcp-empty"))
+        .expect("mcp empty note");
+    assert_eq!(mcp_empty.role, "status");
+    assert_eq!(
+        mcp_empty.fill.a, 0.0,
+        "MCP empty note must have no card fill"
+    );
+    assert_eq!(
+        mcp_empty.border_color, None,
+        "MCP empty note must have no border"
+    );
+    assert_eq!(mcp_empty.rect[0], 0.0, "MCP empty note must sit flush left");
+    assert_eq!(mcp_empty.text_color, Some(t.color("text-muted")));
+    assert!(
+        mcp_empty.opacity < 0.7,
+        "MCP empty note must match muted 0.55 opacity"
+    );
+}
+
+#[test]
+fn customization_popover_is_modal_dialog_with_overlay_fill_escape_and_focus_return() {
+    #[derive(Default)]
+    struct App {
+        open: bool,
+        background_clicks: usize,
+    }
+    let mut rt = Runtime::new(
+        App {
+            open: true,
+            background_clicks: 0,
+        },
+        |s, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                let mut root = col()
+                    .w(360.0)
+                    .h(260.0)
+                    .child(
+                        layout::button("Background", false, |s: &mut App| {
+                            s.background_clicks += 1;
+                        })
+                        .key("bg-btn"),
+                    )
+                    .child(customize_trigger(
+                        "Customize",
+                        s.open,
+                        false,
+                        |s: &mut App, _| {
+                            s.open = !s.open;
+                        },
+                    ));
+                if s.open {
+                    root = root.child(customization_popover(
+                        "Customize right panel",
+                        320.0,
+                        Vec::new(),
+                        "Reset",
+                        |_: &mut App, _| {},
+                        |s: &mut App, _| s.open = false,
+                        None,
+                    ));
+                }
+                root
+            })
+        },
+        (360.0, 260.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let t = tokens(true);
+    let elements = rt.elements();
+    let popover = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("right-panel-customization-popover"))
+        .expect("customization popover mounted");
+    assert_eq!(popover.role, "dialog");
+    assert_eq!(popover.fill, t.color("surface-overlay"));
+
+    // Escape dismisses modal dialog and restores focus to customize trigger.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!rt.state.open, "Escape must dismiss customization popover");
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("right-panel-customize-toggle"),
+        "focus must return to right-panel-customize-toggle after dismiss"
+    );
+}
+
+#[test]
+fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(360.0)
+                    .h(480.0)
+                    .child(crate::window_control::close_button(true, false).key("win-close"))
+                    .child(
+                        compact_icon_button(&PLUS, "Add", false, false, |_: &mut (), _| {})
+                            .key("compact-add"),
+                    )
+                    .child(
+                        compact_ghost_icon_button(
+                            &MORE_HORIZONTAL,
+                            "More",
+                            false,
+                            false,
+                            |_: &mut (), _| {},
+                        )
+                        .key("compact-ghost"),
+                    )
+                    .child(
+                        activation_switch(
+                            "Global",
+                            true,
+                            false,
+                            false,
+                            SwitchTone::Accent,
+                            |_: &mut ()| {},
+                        )
+                        .key("touch-switch"),
+                    )
+                    .child(status_section_header(
+                        "plugins",
+                        "Plugins",
+                        true,
+                        None,
+                        None,
+                        None,
+                        "Reorder",
+                        false,
+                        |_: &mut (), _| {},
+                        |_: &mut (), _, _| {},
+                        |_: &mut (), _, _| {},
+                    ))
+                    .child(automations_done_toggle(
+                        "Done (1)",
+                        false,
+                        false,
+                        |_: &mut (), _| {},
+                    ))
+                    .child(permissions_toggle(
+                        "Permissions",
+                        ["Auto", "Ask"],
+                        Some(0),
+                        false,
+                        "en",
+                        |_: &mut (), _| {},
+                    ))
+                    .child(crate::shell::header_overflow_item(
+                        "overflow-item",
+                        &PLUS,
+                        "Command",
+                        false,
+                        |_: &mut (), _| {},
+                    ))
+            })
+        },
+        (360.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.set_touch_controls(true);
+    rt.frame(0.0);
+    let min_touch = tokens(true).length(Length::TouchTarget).px();
+    let elements = rt.elements();
+    for key in [
+        "win-close",
+        "compact-add",
+        "compact-ghost",
+        "touch-switch",
+        "trigger",
+        "status-grip-plugins",
+        "status-automations-done-toggle",
+        "segment0",
+        "overflow-item",
+    ] {
+        let el = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        assert!(
+            el.rect[3] >= min_touch - 0.5,
+            "{key} height must meet TouchTarget ({min_touch}), got {:?}",
+            el.rect
+        );
+    }
+    for square_key in [
+        "win-close",
+        "compact-add",
+        "compact-ghost",
+        "touch-switch",
+        "status-grip-plugins",
+    ] {
+        let el = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some(square_key))
+            .unwrap();
+        assert!(
+            el.rect[2] >= min_touch - 0.5,
+            "{square_key} width must meet TouchTarget ({min_touch}), got {:?}",
+            el.rect
+        );
+    }
+}
+
+#[test]
+fn permissions_toggle_single_mirrors_layout_in_rtl() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                col()
+                    .w(240.0)
+                    .dir(rune::Direction::Rtl)
+                    .child(permissions_toggle(
+                        "Permissions",
+                        ["Auto", "Ask"],
+                        Some(0),
+                        false,
+                        "he",
+                        |_: &mut (), _| {},
+                    ))
+            })
+        },
+        (240.0, 80.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let seg0 = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("segment0"))
+        .expect("segment0");
+    let seg1 = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("segment1"))
+        .expect("segment1");
+    assert!(
+        seg0.rect[0] > seg1.rect[0],
+        "in RTL segment0 must sit on the right of segment1: seg0={:?} seg1={:?}",
+        seg0.rect,
+        seg1.rect
+    );
+    // Outer left edge of segment1 must keep its 1px border (no double-mirroring back to 0).
+    let seg1_left_inset = seg1.rect[0];
+    let seg1_child = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("permission-mode-icon-1"))
+        .expect("segment1 icon");
+    assert!(
+        seg1_child.rect[0] > seg1_left_inset,
+        "segment1 content stays inside its outer left border"
+    );
+}

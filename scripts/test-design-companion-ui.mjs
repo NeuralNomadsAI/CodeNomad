@@ -69,7 +69,7 @@ export async function testDesignCompanionUI({ cli, client, url, password, root, 
   const imageSettings = new ImageSettings(new PluginControls({ workspaceManager, worktreeDeletionFence, logger }), workspaceManager)
   const broker = Fastify()
   await broker.register(replyFrom)
-  registerInstanceProxyRoutes(broker, { workspaceManager, worktreeDeletionFence: { enter: () => () => {} }, logger })
+  registerInstanceProxyRoutes(broker, { workspaceManager, worktreeDeletionFence, logger })
   registerPanelExtensionRoutes(broker, { store, workspaceManager })
   registerPanelExtensionApi4Routes(broker, { store, workspaceManager, worktreeDeletionFence, imageSettings })
   // Like production's multiplexed stream, the server owns the native subscriber.

@@ -1,4 +1,6 @@
 import { Popover } from "@kobalte/core/popover"
+import { Show } from "solid-js"
+import { hostSupports } from "../lib/backend-capabilities"
 import { useI18n } from "../lib/i18n"
 import { Hourglass } from "lucide-solid"
 import RecentTabsMenu from "./recent-tabs-menu"
@@ -39,11 +41,13 @@ export default function NewInstanceLauncher(props: NewInstanceLauncherProps) {
             }}>
             <header class="window-header">
               <Popover.Title class="window-title">{t("newInstanceLauncher.recentTitle")}</Popover.Title>
-              <button type="button" class="window-icon-button !border !border-solid !border-base" disabled={props.isLoading}
-                aria-label={t("folderSelection.temporary.button")} title={t("folderSelection.temporary.button")}
-                onClick={() => { if (!props.isLoading) { close(); props.onNewTemporary() } }}>
-                <Hourglass aria-hidden="true" />
-              </button>
+              <Show when={hostSupports("temporary-workspaces")}>
+                <button type="button" class="window-icon-button !border !border-solid !border-base" disabled={props.isLoading}
+                  aria-label={t("folderSelection.temporary.button")} title={t("folderSelection.temporary.button")}
+                  onClick={() => { if (!props.isLoading) { close(); props.onNewTemporary() } }}>
+                  <Hourglass aria-hidden="true" />
+                </button>
+              </Show>
             </header>
             <Popover.Description class="sr-only">{t("newInstanceLauncher.description")}</Popover.Description>
             <RecentTabsMenu active={props.open} isLoading={props.isLoading} onRun={close}

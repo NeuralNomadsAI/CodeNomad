@@ -50,6 +50,7 @@ test("inline, split and mixed messages share history, ranked search, navigation 
   for (const count of [0, 2, 4]) {
     const f = fixture(t)
     split(f.db, count)
+    f.db.exec("UPDATE session_part SET ordinal=10+2*ordinal")
     assert.deepEqual(f.read().content, content)
     const literal = await queryHistoryPage(f.db, f.scope, { purpose: "search", query: "split needle", includeTechnical: false }, signal())
     assert.equal(literal.hits.length, 1)
@@ -61,7 +62,8 @@ test("inline, split and mixed messages share history, ranked search, navigation 
     if (window.status === "window") assert.deepEqual(window.messages[0].content, content)
     const outline = await readSessionOutline(f.db, f.scope, undefined, signal(), -1, [], true)
     assert.equal(outline.status, "outline")
-    if (outline.status === "outline") assert.deepEqual([outline.entries[0].tools, outline.entries[0].reasoning, outline.entries[0].text], [1, 1, 2])
+    if (outline.status === "outline") assert.deepEqual(
+      [outline.entries[0].tools, outline.entries[0].reasoning, outline.entries[0].text, outline.entries[0].layout], [1, 1, 2, "TXRT"])
     const previews = await readOutlinePreviews(f.db, f.scope, ["m"], signal())
     assert.equal(previews.status, "previews")
     if (previews.status === "previews") assert.match(previews.entries[0].text, /Split needle answer[\s\S]*Inline tail/)
@@ -125,7 +127,14 @@ test("foreign ownership and mismatched tool identity fail closed; unknown table 
     split(f.db, 3)
     f.db.exec(`UPDATE session_part SET ${mutation} WHERE ordinal=1`)
     assert.equal((await readNavigationWindow(f.db, f.scope, { kind: "oldest" }, signal())).status, "blocked")
+    assert.deepEqual(await readSessionOutline(f.db, f.scope, undefined, signal(), -1, [], true),
+      { status: "blocked", reason: "unsupported_storage" })
   }
+  const nonAssistant = fixture(t)
+  split(nonAssistant.db, 1)
+  nonAssistant.db.exec("UPDATE session_message SET type='user'")
+  assert.deepEqual(await readSessionOutline(nonAssistant.db, nonAssistant.scope, undefined, signal(), -1, [], true),
+    { status: "blocked", reason: "unsupported_storage" })
   const f = fixture(t)
   f.db.exec("DROP TABLE session_part; CREATE TABLE session_part(data TEXT)")
   assert.throws(() => messageStorage(f.db), /Unsupported native part storage/)
@@ -209,4 +218,67 @@ test("oversized or malformed split rows cannot become empty successful reads or 
   assert.equal(f.db.prepare("SELECT data FROM session_message").get()!.data, inline)
   f.db.prepare("UPDATE session_part SET data='{}' WHERE ordinal=0").run()
   assert.equal((await readNavigationWindow(f.db, f.scope, { kind: "oldest" }, signal())).status, "blocked")
+})
+
+test("filtered windows and priorTurnUsage match identically across inline, mixed and split part storage", async t => {
+  const build = (splitCount: number) => {
+    const f = fixture(t)
+    f.db.exec("DELETE FROM session_message")
+    const insert = f.db.prepare("INSERT INTO session_message VALUES(?,?,?, ?,1,1,?)")
+    insert.run("u1", "s", "user", 1, JSON.stringify({ text: "Start turn", time: { created: 1 } }))
+    insert.run("a1", "s", "assistant", 2, JSON.stringify({
+      time: { created: 2, completed: 3 },
+      tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 10, write: 2 } },
+      cost: 0.01,
+      content: [
+        { type: "text", text: "Earlier boundary answer", time: { created: 2, completed: 3 } },
+      ],
+    }))
+    insert.run("a2", "s", "assistant", 3, JSON.stringify({
+      time: { created: 4, completed: 5 },
+      tokens: { input: 200, output: 30, reasoning: 15, cache: { read: 20, write: 4 } },
+      cost: 0.02,
+      content: [
+        { type: "reasoning", text: "hidden thought", time: { created: 4, completed: 5 } },
+        { type: "tool", id: "call_r1", name: "read", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 4, completed: 5 } },
+      ],
+    }))
+    insert.run("a3", "s", "assistant", 4, JSON.stringify({
+      time: { created: 6, completed: 7 },
+      tokens: { input: 300, output: 40, reasoning: 0, cache: { read: 30, write: 6 } },
+      cost: 0.03,
+      content: [
+        { type: "tool", id: "call_b1", name: "bash", state: { status: "completed", input: {}, content: [], metadata: {} }, time: { created: 6, completed: 7 } },
+        { type: "text", text: "Final visible answer", time: { created: 6, completed: 7 } },
+      ],
+    }))
+    if (splitCount > 0) {
+      for (const id of ["a1", "a2", "a3"]) {
+        const len = JSON.parse(String(f.db.prepare("SELECT data FROM session_message WHERE id=?").get(id)!.data)).content.length
+        split(f.db, Math.min(splitCount, len), id)
+      }
+    }
+    return f
+  }
+  const filters = [
+    { hideTools: ["read" as const], hideReasoning: true },
+    { hideAllTools: true, hideReasoning: true, hideSystem: true },
+  ]
+  for (const filter of filters) {
+    const inline = build(0)
+    const expected = await readNavigationWindow(inline.db, inline.scope, { kind: "latest" }, signal(), false, filter)
+    assert.equal(expected.status, "window")
+    for (const splitCount of [1, 4]) {
+      const candidate = build(splitCount)
+      const actual = await readNavigationWindow(candidate.db, candidate.scope, { kind: "latest" }, signal(), false, filter)
+      assert.deepEqual(actual, expected)
+      if (actual.status === "window" && filter.hideAllTools) {
+        const finalMsg = actual.messages.find(m => m.id === "a3") as any
+        assert.deepEqual(finalMsg?.priorTurnUsage, {
+          tokens: { input: 200, output: 30, reasoning: 15, cache: { read: 20, write: 4 } },
+          cost: 0.02,
+        })
+      }
+    }
+  }
 })

@@ -25,6 +25,8 @@ The **Open** action also selects a tab waiting for its server and closes the ori
 Long-press or right-click `+`; with keyboard focus there, use **Alt+Down**, **Shift+F10** or the Menu key.
 Tab searches, arrows and Enter select, and Escape returns focus to `+`.
 
+Choose **Open SideCar**, then choose a running SideCar to open it in a new tab.
+
 ## Close a project tab {#close-stop}
 
 1. Use the tab's close button or **Close Tab** in the command palette (`Ctrl/Cmd+W` in the renderer).
@@ -73,6 +75,8 @@ Discard refuses while a conversation is running or the folder is open in another
 1. Open a parent conversation and use its composer worktree selector. On narrow layouts it is an arrow-only control.
 2. Select an existing discovered worktree, or choose **+ Create worktree**.
 3. For creation, enter **Name** and choose **Create and use worktree**.
+
+Each worktree row also offers **Copy path** and, for local projects in the desktop app, **Open in file manager**.
 
 When the project is a folder inside a repository, only worktrees that contain that folder are listed. Creating a worktree from such a folder requires Git to track it. A new branch name starts at the selected checkout's HEAD. An existing branch name uses that branch's current revision; Git can refuse a branch already checked out elsewhere. Worktrees use the default `.codenomad/worktrees` location. Uncommitted changes remain in the original checkout; creation does not copy them into the new worktree.
 

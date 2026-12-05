@@ -1,0 +1,861 @@
+//! Native update checks and desktop install controller for CodeNomad Rune.
+//!
+//! All manifest parsing, SemVer downgrade checks, minisign Ed25519 verification,
+//! atomic staging, and silent installer handoff live in `codenomad-desktop-updater`.
+
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+use crate::backend::Backend;
+use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
+use std::time::Duration;
+
+pub use codenomad_desktop_updater::{
+    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, PreparedInstall, PreviewOrdering,
+    UpdateCheckOutcome, UpdateError, UpdateFeed, UpdateInfo, UpdateLease, UpdaterConfig,
+    acquire_update_lease, check_for_update, cleanup_staged, download_and_verify,
+    execute_prepared_install, fetch_release_candidate, parse_public_key,
+};
+#[cfg(not(mobile))]
+pub use codenomad_desktop_updater::{
+    InstallLaunchOptions, default_staging_root, in_place_update_supported, prepare_install,
+};
+#[cfg(all(test, not(mobile)))]
+pub use codenomad_desktop_updater::{RUNE_TARGET_SUFFIX, current_target, is_rune_target};
+
+struct PendingInstall {
+    prepared: PreparedInstall,
+    _lease: UpdateLease,
+    _reservation: InstallReservation,
+}
+
+static HAS_VALID_PUBKEY: OnceLock<bool> = OnceLock::new();
+#[cfg(not(mobile))]
+static IN_PLACE_SUPPORTED: OnceLock<bool> = OnceLock::new();
+static MAIN_WAKER: OnceLock<Mutex<Option<rune::Waker>>> = OnceLock::new();
+static PENDING_INSTALL: OnceLock<Mutex<Option<PendingInstall>>> = OnceLock::new();
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+fn main_waker_slot() -> &'static Mutex<Option<rune::Waker>> {
+    MAIN_WAKER.get_or_init(|| Mutex::new(None))
+}
+
+fn pending_install_slot() -> &'static Mutex<Option<PendingInstall>> {
+    PENDING_INSTALL.get_or_init(|| Mutex::new(None))
+}
+
+/// Registers the main window's waker so an install triggered from the Preferences window
+/// can wake the main event loop for a graceful shutdown.
+pub(crate) fn register_main_waker(wake: rune::Waker) {
+    if let Ok(mut slot) = main_waker_slot().lock() {
+        *slot = Some(wake);
+    }
+    #[cfg(target_os = "windows")]
+    if !cfg!(test) && !rune_theme_codenomad::shell::is_headless() {
+        static CLEANUP: std::sync::Once = std::sync::Once::new();
+        CLEANUP.call_once(|| {
+            let _ = std::thread::Builder::new().spawn(cleanup_stale_stages);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cleanup_stale_stages() {
+    codenomad_desktop_updater::cleanup_stale_stages(&default_staging_root());
+}
+
+#[cfg(not(mobile))]
+fn wake_main_window() {
+    if let Ok(slot) = main_waker_slot().lock()
+        && let Some(wake) = slot.as_ref()
+    {
+        wake();
+    }
+}
+
+/// Consumes a pending graceful shutdown request armed by [`install_and_restart_async`].
+pub(crate) fn take_shutdown_request() -> bool {
+    SHUTDOWN_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+/// Reports whether a verified, prepared update is waiting to execute on exit.
+pub(crate) fn has_pending_install() -> bool {
+    pending_install_slot()
+        .lock()
+        .is_ok_and(|slot| slot.is_some())
+}
+
+/// Cancels a pending update install (for example when the user aborts closing Preferences),
+/// cleaning up all staged files and releasing the update lease.
+#[cfg(not(mobile))]
+pub(crate) fn cancel_pending_install() {
+    SHUTDOWN_REQUESTED.store(false, Ordering::Release);
+    let pending = pending_install_slot()
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some(pending) = pending {
+        let stage_dir = pending.prepared.stage_directory().to_path_buf();
+        drop(pending);
+        let _ = std::fs::remove_dir_all(stage_dir);
+        wake_main_window();
+    }
+}
+
+/// Executes any armed post-shutdown update handoff after windows, file drafts, and the
+/// owned embedded `codenomad-rs` backend have closed cleanly (never touching OpenCode).
+pub(crate) fn finish_pending_install() {
+    SHUTDOWN_REQUESTED.store(false, Ordering::Release);
+    let Some(pending) = pending_install_slot()
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+    else {
+        return;
+    };
+    let stage_dir = pending.prepared.stage_directory().to_path_buf();
+    let PendingInstall {
+        prepared,
+        _lease,
+        _reservation,
+    } = pending;
+    if let Err(err) = execute_prepared_install(prepared) {
+        let _ = std::fs::remove_dir_all(stage_dir);
+        eprintln!("[rune-updater] {err}");
+    }
+    drop(_lease);
+}
+
+/// Returns the application's release version label used for update checks.
+pub fn current_app_version() -> &'static str {
+    option_env!("CODENOMAD_RUNE_VERSION")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// Compile-time embedded minisign public key (`CODENOMAD_UPDATER_PUBKEY` or
+/// `TAURI_UPDATER_PUBKEY`). Empty means unsigned build (in-place install disabled).
+pub fn embedded_public_key() -> Option<&'static str> {
+    option_env!("CODENOMAD_UPDATER_PUBKEY")
+        .or(option_env!("TAURI_UPDATER_PUBKEY"))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// Reports whether a syntactically valid minisign public key was embedded at build time.
+pub fn has_valid_embedded_public_key() -> bool {
+    *HAS_VALID_PUBKEY
+        .get_or_init(|| embedded_public_key().is_some_and(|key| parse_public_key(key).is_ok()))
+}
+
+/// Reports whether this running executable is an installed bundle with a valid embedded
+/// public key and therefore eligible for signed in-place replacement.
+pub fn in_place_ready() -> bool {
+    has_valid_embedded_public_key() && supported_for_current_install()
+}
+
+/// Builds a fail-closed production `UpdaterConfig` targeting this Rune build.
+#[cfg(all(test, not(mobile)))]
+pub fn default_config(
+    manifest_url: impl Into<String>,
+    public_key: impl Into<String>,
+) -> Result<UpdaterConfig, UpdateError> {
+    UpdaterConfig::new(current_app_version(), manifest_url, public_key)
+}
+
+/// Reports whether the running executable is a registered install eligible for
+/// silent in-place update replacement. Result is cached for the process lifetime so
+/// render passes never probe the filesystem or Windows registry.
+pub fn supported_for_current_install() -> bool {
+    // The activity attaches Android's installer after the app starts, so it is asked each time.
+    #[cfg(mobile)]
+    return super::mobile_install::ready();
+    #[cfg(not(mobile))]
+    *IN_PLACE_SUPPORTED.get_or_init(|| in_place_update_supported(current_app_version()))
+}
+
+/// GitHub `owner/repo` queried for Rune release manifests.
+pub fn repository() -> String {
+    std::env::var("CODENOMAD_GITHUB_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|repo| {
+            let mut parts = repo.split('/');
+            matches!(
+                (parts.next(), parts.next(), parts.next()),
+                (Some(owner), Some(name), None)
+                    if !owner.is_empty()
+                        && !name.is_empty()
+                        && !owner.chars().any(char::is_whitespace)
+                        && !name.chars().any(char::is_whitespace)
+            )
+        })
+        .unwrap_or_else(|| DEFAULT_GITHUB_REPOSITORY.to_string())
+}
+
+/// Resolves the effective update feed from the saved preference or the installed build label.
+pub fn resolve_feed(saved_feed: Option<&str>) -> UpdateFeed {
+    UpdateFeed::resolve(
+        saved_feed.and_then(UpdateFeed::parse),
+        current_app_version(),
+    )
+}
+
+pub(crate) async fn reported_feed(backend: &Backend) -> Result<Option<UpdateFeed>, String> {
+    let meta = tokio::time::timeout(Duration::from_secs(5), metadata(backend))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    Ok(meta
+        .get("updateFeed")
+        .and_then(|feed| feed.as_str())
+        .and_then(UpdateFeed::parse))
+}
+
+pub(crate) async fn offer_feed_matches(
+    offer: UpdateFeed,
+    backend: Option<&Backend>,
+) -> Result<bool, String> {
+    let reported = match backend {
+        Some(backend) => reported_feed(backend).await?,
+        None => None,
+    };
+    Ok(reported.unwrap_or_else(|| resolve_feed(None)) == offer)
+}
+
+/// Repository-bound fallback when the check has no verified Rune release URL.
+pub fn release_fallback_url() -> String {
+    let repo = repository();
+    format!("https://github.com/{repo}/releases")
+}
+
+/// Verified update payload ready for download + minisign verification + installer handoff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallableUpdate {
+    pub manifest_url: String,
+    pub expected_version: String,
+    pub preview_ordering: Option<PreviewOrdering>,
+    pub info: UpdateInfo,
+}
+
+/// Outcome of inspecting GitHub Releases for a Rune update on the resolved feed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedOffer {
+    pub version: String,
+    pub release_url: String,
+    pub apk_url: Option<String>,
+    pub feed: UpdateFeed,
+    pub installable: Option<InstallableUpdate>,
+}
+
+impl VerifiedOffer {
+    pub fn download_url(&self) -> &str {
+        self.apk_url.as_deref().unwrap_or(&self.release_url)
+    }
+}
+
+/// Asynchronous check result sent back to the UI thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckResult {
+    UpToDate,
+    Available(VerifiedOffer),
+    Busy,
+    Failed(String),
+}
+
+/// Asynchronous installation progress reported back to the UI thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallProgress {
+    Downloading,
+    Restarting,
+    OfferChanged,
+    Busy,
+    Failed { reason: String, release_url: String },
+}
+
+#[derive(Default)]
+struct Checks {
+    flights: Vec<CheckFlight>,
+    offers: Vec<VerifiedOffer>,
+    installing: bool,
+}
+
+struct CheckFlight {
+    feed: UpdateFeed,
+    cancel: Sender<()>,
+    subscribers: Vec<CheckSubscriber>,
+}
+
+struct CheckSubscriber {
+    result: Sender<CheckResult>,
+    wake: rune::Waker,
+}
+
+impl Checks {
+    fn subscribe(
+        &mut self,
+        feed: UpdateFeed,
+        subscriber: CheckSubscriber,
+    ) -> Result<Option<(Sender<()>, Receiver<()>)>, CheckSubscriber> {
+        if self.installing {
+            return Err(subscriber);
+        }
+        if let Some(flight) = self
+            .flights
+            .iter_mut()
+            .find(|flight| flight.feed == feed && !flight.cancel.is_closed())
+        {
+            flight.subscribers.push(subscriber);
+            return Ok(None);
+        }
+        let (cancel, cancelled) = bounded(1);
+        self.flights.push(CheckFlight {
+            feed,
+            cancel: cancel.clone(),
+            subscribers: vec![subscriber],
+        });
+        Ok(Some((cancel, cancelled)))
+    }
+
+    fn finish(
+        &mut self,
+        cancel: &Sender<()>,
+        outcome: CheckResult,
+    ) -> (CheckResult, Vec<CheckSubscriber>) {
+        let index = self
+            .flights
+            .iter()
+            .position(|flight| flight.cancel.same_channel(cancel))
+            .unwrap();
+        let flight = self.flights.swap_remove(index);
+        let feed = flight.feed;
+        let outcome = if cancel.is_closed() {
+            CheckResult::Busy
+        } else {
+            outcome
+        };
+        match &outcome {
+            CheckResult::UpToDate => self.offers.retain(|offer| offer.feed != feed),
+            CheckResult::Available(offer) => {
+                self.offers.retain(|old| old.feed != feed);
+                self.offers.push(offer.clone());
+            }
+            CheckResult::Busy | CheckResult::Failed(_) => {}
+        }
+        (outcome, flight.subscribers)
+    }
+
+    fn reserve_install(&mut self, offer: &VerifiedOffer) -> Option<bool> {
+        if !self.offers.contains(offer) {
+            return None;
+        }
+        if self.installing {
+            return Some(false);
+        }
+        self.installing = true;
+        for flight in &self.flights {
+            flight.cancel.close();
+        }
+        Some(true)
+    }
+}
+
+struct InstallReservation;
+
+impl Drop for InstallReservation {
+    fn drop(&mut self) {
+        checks().lock().unwrap().installing = false;
+    }
+}
+
+impl CheckSubscriber {
+    fn deliver(self, outcome: CheckResult) {
+        let _ = self.result.try_send(outcome);
+        (self.wake)();
+    }
+}
+
+fn checks() -> &'static Mutex<Checks> {
+    static CHECKS: OnceLock<Mutex<Checks>> = OnceLock::new();
+    CHECKS.get_or_init(|| Mutex::new(Checks::default()))
+}
+
+// Different feeds must take turns. Same-feed callers subscribe to one result.
+static CHECK_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn known_offer(feed: UpdateFeed) -> Option<VerifiedOffer> {
+    checks()
+        .lock()
+        .unwrap()
+        .offers
+        .iter()
+        .find(|offer| offer.feed == feed)
+        .cloned()
+}
+
+/// Shares a non-blocking check of `latest-rune.json` among same-feed callers.
+pub fn check_async(saved_feed: Option<String>, wake: rune::Waker) -> Receiver<CheckResult> {
+    let (tx, rx) = bounded(1);
+    let feed = resolve_feed(saved_feed.as_deref());
+    let job = checks()
+        .lock()
+        .unwrap()
+        .subscribe(feed, CheckSubscriber { result: tx, wake });
+    match job {
+        Ok(Some((cancel, cancelled))) => super::spawn(async move {
+            let outcome = super::reads::cancellable(&cancelled, async {
+                let _serial = CHECK_SERIAL.lock().await;
+                run_check(
+                    DEFAULT_GITHUB_API_BASE,
+                    &repository(),
+                    current_app_version(),
+                    feed,
+                )
+                .await
+            })
+            .await
+            .unwrap_or(CheckResult::Busy);
+            let (outcome, subscribers) = checks().lock().unwrap().finish(&cancel, outcome);
+            for subscriber in subscribers {
+                subscriber.deliver(outcome.clone());
+            }
+        }),
+        Err(subscriber) => subscriber.deliver(CheckResult::Busy),
+        Ok(None) => {}
+    }
+    rx
+}
+
+async fn run_check(
+    api_base: &str,
+    repo: &str,
+    current_version: &str,
+    feed: UpdateFeed,
+) -> CheckResult {
+    #[cfg(not(mobile))]
+    let Ok(_lease) = acquire_update_lease() else {
+        return CheckResult::Busy;
+    };
+    // Shortcut: iOS installs come from outside the app (Sideloadly, later the App Store), so it
+    // checks no feed; an iOS check comes with a signed distribution channel.
+    if cfg!(target_os = "ios") {
+        return CheckResult::UpToDate;
+    }
+    let result = if cfg!(target_os = "android") {
+        codenomad_desktop_updater::fetch_android_release_candidate(
+            api_base,
+            repo,
+            current_version,
+            feed,
+        )
+        .await
+    } else {
+        fetch_release_candidate(api_base, repo, current_version, feed).await
+    };
+    let discovered = match result {
+        Ok(Some(release)) => release,
+        Ok(None) => return CheckResult::UpToDate,
+        Err(err) => return CheckResult::Failed(err.to_string()),
+    };
+    let mut offer = VerifiedOffer {
+        version: discovered.candidate.version.clone(),
+        release_url: discovered.release_url,
+        apk_url: None,
+        feed,
+        installable: None,
+    };
+
+    let config = embedded_public_key()
+        .filter(|key| parse_public_key(key).is_ok())
+        .and_then(|key| UpdaterConfig::new(current_version, &discovered.manifest_url, key).ok());
+    let Some(cfg) = config else {
+        return if cfg!(target_os = "android") {
+            CheckResult::Failed("Android update verification unavailable".into())
+        } else {
+            CheckResult::Available(offer)
+        };
+    };
+    let cfg = cfg.with_release_candidate(&discovered.candidate);
+
+    match check_for_update(&cfg).await {
+        Ok(UpdateCheckOutcome::Available(info)) => {
+            if cfg!(target_os = "android") {
+                match discovered.candidate.android_apk_url(repo) {
+                    Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url.clone()),
+                    _ => {
+                        return CheckResult::Failed(
+                            "Android APK does not match the selected release".into(),
+                        );
+                    }
+                }
+            }
+            offer.installable = supported_for_current_install().then_some(InstallableUpdate {
+                manifest_url: discovered.manifest_url,
+                expected_version: discovered.candidate.version,
+                preview_ordering: discovered.candidate.preview_ordering,
+                info,
+            });
+            CheckResult::Available(offer)
+        }
+        Ok(UpdateCheckOutcome::UpToDate { .. }) => CheckResult::UpToDate,
+        Err(UpdateError::TargetUnavailable { .. }) if !cfg!(target_os = "android") => {
+            CheckResult::Available(offer)
+        }
+        Err(err) => CheckResult::Failed(err.to_string()),
+    }
+}
+
+/// Downloads, cryptographically verifies (minisign Ed25519 + SHA-256 + `version:<v>`),
+/// and pre-stages the platform install BEFORE requesting a normal graceful window close.
+///
+/// The main window's close handler saves tabs, unsaved file drafts, and Preferences, then
+/// `platform::finish()` stops only the owned embedded `codenomad-rs` server (never touching
+/// the shared OpenCode daemon), and [`finish_pending_install`] executes the final handoff.
+pub fn install_and_restart_async(
+    offer: VerifiedOffer,
+    backend: Option<Backend>,
+    wake: rune::Waker,
+) -> Option<Receiver<InstallProgress>> {
+    let (tx, rx) = bounded(4);
+    if !checks().lock().unwrap().reserve_install(&offer)? {
+        let _ = tx.try_send(InstallProgress::Busy);
+        wake();
+        return Some(rx);
+    }
+    let reservation = InstallReservation;
+    let current = current_app_version();
+    super::spawn(async move {
+        let serial = CHECK_SERIAL.lock().await;
+        let Ok(lease) = acquire_update_lease() else {
+            let _ = tx.send(InstallProgress::Busy).await;
+            wake();
+            return;
+        };
+        drop(serial);
+        match offer_feed_matches(offer.feed, backend.as_ref()).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = tx.try_send(InstallProgress::OfferChanged);
+                drop(lease);
+                drop(reservation);
+                wake();
+                return;
+            }
+            Err(reason) => {
+                let _ = tx.try_send(InstallProgress::Failed {
+                    reason,
+                    release_url: release_fallback_url(),
+                });
+                drop(lease);
+                drop(reservation);
+                wake();
+                return;
+            }
+        }
+        let release_url = offer.release_url.clone();
+        let (Some(pubkey), Some(installable)) = (
+            embedded_public_key().filter(|key| parse_public_key(key).is_ok()),
+            offer
+                .installable
+                .filter(|_| supported_for_current_install()),
+        ) else {
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason: "In-place update is unavailable for this build".into(),
+                    release_url,
+                })
+                .await;
+            wake();
+            return;
+        };
+
+        let Ok(mut cfg) = UpdaterConfig::new(current, &installable.manifest_url, pubkey) else {
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason: "Unsupported desktop platform for in-place update".into(),
+                    release_url,
+                })
+                .await;
+            wake();
+            return;
+        };
+        cfg = match installable.preview_ordering {
+            Some(ordering) => cfg.with_preview_ordering(&installable.expected_version, ordering),
+            None => cfg.with_expected_version(&installable.expected_version),
+        };
+
+        let _ = tx.send(InstallProgress::Downloading).await;
+        wake();
+
+        // Android's installer reads the APK from the app's own cache folder.
+        #[cfg(mobile)]
+        let Some(staging_root) = super::mobile_install::staging_root() else {
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason: "Android installer unavailable".into(),
+                    release_url,
+                })
+                .await;
+            wake();
+            return;
+        };
+        #[cfg(not(mobile))]
+        let staging_root = default_staging_root();
+        let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
+            Ok(staged) => staged,
+            Err(err) => {
+                let _ = tx
+                    .send(InstallProgress::Failed {
+                        reason: err.to_string(),
+                        release_url,
+                    })
+                    .await;
+                wake();
+                return;
+            }
+        };
+
+        // Android replaces the app and ends this process; only a failure comes back.
+        #[cfg(mobile)]
+        {
+            let _ = tx.send(InstallProgress::Restarting).await;
+            wake();
+            let (failed, reason) = codenomad_client::bounded(1);
+            let on_failed = Box::new(move |reason: String| {
+                let _ = failed.try_send(reason);
+            });
+            let reason = match super::mobile_install::install(
+                &staged.artifact_path,
+                &staged.sha256,
+                on_failed,
+            ) {
+                Ok(()) => reason
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| "Android installer closed".into()),
+                Err(reason) => reason,
+            };
+            let _ = cleanup_staged(&staged);
+            let _ = tx
+                .send(InstallProgress::Failed {
+                    reason,
+                    release_url,
+                })
+                .await;
+            wake();
+            drop((lease, reservation));
+        }
+        #[cfg(not(mobile))]
+        {
+            let version_owned = current.to_string();
+            let prepared =
+                tokio::task::spawn_blocking(move || -> Result<PreparedInstall, UpdateError> {
+                    let result = prepare_install(
+                        &staged,
+                        &InstallLaunchOptions::silent_update(version_owned),
+                    );
+                    if result.is_err() {
+                        let _ = cleanup_staged(&staged);
+                    }
+                    result
+                })
+                .await;
+
+            match prepared {
+                Ok(Ok(prepared)) => {
+                    if let Ok(mut slot) = pending_install_slot().lock() {
+                        *slot = Some(PendingInstall {
+                            prepared,
+                            _lease: lease,
+                            _reservation: reservation,
+                        });
+                    } else {
+                        let stage_dir = prepared.stage_directory().to_path_buf();
+                        drop(prepared);
+                        let _ = std::fs::remove_dir_all(stage_dir);
+                        let _ = tx
+                            .send(InstallProgress::Failed {
+                                reason: "Failed to arm pending update handoff".into(),
+                                release_url,
+                            })
+                            .await;
+                        wake();
+                        return;
+                    }
+                    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+                    let _ = tx.send(InstallProgress::Restarting).await;
+                    wake();
+                    wake_main_window();
+                }
+                Ok(Err(err)) => {
+                    let _ = tx
+                        .send(InstallProgress::Failed {
+                            reason: err.to_string(),
+                            release_url,
+                        })
+                        .await;
+                    wake();
+                }
+                Err(join_err) => {
+                    let _ = tx
+                        .send(InstallProgress::Failed {
+                            reason: join_err.to_string(),
+                            release_url,
+                        })
+                        .await;
+                    wake();
+                }
+            }
+        }
+    });
+    Some(rx)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_offer(version: &str, feed: UpdateFeed) -> VerifiedOffer {
+    let release_url =
+        format!("https://github.com/{DEFAULT_GITHUB_REPOSITORY}/releases/tag/v{version}");
+    VerifiedOffer {
+        version: version.into(),
+        release_url: release_url.clone(),
+        apk_url: None,
+        feed,
+        installable: Some(InstallableUpdate {
+            manifest_url: format!("{release_url}/latest-rune.json"),
+            expected_version: version.into(),
+            preview_ordering: None,
+            info: UpdateInfo {
+                version: version.into(),
+                target: "windows-x86_64-rune".into(),
+                url: format!("{release_url}/setup.exe"),
+                signature: String::new(),
+                notes: None,
+                pub_date: None,
+                sha256: None,
+            },
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_feed_subscribers_share_one_check_and_transient_errors_keep_its_offer() {
+        let feed = UpdateFeed::Alpha;
+        let offer = fixture_offer("2.0.0-alpha.1", feed);
+        let result = CheckResult::Available(offer.clone());
+        let mut checks = Checks::default();
+        let subscribe = |checks: &mut Checks| {
+            let (tx, rx) = bounded(1);
+            let started = checks.subscribe(
+                feed,
+                CheckSubscriber {
+                    result: tx,
+                    wake: std::sync::Arc::new(|| {}),
+                },
+            );
+            (started.ok().flatten(), rx)
+        };
+        let (first, launcher) = subscribe(&mut checks);
+        let (second, info) = subscribe(&mut checks);
+        let (cancel, _cancelled) = first.unwrap();
+        assert!(second.is_none());
+        let (outcome, subscribers) = checks.finish(&cancel, result.clone());
+        for subscriber in subscribers {
+            subscriber.deliver(outcome.clone());
+        }
+        assert_eq!(launcher.try_recv().unwrap(), result);
+        assert_eq!(info.try_recv().unwrap(), result);
+
+        for transient in [CheckResult::Busy, CheckResult::Failed("offline".into())] {
+            let (started, _) = subscribe(&mut checks);
+            let (cancel, _cancelled) = started.unwrap();
+            checks.finish(&cancel, transient);
+            assert_eq!(checks.offers, [offer.clone()]);
+        }
+        let (job, _) = subscribe(&mut checks);
+        let (cancel, _cancelled) = job.unwrap();
+        assert_eq!(checks.reserve_install(&offer), Some(true));
+        assert!(cancel.is_closed());
+        assert_eq!(
+            checks.finish(&cancel, CheckResult::UpToDate).0,
+            CheckResult::Busy
+        );
+        assert_eq!(checks.offers, [offer.clone()]);
+        checks.installing = false;
+        let (job, _) = subscribe(&mut checks);
+        let (cancel, _cancelled) = job.unwrap();
+        checks.finish(&cancel, CheckResult::UpToDate);
+        assert!(checks.offers.is_empty());
+        assert_eq!(checks.reserve_install(&offer), None);
+    }
+
+    #[test]
+    fn installer_revalidates_the_feed_of_a_retained_alpha_offer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        super::super::block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend =
+                Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap()))
+                    .unwrap();
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let size = client.read(&mut request).await.unwrap();
+                assert!(request[..size].starts_with(b"GET /api/meta "));
+                let body = r#"{"updateFeed":"stable"}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(response.as_bytes()).await.unwrap();
+            });
+            assert!(
+                !offer_feed_matches(UpdateFeed::Alpha, Some(&backend))
+                    .await
+                    .unwrap()
+            );
+            server.await.unwrap();
+        });
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn adapter_builds_fail_closed_config_for_current_desktop_target() {
+        let cfg = default_config(
+            "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.2.1/latest-rune.json",
+            "placeholder-pubkey",
+        )
+        .expect("desktop target supported");
+        assert_eq!(cfg.current_version, current_app_version());
+        assert_eq!(Some(cfg.target.as_str()), current_target());
+        assert!(cfg.target.ends_with(RUNE_TARGET_SUFFIX));
+        assert!(is_rune_target(&cfg.target));
+        // Test binaries are unsigned and run outside an install directory.
+        assert!(!in_place_ready());
+    }
+
+    #[test]
+    fn feed_resolution_and_manual_release_fallback() {
+        assert_eq!(resolve_feed(Some("alpha")), UpdateFeed::Alpha);
+        assert_eq!(resolve_feed(Some("preview")), UpdateFeed::Preview);
+        assert_eq!(resolve_feed(Some("stable")), UpdateFeed::Stable);
+        assert!(release_fallback_url().ends_with("/releases"));
+    }
+
+    #[test]
+    fn graceful_shutdown_handoff_flags_and_cleanup_are_idempotent() {
+        assert!(!super::has_pending_install());
+        assert!(!super::take_shutdown_request());
+        super::SHUTDOWN_REQUESTED.store(true, super::Ordering::Release);
+        assert!(super::take_shutdown_request());
+        assert!(!super::take_shutdown_request());
+        super::cancel_pending_install();
+        super::finish_pending_install();
+        assert!(!super::has_pending_install());
+    }
+}

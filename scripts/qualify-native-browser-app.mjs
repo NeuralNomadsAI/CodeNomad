@@ -3,7 +3,8 @@
 // `tools.browser.*` through Code Mode, served by CodeNomad's session preview.
 // Usage: node scripts/qualify-native-browser-app.mjs <app-executable | electron-dev> <opencode-executable> <output-directory>
 import assert from "node:assert/strict"
-import { spawn, execFileSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
+import { fixtureChildPid, spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { mkdir, readFile, writeFile, chmod, readdir } from "node:fs/promises"
@@ -230,7 +231,7 @@ return { waits, found, refused, copyRefused, pickerRefused, loaded, oauth }`)
       execFileSync("xdotool", ["windowactivate", "--sync", windows.at(-1)])
       execFileSync("xdotool", ["key", "Return"])
     } else {
-      execFileSync("pwsh", ["-NoProfile", "-File", fileURLToPath(new URL("fixtures/accept-owned-browser-dialog.ps1", import.meta.url)), "-AppProcessId", String(app.pid)], { encoding: "utf8", windowsHide: true, timeout: 20000 })
+      execFileSync("pwsh", ["-NoProfile", "-File", fileURLToPath(new URL("fixtures/accept-owned-browser-dialog.ps1", import.meta.url)), "-AppProcessId", String(await fixtureChildPid(app))], { encoding: "utf8", windowsHide: true, timeout: 20000 })
     }
     const accepted = await step("dialog accepted", `return { met: (await tools.browser.wait({ tabID: ${tabID}, text: "Dialog accepted", timeout: 10000 })).met }`)
     assert.equal(accepted.met, true)

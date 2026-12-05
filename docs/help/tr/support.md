@@ -29,20 +29,16 @@ CodeNomad kontrolleri yerine yerel OpenCode yapılandırmasıyla ilgili sorunlar
 
 ## Kaynaktan derleyin {#build-from-source}
 
-`.node-version` dosyasında sabitlenen Node.js sürümü, npm, Git ve uyumlu OpenCode CLI kullanın. Komutları geliştirme çalışma kopyasında çalıştırın:
+Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev`, Electron geliştirme ana bilgisayarını başlatır. Tauri'yi kullanmak için önce Rust araç zinciri dahil olmak üzere [platform oluşturma önkoşullarını](https://v2.tauri.app/start/prerequisites/)'yi yükleyin ve ardından şunu çalıştırın:
-
-```sh
-npm run dev:tauri
-```
+Tarayıcı WebAssembly paketi için `wasm32-unknown-unknown` hedefini ekleyin (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), `Cargo.lock` içinde sabitlenen `wasm-bindgen-cli` sürümünü kurun, `--profile wasm-dist` ile derleyin ve `node scripts/rune/bundle-web.mjs` ile paketleyin. Android için `aarch64-linux-android` hedefini ekleyin, Android SDK/NDK'yı yapılandırın, `--features android` ile `android` kütüphane örneğini derleyin ve `node scripts/rune/bundle-android.mjs` ile APK oluşturun.
 
 Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim sistemi üzerinde derlemeleri tercih edin.
 
@@ -50,27 +46,29 @@ Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim siste
 
 | Komut, depo kökünden | Amaç |
 | --- | --- |
-| `npm run build` | Electron uygulama kaynaklarını oluşturun. |
-| `npm run build:tauri` | Tauri uygulamasını yerel önkoşullarıyla derleyin. |
-| `npm run build:ui` | Tarayıcı kullanıcı arayüzünü oluşturun. |
-| `npm run build --workspace @neuralnomads/codenomad` | Bağımsız sunucuyu ve paketlenmiş varlıkları oluşturun. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Electron Debian sürümünü paketleyin. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Bir Linux Tauri AppImage'ı paketleyin. |
-| `npm run typecheck` | Kökün yapılandırılmış TypeScript çalışma alanlarını kontrol edin. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Masaüstü istemcisini (`codenomad-rune`) derleyin. |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Bağımsız Rust sunucusunu (`codenomad-rs`) derleyin. |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Tarayıcı ve mobil erişim için WebAssembly istemcisini derleyin. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android arm64 kütüphanesini derleyin (`scripts/rune/bundle-android.mjs` ile paketlenir). |
+| `cargo test --locked --workspace` | Rust istemci ve ortak crate testlerini çalıştırın. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Rust sunucu testlerini çalıştırın. |
+| `cargo fmt --all -- --check` | Rust çalışma alanı biçimlendirmesini denetleyin (sunucu için `--manifest-path packages/server-rs/Cargo.toml`). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy doğruluk ve şüpheli kod denetimlerini çalıştırın. |
+| `cargo run --locked -p rune-style-policy` | Tema belirteci ve stil politikası uyumluluğunu doğrulayın. |
 | `npm run test:help` | Tüm genel yardım yerel ayarlarını ve bağlantılarını doğrulayın. |
 | `npm run build:help` | `dist/help`'de bağımsız kamu yardımını oluşturun. |
 
-Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketleme için [BUILD.md](../../../BUILD.md), kapsamlı doğrulama ve PR kuralları için [CONTRIBUTING.md](../../../CONTRIBUTING.md) sayfalarına bakın; hedef pakette gerçekten bulunan betikleri kullanın.
+Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketleme için [BUILD.md](../../../BUILD.md), kapsamlı doğrulama ve PR kuralları için [CONTRIBUTING.md](../../../CONTRIBUTING.md) sayfalarına bakın.
 
 ## Paket haritası ve katkı {#contribute}
 
-| Paket | Sorumluluk |
+| Paket / crate | Sorumluluk |
 | --- | --- |
-| `packages/server` | Çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, olaylar ve ses. |
-| `packages/ui` | SolidJS çalışma alanı, kontroller, yerelleştirme ve tarayıcı yardımı giriş noktası. |
-| `packages/electron-app` | Electron pencereler, yerel entegrasyon ve paketleme. |
-| `packages/tauri-app` | Tauri pencereler, platform entegrasyonu ve paketleme. |
-| `packages/remote-tunnel` | Arka uç tarafı OpenTunnel taşıma çalışma zamanı. |
+| `packages/rune-app` (`codenomad-rune-app`) | Yerel masaüstü, WebAssembly ve Android istemci çalışma alanı, kontroller ve platform bağdaştırıcıları. |
+| `packages/server-rs` (`codenomad-rs`) | Rust sunucusu: çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, Uzaktan Kontrol, olaylar ve ses. |
+| `crates/rune-theme-codenomad` | Tema belirteçleri, ortak arayüz bileşenleri, Markdown/matematik işleme ve on dilli kataloglar. |
+| `crates/codenomad-*` | İstemci protokolü (`codenomad-client`), PsychoScript panel betiği çalışma zamanı (`codenomad-panel-script`), masaüstü web görünümleri, ana bilgisayar süreci, güncelleyici, yükleyiciler ve bildirimler. |
+| `crates/rune-style-policy` | Derleme zamanı tema ve stil politikası denetleyicisi. |
 
 1. Örtüşen çalışmayı uygulamaya koymadan önce ilgili konunun kapsamını tartışın.
 2. `dev` üzerinden dal oluşturup değişikliği odaklı tutun.

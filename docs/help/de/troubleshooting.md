@@ -7,10 +7,10 @@
 Die macOS-Releases von CodeNomad sind nicht von Apple notarisiert. macOS kann daher den ersten Start einer heruntergeladenen Kopie blockieren, auch einer aus dem offiziellen Repository überprüften: Es kann **"CodeNomad" Not Opened** melden (Apple konnte nicht überprüfen, ob sie frei von Schadsoftware ist) oder dass die Anwendung beschädigt ist.
 
 1. Prüfen Sie Download-Herkunft und installierten App-Pfad.
-2. Ist die App im folgenden Pfad installiert, entfernen Sie ihr Quarantäneattribut:
+2. Ist die App unter `/Applications/CodeNomad Rune.app` installiert, entfernen Sie ihr Quarantäneattribut:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ```
 
 3. Starten Sie erneut. Bei der Meldung **Not Opened** können Sie nach dem blockierten Start stattdessen in **System Settings → Privacy & Security** für CodeNomad **Open Anyway** wählen und mit Ihrem Administratorpasswort bestätigen.
@@ -19,13 +19,19 @@ Dies ändert das macOS-Quarantäneattribut dieser Anwendung. Es repariert keinen
 
 ### Linux-Grafik und FUSE {#linux-graphics}
 
-Ein unter Wayland/NVIDIA sofort endendes Tauri-AppImage kann vom DMA-BUF-/GBM-Renderer von WebKitGTK betroffen sein. Starten Sie das heruntergeladene AppImage mit der gezielten Umgebungsüberschreibung:
+Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie den Entpacken-und-Ausführen-Modus (ersetzen Sie `x64` auf ARM64-Hosts durch `arm64`); siehe [Linux-Installation](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron verwendet Chromium und ist auf demselben Host eine Alternative. Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie stattdessen `--appimage-extract-and-run`; siehe [Linux-Installation](install.md#linux-install). Diese Abhilfen benötigen keine deaktivierte Electron-Sandbox.
+Die Desktop-App (`codenomad-rune`) rendert ihre Oberfläche auf der GPU mit `wgpu` (Vulkan/OpenGL). Öffnet sich das Fenster nicht oder bleibt es auf einem Linux-Host ohne funktionierende Vulkan-Treiber leer, installieren Sie Vulkan-/Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`) oder erzwingen Sie beim Start aus einem Terminal ein Ausweich-Backend:
+
+```sh
+WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+```
+
+Auf Headless- oder virtualisierten Systemen ohne Hardware-GPU-Beschleunigung können Sie OpenGL mit Mesa-Software-Rendering kombinieren (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Startet das lokale `codenomad-rs`-Backend nicht zusammen mit `codenomad-rune`, führen Sie das AppImage aus einem Terminal aus, um Startfehler zu lesen, und prüfen Sie, ob die Programmdatei zur Architektur und glibc-Version Ihres Systems passt.
 
 ## Git und Arbeitsbereichsverfügbarkeit {#git-and-workspaces}
 
@@ -85,7 +91,7 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 ## Logs und sichere Diagnosen {#diagnostics}
 
 1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Die globale Datei `opencode.log` des ausgewählten Ausführungshosts wird mit `opencode debug paths log` ermittelt. Es zeigt höchstens die letzten 128 KiB; **Aktualisieren** liest die Datei erneut.
-2. Wählen Sie unter **Einstellungen → OpenCode** nur bei Bedarf an mehr Details den vorgesehenen **Standard-Log-Level**. Für eigenständiges CodeNomad-Logging verwenden Sie die [Logging-Optionen der Server-CLI](server.md). Der CodeNomad-Server führt außerdem ein eigenes Log in `logs/server.log` neben seiner Konfigurationsdatei (standardmäßig `~/.config/codenomad`); die vorherige volle Datei heißt `server.previous.log`.
+2. Wählen Sie unter **Einstellungen → OpenCode** nur bei Bedarf an mehr Details den vorgesehenen **Standard-Log-Level**. Erfassen Sie bei einem eigenständigen `codenomad-rs`-Backend dessen Terminal- oder Dienstmanager-Ausgabe (`stdout`/`stderr`); siehe die [Server-CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 
 Ausführliche Logs können Pfade, Ausgaben und Anwendungsdaten offenlegen. Schwärzen Sie Zugangsdaten, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungsinhalte vor Teilen von Logs/Aufnahmen. Der vollständige Diagnosebericht enthält Pfade/Adressen; das vorausgefüllte Fehlerformular schließt sie bewusst aus. Siehe [Fehler melden](support.md#report-a-bug).

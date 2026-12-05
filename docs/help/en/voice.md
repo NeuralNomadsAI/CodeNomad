@@ -1,5 +1,7 @@
 # Dictation, playback and voice conversation
 
+Voice features (dictation, playback and live voice conversation) are unavailable in the Android app.
+
 ## Set up Voice {#configure}
 
 Open **Preferences → Voice** (**Settings → Voice** in a browser or remote window). The **Dictation**, **Playback** and **Conversation** cards each show their status.
@@ -35,13 +37,11 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 ## Dictate a prompt {#dictate}
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
-2. In **More actions**, check **Dictation mode**. Uncheck the active mode before choosing the other one.
+2. In **More actions**, check **Dictation mode**. Uncheck the active mode before choosing the other one. In CodeNomad Rune, checking either mode switches directly to it and shows its button next to **More actions**.
 3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
-If the API uses WAV fallback on Linux Tauri, dictation and **Test API input** stop recording at 24 seconds. The clip stays on this device until you choose **Transcribe** to send it to the speech provider or **Cancel** to discard it.
-
-Encoded API recordings also stop at a size limit and offer the same **Transcribe** and **Cancel** choices.
+Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.
 
 ### Choose a desktop engine {#desktop-dictation}
 
@@ -57,10 +57,6 @@ Hex loads its model in the background when you start recording and keeps it read
 
 Local recognition works offline, including with WSL projects opened in the local app. In a compatible remote-server window, click the microphone to open the local **Dictate on this device** window. Check the destination, then use its recording and insertion controls. Only text returns to the draft; the remote project still needs its server connection.
 
-In a remote Tauri window on Linux, **Test API input** checks the server’s speech API without changing the dictation engine. For each API recording, check the server address in the native microphone prompt before confirming. Capture uses PulseAudio or PipeWire’s PulseAudio service and always has the 24-second WAV limit described above.
-
-Gemini Live and OpenAI Realtime are unavailable in remote Tauri windows on Linux: these windows use the native recorder for dictation and input tests, and WebKit blocks direct microphone access.
-
 ## Read messages aloud {#playback}
 
 1. Use **Speak message** on a message, or the same action on a tool call, when TTS is available.
@@ -75,8 +71,8 @@ Gemini Live and OpenAI Realtime are available only for sessions on the server th
 
 In **Conversation**, choose a **Conversation engine**:
 
-- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
-- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, choose **Conversation mode** under **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
+- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload. In CodeNomad Rune, use the speaker button next to **More actions** to start or stop it.
+- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, choose **Conversation mode** under **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access. In CodeNomad Rune, checking the mode shows a speaker button next to **More actions**; activate it to open the consent dialog.
 
 If the provider becomes unavailable while the consent dialog is open, choose **Voice settings** to open the **Conversation** card.
 

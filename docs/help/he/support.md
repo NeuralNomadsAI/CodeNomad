@@ -29,20 +29,16 @@
 
 ## בנייה מקוד מקור {#build-from-source}
 
-השתמשו בגרסת Node.js המקובעת ב־`.node-version`, ב־npm, ב־Git וב־OpenCode CLI תואם. הריצו את הפקודות מעותק פיתוח:
+השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` מפעיל את מארח הפיתוח של Electron. לשימוש ב־Tauri, התקינו תחילה את [דרישות הבנייה לפלטפורמה](https://v2.tauri.app/start/prerequisites/), לרבות כלי Rust, ואז הריצו:
-
-```sh
-npm run dev:tauri
-```
+עבור חבילת ה־WebAssembly לדפדפן, הוסיפו את היעד `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), התקינו את גרסת `wasm-bindgen-cli` המקובעת ב־`Cargo.lock`, בנו עם `--profile wasm-dist` וארזו באמצעות `node scripts/rune/bundle-web.mjs`. עבור Android, הוסיפו את `aarch64-linux-android`, הגדירו את Android SDK/NDK, בנו את דוגמת הספרייה `android` עם `--features android` וארזו את קובץ ה־APK באמצעות `node scripts/rune/bundle-android.mjs`.
 
 אריזה מקורית דורשת את כלי היעד המתאימים; העדיפו בנייה במערכת ההפעלה של היעד.
 
@@ -50,27 +46,29 @@ npm run dev:tauri
 
 | פקודה, משורש המאגר | מטרה |
 | --- | --- |
-| `npm run build` | בניית משאבי יישום Electron. |
-| `npm run build:tauri` | בניית יישום Tauri עם דרישות הקדם המקוריות שלו. |
-| `npm run build:ui` | בניית ממשק הדפדפן. |
-| `npm run build --workspace @neuralnomads/codenomad` | בניית השרת העצמאי והנכסים הכלולים. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | אריזת גרסת Debian של Electron. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | אריזת AppImage של Tauri ל־Linux. |
-| `npm run typecheck` | בדיקת סביבות העבודה של TypeScript שהוגדרו בשורש. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | בניית לקוח שולחן העבודה (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | בניית שרת ה־Rust העצמאי (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | בניית לקוח ה־WebAssembly לגישה מהדפדפן ומהנייד. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | בניית ספריית Android arm64 (נארוזת עם `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | הרצת בדיקות לקוח ה־Rust וה־crates המשותפים. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | הרצת בדיקות שרת ה־Rust. |
+| `cargo fmt --all -- --check` | בדיקת עיצוב קוד ב־workspace של Rust (`--manifest-path packages/server-rs/Cargo.toml` לשרת). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | הרצת בדיקות Clippy לתקינות ולקוד חשוד. |
+| `cargo run --locked -p rune-style-policy` | אימות עמידה באסימוני ערכת העיצוב ובמדיניות הסגנון. |
 | `npm run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
 | `npm run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
 
-בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR; השתמשו בסקריפטים הקיימים בפועל בחבילת היעד.
+בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR.
 
 ## מפת החבילות ותרומה {#contribute}
 
-| חבילה | אחריות |
+| חבילה / crate | אחריות |
 | --- | --- |
-| `packages/server` | פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, אירועים וקול. |
-| `packages/ui` | סביבת העבודה של SolidJS, פקדים, תרגום ונקודת הכניסה לעזרה בדפדפן. |
-| `packages/electron-app` | חלונות Electron, שילוב מקורי ואריזה. |
-| `packages/tauri-app` | חלונות Tauri, שילוב פלטפורמה ואריזה. |
-| `packages/remote-tunnel` | סביבת תעבורת OpenTunnel בצד שרת הקצה. |
+| `packages/rune-app` (`codenomad-rune-app`) | לקוח מקורי לשולחן עבודה, WebAssembly ו־Android: סביבת עבודה, פקדים ומתאמי פלטפורמה. |
+| `packages/server-rs` (`codenomad-rs`) | שרת Rust: פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, שליטה מרחוק, אירועים וקול. |
+| `crates/rune-theme-codenomad` | אסימוני ערכת עיצוב, רכיבי ממשק משותפים, עיבוד Markdown/מתמטיקה וקטלוגי שפה בעשר שפות. |
+| `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים PsychoScript (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |
+| `crates/rune-style-policy` | בודק עמידה בערכת העיצוב ובמדיניות הסגנון בזמן בנייה. |
 
 1. דונו בהיקף בדיווח הרלוונטי לפני מימוש עבודה חופפת.
 2. הסתעפו מ־`dev` ושמרו על שינוי ממוקד.

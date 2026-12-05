@@ -100,6 +100,7 @@ import { openSidecarTab } from "./stores/sidecars"
 import { closeAppTab } from "./stores/app-tab-close"
 import { parseInstanceKey, backendIdOf } from "./lib/backend-identity"
 import { captureBackendOperation } from "./lib/backend-operation"
+import { hostSupports } from "./lib/backend-capabilities"
 import {
   activeAppTab,
   activeAppTabId,
@@ -595,7 +596,7 @@ const App: Component = () => {
         t("opencodeBinarySelector.validation.v2Required"),
       )
       const missingBinary = isMissingBinaryMessage(message)
-      if (missingBinary || message.includes("opencode_update_required")) {
+      if ((missingBinary || message.includes("opencode_update_required")) && hostSupports("opencode-admin")) {
         openOpenCodeSetup(() => handleSelectFolder(folderPath, blankId))
         return false
       }
@@ -611,6 +612,7 @@ const App: Component = () => {
   useDesktopConnectionLaunch()
 
   async function handleNewTemporaryInstance(blankId: string | null | undefined = activeBlankTabId()): Promise<void> {
+    if (!hostSupports("temporary-workspaces")) return
     clearLaunchError()
     setIsSelectingFolder(true)
     try {
@@ -626,7 +628,7 @@ const App: Component = () => {
         t("opencodeBinarySelector.validation.v2Required"),
       )
       const missingBinary = isMissingBinaryMessage(message)
-      if (missingBinary || message.includes("opencode_update_required")) {
+      if ((missingBinary || message.includes("opencode_update_required")) && hostSupports("opencode-admin")) {
         openOpenCodeSetup(() => handleNewTemporaryInstance(blankId))
         return
       }
@@ -819,13 +821,15 @@ const App: Component = () => {
                </div>
 
                <div class="flex justify-end gap-2">
-                 <button
-                   type="button"
-                   class="selector-button selector-button-secondary"
-                   onClick={handleLaunchErrorAdvanced}
-                 >
-                   {t("app.launchError.openAdvancedSettings")}
-                 </button>
+                 <Show when={hostSupports("opencode-admin")}>
+                   <button
+                     type="button"
+                     class="selector-button selector-button-secondary"
+                     onClick={handleLaunchErrorAdvanced}
+                   >
+                     {t("app.launchError.openAdvancedSettings")}
+                   </button>
+                 </Show>
                 <button type="button" class="selector-button selector-button-primary" onClick={handleLaunchErrorClose}>
                   {t("app.launchError.close")}
                 </button>

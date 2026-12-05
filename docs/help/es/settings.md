@@ -5,7 +5,7 @@ Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveed
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
 1. Abre **Configuración** con el engranaje **Abrir configuración** de la barra de pestañas. Accesos directos como **Gestionar proveedores** en el selector de modelos, el engranaje del panel Misiones o el engranaje **Configuración** del historial de notificaciones abren directamente la sección correspondiente.
-2. Selecciona una sección. Las ventanas locales de Electron y Tauri abren o enfocan una única ventana nativa de Preferencias; las vistas de navegador y remotas usan la pantalla de configuración integrada.
+2. Selecciona una sección. Las ventanas de escritorio locales abren o enfocan una única ventana nativa de Preferencias; las vistas de navegador, móvil y remotas usan la pantalla de configuración integrada.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 
 La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Pasa el puntero o enfoca la **i** junto al título de un ajuste para ver una explicación breve. Cuando enlaza a la ayuda, haz clic, pulsa Intro o tócala para abrir la sección correspondiente en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. Los iconos que solo tienen una descripción la muestran al tocarlos. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
@@ -73,7 +73,7 @@ La memoria la mantiene el agente. Si ya mantiene otra, como `.claude/…/MEMORY.
 Arrastra el borde interior de un panel acoplado para cambiar su tamaño.
 
 1. Usa **Panel izquierdo** y **Panel derecho** en las esquinas de la cabecera exterior, o sus opciones del menú **Ver**, para mostrar u ocultar cada panel.
-2. Abre **Personalizar panel derecho** en el panel derecho. Usa las casillas para elegir pestañas integradas y secciones de Estado; al menos una sección de Estado permanece visible. Arrastra sobre estas casillas para ajustar varias a la vez.
+2. Abre **Personalizar panel derecho** en el panel derecho. Usa las casillas para elegir pestañas integradas y secciones de Estado; al menos una sección de Estado permanece visible. Arrastra el puntero sobre estas casillas para alternar varias a la vez.
 3. Arrastra las pestañas del panel derecho para reordenarlas. Usa **Restablecer** para restaurar las elecciones de disposición integradas.
 
 Reordena cualquier sección de Estado arrastrando por su asa o con las teclas Arriba/Abajo. La visibilidad y el orden persisten al recargar.
@@ -105,13 +105,15 @@ La compactación de las sesiones técnicas de las misiones no genera avisos.
 
 Por defecto, **Una sesión espera tu respuesta** y **Una sesión ha terminado** van solo a Sistema, para que los estados pasajeros de las sesiones no se acumulen en Historial; se refieren a las sesiones principales, no a los subagentes, y una sesión que detienes tú no se anuncia. Los errores siempre aparecen en pantalla y en Historial, diga lo que diga la tabla, y los mensajes breves de progreso solo se quedan en pantalla.
 
-El permiso del navegador/sistema operativo pertenece al dispositivo y al origen de la aplicación; una preferencia guardada no puede anular una denegación. Si está bloqueado, activa las notificaciones en los ajustes del navegador o sistema operativo y vuelve aquí. Los entornos no compatibles mantienen desactivada la columna Sistema.
+El permiso del navegador/sistema operativo pertenece al dispositivo y al origen de la aplicación; una preferencia guardada no puede anular una denegación. Si está bloqueado, activa las notificaciones en los ajustes del navegador o sistema operativo y vuelve aquí. Los entornos no compatibles, incluida la aplicación de Android, mantienen desactivadas la columna **Sistema** y **Notificar cuando la app tenga el foco** (las notificaciones en la aplicación y el historial siguen funcionando).
 
 El recuento de no leídos de la campana/historial, que solo cuenta las notificaciones dirigidas a Historial, controla el punto del favicon del navegador y el indicador nativo de la aplicación.
 
 Si el sistema admite acciones de notificación, al hacer clic en una notificación se muestra la conversación si sigue abierta. Que la ventana pase al primer plano depende del entorno de escritorio.
 
 ## Opciones avanzadas {#advanced}
+
+Enfoca o pasa el puntero sobre la **i** junto a un interruptor desactivado para saber por qué no está disponible. El editor de configuración indica la línea de los errores de sintaxis JSON/JSONC y permite guardar.
 
 1. Abre **Avanzado**.
 2. Marca o desmarca solo las opciones que necesites; cada cambio se guarda mediante las preferencias de CodeNomad. Para cambiar el entorno de ejecución de las sesiones, expande el grupo plegado **Variables de entorno** al final.

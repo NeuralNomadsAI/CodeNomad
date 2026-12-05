@@ -17,7 +17,7 @@ Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale �
 
 Aufgeklappte Ordner bleiben bei Moduswechseln erhalten. Sichtbare Arbeitsbereichsordner übernehmen auf dem Backend-Host erstellte, bearbeitete, umbenannte oder gelöschte Dateien von selbst, bei andauernder Aktivität höchstens alle fünf Sekunden; eingeklappte Ordner und andere Worktrees werden erst erneut gelesen, wenn Sie sie anzeigen.
 
-Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md).
+Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md). Unter Android öffnen das Anhängen von Gerätedateien sowie das Speichern von Anhängen oder Diagnosen die native Android-Systemdateiauswahl (Storage Access Framework).
 
 Workspace-Dateien mit `.mmd` öffnen sich als Diagramm. Mit **Quelltext anzeigen** bearbeiten Sie den Text, mit **Diagramm anzeigen** sehen Sie den aktuellen Entwurf; Speichern bleibt ausdrücklich erforderlich. Es gelten dieselben [Mermaid-Formate und Grenzen](conversations.md#mermaid).
 
@@ -27,7 +27,9 @@ Workspace-Dateien mit `.html` oder `.htm` öffnen sich als gerenderte Vorschau. 
 
 1. Öffnen Sie eine Textdatei im Arbeitsbereich mit ihrer Augenaktion.
 2. Wählen Sie für Markdown **Quellcode anzeigen** zum Bearbeiten oder **Markdown-Vorschau** zum Lesen der Darstellung.
-3. Bearbeiten Sie und wählen Sie **Speichern** oder drücken Sie **Ctrl/Cmd+S**, während der Editor fokussiert ist.
+3. Bearbeiten Sie und wählen Sie **Speichern** oder drücken Sie **Ctrl/Cmd+S**, während der Editor fokussiert ist. Ändern oder löschen Sie **Datei speichern** unter [Tastenkürzel](shortcuts.md).
+
+Wenn die Desktop-App ein Wiederherstellungsfenster für Entwürfe öffnet, sichern Sie die aufgeführten Änderungen vor dem Schließen mit **Kopieren**.
 4. Wurde die Datei extern geändert, prüfen Sie die Überschreibbestätigung; wählen Sie **Abbrechen**, um den Entwurf ohne Überschreiben dieser Änderung zu behalten.
 
 Speichern schreibt die tatsächliche Datei im durchsuchten Checkout einschließlich eines verknüpften Worktrees; es sendet keinen Prompt und staged/committet die Änderung nicht. Der Konfliktdialog lautet **Die Datei wurde vom Agenten geändert. Die Änderungen des Agenten überschreiben?**; behandeln Sie Änderungen jedes externen Schreibers mit derselben Sorgfalt. Beim Speichern wird die Dateiversion vor dem Ersetzen geprüft; wird dabei eine Änderung erkannt, wird das Speichern abgelehnt und Ihr Entwurf bleibt erhalten, sodass Sie **Aktualisieren** oder erneut **Speichern** können.
@@ -38,7 +40,13 @@ Das Schließen der Leseansicht über die abschließende Schließen-Schaltfläche
 
 Das Ersetzen und Schließen der Leseansicht betrifft nur den aktuellen Projekt-Tab. Mehrere Tabs desselben Projekts können unterschiedliche Dateien lesen oder eine Datei neben Chat-, Web- oder Missionsinhalten bereithalten. Die Auswahl zwischen Quelltext und Darstellung, die Editorauswahl und die Scrollposition bleiben bei Tab-Wechseln erhalten, solange Ziel und Modell im Speicher bleiben. Der Dateien-Modus wird pro Tab wiederhergestellt; Diff- und Zeilenumbruch-Einstellungen bleiben gemeinsam.
 
+Die Quelltextansicht merkt sich den Zeilenumbruch über Dateien und Projekt-Tabs hinweg und stellt ihn mit dem Fensterzustand wieder her.
+Beim erneuten Öffnen einer kürzlich angezeigten Quelldatei im selben Projekt-Tab werden Auswahl und Scrollposition wiederhergestellt.
+Beim Aktualisieren der Datei oder Ändern der Ansichtsgröße bleibt die erste sichtbare Quellzeile im Blick.
+
 ## Schreibgeschützte und begrenzte Vorschauen {#preview-limits}
+
+Wählen Sie in der gerenderten Markdown-Vorschau die Überschrift eines Detailabschnitts, um ihn auf- oder zuzuklappen. Details sind standardmäßig eingeklappt, sofern die Datei sie nicht mit `open` kennzeichnet.
 
 1. Öffnen Sie ein Bild, eine Binärdatei oder historische Änderung mit der Augenaktion.
 2. Verwenden Sie bei Diffs nach Bedarf **Zur geteilten Ansicht wechseln** / **Zur einheitlichen Ansicht wechseln**, Zeilenumbruch und die Steuerung unveränderter Bereiche.

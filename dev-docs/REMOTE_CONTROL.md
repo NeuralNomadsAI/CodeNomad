@@ -33,9 +33,16 @@ browser ─TLS─▶ OpenTunnel relay (forwards ciphertext) ─▶ OpenTunnel SD
   directory resumes (`remote-control.owner`, live-PID lease replaced after a
   crash): OpenTunnel gives a route to one bridge and a contender retries until
   it takes over, so a second backend would otherwise silently serve the paired
-  devices. An explicit Start always proceeds. Settings polls the status only while
-  the tunnel is (re)connecting, keeps paired devices listed while it is off and
-  offers Stop after a failed resume.
+   devices. An explicit Start proceeds even while another backend holds the
+   lease. Status reports `connecting` before the bridge is ready. Rune Settings
+   can refresh and cancel a pending Start, polls only while the tunnel is
+   (re)connecting, keeps paired devices listed while it is off and offers Stop
+   after a failed resume or an unsuccessful launch-setting write. Rune sends the
+   same `X-CodeNomad-Remote-Start` UUID with Start and Rust's POST Stop, so a Stop
+   arriving first cancels only its matching Start. A Stop without that header
+   acts on the whole tunnel, like DELETE. Rust's local status exposes
+   the active tunnel pairing's opaque `tunnelPairingId` so Rune can reconcile a
+   delayed Start receipt without exposing the pairing code.
 - Keep OpenTunnel's per-route PROXY protocol off: the ingress expects plain
   HTTP.
 
@@ -221,7 +228,7 @@ An authenticated device request carrying `X-CodeNomad-Server-Request: 1` can mut
 | Reviewed device-route family | Admission surface |
 |---|---|
 | Identity and connection | GET auth status, metadata, events and read-only Remote Control status; POST connection pong. |
-| Backend data and preferences | Explicit filesystem, config-file, storage owner/instance, usage, runtime, speech, SideCar/previews and panel-extension method/path pairs in `SERVER_DEVICE_ROUTES`; existing host-only exclusions still apply. |
+| Backend data and preferences | Explicit filesystem, config-file, storage owner/instance, usage, runtime, speech, SideCar/previews, browser-hold and panel-extension method/path pairs in `SERVER_DEVICE_ROUTES`; existing host-only exclusions still apply. |
 | Project operations | Workspace inventory/lifecycle, repository-source discovery, directory-owned background Shell inventory (GET), worktrees, files/Git, plugin/integration settings, accounts/usage, session media/history/pruning preview and mutation, pending requests, Missions and conversation permission-mode reads/writes. |
 | Agent memory | UI clients use exact POST `/api/memory` and GET/PUT `/api/memory/settings`; remote browser admission requires the strict host flag and channel provenance. Relayed memory requires its current proof. The explicit server-device catalog retains its authenticated direct transport and ingress boundary. Project-directory ownership and strict schemas apply at the destination. |
 | Native workspace API | `/workspaces/:id/instance/api/…` under the existing `isAllowedInstanceApiRoute()` allowlist and workspace/location ownership checks in `http-server.ts`. |
@@ -237,7 +244,7 @@ Authenticated browser admission retains these method/path boundaries:
 | Surface | Authority |
 |---|---|
 | `/login`, `/auth/token`; POST `/api/auth/{login,token,logout,password}` | Local bootstrap/password administration; direct password clients retain login/logout |
-| POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control`; GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
+| POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control` (Rust also accepts POST `/api/remote-control/stop`); GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
 | Config document/owner patches changing `server.sidecarsOverDirectHttps` | Host-owned setting; authoritative before/after comparison |
 | GET `/api/opencode/logs`, including backend relays | Host-only global diagnostics: the absolute path and raw global log may contain credentials and data from other projects |
 | `/sidecars/:id` and descendants, HTTP/WS | Device-local content, with the explicit host-controlled direct HTTPS opt-in |
@@ -257,6 +264,8 @@ Where the tunnel is blocked but a direct HTTPS deployment exists (a TLS-terminat
 - The host creates a link with `POST /api/remote-control/pairings` and body `{ "origin": "https://…" }` (host-only; 409 for an unverified origin). `GET /api/remote-control/status` lists `directOrigins` for local requests only, and Remote Access settings offer **Direct HTTPS pairing** in the Remote Control card, with a native select when several origins exist; the tunnel need not run. The direct exchange requires its own verified `Origin`, redeems only that origin's code, counts failures in the backend-wide bucket shared with server pairing (a valid code is checked first) and sets the same `__Host-codenomad_device` cookie. The direct listener's host-only hook admits `/api/remote-control/pair` only on a verified origin. The pairing page refuses to post a code from a non-`https:` page.
 - Direct devices are independent of the tunnel: Stop, tunnel failure and resume neither cancel their codes nor close their sockets (`directDeviceSockets` in `manager.ts`). Revocation, eviction at the device limit and shutdown destroy them. `isDeviceAuthorized()` accepts a direct device while its origin remains verified, so Missions human-answer and recurrence proofs keep working. The inventory exposes `origin` for direct devices; Settings labels each device with its HTTPS origin or Remote Control.
 - `verifiedDirectHttpsOrigin()` and the explicit server-device protocol stay separate: `X-CodeNomad-Server-Request: 1` uses the same closed catalog on either channel. Direct server requests carry no browser context and match the credential to the verified HTTPS Host.
+
+The Rust saved-profile relay accepts `expected` (address, TLS and SSH policy) at connect and returns its relay proof with the authenticated response. OpenSSH forwards the saved target over standard I/O. The Rust host connects its HTTP client through process-checked Unix sockets or Windows named pipes, keeping the declared HTTP host and TLS identity. The relay checks the prior installation on the same SSH channel before dispatching. A peer with the identity challenge or public metadata can be checked without credentials; a protected legacy peer verifies its installation with the existing session cookie and its recorded SSH host key. A verified replacement for the same installation retains its relay proof. Forget or shutdown waits for the owned forwards to close.
 
 ### Isolated remote preview capabilities
 

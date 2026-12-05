@@ -17,7 +17,7 @@ La pestaña **Archivos** del panel derecho combina exploración de copias de tra
 
 Las carpetas expandidas sobreviven a los cambios de modo. Las carpetas visibles de Espacio de trabajo detectan por sí solas los archivos creados, editados, renombrados o eliminados en el equipo del backend, como máximo una vez cada cinco segundos durante una actividad continua; las carpetas contraídas y los demás worktrees solo se vuelven a leer cuando los muestras.
 
-Las acciones de fila incluyen **Copiar ruta** y, cuando el cliente permite abrir rutas del backend, acciones de administrador de archivos/editor/terminal como **Abrir con la aplicación predeterminada**, **Mostrar en la carpeta**, **Abrir en el explorador de archivos** y **Abrir terminal aquí**. Las acciones pueden trasladarse a **Más acciones para {name}** cuando el espacio es limitado; el nombre del archivo o carpeta reemplaza `{name}`. Un navegador remoto no puede suponer que una ruta del servidor es local al dispositivo; consulta [Control remoto](remote-control.md).
+Las acciones de fila incluyen **Copiar ruta** y, cuando el cliente permite abrir rutas del backend, acciones de administrador de archivos/editor/terminal como **Abrir con la aplicación predeterminada**, **Mostrar en la carpeta**, **Abrir en el explorador de archivos** y **Abrir terminal aquí**. Las acciones pueden trasladarse a **Más acciones para {name}** cuando el espacio es limitado; el nombre del archivo o carpeta reemplaza `{name}`. Un navegador remoto no puede suponer que una ruta del servidor es local al dispositivo; consulta [Control remoto](remote-control.md). En Android, adjuntar archivos del dispositivo y guardar adjuntos o diagnósticos abren el selector de archivos nativo del sistema (Storage Access Framework).
 
 Los archivos `.mmd` del Workspace se abren como diagramas. Usa **Mostrar código fuente** para editar y **Mostrar diagrama** para previsualizar el borrador actual; Guardar sigue siendo explícito. Se aplican los mismos [formatos y límites de Mermaid](conversations.md#mermaid).
 
@@ -27,7 +27,9 @@ Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderiza
 
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.
 2. Para Markdown, elige **Mostrar fuente** para editar o **Vista previa Markdown** para leer su representación.
-3. Edita y elige **Guardar**, o pulsa **Ctrl/Cmd+S** mientras el editor tenga el foco.
+3. Edita y elige **Guardar**, o pulsa **Ctrl/Cmd+S** mientras el editor tenga el foco. Cambia o borra **Guardar archivo** en [Atajos de teclado](shortcuts.md).
+
+Si la aplicación de escritorio abre una ventana de recuperación de borradores, usa **Copiar** para conservar los cambios antes de cerrarla.
 4. Si el archivo cambió externamente, revisa la confirmación de sobrescritura; elige **Cancelar** para conservar tu borrador sin sobrescribir ese cambio.
 
 Guardar escribe el archivo real en la copia de trabajo explorada, incluido un worktree vinculado; no envía un mensaje ni prepara/confirma la edición. El diálogo de conflicto dice **El archivo fue modificado por el agente. ¿Sobrescribir los cambios del agente?**; trata con el mismo cuidado los cambios de cualquier otro escritor externo. Al guardar se comprueba la versión del archivo antes de reemplazarlo; si se detecta un cambio mientras se guarda, el guardado se rechaza y tu borrador se conserva para que puedas elegir **Actualizar** o **Guardar** de nuevo.
@@ -38,7 +40,13 @@ Cerrar el lector con su botón de cierre final devuelve a la conversación; el e
 
 Reemplazar o cerrar el lector afecta solo a la pestaña de proyecto actual. Las pestañas duplicadas pueden leer archivos distintos o mantener un archivo junto al chat, la web o el contenido de una Misión. La elección entre fuente y vista renderizada, la selección del editor y el desplazamiento se conservan al cambiar de pestaña mientras su destino y modelo sigan en memoria. El modo de Archivos se restaura por pestaña; las preferencias de diff y ajuste de línea siguen compartidas.
 
+El lector de código conserva el ajuste de línea al cambiar de archivo o pestaña de proyecto y lo restaura con el estado de la ventana.
+Al volver a abrir un archivo de código reciente en la misma pestaña de proyecto, se restauran la selección y la posición de desplazamiento.
+Al actualizar el archivo o cambiar el tamaño del lector, la primera línea de código visible permanece a la vista.
+
 ## Vistas previas de solo lectura y acotadas {#preview-limits}
+
+En la vista previa Markdown renderizada, selecciona el encabezado de una sección de detalles para expandirla o contraerla. Los detalles aparecen contraídos salvo que el archivo los marque con `open`.
 
 1. Abre una imagen, un archivo binario o un cambio histórico con la acción del ojo.
 2. Para una diferencia, usa **Cambiar a vista dividida** / **Cambiar a vista unificada**, ajuste de línea y controles de regiones sin cambios según necesites.

@@ -144,6 +144,7 @@ test("stop and disposal fence buffered responses and capabilities still loading"
     const f = (window as any).fixture
     f.holdCapabilities(); f.mount("b", "capabilities"); f.toggle("b"); f.remove("b"); f.resolveCapabilities()
   })
+  await page.waitForFunction(() => (window as any).fixture.capabilitiesRequested())
   // Cross one event-loop turn so all deliberately resolved continuations run.
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)))
   const stopped = await snapshot(page)

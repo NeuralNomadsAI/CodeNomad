@@ -1,54 +1,50 @@
 # התקנת CodeNomad
 
-בחרו מארח מקומי לשולחן העבודה או הפעילו את [השרת העצמאי](server.md). בשני המקרים, השירות המקורי המשותף וההיסטוריה שייכים ל־OpenCode.
+התקינו את יישום שולחן העבודה המקורי (`codenomad-rune` עם שרת הקצה המצורף `codenomad-rs`), את יישום השליטה מרחוק המקורי ל־Android, או הריצו את [השרת העצמאי](server.md) (`codenomad-rs`). בכל מקרה, השירות המקורי המשותף וההיסטוריה שייכים ל־OpenCode.
 
 ## הורדות לשולחן העבודה {#desktop-downloads}
 
-1. פתחו את [עמוד ההורדה](download.md).
+1. פתחו את [עמוד ההורדה](download.md) או את [הגרסאות ב־GitHub](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 2. בחרו חבילה התואמת למערכת ההפעלה ולמעבד שלכם.
-3. חלצו את קובץ ה־ZIP או התקינו/הריצו את חבילת הפלטפורמה, ואז הפעילו את CodeNomad.
+3. הריצו את המתקין, חלצו את הארכיון או הגדירו את ה־AppImage כניתן להרצה, ואז הפעילו את CodeNomad.
 
-| פלטפורמה | גרסת Electron | גרסת Tauri | הערות לפלטפורמה |
+| פלטפורמה | חבילה | ארכיטקטורות | הערות לפלטפורמה |
 | --- | --- | --- | --- |
-| macOS | ZIP, Intel או Apple Silicon | ZIP, Intel או Apple Silicon | Tauri: ‏macOS 14 ואילך; Electron: ‏macOS 13.5 ואילך. |
-| Windows | ZIP, x64 | מתקין, x64 | Windows 10 ואילך; Tauri משתמש ב־WebView2. |
-| Linux | חבילת Debian, x64 | AppImage, x64 | נבנה ונבדק ב־Ubuntu 24.04; תאימות להפצות ישנות יותר אינה מובטחת. |
+| Windows | מתקין (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 ואילך; תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
+| macOS | ארכיון (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`),‏ Intel (`x64`) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView (מאגרים לכל פרופיל ב־macOS 14 ואילך). |
+| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64,‏ arm64 | נבנה ב־Ubuntu 22.04 (`x64`,‏ glibc 2.35+) וב־Ubuntu 24.04 (`arm64`,‏ glibc 2.39+); דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
+| Android | APK חתום (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [נייד ו־PWA](mobile.md)). |
+| iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [נייד ו־PWA](mobile.md#ios-app)). |
 
-גרסאות שולחן העבודה כוללות את משאבי הריצה הנחוצים לשרת הקצה ולמתקין OpenCode, כך שאין צורך בהתקנת Node.js/npm נפרדת לשימוש בהן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Electron וב־Tauri ב־Windows, ב־macOS וב־Linux. ב־macOS וב־Linux, ‏Tauri משתמש בתצוגות WebKit ובפרופילי מובייל מקוריים עם מגבלות צפיפות וקלט התלויות במנוע; ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
+גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע; ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
 
 אם הורדה מאומתת נחסמת בהפעלה, ראו [פתרון בעיות לפי פלטפורמה](troubleshooting.md#desktop-launch). לעולם אל תריצו ארכיון שאינו מהימן רק כדי לעקוף אזהרה.
 
 ## התקנה ב־Linux {#linux-install}
 
-מתוך התיקייה המכילה את הגרסה שהורדתם, החליפו בגרסה ובשם הקובץ בפועל:
+מתוך התיקייה המכילה את ה־AppImage שהורדתם, החליפו בארכיטקטורה (`x64` או `arm64`) ובגרסה בפועל:
 
 ```sh
-sudo apt install ./CodeNomad-Electron-linux-x64-<version>.deb
-```
-
-עבור AppImage של Tauri:
-
-```sh
-chmod +x CodeNomad-Tauri-linux-x64-<version>.AppImage
-./CodeNomad-Tauri-linux-x64-<version>.AppImage
+chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
 אם FUSE אינו זמין, השתמשו במצב החילוץ וההרצה של AppImage:
 
 ```sh
-./CodeNomad-Tauri-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-התקנת Debian של Electron מגדירה את ארגז החול של Chromium. אל תשביתו את ארגז החול כפתרון לבעיית התקנה. לבעיות גרפיקה של Tauri ב־Linux יש [מעקף ממוקד ל־WebKit](troubleshooting.md#desktop-launch).
+לבעיות של מנהל התקן גרפי או הפעלת FUSE ב־Linux, ראו [גרפיקה ו־FUSE ב־Linux](troubleshooting.md#linux-graphics).
 
 ## דרישות {#requirements}
 
 | דרישה | היכן עליה להיות זמינה | הדרישה הנוכחית |
 | --- | --- | --- |
 | OpenCode CLI | מארח ההרצה שנבחר, לרבות הפצת WSL שנבחרה כשמתאים | מינימום **2.4.2**; **2.4.3** היא הגרסה המומלצת/שנבדקה. גרסאות חדשות או מותאמות עוברות אימות חוזים ולא חסימה מפני שלא נבדקו. |
-| Git | ב־`PATH` של חשבון שרת הקצה של CodeNomad | נדרש לזהות מאגר, לפעולות Git ול־worktrees. |
-| Node.js/npm | מארח שרת עצמאי ובנייה מקוד מקור | Node.js 24 LTS; בניות שחזוריות מקוד מקור משתמשות בגרסה המקובעת ב־`.node-version`. גרסאות שולחן העבודה כוללות סביבה משלהן: ה־Node המשולב של Electron או ה־Node ש־Tauri כולל, עם npm. |
-| תיקיית סביבת עבודה | דיסק נגיש לשרת הקצה | תיקייה פיזית שנפתחה במפורש, לא תיקייה מקומית למכשיר שהוסקה מדפדפן מרוחק. |
+| Git | ב־`PATH` של חשבון שרת הקצה של CodeNomad | נדרש לזהות מאגר, לפעולות Git ול־worktrees. אינו כלול ב־CodeNomad. |
+| תיקיית סביבת עבודה | דיסק נגיש לשרת הקצה | תיקייה פיזית שנפתחה במפורש, לא תיקייה מקומית למכשיר שהוסקה מדפדפן מרוחק או מטלפון. |
+| שרשרת כלי בנייה *(בנייה מקוד מקור בלבד)* | מארח הבנייה | Rust `1.99.1`,‏ Git ו־Node.js המקובע ב־`.node-version` עבור אריזה וסקריפטי עזרה; ראו [בנייה מקוד מקור](support.md#build-from-source). גרסאות שולחן העבודה וקובצי הרצה עצמאיים של `codenomad-rs` אינם דורשים Node.js או npm. |
 
 ב־Windows התקינו [Git for Windows](https://gitforwindows.org/) עם גישה משורת הפקודה/יישומי צד שלישי. די בהתקנה למשתמש יחיד בתיקייה שהמשתמש רשאי לכתוב בה. ב־macOS/Linux השתמשו ב־[הוראות Git לפלטפורמה](https://git-scm.com/downloads).
 
@@ -66,6 +62,6 @@ CodeNomad מעדיף קובצי הרצה תואמים ב־`PATH` ותומך בק
 
 ## שימוש בדפדפן במקום זאת {#browser-install}
 
-התקינו Node.js/npm, Git ו־OpenCode במארח השרת, ואז השתמשו ב־[נוהלי הפעלת השרת](server.md). התחברו בכתובת המודפסת, עם האימות המוגדר ותעודה מהימנה. דפדפן/PWA זקוק לשרת קצה פעיל; הוא אינו עותק לא מקוון של הפרויקטים.
+התקינו Git ו־OpenCode במארח השרת, הכינו את קובץ ההרצה של שרת `codenomad-rs` ואת תיקיית `public/` של חבילת הממשק ב־WebAssembly, ופעלו לפי [נוהלי הפעלת השרת](server.md). התחברו בכתובת המודפסת, עם האימות המוגדר ותעודה מהימנה. דפדפן/PWA או יישום Android זקוקים לשרת קצה פעיל; הם אינם עותק לא מקוון של הפרויקטים.
 
 ליציאות, האזנה ו־TLS ראו [גישה ישירה](remote-access.md). לצימוד מכשיר בלי לפתוח יציאות נכנסות, השתמשו ב־[שליטה מרחוק](remote-control.md). לפקודות פיתוח ואריזה ראו [בנייה מקוד מקור](support.md#build-from-source).

@@ -1,0 +1,604 @@
+//! One serialized opening action at a time; HTTP never runs on the UI thread.
+pub(crate) mod clone;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cold_switch_tests;
+mod connection;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod desktop_updates;
+pub(crate) mod meta;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod session_switch_ux_tests;
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use desktop_updates::start_install as start_desktop_update_install_for_version;
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) use desktop_updates::trigger_check as trigger_desktop_update_check;
+pub(crate) mod disconnected;
+mod folders;
+pub(crate) mod github_stars;
+pub(crate) mod linked;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod managed_renewal_tests;
+mod menus;
+#[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+mod pairing_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod parity_tests;
+pub(crate) mod placement;
+mod poll;
+mod projects;
+pub(crate) mod recent;
+#[cfg(target_arch = "wasm32")]
+mod reopen;
+mod reply;
+pub(crate) mod saved_server;
+pub(crate) mod search;
+pub(crate) mod server_add;
+mod sessions;
+mod stream;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use sessions::bind_restored as bind_restored_for_test;
+pub(crate) use sessions::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
+
+pub(crate) fn selection_pending(s: &State) -> bool {
+    s.screen.launcher().is_some_and(|launcher| launcher.pending)
+}
+#[cfg(test)]
+mod tests;
+mod version;
+pub(crate) mod view;
+mod visits;
+
+use crate::{
+    State,
+    backend::Backend,
+    catalog::{Project, Session, Sessions},
+    history::Result,
+};
+use codenomad_client::{Receiver, bounded, runtime::Instant};
+#[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+pub(crate) use connection::{
+    ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
+};
+pub use connection::{connect, refresh_projects};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::{open_url, qr_scan_available, show_password_field, start_qr_scan};
+pub(super) use menus::current_recent_rows;
+pub(crate) use menus::{
+    dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state, remove_recent,
+    rename_recent,
+};
+pub(crate) use placement::place;
+use poll::apply_connected;
+#[cfg(test)]
+pub(crate) use poll::apply_connected_for_test;
+pub use poll::poll;
+pub(crate) use poll::session_loaded;
+pub(crate) use projects::set_project;
+pub use projects::{choose_project, open, open_temporary_folder, restore};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use reopen::reopen;
+use rune::{Tx, edit::TextEdit};
+#[cfg(feature = "test-support")]
+pub use sessions::back;
+pub(crate) use sessions::{
+    bind_search, can_close_session, can_rebind_session, choose_after, choose_child_ticket,
+    choose_destination, choose_mission_conversation, protected_session_ids,
+};
+pub use sessions::{
+    can_change_session, can_open_child_session, can_visit, choose, close_session, create,
+    create_blank, list, reload_session, visit,
+};
+use std::{collections::HashSet, future::Future};
+pub(crate) use stream::{can_retry_detached_workspace, retry_detached_reconcile};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use version::UpdateOffer;
+pub(crate) use version::{VersionMeta, server_update_offer, update_backend, update_offer};
+pub(crate) use visits::Visits;
+
+/// Whether the server sees this client from another machine (`localRequest: false`); while
+/// the server has not said, whether the connection leaves the loopback interface.
+pub(crate) fn remote_client(l: &Launcher) -> bool {
+    match l.version_meta.as_ref().and_then(|meta| meta.local_request) {
+        Some(local) => !local,
+        None => l
+            .connection
+            .as_ref()
+            .is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base)),
+    }
+}
+
+/// Whether the launcher's folders live on another computer: a saved server profile (reached
+/// through a local relay address), a paired computer or a remote one.
+pub(crate) fn remote_host(l: &Launcher) -> bool {
+    l.saved_server.is_some() || l.is_paired_session() || remote_client(l)
+}
+
+/// Whether this machine's folder picker can choose the launcher's folders: not when they
+/// live on another computer.
+pub(crate) fn local_picker(s: &State) -> bool {
+    crate::platform::folder_picker_available() && !s.screen.launcher().is_some_and(remote_host)
+}
+
+/// Browse: this machine's folder picker where it has one, else the connected server's folders.
+/// Another computer opens the full folder browser, which can open the chosen folder.
+pub fn browse(s: &mut State, tx: &mut Tx) {
+    let Some(l) = s.screen.launcher() else {
+        return;
+    };
+    if l.saved_server.is_some() {
+        folders::toggle(s);
+    } else if remote_host(l) {
+        crate::shell::directory_browser::open(s, None, tx);
+    } else if local_picker(s) {
+        crate::platform::browse(s, tx);
+    } else {
+        folders::toggle(s);
+    }
+}
+
+pub struct Launcher {
+    pub(crate) saved_server: Option<saved_server::Selection>,
+    saved_server_connecting: bool,
+    home_server: Option<saved_server::Connection>,
+    pub address: TextEdit,
+    pub password: TextEdit,
+    pub folder: TextEdit,
+    pub title: TextEdit,
+    pub search: TextEdit,
+    pub(crate) search_results: search::Search,
+    pub show_title: bool,
+    pub show_search: bool,
+    pub visits: Visits,
+    pub connection: Option<Backend>,
+    pub(crate) authentication_required: bool,
+    pub(crate) password_required: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) saved_pairing_origin: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) qr_scan_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) qr_scan_generation: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) qr_scan_read: Option<(u64, Receiver<std::result::Result<String, &'static str>>)>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) pairing_loopback_base: Option<String>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) pairing_store_dir: Option<std::path::PathBuf>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) qr_scan_enabled_for_test: bool,
+    pub(crate) custom_names: Vec<(String, String)>,
+    pub(crate) removed_recents: Vec<String>,
+    recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
+    pending_recent_save: Option<Vec<serde_json::Value>>,
+    last_patched_recents: Option<Vec<serde_json::Value>>,
+    pub(crate) recent_menu: rune_theme_codenomad::launcher::menu::State<State>,
+    pub(crate) open_recent_menu: Option<String>,
+    pub(crate) clone: clone::CloneState,
+    pub(crate) disconnected: disconnected::DisconnectedState,
+    pub(crate) catalogue_watch: Option<codenomad_client::stream::CatalogueWatch>,
+    pub(crate) catalogue_generation: u64,
+    pub(crate) workspace_stream_generation: u64,
+    pub server_id: Option<String>,
+    pub projects: Vec<Project>,
+    pub project: Option<Project>,
+    pub sessions: Vec<Session>,
+    pub listed_sessions: HashSet<String>,
+    pub next: Option<String>,
+    pub(crate) linked: linked::Linked,
+    pub(crate) consumed_cursors: HashSet<u64>,
+    pub(crate) listing_epoch: u64,
+    pub pending: bool,
+    listing: bool,
+    pub error: Option<&'static str>,
+    pub creation_uncertain: bool,
+    pub creation_uncertain_linked: Option<String>,
+    pub openings: crate::workspace::opening::Openings,
+    result: Option<Receiver<Result<Reply>>>,
+    pending_stream_generation: u64,
+    stopped_during_pending: std::collections::HashMap<String, (bool, bool)>,
+    stopped_during_pending_overflow: bool,
+    pub(super) pending_temporary_cleanup: Option<(Backend, String, Option<String>)>,
+    pub(crate) pending_restore_intent: Option<String>,
+    detached_reconcile: Option<(u64, HashSet<String>, Receiver<Option<Vec<Project>>>)>,
+    detached_reconcile_trailing: bool,
+    failed_detached_workspaces: HashSet<String>,
+    pub(crate) rebind_after_send: Option<String>,
+    pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
+    resume_after_job: bool,
+    pub(crate) connection_generation: u64,
+    pending_connection_generation: u64,
+    selection_ticket: Option<u64>,
+    cold_selection: Option<sessions::ColdSelection>,
+    close_mission_reader_on_bind: bool,
+    mission_navigation: Option<sessions::MissionNavigation>,
+    rebinding_failed: bool,
+    boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
+    host: Option<crate::platform::LocalHost>,
+    managed_renewal: Option<connection::ManagedRenewal>,
+    managed_renewal_failed_for: Option<Backend>,
+    managed_renewal_attempts: u8,
+    pub(crate) projects_stale: bool,
+    projects_refresh: Option<(u64, Receiver<connection::ProjectsRefresh>)>,
+    pub(crate) version_meta: Option<VersionMeta>,
+    pub(crate) github_stars: github_stars::GithubStars,
+    pub(crate) server_add: server_add::ServerAddState,
+    folders: folders::Browser,
+    pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
+    pub(crate) open_session_menu: Option<(String, bool, bool)>,
+    pub(crate) focused_session_row: Option<String>,
+    pub(crate) hovered_session_row: Option<String>,
+    wake: rune::Waker,
+}
+enum Reply {
+    Connected(Backend, Vec<Project>, String),
+    SavedServerConnected(
+        Backend,
+        Vec<Project>,
+        String,
+        Option<Vec<serde_json::Value>>,
+    ),
+    SavedServerForgotten,
+    ConnectFailed {
+        error: &'static str,
+        password_required: bool,
+        clear_saved_pairing: bool,
+    },
+    AuthenticationExpired(Backend),
+    Opened(crate::workspace::opening::Opening, Sessions, Restored),
+    Listed(String, Sessions, Option<String>),
+    Created(
+        Backend,
+        String,
+        String,
+        String,
+        Option<u64>,
+        Option<u64>,
+        sessions::PlacementProof,
+    ),
+    CreatedUnbound(Session, String),
+    CreatePrecheckFailed,
+    CreateRejected,
+    CreateUncertainLinked(String),
+    Selected(Vec<(String, bool)>, Option<Selection>, Option<u64>),
+    #[cfg(target_arch = "wasm32")]
+    Reopened(crate::workspace::opening::Opening, Backend, String, String),
+    Placed(Backend, String, String, bool, bool),
+    PlacementUnconfirmed(crate::git::PlacementHold),
+    PlacementReconciled(Backend, String, String, crate::git::PlacementHold),
+}
+type Selection = (Backend, String, Option<usize>, Instant, String);
+enum Restored {
+    Empty,
+    Bound(Backend, String, String, sessions::PlacementProof),
+    Missing(String, bool),
+}
+impl Launcher {
+    pub(crate) fn project_backend(&self) -> Option<Backend> {
+        if self.authentication_required {
+            return None;
+        }
+        let mut backend = self.connection.clone()?;
+        backend.workspace.clone_from(&self.project.as_ref()?.id);
+        backend.session.clear();
+        backend.session_directory = None;
+        Some(backend)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fixture() -> Self {
+        Self::with_boot(std::sync::Arc::new(|| {}), None)
+    }
+    pub fn blocks_prompt(&self) -> bool {
+        self.pending && !self.listing
+    }
+    pub(crate) fn can_select_session(&self) -> bool {
+        !self.pending || self.cold_selection.is_some()
+    }
+    pub(crate) fn is_listing(&self) -> bool {
+        self.listing
+    }
+    pub(crate) fn connection_generation(&self) -> u64 {
+        self.connection_generation
+    }
+    pub(crate) fn is_qr_scan_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.qr_scan_pending
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn qr_scan_platform_enabled(&self) -> bool {
+        #[cfg(all(test, feature = "test-support"))]
+        if self.qr_scan_enabled_for_test {
+            return true;
+        }
+        cfg!(target_os = "android")
+    }
+}
+
+pub(crate) fn cancel_pending_restore(s: &mut State) -> bool {
+    let intent = s
+        .workspace
+        .as_ref()
+        .map(|ui| ui.active_key().to_owned())
+        .unwrap_or_else(|| "launcher".into());
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if !l.pending || l.pending_restore_intent.as_deref() != Some(intent.as_str()) {
+        return false;
+    }
+    l.openings.revoke_intent(&intent);
+    l.result = None;
+    l.pending = false;
+    l.listing = false;
+    l.pending_restore_intent = None;
+    l.selection_ticket = None;
+    l.cold_selection = None;
+    l.resume_after_job = false;
+    l.stopped_during_pending.clear();
+    l.stopped_during_pending_overflow = false;
+    true
+}
+
+impl Launcher {
+    #[cfg(test)]
+    pub(crate) fn workspace_stream_online(&self) -> bool {
+        self.detached_reconcile.is_none()
+            && self.failed_detached_workspaces.is_empty()
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+    pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
+        self.detached_reconcile.is_none()
+            && !self.failed_detached_workspaces.contains(workspace_id)
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+    pub fn local_connection(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.host.is_some() && self.saved_server.is_none()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn state_directory(&self) -> Option<std::path::PathBuf> {
+        self.host.as_ref().and_then(|h| h.state_directory())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn has_owned_server(&self) -> bool {
+        self.host.as_ref().is_some_and(|h| h.is_owned())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn booting(&self) -> bool {
+        self.boot.is_some()
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_fixture_host(&mut self, host: crate::platform::LocalHost) {
+        self.host = Some(host);
+    }
+    pub(crate) fn is_paired_session(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|backend| backend.client.is_paired_device())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn renew_managed_host(
+        &self,
+    ) -> Option<codenomad_client::Receiver<crate::platform::ManagedRenewal>> {
+        self.host.as_ref()?.renew_managed_session()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pairing_store_dir(&self) -> Option<std::path::PathBuf> {
+        #[cfg(all(test, feature = "test-support"))]
+        {
+            self.pairing_store_dir.clone()
+        }
+        #[cfg(not(all(test, feature = "test-support")))]
+        {
+            None
+        }
+    }
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) fn restore_saved_pairing_for_test(&mut self) {
+        connection::restore_saved_pairing(self);
+    }
+    pub fn new(wake: rune::Waker) -> Self {
+        let has_explicit_backend = crate::platform::setting("RUNE_BACKEND").is_some();
+        let boot = if !has_explicit_backend {
+            crate::platform::start_local(wake.clone())
+        } else {
+            None
+        };
+        let mut launcher = Self::with_boot(wake.clone(), boot);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !has_explicit_backend && launcher.boot.is_none() {
+            connection::restore_saved_pairing(&mut launcher);
+        }
+        launcher.github_stars = github_stars::GithubStars::start(wake);
+        launcher
+    }
+    fn with_boot(
+        wake: rune::Waker,
+        boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
+    ) -> Self {
+        let starting = boot.is_some();
+        Self {
+            saved_server: None,
+            saved_server_connecting: false,
+            home_server: None,
+            address: TextEdit::new(crate::platform::default_backend()),
+            password: TextEdit::new(crate::platform::setting("RUNE_PASSWORD").unwrap_or_default()),
+            folder: TextEdit::new(""),
+            title: TextEdit::new(""),
+            search: TextEdit::new(""),
+            search_results: Default::default(),
+            show_title: false,
+            show_search: false,
+            visits: Visits::default(),
+            connection: None,
+            authentication_required: false,
+            password_required: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_pairing_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_generation: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_read: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            pairing_loopback_base: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            pairing_store_dir: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            qr_scan_enabled_for_test: false,
+            custom_names: Vec::new(),
+            removed_recents: Vec::new(),
+            recent_save_job: None,
+            pending_recent_save: None,
+            last_patched_recents: None,
+            recent_menu: Default::default(),
+            open_recent_menu: None,
+            clone: Default::default(),
+            disconnected: Default::default(),
+            catalogue_watch: None,
+            catalogue_generation: 0,
+            workspace_stream_generation: 0,
+            server_id: None,
+            projects: vec![],
+            project: None,
+            sessions: vec![],
+            listed_sessions: HashSet::new(),
+            next: None,
+            linked: Default::default(),
+            consumed_cursors: HashSet::new(),
+            listing_epoch: 0,
+            pending: starting,
+            listing: false,
+            error: None,
+            creation_uncertain: false,
+            creation_uncertain_linked: None,
+            openings: Default::default(),
+            result: None,
+            pending_stream_generation: 0,
+            stopped_during_pending: std::collections::HashMap::new(),
+            stopped_during_pending_overflow: false,
+            pending_temporary_cleanup: None,
+            pending_restore_intent: None,
+            detached_reconcile: None,
+            detached_reconcile_trailing: false,
+            failed_detached_workspaces: HashSet::new(),
+            rebind_after_send: None,
+            adopt_recovered_for: None,
+            resume_after_job: false,
+            connection_generation: 0,
+            pending_connection_generation: 0,
+            selection_ticket: None,
+            cold_selection: None,
+            close_mission_reader_on_bind: false,
+            mission_navigation: None,
+            rebinding_failed: false,
+            boot,
+            host: None,
+            managed_renewal: None,
+            managed_renewal_failed_for: None,
+            managed_renewal_attempts: 0,
+            projects_stale: false,
+            projects_refresh: None,
+            version_meta: None,
+            github_stars: github_stars::GithubStars::idle(),
+            server_add: server_add::ServerAddState::default(),
+            folders: Default::default(),
+            session_menu: Default::default(),
+            open_session_menu: None,
+            focused_session_row: None,
+            hovered_session_row: None,
+            wake,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn clear_pending_for_test(&mut self) {
+        self.pending = false;
+        self.result = None;
+        self.cold_selection = None;
+    }
+
+    pub(crate) fn renewing_managed_session(&self) -> bool {
+        self.managed_renewal.is_some()
+    }
+    pub(crate) fn start_managed_renewal(&mut self, expired: &Backend) -> bool {
+        connection::start_managed_renewal(self, expired)
+    }
+    fn job(
+        &mut self,
+        error: &'static str,
+        f: impl Future<Output = Result<Reply>> + crate::platform::TaskBound + 'static,
+    ) {
+        self.launch_job(error, false, f);
+    }
+
+    fn launch_job(
+        &mut self,
+        error: &'static str,
+        cancel_on_close: bool,
+        f: impl Future<Output = Result<Reply>> + crate::platform::TaskBound + 'static,
+    ) {
+        if self.pending {
+            return;
+        }
+        self.pending = true;
+        self.pending_restore_intent = None;
+        self.pending_connection_generation = self.connection_generation;
+        self.pending_stream_generation = self.workspace_stream_generation;
+        self.stopped_during_pending.clear();
+        self.stopped_during_pending_overflow = false;
+        self.catalogue_generation = self.catalogue_generation.wrapping_add(1);
+        self.error = None;
+        let origin = (error != "rune.connect_error")
+            .then(|| self.connection.clone())
+            .flatten();
+        let (out, input) = bounded(1);
+        self.result = Some(input);
+        let wake = self.wake.clone();
+        crate::platform::spawn(async move {
+            // Only the operation label reaches the UI; responses and credentials stay private.
+            let result = if cancel_on_close {
+                let Some(result) = codenomad_client::runtime::until_closed(&out, f).await else {
+                    return;
+                };
+                result
+            } else {
+                f.await
+            };
+            let result = match result {
+                Ok(reply) => Ok(reply),
+                Err(err)
+                    if codenomad_client::http::authentication_expired(&err)
+                        && let Some(origin) = origin =>
+                {
+                    if matches!(origin.authentication_status().await, Ok(false)) {
+                        Ok(Reply::AuthenticationExpired(origin))
+                    } else {
+                        Err(error.into())
+                    }
+                }
+                Err(_) => Err(error.into()),
+            };
+            let _ = out.send(result).await;
+            wake();
+        });
+    }
+}

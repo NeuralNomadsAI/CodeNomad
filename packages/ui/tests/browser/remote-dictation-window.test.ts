@@ -33,6 +33,7 @@ async function withWindow(use: (page: Page) => Promise<void>, engine: "hex" | "a
       const events: Record<string, unknown>[] = []
       const id = "00000000-0000-4000-8000-000000000001"
       let state = "recording"
+      let capturedPcm = false
       navigator.mediaDevices.getUserMedia = async () => {
         const context = new AudioContext()
         const source = context.createOscillator()
@@ -49,8 +50,20 @@ async function withWindow(use: (page: Page) => Promise<void>, engine: "hex" | "a
       Worklet.prototype.addModule = function (url, options) {
         return addModule.call(this, new URL(`/src/renderer/public${new URL(String(url)).pathname}`, location.href), options)
       }
+      // Recording controls can appear before the audio thread has produced samples.
+      window.AudioWorkletNode = class extends AudioWorkletNode {
+        constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
+          super(...args)
+          if (args[1] === "codenomad-hex-pcm") {
+            this.port.addEventListener("message", event => {
+              if (event.data instanceof Float32Array && event.data.length) capturedPcm = true
+            })
+          }
+        }
+      }
       Object.assign(window, {
         events, showPreview: () => { state = "transcribed" },
+        capturedPcm: () => capturedPcm,
         __CODENOMAD_WINDOW_CONTEXT__: "dictation", __CODENOMAD_RUNTIME_HOST__: "electron",
         electronAPI: {
           deviceSpeech: async (request: { action: string }) => {
@@ -86,6 +99,8 @@ async function withWindow(use: (page: Page) => Promise<void>, engine: "hex" | "a
 
 const events = (page: Page) => page.evaluate(() => (window as any).events as Record<string, unknown>[])
 const showPreview = (page: Page) => page.evaluate(() => (window as any).showPreview())
+const waitForCapture = (page: Page) => page.waitForFunction(() => (window as any).capturedPcm())
+const waitForFinish = (page: Page) => page.waitForFunction(() => (window as any).events.some(({ action }: any) => action === "finish"))
 
 test("the trusted window requires a real gesture before capture and after preview, and releases only text", () => withWindow(async page => {
   await page.getByText("https://projects.example.test:8443", { exact: true }).waitFor()
@@ -98,8 +113,9 @@ test("the trusted window requires a real gesture before capture and after previe
   await stop.waitFor()
   assert.equal(await page.getByRole("button", { name: "Insert transcript" }).count(), 0)
   assert.equal(await stop.evaluate(node => node === document.activeElement), true)
+  await waitForCapture(page)
   await page.keyboard.down("Enter")
-  await page.waitForFunction(() => (window as any).events.some(({ action }: any) => action === "finish"))
+  await waitForFinish(page)
   const finish = (await events(page)).find(event => event.action === "finish")
   assert.equal(typeof finish?.wav, "string")
   await showPreview(page)
@@ -116,8 +132,9 @@ test("the trusted window requires a real gesture before capture and after previe
 
 test("the transcript preview leaves focus on Cancel when the user moves it during transcription", () => withWindow(async page => {
   await page.getByRole("button", { name: "Start voice input" }).press("Enter")
+  await waitForCapture(page)
   await page.getByRole("button", { name: "Stop recording and transcribe" }).press("Enter")
-  await page.waitForFunction(() => (window as any).events.some(({ action }: any) => action === "finish"))
+  await waitForFinish(page)
   const cancel = page.getByRole("button", { name: "Cancel", exact: true })
   await cancel.focus()
   await showPreview(page)
@@ -129,7 +146,9 @@ test("the transcript preview leaves focus on Cancel when the user moves it durin
 for (const input of ["pointer", "Space"] as const) {
   test(`${input} pressed before the preview cannot confirm it on release`, () => withWindow(async page => {
     await page.getByRole("button", { name: "Start voice input" }).press("Enter")
+    await waitForCapture(page)
     await page.getByRole("button", { name: "Stop recording and transcribe" }).press("Enter")
+    await waitForFinish(page)
     const capture = page.getByRole("button", { name: "Start voice input" })
     const bounds = (await capture.boundingBox())!
     const point = { x: bounds.x + bounds.width - 16, y: bounds.y + bounds.height / 2 }

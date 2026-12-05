@@ -1,6 +1,6 @@
 # Konuşmalar
 
-Mesajlar Markdown, kod, farklar ve desteklenen araç sonucu görüntülerini işler. Çok dosyalı yamalar değişiklikleri görüntüleme sınırına kadar dosya dosya gösterir; araç çıktısı kopyalandığında tüm dosyalar dahil edilir. **Mesaj içeriği** saklanan parçaları silmeden görünürlüğü değiştirir; [Geçmiş](history.md#operation-reference) görünüm kontrolleriyle temizliği ayırır.
+Mesajlar Markdown, Unicode LaTeX matematik ifadeleri, kod, farklar ve desteklenen araç sonucu görüntülerini işler. Satır içi (`$...$`, `\(...\)`) ve blok (`$$...$$`, `\[...\]`) LaTeX ifadeleri para birimlerine, kabuk değişkenlerine ve koda dokunmadan okunaklı Unicode tipografisiyle gösterilir. Çok dosyalı yamalar değişiklikleri görüntüleme sınırına kadar dosya dosya gösterir; araç çıktısı kopyalandığında tüm dosyalar dahil edilir. **Mesaj içeriği** saklanan parçaları silmeden görünürlüğü değiştirir; [Geçmiş](history.md#operation-reference) görünüm kontrolleriyle temizliği ayırır.
 
 Akıl yürütme ve araç başlıkları her adımın ne kadar sürdüğünü gösterir; süre, adım çalışırken canlı olarak sayılır ve bir saniyenin altındaki süreler gösterilmez. **Mesaj içeriği** içinde **Tokenlar** gösterildiğinde (**Her şey** hazır ayarı bunu gösterir), her ajan mesajı son metninden sonra tek bir token ve maliyet satırıyla biter. Bu satır, yüklenmiş konuşma dökümü içinde mesajı ve **Bu yanıttan araçları ve akıl yürütmeyi kaldır** eyleminin kapsadığı araçları ve akıl yürütmeyi içeren mesajları toplar; akıl yürütme ve önbellek sayıları için satırı genişletin.
 
@@ -43,11 +43,15 @@ Oturum aramasını açıp **Arşivlenmiş oturumlar** veya **Tüm oturumlar** se
 2. Model varyant sunuyorsa **Düşünme** düzeyini seçin; **Varsayılan** OpenCode varsayılanını kullanır.
 3. Bir sonucu teşhis ederken sonraki istemi gönderin ve yanıtın aracı/model meta verilerini kontrol edin.
 
-Yeni bir konuşma, siz başka birini seçmedikçe OpenCode'un varsayılan olarak çözümlediği ajanla başlar; bu varsayılanı bir eklenti belirleyebilir. Seçicilerin araç ipuçları kısayollarını gösterir.
+Yeni bir konuşma, siz başka birini seçmedikçe OpenCode'un varsayılan olarak çözümlediği ajanla başlar; bu varsayılanı bir eklenti belirleyebilir. Alt ajan profilleri ajan seçicisinde ve `@` seçicisinde **alt ajan** rozetiyle işaretlenir. Seçicilerin araç ipuçları kısayollarını gösterir.
 
 Bunlar daha önceki yanıtlara yönelik düzenlemeler değil, sonraki gönderimlere yönelik yürütme seçenekleridir. Eski bir zaman çizelgesi pasajını okumak, ileti düzenleyicisinin mevcut seçimlerini tarihsel meta verilerle değiştirmez. Model görünürlüğü, sık kullanılanlar ve sağlayıcı bağlantıları [Sağlayıcılar](providers.md)'de yönetilir.
 
 ## Taslaklar ve ekler {#drafts-attachments}
+
+Başlangıçta geri yükleme açıksa masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
+
+Ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.
 
 1. Seçili konuşmada yazın. Konuşma değiştirmek taslağı göndermez, korur.
 2. Bu cihazdaki dosyalar için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Dosya ekle…** öğesini seçin ya da dosyaları bırakın veya yapıştırın; proje dosyalarını, aracıları veya becerileri seçmek için `@` yazın.
@@ -79,7 +83,7 @@ Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur.
 ## Komutlar ve Shell modu {#commands-shell}
 
 1. `/` yazın ve bulunan özel bir komutu seçin, ardından bağımsız değişkenlerini sağlayın.
-2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazarak **Shell modu** durumuna geçin.
+2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazın — ya da ileti düzenleyicisi boşken konuşmayı okurken `!` yazın — böylece alan odaklanır ve **Shell modu** açılır.
 3. Komutu gönderin. Komut ve çıktısı, sohbet içinde bir aracı kabuk çağrısı gibi görünür. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
 
 Yalnızca bilinen eğik çizgi komut adları özel komut yolunu kullanır; bilinmeyen `/text` sıradan istemdir. Dosya/görüntü ekleri bu yolla gönderilmez ve sonraki istem için kalır; argümanlarda kullanılan yapıştırılmış metin argümanlara çözümlenir.
@@ -107,7 +111,7 @@ Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart he
 
 Bu, oturum bağlamını kullanan ayrı bir model isteğidir. Bir araç döngüsü çalıştırmaz, eylemde bulunmaz veya sorusunu/cevabını konuşmaya eklemez. Dosya/resim ekleri ileti düzenleyicisinde kalır; Soruda kullanılan yapıştırılan metin metin olarak dahil edilir.
 
-Kapatmak ana oturumu kesmeden bekleyen yan isteği iptal eder. Etkin konuşmadan ayrılmak bu geçici pencereyi temizler; gerekeni önce kopyalayın.
+Yan soru penceresi, ileti düzenleyicisini kaydırmadan konuşmanın üzerinde kalıcı olmayan bir katman olarak yüzer; kapatmak için **Escape** tuşuna basın ve yeni bir model isteği başlatmadan son yanıtı yeniden açmak için `/btw` gönderin. Kapatmak ana oturumu kesmeden bekleyen yan isteği iptal eder. Etkin konuşmadan ayrılmak bu geçici pencereyi temizler; gerekeni önce kopyalayın.
 
 ## /goal ile bir hedefe doğru çalışmayı sürdürün {#goal}
 
@@ -127,6 +131,8 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
+Geri alma, boş yazma alanına özgün metni yerleştirir. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
+
 1. Bir mesajda, bu noktadan sonra orijinali değiştirmeden bir konuşma oluşturmak için **Bu mesajdan sonra fork'la** öğesini seçin.
 2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Palet, aşamalı geri alma için **Son Mesajı Geri Al** ve **Son Mesajı Yinele** öğesini sunuyor. Geri alınabilecek kullanıcı mesajı yoksa geri alma, hazırlanmış geri alma yoksa yineleme devre dışıdır.
 3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
@@ -134,3 +140,5 @@ Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek g
 Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Geri alma yalnızca gezinme değildir. Devam etmeden önce dosya etkilerini ve geri alma sınırını inceleyin; özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
+
+Olay akışından kopma, açık konuşmada gönderme olanağını korur. Reddedilen bir gönderim taslağı hatayla birlikte korur; onaylanmamış bir istem alındısı ulaşana veya geçmiş uzlaşana kadar, onaylanmamış bir eğik çizgi komutu ise alındısı ulaşana kadar bekletilir ve yeniden bağlanma bunların hiçbirini tekrar göndermez.

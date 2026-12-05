@@ -1,0 +1,480 @@
+//! Shared 10-second worktree inventory cache (TS `worktree-inventory.ts` & `manager.ts` parity).
+//! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate flights
+//! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
+mod http;
+mod sse;
+
+use super::Catalogue;
+use crate::App;
+use axum::http::StatusCode as Status;
+use futures_util::future::{BoxFuture, Shared as SharedFuture};
+pub(crate) use http::http_read;
+pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_read};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+#[cfg(test)]
+pub use sse::event_catalogue;
+pub use sse::event_catalogue_at;
+pub(in crate::worktrees) use sse::receipt_catalogue;
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+const MAX_AGE: Duration = Duration::from_secs(10);
+const MAX_ENTRIES: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadMode {
+    /// Display read (`GET /worktrees` without `fresh=true`): returns fresh (< 10 s) or
+    /// expired/lazy-invalidated snapshot immediately while triggering at most one background
+    /// refresh (subject to 10 s failure retry backoff). Blocks only when empty or after a
+    /// blocking invalidation (`create`/`remove`/`place`/`git-init`).
+    Cached,
+    /// Authorization/read path: returns a non-expired, non-invalidated (< 10 s) snapshot;
+    /// otherwise waits for a validated scan (coalescing concurrent callers and serializing
+    /// behind any invalidated in-flight scan).
+    Validated,
+    /// Try the native registrations without waiting for strategy discovery.
+    Registered,
+    /// Explicit fresh scan (`?fresh=true`, live-check mismatch): ignores any cached value and
+    /// waits for a new scan (still serializing behind an invalidated in-flight scan).
+    Fresh,
+    /// Atomically claim the single miss-triggered refresh for `observed_generation`: returns a
+    /// newer fresh snapshot or the already-refreshed generation without rescanning, or joins /
+    /// starts a fresh scan and records `refreshed_on_miss = true` on publication.
+    RefreshOnMiss(u64),
+}
+
+#[derive(Clone)]
+pub(crate) enum HttpSnapshot {
+    Git(Arc<Catalogue>),
+    NonGit,
+    MissingGit,
+}
+
+impl HttpSnapshot {
+    fn same_snapshot(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Git(a), Self::Git(b)) => a.same_snapshot(b),
+            (Self::NonGit, Self::NonGit) | (Self::MissingGit, Self::MissingGit) => true,
+            _ => false,
+        }
+    }
+
+    fn same_authority(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Git(a), Self::Git(b)) => a.project == b.project && a.main == b.main && a.trees == b.trees,
+            _ => self.same_snapshot(other),
+        }
+    }
+
+    fn authority_fingerprint(&self) -> [u8; 32] {
+        let mut hash = AuthorityHasher(Sha256::new());
+        match self {
+            Self::Git(cat) => (0u8, &cat.project, &cat.main, &cat.trees).hash(&mut hash),
+            Self::NonGit => 1u8.hash(&mut hash),
+            Self::MissingGit => 2u8.hash(&mut hash),
+        }
+        hash.0.finalize().into()
+    }
+
+    fn project(&self) -> Option<&str> {
+        match self {
+            Self::Git(cat) => Some(cat.project.as_str()),
+            Self::NonGit | Self::MissingGit => None,
+        }
+    }
+
+    pub(crate) fn catalogue(self) -> Option<Arc<Catalogue>> {
+        match self {
+            Self::Git(cat) => Some(cat),
+            Self::NonGit | Self::MissingGit => None,
+        }
+    }
+}
+
+struct AuthorityHasher(Sha256);
+
+impl Hasher for AuthorityHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update((bytes.len() as u64).to_le_bytes());
+        self.0.update(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        u64::from_le_bytes(self.0.clone().finalize()[..8].try_into().unwrap())
+    }
+}
+
+pub(crate) struct CachedHttp {
+    pub snapshot: HttpSnapshot,
+    pub from_cache: bool,
+    pub refreshed_on_miss: bool,
+    pub generation: u64,
+    pub registered_only: bool,
+}
+
+type CachedError = (Status, Value, bool);
+type SseRead = SharedFuture<BoxFuture<'static, Option<Arc<Catalogue>>>>;
+type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool);
+type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>);
+type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
+type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;
+
+struct SseFlight {
+    id: Uuid,
+    epoch: u64,
+    sse_gen: u64,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    read: SseRead,
+}
+
+struct SseEntry {
+    at: Instant,
+    retry_at: Option<Instant>,
+    value: Option<Arc<Catalogue>>,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    loading: Option<SseFlight>,
+}
+
+struct HttpFlight {
+    id: Uuid,
+    epoch: u64,
+    read: HttpRead,
+}
+
+struct HttpEntry {
+    at: Instant,
+    generation: u64,
+    expired: bool,
+    retry_at: Option<Instant>,
+    require_validation: bool,
+    refreshed_on_miss: bool,
+    pending_refreshed_on_miss: bool,
+    value: Option<HttpSnapshot>,
+    endpoint: Option<Arc<crate::opencode::Endpoint>>,
+    loading: Option<HttpFlight>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum HttpLane {
+    Discovery,
+    Registered,
+}
+
+type HttpKey = (Uuid, HttpLane);
+
+struct AuthorityObservation {
+    observation: u64,
+    fingerprint: [u8; 32],
+    revision: u64,
+}
+
+#[derive(Default)]
+struct HttpAuthority {
+    // Serialize the GET only. Native strategy refresh and filesystem validation
+    // can run concurrently in the two lanes.
+    list_gate: Arc<tokio::sync::Mutex<()>>,
+    latest: Option<AuthorityObservation>,
+}
+
+pub(super) fn native_list_gate(app: &App, workspace_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    app.linked_events.lock().unwrap().http_authority.entry(workspace_id).or_default().list_gate.clone()
+}
+
+pub(super) fn next_observation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static OBSERVATIONS: AtomicU64 = AtomicU64::new(1);
+    OBSERVATIONS.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+type NativeListBarrier = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
+#[cfg(test)]
+tokio::task_local! {
+    static AFTER_NATIVE_LIST: std::cell::RefCell<Option<NativeListBarrier>>;
+}
+
+#[cfg(test)]
+pub(super) async fn after_native_list() {
+    if let Ok(Some((entered, release))) = AFTER_NATIVE_LIST.try_with(|barrier| barrier.borrow_mut().take()) {
+        entered.notify_one();
+        release.notified().await;
+    }
+}
+
+pub type EventCache = std::sync::Mutex<InventoryCache>;
+
+#[derive(Default)]
+pub struct InventoryCache {
+    serial: u64,
+    reset: u64,
+    next_generation: u64,
+    changed: HashMap<String, u64>,
+    sse_generation: HashMap<Uuid, u64>,
+    http_authority: HashMap<Uuid, HttpAuthority>,
+    sse_entries: HashMap<Uuid, SseEntry>,
+    http_entries: HashMap<HttpKey, HttpEntry>,
+    #[cfg(test)]
+    test_joins: usize,
+    #[cfg(test)]
+    test_wait_previous: usize,
+}
+
+impl InventoryCache {
+    pub(in crate::worktrees) fn stamp(&self) -> u64 {
+        self.serial
+    }
+
+    pub(in crate::worktrees) fn valid(&self, stamp: u64, project: Option<&str>) -> bool {
+        stamp >= self.reset
+            && project.is_none_or(|project| self.changed.get(project).is_none_or(|&changed| stamp >= changed))
+    }
+
+    pub(in crate::worktrees) fn cached(
+        &self,
+        id: Uuid,
+        endpoint: &Arc<crate::opencode::Endpoint>,
+    ) -> Option<Arc<Catalogue>> {
+        let entry = self.sse_entries.get(&id)?;
+        (Arc::ptr_eq(&entry.endpoint, endpoint) && entry.at.elapsed() < MAX_AGE)
+            .then_some(entry.value.as_ref()?)
+            .map(Arc::clone)
+    }
+
+    #[cfg(test)]
+    fn invalidate_project(&mut self, project: &str) {
+        self.serial += 1;
+        self.changed.insert(project.into(), self.serial);
+        self.sse_entries
+            .retain(|_, entry| entry.value.as_ref().is_some_and(|v| v.project != project) || entry.loading.is_some());
+        for entry in self.sse_entries.values_mut() {
+            if entry.value.as_ref().is_some_and(|v| v.project == project) {
+                entry.value = None;
+                entry.retry_at = None;
+            }
+        }
+        for entry in self.http_entries.values_mut() {
+            if entry.value.as_ref().and_then(HttpSnapshot::project) == Some(project) {
+                entry.expired = true;
+                entry.retry_at = None;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::worktrees) fn advance_for_test(&mut self, by: Duration) {
+        for entry in self.http_entries.values_mut() {
+            if let Some(earlier) = entry.at.checked_sub(by) {
+                entry.at = earlier;
+            }
+            if let Some(retry) = entry.retry_at {
+                entry.retry_at = retry.checked_sub(by);
+            }
+        }
+        for entry in self.sse_entries.values_mut() {
+            if let Some(earlier) = entry.at.checked_sub(by) {
+                entry.at = earlier;
+            }
+            if let Some(retry) = entry.retry_at {
+                entry.retry_at = retry.checked_sub(by);
+            }
+        }
+    }
+
+    fn sse_gen(&self, id: Uuid) -> u64 {
+        self.sse_generation.get(&id).copied().unwrap_or(0)
+    }
+
+    fn invalidate_sse_for_http_change(
+        &mut self,
+        id: Uuid,
+        endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+        latest: &HttpSnapshot,
+    ) {
+        let http_changed = self
+            .http_entries
+            .get(&(id, HttpLane::Discovery))
+            .filter(|e| match (&e.endpoint, endpoint) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            })
+            .and_then(|e| e.value.as_ref())
+            .is_some_and(|old| !old.same_snapshot(latest));
+        let sse_differs = self.sse_entries.get(&id).is_some_and(|e| match &e.value {
+            Some(old) => match (latest, endpoint) {
+                (HttpSnapshot::Git(cat), Some(ep)) if Arc::ptr_eq(&e.endpoint, ep) => !old.same_snapshot(cat),
+                _ => true,
+            },
+            // A cold SSE flight already in progress or backed off after failure may hold an older
+            // observation than this HTTP publication; clear it so SSE picks up the healthy state.
+            None => e.loading.is_some() || e.retry_at.is_some(),
+        });
+        if http_changed || sse_differs {
+            let generation = self.sse_generation.entry(id).or_insert(0);
+            *generation = generation.wrapping_add(1);
+            if let Some(sse) = self.sse_entries.get_mut(&id) {
+                sse.value = None;
+                sse.retry_at = None;
+                if sse.loading.is_none() {
+                    self.sse_entries.remove(&id);
+                }
+            }
+        } else if let Some(sse) = self.sse_entries.get_mut(&id) {
+            sse.retry_at = None;
+            let expired = sse.at.elapsed() >= MAX_AGE;
+            if expired {
+                sse.value = None;
+            }
+            if sse.loading.is_none() && (sse.value.is_none() || expired) {
+                self.sse_entries.remove(&id);
+            }
+        }
+    }
+
+    fn evict_http_if_full(&mut self, keep: HttpKey) {
+        if self.http_entries.len() < MAX_ENTRIES {
+            return;
+        }
+        self.http_entries.retain(|&k, e| k == keep || e.loading.is_some() || (!e.expired && e.at.elapsed() < MAX_AGE));
+        let target = if self.http_entries.contains_key(&keep) { MAX_ENTRIES } else { MAX_ENTRIES - 1 };
+        while self.http_entries.len() > target {
+            let Some(oldest) = self
+                .http_entries
+                .iter()
+                .filter(|&(&k, e)| k != keep && e.loading.is_none())
+                .min_by_key(|(_, e)| e.at)
+                .map(|(&k, _)| k)
+            else {
+                break;
+            };
+            self.http_entries.remove(&oldest);
+        }
+    }
+}
+
+fn invalidate_mode(app: &App, blocking: bool) {
+    let mut cache = app.linked_events.lock().unwrap();
+    cache.serial += 1;
+    cache.reset = cache.serial;
+    cache.changed.clear();
+    cache.sse_entries.retain(|_, entry| entry.loading.is_some());
+    for entry in cache.sse_entries.values_mut() {
+        entry.value = None;
+        entry.retry_at = None;
+    }
+    for entry in cache.http_entries.values_mut() {
+        entry.expired = true;
+        entry.retry_at = None;
+        if blocking {
+            entry.require_validation = true;
+        }
+    }
+    drop(cache);
+    app.linked_authority_changed.notify_waiters();
+}
+
+/// Lazy invalidation (`worktree.updated`): retains the last HTTP display snapshot while fencing
+/// running scans and forcing `Validated`/`Fresh` callers to reload (TS `worktree-inventory.ts:45-55`).
+pub fn invalidate(app: &App) {
+    invalidate_mode(app, false);
+}
+
+/// Blocking invalidation (`create`/`remove`/`place`/`git-init`): forces even `Cached` display
+/// reads to wait for the post-mutation scan instead of returning a pre-mutation snapshot.
+pub fn invalidate_blocking(app: &App) {
+    invalidate_mode(app, true);
+}
+
+pub struct BlockingInvalidation<'a>(Option<&'a App>);
+
+impl BlockingInvalidation<'_> {
+    pub fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for BlockingInvalidation<'_> {
+    fn drop(&mut self) {
+        if let Some(app) = self.0 {
+            invalidate_blocking(app);
+        }
+    }
+}
+
+pub fn blocking_invalidation(app: &App) -> BlockingInvalidation<'_> {
+    BlockingInvalidation(Some(app))
+}
+
+pub(in crate::worktrees) fn revision(app: &App) -> u64 {
+    app.linked_events.lock().unwrap().stamp()
+}
+
+pub(in crate::worktrees) fn event_revision(app: &App, workspace_id: Uuid) -> (u64, u64) {
+    let cache = app.linked_events.lock().unwrap();
+    (cache.stamp(), cache.sse_gen(workspace_id))
+}
+
+pub(in crate::worktrees) fn authority_revision(app: &App, workspace_id: Uuid) -> (u64, u64) {
+    let cache = app.linked_events.lock().unwrap();
+    (
+        cache.stamp(),
+        cache
+            .http_authority
+            .get(&workspace_id)
+            .and_then(|authority| authority.latest.as_ref())
+            .map_or(0, |latest| latest.revision),
+    )
+}
+
+pub(crate) fn is_http_inventory_warm(app: &App, workspace_id: Uuid) -> bool {
+    let cache = app.linked_events.lock().unwrap();
+    cache.http_entries.get(&(workspace_id, HttpLane::Discovery)).is_some_and(|entry| {
+        entry.value.is_some()
+            && entry.loading.is_none()
+            && !entry.expired
+            && !entry.require_validation
+            && entry.at.elapsed() < MAX_AGE
+            && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
+    })
+}
+
+/// Emit `workspace.worktreesChanged` under `app.inner` only while the workspace is still alive,
+/// matching `App::remove` so it can never trail `workspace.stopped`.
+pub(crate) fn emit_worktrees_changed(app: &App, workspace_id: Uuid) {
+    let workspaces = app.inner.lock().unwrap();
+    if workspaces.workspaces.iter().any(|item| item.id == workspace_id) {
+        app.emit(json!({"type":"workspace.worktreesChanged","workspaceId":workspace_id}));
+    }
+}
+
+pub fn forget(app: &App, id: Uuid) {
+    let mut cache = app.linked_events.lock().unwrap();
+    cache.sse_entries.remove(&id);
+    cache.http_entries.retain(|(workspace, _), _| *workspace != id);
+    cache.sse_generation.remove(&id);
+    cache.http_authority.remove(&id);
+}
+
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod cache_tests;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalidation_retires_only_the_project_read() {
+        let mut cache = super::InventoryCache::default();
+        let captured = cache.stamp();
+        cache.invalidate_project("project_a");
+        assert!(!cache.valid(captured, Some("project_a")));
+        assert!(cache.valid(captured, Some("project_b")));
+        assert!(cache.valid(cache.stamp(), Some("project_a")));
+    }
+}

@@ -15,9 +15,15 @@ Browsing catalogue metadata does not download or execute the author's panel code
 3. Verify the publisher and, where available, compare the digest through a trusted channel.
 4. Only if you trust the code, select **I trust this package and its author**, then **Install disabled**.
 
-Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are ZIPs containing only `manifest.json` and self-contained `panel.html`; invalid or unsupported packages are rejected.
+Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are Rune ZIPs containing `manifest.json`, an entry script (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`) and any companion `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modules; invalid or unsupported packages are rejected.
 
 Installation needs no OpenCode restart and never grants activation automatically.
+
+## Rune packages and HTML migration {#rune}
+
+Panel extensions run natively as JavaScript/TypeScript packages (`manifest.json` and `init.js`/`init.ts`/`init.jsx`/`init.tsx`, plus optional companion modules) in the desktop and mobile apps. Local ZIPs work without the online catalogue: choose **Install from ZIP…**, review permissions, acknowledge trust and choose **Install disabled**. You can install a Rune extension from a browser and activate it in the desktop or mobile app.
+
+If this server profile holds an HTML (`panel.html`) extension and a Rune counterpart is listed in the catalogue, choose **Install Rune version…** and review it. **No Rune version** appears when the catalogue has no counterpart. Existing HTML extensions, saved settings and notes stay untouched.
 
 ## Activate and understand the scope {#activate-scope}
 
@@ -26,7 +32,7 @@ Installation needs no OpenCode restart and never grants activation automatically
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
 
-The extension store is `panel-extensions/` beside the selected CodeNomad configuration. Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
+Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`, plus `panel-extensions/` for migrated data). Separate desktop data profiles do **not** isolate extensions when those profiles use the same configuration directory. See [Desktop windows and data](desktop.md) for the distinction.
 
 **Reset** in customization only restores built-in layout and does not enable, disable or uninstall extensions.
 
@@ -66,7 +72,7 @@ Work items come from the project folder's `upstream` remote, else `origin`. Code
 
 A linked branch is one CodeNomad created for an item: `issue-N` from the current commit, or `pr-N` at the pull request's head fetched from the same remote, forks included. Git keeps the link with the branch and drops it when the branch is deleted; a branch of the same name that CodeNomad did not create is never reused. An extension can only ask: CodeNomad shows its own dialog naming the item, then creates the branch and the worktree if needed and moves the displayed conversation and its subagent conversations there. A `pr-N` branch has no upstream; push with your usual Git command.
 
-Author code runs in a restricted iframe, not in the trusted application renderer. It receives no native/OpenCode bridge, credential access, general RPC, forms, popups or downloads; network APIs and external resources are restricted. Extensions are UI addons, not [OpenCode plugins](integrations.md).
+Author code runs in a sandboxed PsychoScript (JavaScript/TypeScript) runtime, not with unrestricted application privileges. Scripts reach CodeNomad only through the methods exposed by their approved manifest permissions on `@codenomad`, with no direct filesystem, network, credential or OpenCode bridge access. Extensions are UI addons, not [OpenCode plugins](integrations.md).
 
 The sandbox is not process/CPU isolation or a promise that approved code is harmless. A hostile extension can disrupt its renderer. Install only trusted authors, do not provide secrets, and disable/remove an addon if it behaves unexpectedly.
 

@@ -29,7 +29,7 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 ## Browsersitzungen und Widerruf {#sessions}
 
-Wenn Tauri oder Electron den lokalen Server ohne Passwort gestartet hat, erneuert die App eine abgelaufene Sitzung direkt. Entwürfe bleiben geöffnet und fehlgeschlagene Aktionen werden nicht wiederholt. Abmelden oder Widerrufen verhindert die Erneuerung.
+Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, erneuert die App eine abgelaufene Sitzung direkt. Entwürfe bleiben geöffnet und fehlgeschlagene Aktionen werden nicht wiederholt. Abmelden oder Widerrufen verhindert die Erneuerung.
 
 Direkte Anmeldung erzeugt eine undurchsichtige Backend-Sitzung im Arbeitsspeicher und ein `codenomad_session`-Cookie (oder den konfigurierten Cookie-Namen). Cookies sind `HttpOnly`, `SameSite=Lax`, auf `/` begrenzt und bei Ausgabe über HTTPS als `Secure` markiert. Das Cookie bleibt auch nach einem Browser-Neustart sieben Tage gespeichert; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle neu, statt fehlgeschlagene Änderungen erneut zu senden.
 

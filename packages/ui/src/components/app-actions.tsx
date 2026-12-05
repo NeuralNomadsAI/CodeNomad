@@ -2,6 +2,7 @@ import { Component, Show, createEffect, createSignal, onCleanup } from "solid-js
 import { Bell, MonitorUp, Settings } from "lucide-solid"
 import ToastHistoryPanel from "./toast-history-panel"
 import { useI18n } from "../lib/i18n"
+import { hostSupports } from "../lib/backend-capabilities"
 import { getUnreadToastCountSignal } from "../lib/notifications"
 import { openSettings, toggleSettings } from "../stores/settings-screen"
 
@@ -79,14 +80,16 @@ const AppActions: Component = () => {
         </Show>
       </div>
 
-      <button
-        class="new-tab-button tab-remote-button"
-        onClick={() => openSettings("remote")}
-        title={t("instanceTabs.remote.title")}
-        aria-label={t("instanceTabs.remote.ariaLabel")}
-      >
-        <MonitorUp class="w-4 h-4" />
-      </button>
+      <Show when={hostSupports("remote-control")}>
+        <button
+          class="new-tab-button tab-remote-button"
+          onClick={() => openSettings("remote")}
+          title={t("instanceTabs.remote.title")}
+          aria-label={t("instanceTabs.remote.ariaLabel")}
+        >
+          <MonitorUp class="w-4 h-4" />
+        </button>
+      </Show>
     </div>
   )
 }

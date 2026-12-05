@@ -5,7 +5,7 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ## Iniciar y emparejar {#start-and-pair}
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto**.
-2. Elige **Iniciar control remoto**. Espera a **Listo para conexiones remotas**; el primer uso puede tardar en aprovisionar la identidad del túnel y el certificado.
+2. Elige **Iniciar control remoto**. Espera a **Listo para conexiones remotas**; el primer uso puede tardar en aprovisionar la identidad del túnel y el certificado. Elige **Detener control remoto** mientras se muestra **Conectando…** para cancelar el inicio.
 3. En **Conectar otro dispositivo**, escanea el código QR o elige **Copiar enlace** y abre ese enlace de un solo uso en el dispositivo previsto.
 4. Conserva los datos del sitio del navegador emparejado. Vuelve a abrir la dirección del túnel para reconectar mientras el backend esté en ejecución.
 

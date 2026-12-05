@@ -29,20 +29,16 @@
 
 ## Сборка из исходников {#build-from-source}
 
-Используйте версию Node.js, закреплённую в `.node-version`, npm, Git и совместимый OpenCode CLI. Выполните команды из рабочей копии разработки:
+Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и версию Node.js, закреплённую в `.node-version` (для сценариев сборки бандлов и справки). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` запускает хост разработки Electron. Для Tauri сначала установите [предпосылки сборки платформы](https://v2.tauri.app/start/prerequisites/), включая Rust, затем выполните:
-
-```sh
-npm run dev:tauri
-```
+Для браузерного бандла WebAssembly добавьте цель `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), установите версию `wasm-bindgen-cli`, закреплённую в `Cargo.lock`, выполните сборку с `--profile wasm-dist` и упакуйте результат командой `node scripts/rune/bundle-web.mjs`. Для Android добавьте `aarch64-linux-android`, настройте Android SDK/NDK, соберите библиотечный пример `android` с `--features android` и соберите APK с помощью `node scripts/rune/bundle-android.mjs`.
 
 Нативная упаковка требует соответствующих целевых инструментов; предпочитайте сборку на целевой ОС.
 
@@ -50,27 +46,29 @@ npm run dev:tauri
 
 | Команда из корня репозитория | Назначение |
 | --- | --- |
-| `npm run build` | Собрать ресурсы приложения Electron. |
-| `npm run build:tauri` | Собрать приложение Tauri с его нативными предпосылками. |
-| `npm run build:ui` | Собрать браузерный интерфейс. |
-| `npm run build --workspace @neuralnomads/codenomad` | Собрать отдельный сервер и встроенные ресурсы. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Упаковать релиз Electron Debian. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Упаковать Linux Tauri AppImage. |
-| `npm run typecheck` | Проверить настроенные TypeScript-пространства корня. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Собрать настольный клиент (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Собрать отдельный Rust-сервер (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Собрать WebAssembly-клиент для браузера и мобильного доступа. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Собрать библиотеку Android arm64 (упаковывается через `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | Запустить тесты Rust-клиента и общих крейтов. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Запустить тесты Rust-сервера. |
+| `cargo fmt --all -- --check` | Проверить форматирование рабочего пространства Rust (`--manifest-path packages/server-rs/Cargo.toml` для сервера). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Запустить проверки Clippy на корректность и подозрительный код. |
+| `cargo run --locked -p rune-style-policy` | Проверить соблюдение токенов темы и политики стилей. |
 | `npm run test:help` | Проверить все локали общедоступной справки и ссылки. |
 | `npm run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
 
-Сборке справки не нужна работающая служба CodeNomad или OpenCode. Упаковка описана в [BUILD.md](../../../BUILD.md), проверки по областям и правила PR — в [CONTRIBUTING.md](../../../CONTRIBUTING.md); используйте реально существующие сценарии целевого пакета.
+Сборке справки не нужна работающая служба CodeNomad или OpenCode. Упаковка описана в [BUILD.md](../../../BUILD.md), проверки по областям и правила PR — в [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
 ## Карта пакетов и вклад {#contribute}
 
-| Пакет | Ответственность |
+| Пакет / крейт | Ответственность |
 | --- | --- |
-| `packages/server` | Управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, события и речь. |
-| `packages/ui` | Рабочее пространство SolidJS, элементы управления, локализация и вход браузерной справки. |
-| `packages/electron-app` | Окна Electron, нативная интеграция и упаковка. |
-| `packages/tauri-app` | Окна Tauri, интеграция платформы и упаковка. |
-| `packages/remote-tunnel` | Среда транспорта OpenTunnel серверной стороны. |
+| `packages/rune-app` (`codenomad-rune-app`) | Нативный настольный, WebAssembly- и Android-клиент: рабочее пространство, элементы управления и платформенные адаптеры. |
+| `packages/server-rs` (`codenomad-rs`) | Rust-сервер: управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, удалённое управление, события и речь. |
+| `crates/rune-theme-codenomad` | Токены темы, общие UI-компоненты, отображение Markdown/формул и каталоги локализации на десяти языках. |
+| `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов PsychoScript (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |
+| `crates/rune-style-policy` | Проверка токенов темы и политики стилей на этапе сборки. |
 
 1. Обсудите область в соответствующей задаче перед реализацией пересекающейся работы.
 2. Создайте ветку от `dev` и сохраняйте фокус изменения.

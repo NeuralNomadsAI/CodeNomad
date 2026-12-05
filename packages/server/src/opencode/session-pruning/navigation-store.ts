@@ -1,10 +1,10 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import { projectStoredMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
 import type { HistoryScope } from "./history-store"
-import { navigationWindowResultSchema, type NavigationTarget, type NavigationWindowResult } from "./navigation-contract"
+import { navigationWindowResultSchema, WINDOW_FILTER_TOOLS, type NavigationTarget, type NavigationWindowResult, type WindowFilter } from "./navigation-contract"
 import { projectStoredUserFiles, USER_WINDOW_INPUT } from "./user-files"
 import { USER_FILES_REFERENCE } from "./user-file-contract"
 export { readSessionOutline } from "./outline-index"
@@ -13,13 +13,274 @@ const PAGE_SIZE = 200
 const MESSAGE_BYTES = 16 * 1024 * 1024
 const WINDOW_BYTES = 24 * 1024 * 1024
 const YIELD_EVERY = 16
+const FILTER_SCAN_BATCH = 256
+const FILTER_MAX_SCAN = 16384
+const KNOWN_CONCRETE_TOOLS = new Set<string>(WINDOW_FILTER_TOOLS.filter(t => t !== "other"))
 
-export async function readNavigationWindow(db: DatabaseSync, scope: HistoryScope, target: NavigationTarget, signal: AbortSignal, referenceFiles = false): Promise<NavigationWindowResult> {
+function toolBucket(name: unknown): string {
+  if (typeof name !== "string") return "other"
+  if (name === "shell") return "bash"
+  if (name === "subagent") return "task"
+  return KNOWN_CONCRETE_TOOLS.has(name) ? name : "other"
+}
+
+function isToolHidden(name: unknown, filter: WindowFilter): boolean {
+  if (filter.hideAllTools) return true
+  if (!filter.hideTools?.length) return false
+  return filter.hideTools.includes(toolBucket(name) as typeof WINDOW_FILTER_TOOLS[number])
+}
+
+function expandConcreteToolNames(buckets: Iterable<string>): string[] {
+  const names: string[] = []
+  for (const bucket of buckets) {
+    if (bucket === "other") continue
+    names.push(bucket)
+    if (bucket === "bash") names.push("shell")
+    if (bucket === "task") names.push("subagent")
+  }
+  return names
+}
+
+function buildVisiblePartPredicates(filter: WindowFilter, jsonCol: string, typeExpr: string): string[] {
+  const hiddenSet = new Set<string>(filter.hideTools ?? [])
+  const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
+  const visibleText = `length(trim(coalesce(json_extract(${jsonCol},'$.text'),''),char(32,9,10,13)))>0`
+  const visibleParts: string[] = [
+    `(${typeExpr}='text' AND coalesce(json_extract(${jsonCol},'$.synthetic'),0)=0 AND coalesce(json_extract(${jsonCol},'$.ignored'),0)=0 AND ${visibleText})`,
+    hideTask
+      ? `${typeExpr} IN ('file','skill','shell')`
+      : `${typeExpr} IN ('file','skill','shell','subagent_report')`,
+  ]
+  if (!filter.hideReasoning) {
+    visibleParts.push(`(${typeExpr}='reasoning' AND ${visibleText})`)
+  }
+  visibleParts.push(
+    `(${typeExpr}='tool' AND (json_extract(${jsonCol},'$.state.status') IS NULL OR json_extract(${jsonCol},'$.state.status') IN ('pending','running','streaming')))`,
+  )
+  if (!filter.hideAllTools) {
+    const rawName = `coalesce(json_extract(${jsonCol},'$.name'),json_extract(${jsonCol},'$.tool'),'')`
+    if (hiddenSet.size === 0) {
+      visibleParts.push(`${typeExpr}='tool'`)
+    } else if (hiddenSet.has("other")) {
+      const visibleBuckets = WINDOW_FILTER_TOOLS.filter(t => t !== "other" && !hiddenSet.has(t))
+      const visibleNames = expandConcreteToolNames(visibleBuckets)
+      if (visibleNames.length > 0) {
+        const list = visibleNames.map(n => `'${n}'`).join(",")
+        visibleParts.push(`(${typeExpr}='tool' AND ${rawName} IN (${list}))`)
+      }
+    } else {
+      const hiddenNames = expandConcreteToolNames(hiddenSet)
+      if (hiddenNames.length > 0) {
+        const list = hiddenNames.map(n => `'${n}'`).join(",")
+        visibleParts.push(`(${typeExpr}='tool' AND ${rawName} NOT IN (${list}))`)
+      } else {
+        visibleParts.push(`${typeExpr}='tool'`)
+      }
+    }
+  }
+  return visibleParts
+}
+
+function buildKeepSql(filter: WindowFilter, split = false): string {
+  const hiddenSet = new Set<string>(filter.hideTools ?? [])
+  const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
+  const inlineParts = buildVisiblePartPredicates(filter, "value", "json_extract(value,'$.type')")
+  const assistantKeep = split
+    ? `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (${buildVisiblePartPredicates(filter, "p.data", "p.type").join(" OR ")})) OR (coalesce(json_array_length(data,'$.content'),0)>0 AND EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")})))`
+    : `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")}))`
+  return `CASE
+    WHEN type IN ('user','compaction','shell') THEN 1
+    WHEN type='system' THEN ${filter.hideSystem ? 0 : 1}
+    WHEN type='synthetic' THEN ${hideTask ? 0 : 1}
+    WHEN type='idle' THEN CASE WHEN coalesce(json_type(data,'$.error'),'null')<>'null' THEN 1 ELSE 0 END
+    WHEN type='assistant' THEN CASE WHEN ${assistantKeep} THEN 1 ELSE 0 END
+    ELSE 0
+  END`
+}
+
+function isNonBlankText(value: unknown): boolean {
+  return typeof value === "string" && value.replace(/^[\s\ufeff]+|[\s\ufeff]+$/g, "").length > 0
+}
+
+function isBoundaryPart(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false
+  const part = item as Record<string, unknown>
+  if (part.type === "text") return isNonBlankText(part.text)
+  if (part.type === "file") return typeof part.name === "string" && part.name.length > 0
+  return false
+}
+
+function addUsageFromRow(
+  acc: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; any: boolean },
+  data: Record<string, unknown>,
+): void {
+  const tokens = data.tokens as Record<string, unknown> | undefined
+  if (!tokens || typeof tokens !== "object") return
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
+  const cache = (tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}) as Record<string, unknown>
+  acc.input += num(tokens.input)
+  acc.output += num(tokens.output)
+  acc.reasoning += num(tokens.reasoning)
+  acc.cacheRead += num(cache.read)
+  acc.cacheWrite += num(cache.write)
+  acc.cost += num(data.cost)
+  acc.any = true
+}
+
+function computePriorTurnUsage(
+  db: DatabaseSync,
+  table: string,
+  split: boolean,
+  where: string,
+  params: SQLInputValue[],
+  afterSeq: number | undefined,
+  beforeSeq: number,
+): Record<string, unknown> | undefined {
+  const gapClause = afterSeq === undefined ? "AND seq < ?" : "AND seq > ? AND seq < ?"
+  const gapArgs: SQLInputValue[] = afterSeq === undefined ? [beforeSeq] : [afterSeq, beforeSeq]
+  const skipped = split
+    ? db.prepare(
+      `SELECT type,data,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (
+          (p.type='text' AND length(trim(coalesce(json_extract(p.data,'$.text'),''),char(32,9,10,13)))>0)
+          OR (p.type='file' AND json_type(p.data,'$.name')='text' AND length(json_extract(p.data,'$.name'))>0)
+        )) AS split_boundary,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id) AS has_split_parts,
+        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND p.type IN ('tool','reasoning')) AS split_technical
+      FROM session_message WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
+    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
+    : db.prepare(
+      `SELECT type,data FROM ${table} WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
+    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
+  if (skipped.length === 0) return undefined
+  const acc = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, any: false }
+  for (const row of skipped) {
+    if (row.type === "user" || row.type === "compaction" || row.type === "shell") break
+    if (row.type !== "assistant" || typeof row.data !== "string") continue
+    if (Number(row.split_boundary) === 1) break
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(row.data) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const content = Array.isArray(parsed.content) ? parsed.content : []
+    const hasSplitTechnical = Number(row.split_technical) === 1
+    if (content.length === 0 && Number(row.has_split_parts) !== 1 && isNonBlankText(parsed.text)) break
+    let hasTechnical = hasSplitTechnical
+    let hitBoundary = false
+    for (const part of content) {
+      if (isBoundaryPart(part)) {
+        hitBoundary = true
+        break
+      }
+      if (part && typeof part === "object") {
+        const kind = (part as Record<string, unknown>).type
+        if (kind === "tool" || kind === "reasoning") hasTechnical = true
+      }
+    }
+    if (hitBoundary) break
+    if (hasTechnical) addUsageFromRow(acc, parsed)
+  }
+  if (!acc.any) return undefined
+  return {
+    tokens: {
+      input: acc.input,
+      output: acc.output,
+      reasoning: acc.reasoning,
+      cache: { read: acc.cacheRead, write: acc.cacheWrite },
+    },
+    cost: acc.cost,
+  }
+}
+
+function stripHiddenAssistantParts(data: Record<string, unknown>, filter: WindowFilter): Record<string, unknown> {
+  const time = data.time as Record<string, unknown> | undefined
+  if (time?.completed == null || !Array.isArray(data.content)) return data
+  let stripped = false
+  let nativeToolOrd = 0
+  let textRuns = 0
+  let reasoningRuns = 0
+  let currentFamily: "text" | "reasoning" | null = null
+  const kept: unknown[] = []
+  for (let i = 0; i < data.content.length; i++) {
+    const item = data.content[i]
+    if (item && typeof item === "object") {
+      const part = item as Record<string, unknown>
+      if (part.type === "reasoning") {
+        const visible = isNonBlankText(part.text)
+        let runOrd: number | undefined
+        if (visible) {
+          if (currentFamily !== "reasoning") {
+            reasoningRuns++
+            currentFamily = "reasoning"
+          }
+          runOrd = reasoningRuns - 1
+        }
+        if (filter.hideReasoning) {
+          stripped = true
+          continue
+        }
+        if (stripped) {
+          kept.push(runOrd !== undefined ? { ...part, partIndex: i, reasoningRunOrdinal: runOrd } : { ...part, partIndex: i })
+        } else {
+          kept.push(part)
+        }
+        continue
+      }
+      if (part.type === "tool") {
+        const toolOrd = nativeToolOrd++
+        currentFamily = null
+        const status = (part.state as Record<string, unknown> | undefined)?.status
+        const active = status == null || status === "pending" || status === "running" || status === "streaming"
+        if (!active && isToolHidden(part.name ?? part.tool, filter)) {
+          stripped = true
+          continue
+        }
+        kept.push(stripped ? { ...part, partIndex: i, toolOrdinal: toolOrd } : part)
+        continue
+      }
+      if (part.type === "text") {
+        let runOrd: number | undefined
+        if (isNonBlankText(part.text)) {
+          if (currentFamily !== "text") {
+            textRuns++
+            currentFamily = "text"
+          }
+          runOrd = textRuns - 1
+        }
+        if (stripped) {
+          kept.push(runOrd !== undefined ? { ...part, partIndex: i, textRunOrdinal: runOrd } : { ...part, partIndex: i })
+        } else {
+          kept.push(part)
+        }
+        continue
+      }
+      currentFamily = null
+      kept.push(stripped ? { ...part, partIndex: i } : part)
+    } else {
+      currentFamily = null
+      kept.push(item)
+    }
+  }
+  return stripped ? { ...data, content: kept } : data
+}
+
+export async function readNavigationWindow(
+  db: DatabaseSync,
+  scope: HistoryScope,
+  target: NavigationTarget,
+  signal: AbortSignal,
+  referenceFiles = false,
+  filter?: WindowFilter,
+): Promise<NavigationWindowResult> {
   signal.throwIfAborted()
+  const activeFilter = filter && (filter.hideAllTools || filter.hideTools?.length || filter.hideReasoning || filter.hideSystem)
+    ? filter : undefined
   db.exec("BEGIN")
   try {
     const boundary = ownedSession(db, scope)
-    const where = "session_id=?" + (boundary ? " AND id < ?" : "")
+    const where = "session_id=?" + (boundary ? BEFORE_REVERT : "")
     const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
     let sequence: number | undefined
     if ("messageID" in target) {
@@ -31,19 +292,119 @@ export async function readNavigationWindow(db: DatabaseSync, scope: HistoryScope
     const select = (clause: string, args: SQLInputValue[], ascending: boolean, count: number) => db.prepare(
       `SELECT id,type,seq,${storage.bytes()} AS bytes FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
     ).all(...params, ...args, count)
-    let rows = target.kind === "around"
-      ? [...select("AND seq < ?", [sequence!], false, 80).reverse(), ...select("AND seq >= ?", [sequence!], true, 120)]
-      : target.kind === "latest" ? select("", [], false, PAGE_SIZE).reverse()
-        : target.kind === "oldest" ? select("", [], true, PAGE_SIZE)
-          : target.kind === "before"
-            ? [...select("AND seq < ?", [sequence!], false, 184).reverse(), ...select("AND seq >= ?", [sequence!], true, 16)]
-            : [...select("AND seq <= ?", [sequence!], false, 16).reverse(), ...select("AND seq > ?", [sequence!], true, 184)]
+    let rows: Array<Record<string, unknown>>
+    let filteredHasOlder: boolean | undefined
+    let filteredHasNewer: boolean | undefined
+    if (!activeFilter) {
+      rows = target.kind === "around"
+        ? [...select("AND seq < ?", [sequence!], false, 80).reverse(), ...select("AND seq >= ?", [sequence!], true, 120)]
+        : target.kind === "latest" ? select("", [], false, PAGE_SIZE).reverse()
+          : target.kind === "oldest" ? select("", [], true, PAGE_SIZE)
+            : target.kind === "before"
+              ? [...select("AND seq < ?", [sequence!], false, 184).reverse(), ...select("AND seq >= ?", [sequence!], true, 16)]
+              : [...select("AND seq <= ?", [sequence!], false, 16).reverse(), ...select("AND seq > ?", [sequence!], true, 184)]
+    } else {
+      const keepSql = buildKeepSql(activeFilter, storage.split)
+      const scanTable = storage.split ? "session_message" : storage.table
+      const scanBytes = storage.split ? "octet_length(data)" : storage.bytes()
+      const scanFiltered = async (
+        startSeq: number | undefined,
+        inclusive: boolean,
+        ascending: boolean,
+        limit: number,
+        mustIncludeSeq?: number,
+      ): Promise<{ rows: Array<Record<string, unknown>>; hasMore: boolean }> => {
+        const kept: Array<Record<string, unknown>> = []
+        let cursor = startSeq
+        let firstBatch = true
+        let scanned = 0
+        while (scanned < FILTER_MAX_SCAN) {
+          signal.throwIfAborted()
+          let clause = ""
+          const args: SQLInputValue[] = []
+          if (cursor !== undefined) {
+            const op = ascending ? (firstBatch && inclusive ? ">=" : ">") : (firstBatch && inclusive ? "<=" : "<")
+            clause = `AND seq ${op} ?`
+            args.push(cursor)
+          }
+          firstBatch = false
+          const batch = db.prepare(
+            `SELECT id,type,seq,${scanBytes} AS bytes,${keepSql} AS keep FROM ${scanTable} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+          ).all(...params, ...args, FILTER_SCAN_BATCH)
+          if (batch.length === 0) return { rows: kept, hasMore: false }
+          for (const row of batch) {
+            scanned++
+            const rowSeq = Number(row.seq)
+            cursor = rowSeq
+            if (Number(row.keep) === 1 || (mustIncludeSeq !== undefined && rowSeq === mustIncludeSeq)) {
+              if (kept.length >= limit) {
+                return { rows: kept, hasMore: true }
+              }
+              kept.push(row)
+            }
+          }
+          if (batch.length < FILTER_SCAN_BATCH) return { rows: kept, hasMore: false }
+          await yieldTurn(undefined, { signal })
+        }
+        const extra = cursor !== undefined && db.prepare(
+          `SELECT 1 FROM session_message WHERE ${where} AND seq ${ascending ? ">" : "<"} ? LIMIT 1`,
+        ).get(...params, cursor)
+        return { rows: kept, hasMore: Boolean(extra) }
+      }
+      if (target.kind === "latest") {
+        const res = await scanFiltered(undefined, false, false, PAGE_SIZE)
+        rows = res.rows.reverse()
+        filteredHasOlder = res.hasMore
+        filteredHasNewer = false
+        if (rows.length === 0) {
+          // Keep one anchor row when a non-empty session consists solely of hidden rows so the UI
+          // does not misclassify it as a brand-new empty session.
+          rows = select("", [], false, 1)
+        }
+      } else if (target.kind === "oldest") {
+        const res = await scanFiltered(undefined, false, true, PAGE_SIZE)
+        rows = res.rows
+        filteredHasOlder = false
+        filteredHasNewer = res.hasMore
+        if (rows.length === 0) {
+          rows = select("", [], true, 1)
+        }
+      } else if (target.kind === "around") {
+        const prev = await scanFiltered(sequence!, false, false, 80)
+        const next = await scanFiltered(sequence!, true, true, 120, sequence!)
+        rows = [...prev.rows.reverse(), ...next.rows]
+        filteredHasOlder = prev.hasMore
+        filteredHasNewer = next.hasMore
+      } else if (target.kind === "before") {
+        const prev = await scanFiltered(sequence!, false, false, 184)
+        const next = await scanFiltered(sequence!, true, true, 16, sequence!)
+        rows = [...prev.rows.reverse(), ...next.rows]
+        filteredHasOlder = prev.hasMore
+        filteredHasNewer = next.hasMore
+      } else {
+        const prev = await scanFiltered(sequence!, true, false, 16, sequence!)
+        const next = await scanFiltered(sequence!, false, true, 184)
+        rows = [...prev.rows.reverse(), ...next.rows]
+        filteredHasOlder = prev.hasMore
+        filteredHasNewer = next.hasMore
+      }
+      if (storage.split && rows.length > 0) {
+        const placeholders = rows.map(() => "?").join(",")
+        const byteRows = db.prepare(
+          `SELECT id,${storage.bytes()} AS bytes FROM ${storage.table} WHERE session_id=? AND id IN (${placeholders})`,
+        ).all(scope.sessionID!, ...rows.map(row => String(row.id))) as Array<{ id?: unknown; bytes?: unknown }>
+        const byId = new Map(byteRows.map(item => [String(item.id), item.bytes]))
+        rows = rows.map(row => ({ ...row, bytes: byId.get(String(row.id)) ?? row.bytes }))
+      }
+    }
     if (referenceFiles) {
       let budget = USER_WINDOW_INPUT
       const take = (candidates: typeof rows) => {
         const kept = []
         for (const row of candidates) {
-          const bytes = Number(row.bytes)
+          // Under active filtering, assistant rows are stripped before measuring windowBytes below;
+          // only user rows consume raw USER_WINDOW_INPUT pre-budget here.
+          const bytes = activeFilter && row.type === "assistant" ? 0 : Number(row.bytes)
           if (bytes > budget) break
           budget -= bytes
           kept.push(row)
@@ -69,16 +430,22 @@ export async function readNavigationWindow(db: DatabaseSync, scope: HistoryScope
         kept = [...take(rows.slice(0, cut).reverse()).reverse(), ...later]
       }
       if (!kept.length && rows.length) return { status: "blocked", reason: "unsupported_storage" }
+      if (kept.length < rows.length) {
+        if (kept[0]?.seq !== rows[0]?.seq) filteredHasOlder = true
+        if (kept.at(-1)?.seq !== rows.at(-1)?.seq) filteredHasNewer = true
+      }
       rows = kept
     }
     const ordinary = referenceFiles ? rows.filter(row => row.type !== "user") : rows
-    if (ordinary.some(row => Number(row.bytes) > MESSAGE_BYTES) || ordinary.reduce((n, row) => n + Number(row.bytes), 0) > WINDOW_BYTES) {
+    if (ordinary.some(row => Number(row.bytes) > MESSAGE_BYTES)
+      || (!activeFilter && ordinary.reduce((n, row) => n + Number(row.bytes), 0) > WINDOW_BYTES)) {
       return { status: "blocked", reason: "unsupported_storage" }
     }
     const messages = []
     const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
     let windowBytes = 0
-    for (const row of rows) {
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx]!
       signal.throwIfAborted()
       let data: Record<string, unknown>
       let minimumBytes = 0
@@ -87,30 +454,49 @@ export async function readNavigationWindow(db: DatabaseSync, scope: HistoryScope
         if (!projection) return { status: "blocked", reason: "unsupported_storage" }
         data = projection
       } else {
-        const stored = read.get(scope.sessionID!, row.id)
+        const stored = read.get(scope.sessionID!, String(row.id))
         if (typeof stored?.data !== "string") return { status: "blocked", reason: "conflict" }
-        const projection = projectStoredMedia(db, JSON.parse(stored.data), Number(row.bytes), MESSAGE_BYTES)
+        const parsed = JSON.parse(stored.data) as Record<string, unknown>
+        let prepared = activeFilter && row.type === "assistant"
+          ? stripHiddenAssistantParts(parsed, activeFilter)
+          : parsed
+        if (activeFilter && row.type === "assistant") {
+          const rowSeq = Number(row.seq)
+          const prevSeq = idx > 0 ? Number(rows[idx - 1]!.seq) : undefined
+          if (prevSeq === undefined || rowSeq > prevSeq + 1) {
+            const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevSeq, rowSeq)
+            if (priorTurnUsage) {
+              prepared = { ...prepared, priorTurnUsage }
+            }
+          }
+        }
+        const measuredBytes = prepared === parsed ? Number(row.bytes) : Buffer.byteLength(JSON.stringify(prepared))
+        const projection = projectStoredMedia(db, prepared, measuredBytes, MESSAGE_BYTES)
         if (projection.status !== "ok") return { status: "blocked", reason: "unsupported_storage" }
         data = projection.data
         minimumBytes = projection.bytes
       }
-      const message = { ...data, id: row.id, type: row.type }
-      const bytes = referenceFiles ? Math.max(minimumBytes, Buffer.byteLength(JSON.stringify(message))) : minimumBytes
+      const message = { ...data, id: String(row.id), type: row.type }
+      const bytes = referenceFiles || activeFilter ? Math.max(minimumBytes, Buffer.byteLength(JSON.stringify(message))) : minimumBytes
       if (bytes > MESSAGE_BYTES || (windowBytes += bytes) > WINDOW_BYTES) return { status: "blocked", reason: "unsupported_storage" }
       messages.push(message)
       if (messages.length % YIELD_EVERY === 0) await yieldTurn(undefined, { signal })
     }
     const first = rows[0], last = rows.at(-1)
-    const older = first && db.prepare(`SELECT 1 FROM session_message WHERE ${where} AND seq < ? LIMIT 1`).get(...params, first.seq)
-    const newer = last && db.prepare(`SELECT 1 FROM session_message WHERE ${where} AND seq > ? LIMIT 1`).get(...params, last.seq)
+    const older = first && (activeFilter
+      ? filteredHasOlder
+      : Boolean(db.prepare(`SELECT 1 FROM session_message WHERE ${where} AND seq < ? LIMIT 1`).get(...params, Number(first.seq))))
+    const newer = last && (activeFilter
+      ? filteredHasNewer
+      : Boolean(db.prepare(`SELECT 1 FROM session_message WHERE ${where} AND seq > ? LIMIT 1`).get(...params, Number(last.seq))))
     const result = navigationWindowResultSchema.parse({ status: "window", messages,
-      older: older ? { kind: "before", messageID: first!.id } : null,
-      newer: newer ? { kind: "after", messageID: last!.id } : null,
+      older: older ? { kind: "before", messageID: String(first!.id) } : null,
+      newer: newer ? { kind: "after", messageID: String(last!.id) } : null,
       resume: target,
       latest: !newer,
       ...(referenceFiles ? { userFiles: USER_FILES_REFERENCE } : {}),
     })
-    return referenceFiles && Buffer.byteLength(JSON.stringify({ output: result })) > WINDOW_BYTES
+    return (referenceFiles || activeFilter) && Buffer.byteLength(JSON.stringify({ output: result })) > WINDOW_BYTES
       ? { status: "blocked", reason: "unsupported_storage" } : result
   } finally { db.exec("ROLLBACK") }
 }

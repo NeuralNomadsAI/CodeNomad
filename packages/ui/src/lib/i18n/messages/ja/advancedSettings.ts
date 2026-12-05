@@ -1,4 +1,6 @@
 export const advancedSettingsMessages = {
+  "advancedSettings.unavailable": "Rune ではまだこの設定は適用されません。",
+  "advancedSettings.environmentVariables.maskValue": "既定で値を隠す",
   "advancedSettings.environmentVariables.title": "環境変数",
   "advancedSettings.environmentVariables.subtitle": "各プロンプトまたはセッションコマンドの送信前に適用",
   "advancedSettings.hideDiffWhitespace.title": "空白のみの変更を非表示",

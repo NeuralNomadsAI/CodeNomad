@@ -17,7 +17,7 @@ The **Files** right-panel tab combines checkout browsing, local changes and comm
 
 Expanded folders survive mode changes. Visible Workspace folders pick up files created, edited, renamed or deleted on the backend host by themselves, at most once every five seconds during continuous activity; collapsed folders and other worktrees are reread only when you show them.
 
-Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md).
+Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md). On Android, attaching device files and saving attachments or diagnostics open Android's native system file picker (Storage Access Framework).
 
 Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show diagram** to preview the current draft; Save remains explicit. The same [Mermaid formats and limits](conversations.md#mermaid) apply.
 
@@ -27,7 +27,9 @@ Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source
 
 1. Open a Workspace text file with its eye action.
 2. For Markdown, choose **Show source** to edit, or **Preview Markdown** to read the rendering.
-3. Edit and choose **Save**, or press **Ctrl/Cmd+S** while the editor has focus.
+3. Edit and choose **Save**, or press **Ctrl/Cmd+S** while the editor has focus. Change or clear **Save file** in [Keyboard shortcuts](shortcuts.md).
+
+If the desktop app opens a draft recovery window, use **Copy** to keep each listed edit before closing it.
 4. If the file changed externally, review the overwrite confirmation; choose **Cancel** to keep your draft without overwriting that change.
 
 Save writes the actual file in the browsed checkout, including a linked worktree; it does not send a prompt or stage/commit the edit. The conflict dialog says **File was modified by the agent. Overwrite agent's changes?**; treat any external writer's changes with the same care. Save checks the file version before replacing it; if a change is detected while saving, the save is refused and your draft is kept so you can **Refresh** or **Save** again.
@@ -38,7 +40,13 @@ Closing the reader with its trailing close button returns to the conversation; t
 
 Reader replacement and closure affect only the current project tab. Duplicate tabs can read different files or keep a file beside chat/web/Mission content. Source/rendered choice, editor selection and scroll survive tab switches while their in-memory target/model is retained. Files mode is restored per tab; diff and wrap preferences remain shared.
 
+The source reader remembers word wrap across files and project tabs, and restores it with the saved window state.
+Reopening a recently viewed source file in the same project tab restores its selection and scroll position.
+The first visible source line stays in view when the file refreshes or the reader is resized.
+
 ## Read-only and bounded previews {#preview-limits}
+
+In the rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
 
 1. Open an image, binary file or historical change with the eye action.
 2. For a diff, use **Switch to split view** / **Switch to unified view**, word wrap and unchanged-region controls as needed.

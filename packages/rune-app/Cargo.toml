@@ -1,0 +1,93 @@
+[package]
+name = "codenomad-rune-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "codenomad-rune"
+
+[[bin]]
+name = "codenomad-rune"
+path = "src/main.rs"
+
+[[example]]
+name = "browser-notifications"
+path = "tests/probes/notifications_web.rs"
+crate-type = ["cdylib"]
+required-features = ["test-support"]
+
+[[example]]
+name = "automation-hidden"
+path = "tests/probes/automation_hidden.rs"
+required-features = ["test-support"]
+
+# The Android library: the application itself, for Rune's Android host. Behind a feature so
+# that no other build compiles the application a second time.
+[[example]]
+name = "android"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+required-features = ["android"]
+
+[features]
+default = []
+android = []
+test-support = ["rune-theme-codenomad/test-support", "codenomad-client/test-support"]
+
+[dependencies]
+base64 = "0.22"
+async-lock = "3.5.0"
+codenomad-client = { path = "../../crates/codenomad-client" }
+percent-encoding = "2"
+rune = { workspace = true }
+rune-kit = { workspace = true, features = ["syntax"] }
+rune-theme-codenomad = { workspace = true }
+serde_json = "1"
+url = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+icu_collator = "2.4.0"
+icu_locale_core = "2.4.0"
+sys-locale = "0.3.2"
+codenomad-host-process = { path = "../../crates/codenomad-host-process" }
+codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
+rune = { workspace = true, features = ["native-file-dialog"] }
+codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", features = ["io-util"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
+codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.5.1"
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", default-features = false, features = ["std", "NSApplication", "NSDockTile"] }
+objc2-foundation = { version = "0.2.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSObject", "NSString"] }
+objc2-user-notifications = { version = "0.2.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_os = "ios")))'.dependencies]
+enumflags2 = "0.7"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["sync"] }
+zbus = "5"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
+codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { workspace = true, features = ["webgl"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "EventTarget", "MessageEvent", "PageTransitionEvent", "Request", "RequestInit", "RequestCredentials", "Clipboard", "Document", "Navigator", "HtmlElement", "HtmlIFrameElement", "HtmlTextAreaElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "File", "FileList", "Event", "Node", "Element", "MediaQueryList", "Notification", "NotificationOptions", "NotificationPermission", "VisibilityState", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaRecorder", "MediaRecorderOptions", "BlobEvent", "HtmlAudioElement", "HtmlMediaElement", "AudioContext", "AudioContextOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "GainNode", "AudioParam"] }
+
+# Evaluated against the host: the resource compiler only exists on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

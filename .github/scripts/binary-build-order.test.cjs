@@ -42,7 +42,7 @@ test("PR builds and both release channels share the ordering without bypassing P
   assert.equal(workflow("dev-release.yml").jobs.prerelease.uses, "./.github/workflows/reusable-release.yml")
   assert.equal(workflow("release.yml").jobs.release.uses, "./.github/workflows/reusable-release.yml")
   assert.deepEqual(pr.needs, [
-    "authorize", "tests", "tests-browser", "tests-tauri-windows", "tests-opencode-compatibility",
+    "authorize", "tests", "tests-browser", "tests-tauri-windows", "tests-server-rs", "tests-opencode-compatibility",
     "tests-session-pruning-native", "tests-runtime-contracts", "tests-tauri-macos", "tests-tauri-webkit",
   ])
   assert.equal(pr.with.upload, false)
@@ -72,6 +72,7 @@ test("Rune release prioritizes Windows and Android and uploads every platform pr
     "build-rune-linux-arm64",
     "build-rune-macos-x64",
     "build-rune-macos-arm64",
+    "build-rune-ios",
   ]
   for (const id of deferredBuilds) {
     assert.deepEqual(jobs[id].needs, ["gate", "prepare-release", "build-rune-web", "upload-rune-windows", "upload-rune-android"], id)
@@ -90,6 +91,7 @@ test("Rune release prioritizes Windows and Android and uploads every platform pr
     ["upload-rune-linux-arm64", "build-rune-linux-arm64"],
     ["upload-rune-macos-x64", "sign-rune-macos-x64"],
     ["upload-rune-macos-arm64", "sign-rune-macos-arm64"],
+    ["upload-rune-ios", "build-rune-ios"],
   ]
   for (const [uploadId, producerId] of uploadJobs) {
     const job = jobs[uploadId]

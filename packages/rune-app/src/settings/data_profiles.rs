@@ -1,0 +1,516 @@
+//! Desktop data profile manager folded inside Startup State.
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::data_profiles::{
+    self, ChooseOutcome, DeleteOutcome, OtherProfileInfo, ProfileListing, ProfileStatus,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::strings::{locale, t};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{El, TextEdit, col, row, text};
+#[cfg(not(target_arch = "wasm32"))]
+use rune_theme_codenomad::{
+    Space, TextRole,
+    layout::{self, Layout},
+    settings as chrome,
+};
+
+#[derive(Default)]
+pub(super) struct DataProfiles {
+    #[cfg(not(target_arch = "wasm32"))]
+    listing: Option<ProfileListing>,
+    #[cfg(not(target_arch = "wasm32"))]
+    open: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    creating: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    draft: TextEdit,
+    #[cfg(not(target_arch = "wasm32"))]
+    draft_invalid: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    confirm_delete: Option<OtherProfileInfo>,
+    #[cfg(not(target_arch = "wasm32"))]
+    feedback: Option<(String, bool)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    loaded: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    busy: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    flight: Option<codenomad_client::Receiver<FlightOutcome>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum FlightOutcome {
+    Listed(ProfileListing),
+    Chosen(ChooseOutcome, ProfileListing),
+    Deleted(DeleteOutcome, ProfileListing),
+}
+
+impl DataProfiles {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn poll(&mut self, active: bool, wake: &rune::Waker) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &self.flight {
+            match rx.try_recv() {
+                Ok(outcome) => {
+                    self.flight = None;
+                    self.busy = false;
+                    match outcome {
+                        FlightOutcome::Listed(listing) => {
+                            self.listing = Some(listing);
+                            self.loaded = true;
+                        }
+                        FlightOutcome::Chosen(result, listing) => {
+                            self.listing = Some(listing);
+                            self.loaded = true;
+                            self.feedback = match result {
+                                ChooseOutcome::Updated => None,
+                                ChooseOutcome::Pinned => Some((
+                                    t("settings.appearance.startup.profiles.pinned").to_owned(),
+                                    true,
+                                )),
+                                ChooseOutcome::Invalid => Some((
+                                    t("settings.appearance.startup.profiles.chooseError.invalid")
+                                        .to_owned(),
+                                    true,
+                                )),
+                                ChooseOutcome::Failed => Some((
+                                    t("settings.appearance.startup.profiles.chooseError.failed")
+                                        .to_owned(),
+                                    true,
+                                )),
+                            };
+                        }
+                        FlightOutcome::Deleted(result, listing) => {
+                            self.listing = Some(listing);
+                            self.loaded = true;
+                            self.feedback = match result {
+                                DeleteOutcome::Deleted => Some((
+                                    t("settings.appearance.startup.otherProfiles.result.success.one")
+                                        .replace("{count}", "1"),
+                                    false,
+                                )),
+                                DeleteOutcome::InUse => Some((
+                                    t("settings.appearance.startup.otherProfiles.deleteError")
+                                        .to_owned(),
+                                    true,
+                                )),
+                                DeleteOutcome::Missing | DeleteOutcome::Failed => Some((
+                                    t("settings.appearance.startup.otherProfiles.deleteError")
+                                        .to_owned(),
+                                    true,
+                                )),
+                            };
+                        }
+                    }
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Closed) => {
+                    self.flight = None;
+                    self.busy = false;
+                    if !self.loaded {
+                        self.loaded = true;
+                        self.feedback = Some((
+                            t("settings.appearance.startup.otherProfiles.loadError").to_owned(),
+                            true,
+                        ));
+                    }
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+        if active && !self.loaded && self.flight.is_none() {
+            self.start_list(wake);
+            changed = true;
+        }
+        changed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_list(&mut self, wake: &rune::Waker) {
+        let (tx, rx) = codenomad_client::bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        let wake = wake.clone();
+        crate::platform::spawn(async move {
+            let Ok(listing) = tokio::task::spawn_blocking(data_profiles::list).await else {
+                wake();
+                return;
+            };
+            let _ = tx.send(FlightOutcome::Listed(listing)).await;
+            wake();
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_choose(&mut self, name: String, wake: Option<rune::Waker>) {
+        if self.busy {
+            return;
+        }
+        let (tx, rx) = codenomad_client::bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        self.feedback = None;
+        crate::platform::spawn(async move {
+            let outcome = tokio::task::spawn_blocking(move || {
+                let res = data_profiles::choose_next_launch(&name);
+                let listing = data_profiles::list();
+                FlightOutcome::Chosen(res, listing)
+            })
+            .await;
+            if let Ok(outcome) = outcome {
+                let _ = tx.send(outcome).await;
+            }
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_delete(&mut self, id: String, wake: Option<rune::Waker>) {
+        if self.busy {
+            return;
+        }
+        let (tx, rx) = codenomad_client::bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        self.confirm_delete = None;
+        self.feedback = None;
+        crate::platform::spawn(async move {
+            let outcome = tokio::task::spawn_blocking(move || {
+                let res = data_profiles::delete_profile(&id);
+                let listing = data_profiles::list();
+                FlightOutcome::Deleted(res, listing)
+            })
+            .await;
+            if let Ok(outcome) = outcome {
+                let _ = tx.send(outcome).await;
+            }
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn fixture_dev(&mut self, open: bool) {
+        self.loaded = true;
+        self.open = open;
+        self.listing = Some(ProfileListing {
+            current: data_profiles::CurrentProfileInfo {
+                name: "dev".into(),
+                size_bytes: 18_400_000,
+                size_complete: true,
+                created_at_ms: None,
+                last_used_at_ms: None,
+            },
+            next_launch: None,
+            pinned: true,
+            profiles: vec![OtherProfileInfo {
+                id: "default".into(),
+                name: "default".into(),
+                scope_dir_name: None,
+                is_default: true,
+                selectable: true,
+                status: ProfileStatus::Available,
+                size_bytes: 4_200_000,
+                size_complete: true,
+                created_at_ms: None,
+                last_used_at_ms: None,
+            }],
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn dismiss_overlay(&mut self) -> bool {
+        if self.confirm_delete.take().is_some() {
+            return true;
+        }
+        if self.creating {
+            self.creating = false;
+            self.draft = TextEdit::default();
+            self.draft_invalid = false;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn view<S: 'static>(
+        &self,
+        wake: Option<rune::Waker>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> Option<El> {
+        let listing = self.listing.as_ref()?;
+        let current_label = if listing.current.name == "default" {
+            t("settings.appearance.startup.profiles.default").to_owned()
+        } else {
+            listing.current.name.clone()
+        };
+        let summary =
+            t("settings.appearance.startup.profiles.summary").replace("{name}", &current_label);
+        let next_name = listing
+            .next_launch
+            .as_deref()
+            .unwrap_or(&listing.current.name);
+        let loc = locale();
+        let format_entry_size = |bytes: u64, complete: bool| {
+            let sz = data_profiles::format_size(bytes, loc);
+            if complete {
+                sz
+            } else {
+                t("settings.appearance.startup.otherProfiles.sizeAtLeast").replace("{size}", &sz)
+            }
+        };
+
+        let mut rows = col()
+            .key("data-profiles-list")
+            .role("radiogroup")
+            .label(t("settings.appearance.startup.profiles.nextLaunch"))
+            .full_width()
+            .separate(Space::Xxs);
+
+        let cur_name = listing.current.name.clone();
+        let cur_wake = wake.clone();
+        rows = rows.child(chrome::profile_entry_row::<S>(
+            "data-profile-current".into(),
+            &current_label,
+            &format_entry_size(listing.current.size_bytes, listing.current.size_complete),
+            Some((t("settings.appearance.startup.profiles.open"), true)),
+            next_name == listing.current.name,
+            listing.pinned || self.busy,
+            move |s| access(s).start_choose(cur_name.clone(), cur_wake.clone()),
+            None::<(String, String, bool, fn(&mut S))>,
+        ));
+
+        for other in &listing.profiles {
+            let other_label = if other.is_default {
+                t("settings.appearance.startup.profiles.default").to_owned()
+            } else {
+                other.name.clone()
+            };
+            let is_next = other.selectable && !listing.pinned && next_name == other.name;
+            let other_name = other.name.clone();
+            let select_wake = wake.clone();
+            let delete_target = other.clone();
+            let delete_label =
+                t("settings.appearance.startup.profiles.delete").replace("{name}", &other_label);
+            let rm_disabled = self.busy || other.status != ProfileStatus::Available;
+            let delete_action = other.scope_dir_name.is_some().then(|| {
+                (
+                    format!("data-profile-delete-{}", other.id),
+                    delete_label,
+                    rm_disabled,
+                    move |s: &mut S| {
+                        let profiles = access(s);
+                        if !profiles.busy {
+                            profiles.confirm_delete = Some(delete_target.clone());
+                        }
+                    },
+                )
+            });
+            let row_details = match other.status {
+                ProfileStatus::Available => {
+                    format_entry_size(other.size_bytes, other.size_complete)
+                }
+                ProfileStatus::InUse => format!(
+                    "{} · {}",
+                    format_entry_size(other.size_bytes, other.size_complete),
+                    t("settings.appearance.startup.otherProfiles.status.inUse")
+                ),
+                ProfileStatus::Unknown => format!(
+                    "{} · {}",
+                    format_entry_size(other.size_bytes, other.size_complete),
+                    t("settings.appearance.startup.otherProfiles.status.unknown")
+                ),
+            };
+            rows = rows.child(chrome::profile_entry_row::<S>(
+                format!("data-profile-{}", other.id),
+                &other_label,
+                &row_details,
+                is_next.then_some((t("settings.appearance.startup.profiles.next"), false)),
+                is_next,
+                !other.selectable || listing.pinned || self.busy,
+                move |s| access(s).start_choose(other_name.clone(), select_wake.clone()),
+                delete_action,
+            ));
+        }
+
+        let mut body = col().full_width().separate(Space::Sm).child(rows);
+
+        if let Some(target) = &self.confirm_delete {
+            let target_name = if target.is_default {
+                t("settings.appearance.startup.profiles.default").to_owned()
+            } else {
+                target.name.clone()
+            };
+            let title = t("settings.appearance.startup.profiles.confirmTitle")
+                .replace("{name}", &target_name);
+            let note = if cfg!(target_os = "macos") {
+                t("settings.appearance.startup.otherProfiles.confirmNoteMacOS")
+            } else {
+                t("settings.appearance.startup.otherProfiles.confirmNote")
+            };
+            let id = target.id.clone();
+            let del_wake = wake.clone();
+            body = body.child(
+                col()
+                    .key("data-profile-confirm-delete")
+                    .full_width()
+                    .separate(Space::Xs)
+                    .child(text(title).text_role(TextRole::Label).role("alert").wrap())
+                    .child(text(note).text_role(TextRole::Small).wrap())
+                    .child(
+                        layout::action_row()
+                            .child(chrome::secondary_action(
+                                t("settings.appearance.startup.profiles.confirmAction"),
+                                self.busy,
+                                move |s: &mut S| {
+                                    access(s).start_delete(id.clone(), del_wake.clone())
+                                },
+                            ))
+                            .child(chrome::secondary_action(
+                                t("settings.appearance.startup.profiles.cancel"),
+                                self.busy,
+                                move |s: &mut S| access(s).confirm_delete = None,
+                            )),
+                    ),
+            );
+        }
+
+        let refresh_wake = wake.clone();
+        let mut actions = layout::action_row();
+        if self.creating {
+            let save_wake = wake.clone();
+            actions = chrome::input_with_actions(
+                chrome::text_field(
+                    &self.draft,
+                    "data-profile-new-input",
+                    t("settings.appearance.startup.profiles.newName"),
+                    t("settings.appearance.startup.profiles.newName"),
+                    true,
+                    self.busy || listing.pinned,
+                    move |s: &mut S| {
+                        let p = access(s);
+                        p.draft_invalid = false;
+                        &mut p.draft
+                    },
+                ),
+                [
+                    chrome::secondary_action(
+                        t("settings.appearance.startup.profiles.create"),
+                        self.busy || listing.pinned,
+                        move |s: &mut S| {
+                            let p = access(s);
+                            let Some(name) = data_profiles::normalize_profile_input(&p.draft.text)
+                            else {
+                                p.draft_invalid = true;
+                                return;
+                            };
+                            p.creating = false;
+                            p.draft = TextEdit::default();
+                            p.draft_invalid = false;
+                            p.start_choose(name, save_wake.clone());
+                        },
+                    ),
+                    chrome::secondary_action(
+                        t("settings.appearance.startup.profiles.cancel"),
+                        false,
+                        move |s: &mut S| {
+                            let p = access(s);
+                            p.creating = false;
+                            p.draft = TextEdit::default();
+                            p.draft_invalid = false;
+                        },
+                    ),
+                ],
+            );
+        } else {
+            actions = actions.child(
+                chrome::secondary_action(
+                    t("settings.appearance.startup.profiles.new"),
+                    self.busy || listing.pinned,
+                    move |s: &mut S| {
+                        let p = access(s);
+                        p.creating = true;
+                        p.draft_invalid = false;
+                    },
+                )
+                .key("data-profile-new-button"),
+            );
+            if !listing.pinned && next_name != listing.current.name {
+                let expected = next_name.to_owned();
+                let next_label = if next_name == "default" {
+                    t("settings.appearance.startup.profiles.default").to_owned()
+                } else {
+                    next_name.to_owned()
+                };
+                let restart_label = t("settings.appearance.startup.profiles.restart")
+                    .replace("{name}", &next_label);
+                actions = actions.child(
+                    chrome::secondary_action_tx(&restart_label, self.busy, move |s: &mut S, tx| {
+                        if data_profiles::relaunch(&expected) {
+                            tx.quit();
+                        } else {
+                            access(s).feedback = Some((
+                                t("settings.appearance.startup.profiles.restartError").to_owned(),
+                                true,
+                            ));
+                        }
+                    })
+                    .key("data-profile-restart-button"),
+                );
+            }
+            actions = actions.child(
+                chrome::server_action_icon_button(
+                    "refresh-cw",
+                    t("settings.appearance.startup.profiles.refresh"),
+                    self.busy,
+                    move |s: &mut S| {
+                        if let Some(wake) = &refresh_wake {
+                            access(s).start_list(wake);
+                        }
+                    },
+                )
+                .key("data-profile-refresh"),
+            );
+        }
+        body = body.child(actions);
+
+        if self.draft_invalid {
+            body = body.child(chrome::palette::save_error(t(
+                "settings.appearance.startup.profiles.invalidName",
+            )));
+        }
+        if listing.pinned {
+            body = body.child(
+                row().full_width().child(
+                    text(t("settings.appearance.startup.profiles.pinned"))
+                        .text_role(TextRole::Small)
+                        .role("status")
+                        .wrap(),
+                ),
+            );
+        }
+        if let Some((message, is_error)) = &self.feedback {
+            body = body.child(if *is_error {
+                chrome::palette::save_error(message)
+            } else {
+                text(message)
+                    .text_role(TextRole::Small)
+                    .role("status")
+                    .wrap()
+            });
+        }
+
+        Some(
+            chrome::disclosure(&summary, self.open, body, move |s: &mut S| {
+                let p = access(s);
+                p.open = !p.open;
+            })
+            .key("data-profiles-settings"),
+        )
+    }
+}

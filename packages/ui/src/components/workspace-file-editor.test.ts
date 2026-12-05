@@ -4,7 +4,8 @@ import { after, test } from "node:test"
 import type { FilePreviewTarget } from "../stores/files-preview"
 
 type StoredDraft = { fingerprint: string; text: string }
-const fixture = { disk: "baseline", version: undefined as string | undefined, lastExpectedVersion: undefined as string | undefined,
+const fixture = { disk: "baseline", version: undefined as string | undefined,
+  expectedVersion: undefined as string | undefined, lastExpectedVersion: undefined as string | undefined,
   gate: null as Promise<void> | null, writing: false, fail: false as boolean | Error,
   reads: [] as Array<(value: StoredDraft | undefined) => void>, durable: false, installed: true }
 ;(globalThis as any).__workspaceEditorFixture = fixture
@@ -16,7 +17,7 @@ const hooks = registerHooks({
         export const backendOf = () => ({ api: {
           previewWorkspaceFile: async () => ({ contents: f.disk, ...(f.version !== undefined ? { version: f.version } : {}) }),
           writeWorkspaceFile: async (_id, _path, value, options) => {
-            f.writing = true; f.lastExpectedVersion = options?.expectedVersion; await f.gate;
+            f.writing = true; f.expectedVersion = options?.expectedVersion; f.lastExpectedVersion = options?.expectedVersion; await f.gate;
             if (f.fail instanceof Error) throw f.fail;
             if (f.fail) throw new Error('write failed'); f.disk = value;
           },
@@ -56,7 +57,7 @@ function setup(path: string, onError: (message: string) => void = () => {}) {
 }
 
 test("two open readers share edits and adopt a fresh disk baseline after save", async () => {
-  fixture.disk = "baseline"; fixture.gate = null; fixture.fail = false
+  fixture.disk = "baseline"; fixture.version = "disk-version"; fixture.expectedVersion = undefined; fixture.gate = null; fixture.fail = false
   const first = setup("two-readers.txt"), second = setup("two-readers.txt")
   try {
     first.editor.adopt("baseline"); second.editor.adopt("baseline")
@@ -66,10 +67,11 @@ test("two open readers share edits and adopt a fresh disk baseline after save", 
     assert.equal(first.editor.text(), "second edit")
     await second.editor.save()
     assert.equal(fixture.disk, "second edit")
+    assert.equal(fixture.expectedVersion, fixture.version)
     first.editor.adopt("disk changed")
     assert.equal(second.editor.text(), "disk changed")
     assert.equal(second.editor.dirty(), false)
-  } finally { first.close(); second.close() }
+  } finally { fixture.version = undefined; first.close(); second.close() }
 })
 
 test("a late recovery joins the shared editor instead of replacing newer text", async () => {

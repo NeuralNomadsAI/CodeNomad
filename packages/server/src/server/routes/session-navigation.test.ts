@@ -151,3 +151,30 @@ for (const method of ["outline", "window", "outlinePreview"]) test(`${method} va
     assert.deepEqual((await send()).json(), { status: "blocked", reason: "conflict" })
   } finally { await f.app.close() }
 })
+
+test("window filter header dispatches windowFilteredV1 and falls back only on rpc.method_not_found", async () => {
+  const f = fixture()
+  const okWindow = { status: "window", messages: [], older: null, newer: null, resume: { kind: "latest" }, latest: true, userFiles: "reference-v1" }
+  f.plugin("windowFilteredV1", () => okWindow)
+  f.plugin("windowUserFilesV1", () => okWindow)
+  try {
+    const headers = { "x-codenomad-user-files": "reference-v1", "x-codenomad-window-filter": "tools=all;reasoning=1;system=1" }
+    const first = await f.app.inject({ method: "POST", url: "/api/workspaces/w/session-history/window", headers, payload: { sessionID: "s", target: { kind: "latest" } } })
+    assert.equal(first.json().status, "window")
+    assert.deepEqual(f.calls.map(c => c.method), ["windowFilteredV1"])
+    assert.deepEqual(f.calls[0].input.filter, { hideAllTools: true, hideReasoning: true, hideSystem: true })
+    assert.equal(f.calls[0].input.referenceFiles, true)
+
+    f.calls.length = 0
+    f.plugin("windowFilteredV1", () => { throw rpcError("rpc.method_not_found") })
+    const fallback = await f.app.inject({ method: "POST", url: "/api/workspaces/w/session-history/window", headers, payload: { sessionID: "s", target: { kind: "latest" } } })
+    assert.equal(fallback.json().status, "window")
+    assert.deepEqual(f.calls.map(c => c.method), ["windowFilteredV1", "windowUserFilesV1"])
+
+    f.calls.length = 0
+    f.plugin("windowFilteredV1", () => { throw rpcError("rpc.unavailable") })
+    const otherErr = await f.app.inject({ method: "POST", url: "/api/workspaces/w/session-history/window", headers, payload: { sessionID: "s", target: { kind: "latest" } } })
+    assert.deepEqual(otherErr.json(), { status: "blocked", reason: "unavailable" })
+    assert.deepEqual(f.calls.map(c => c.method), ["windowFilteredV1"])
+  } finally { await f.app.close() }
+})

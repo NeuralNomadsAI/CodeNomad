@@ -1,54 +1,50 @@
 # 安装 CodeNomad
 
-选择本地桌面宿主，或运行[独立服务器](server.md)。两种情况下，共享原生服务和历史记录都由 OpenCode 管理。
+安装原生桌面应用（`codenomad-rune` 及其捆绑的 `codenomad-rs` 后端）、原生 Android 远程应用，或运行[独立服务器](server.md)（`codenomad-rs`）。无论哪种方式，共享原生服务和历史记录都由 OpenCode 管理。
 
 ## 桌面下载 {#desktop-downloads}
 
-1. 打开[下载页面](download.md)。
-2. 选择与你的操作系统和处理器匹配的构建。
-3. 解压 ZIP，或安装/运行对应平台的软件包，然后启动 CodeNomad。
+1. 打开[下载页面](download.md)或 [GitHub 发行版](https://github.com/NeuralNomadsAI/CodeNomad/releases)。
+2. 选择与你的操作系统和处理器匹配的软件包。
+3. 运行安装程序、解压压缩包，或为 AppImage 赋予可执行权限，然后启动 CodeNomad。
 
-| 平台 | Electron 发行包 | Tauri 发行包 | 平台说明 |
+| 平台 | 软件包 | 架构 | 平台说明 |
 | --- | --- | --- | --- |
-| macOS | ZIP，Intel 或 Apple Silicon | ZIP，Intel 或 Apple Silicon | Tauri：macOS 14+；Electron：macOS 13.5+。 |
-| Windows | ZIP，x64 | 安装程序，x64 | Windows 10 或更高版本；Tauri 使用 WebView2。 |
-| Linux | Debian 软件包，x64 | AppImage，x64 | 在 Ubuntu 24.04 上构建和测试；不保证兼容更早的发行版。 |
+| Windows | 安装程序（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 或更高版本；内嵌预览使用 WebView2。 |
+| macOS | 压缩包（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon (`arm64`)、Intel (`x64`) | 解压得到 `CodeNomad Rune.app`；内嵌预览使用 WKWebView（macOS 14+ 支持按配置文件隔离存储）。 |
+| Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | 在 Ubuntu 22.04（`x64`，glibc 2.35+）和 Ubuntu 24.04（`arm64`，glibc 2.39+）上构建；需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1 以支持内嵌预览。 |
+| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动设备与 PWA](mobile.md)）。 |
+| iPhone、iPad | 未签名应用(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动设备与 PWA](mobile.md#ios-app))。 |
 
-桌面发行包包含后端和 OpenCode 安装程序所需的运行时资源，无需另行安装 Node.js/npm。不附带 Git。Electron 和 Tauri 在 Windows、macOS 和 Linux 上均支持代理原生浏览器自动化。macOS/Linux 上的 Tauri 使用 WebKit 预览和原生移动配置，其像素密度和输入受引擎原生限制；请参阅[浏览器预览](browser-sidecars.md#signins-automation)。
+桌面发行版捆绑了原生桌面应用、原生 `codenomad-rs` 后端和 WebAssembly 浏览器包，因此运行它们无需安装 Node.js 或 npm。不附带 Git。Windows、macOS 和 Linux 桌面端均支持智能体原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎限制；参阅[浏览器预览](browser-sidecars.md#signins-automation)。
 
 已验证的下载若在启动时被阻止，请参阅[平台故障排查](troubleshooting.md#desktop-launch)。切勿仅为绕过警告而运行不可信的压缩包。
 
 ## 在 Linux 上安装 {#linux-install}
 
-在下载的发行包所在文件夹中，替换为实际版本和文件名：
+在下载的 AppImage 所在文件夹中，替换为实际架构（`x64` 或 `arm64`）和版本号：
 
 ```sh
-sudo apt install ./CodeNomad-Electron-linux-x64-<version>.deb
-```
-
-对于 Tauri AppImage：
-
-```sh
-chmod +x CodeNomad-Tauri-linux-x64-<version>.AppImage
-./CodeNomad-Tauri-linux-x64-<version>.AppImage
+chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
+./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
 如果 FUSE 不可用，请使用 AppImage 的解压运行模式：
 
 ```sh
-./CodeNomad-Tauri-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron Debian 安装过程会配置 Chromium 沙箱。不要通过禁用沙箱来解决安装问题。Linux Tauri 图形问题有[针对性的 WebKit 解决方法](troubleshooting.md#desktop-launch)。
+Linux 图形驱动或 FUSE 启动问题请参阅 [Linux 图形与 FUSE](troubleshooting.md#linux-graphics)。
 
 ## 要求 {#requirements}
 
 | 要求 | 必须可用的位置 | 当前要求 |
 | --- | --- | --- |
 | OpenCode CLI | 所选执行主机，适用时包括所选 WSL 发行版 | 最低 **2.4.2**；建议/已验证目标为 **2.4.3**。更新版本或自定义版本会接受契约验证，而非因未经测试就被禁止。 |
-| Git | CodeNomad 后端账户的 `PATH` | 仓库身份识别、Git 操作和工作树必需。 |
-| Node.js/npm | 独立服务器和源码构建主机 | Node.js 24 LTS；可重现的源码构建使用 `.node-version` 中固定的版本。桌面发行包自带：Electron 内置 Node 或 Tauri 附带 Node，均含 npm。 |
-| 工作区文件夹 | 后端可访问的磁盘 | 显式打开的物理文件夹，而非远程浏览器推断出的设备本地文件夹。 |
+| Git | CodeNomad 后端账户的 `PATH` | 仓库身份识别、Git 操作和工作树必需。CodeNomad 不附带 Git。 |
+| 工作区文件夹 | 后端可访问的磁盘 | 显式打开的物理文件夹，而非远程浏览器或手机推断出的设备本地文件夹。 |
+| 构建工具链 *(仅源码构建)* | 构建主机 | Rust `1.99.1`、Git，以及用于打包和帮助脚本且固定在 `.node-version` 中的 Node.js；参阅[从源码构建](support.md#build-from-source)。桌面发行版和独立 `codenomad-rs` 二进制文件不需要 Node.js 或 npm。 |
 
 Windows 上，请安装 [Git for Windows](https://gitforwindows.org/)，并启用命令行/第三方访问。用户可写的按用户安装即可。macOS/Linux 上，请使用 [Git 平台说明](https://git-scm.com/downloads)。
 
@@ -66,6 +62,6 @@ CodeNomad 优先使用 `PATH` 中兼容的可执行文件，也支持显式选�
 
 ## 改用浏览器 {#browser-install}
 
-在服务器主机上安装 Node.js/npm、Git 和 OpenCode，然后按[服务器启动流程](server.md)操作。使用打印的地址、配置的认证和可信证书连接。浏览器/PWA 需要运行中的后端；它不是项目的离线副本。
+在服务器主机上安装 Git 和 OpenCode，准备好 `codenomad-rs` 服务器二进制文件及其 `public/` WebAssembly 界面包，然后按[服务器启动流程](server.md)操作。使用打印的地址、配置的认证和可信证书连接。浏览器/PWA 或 Android 应用需要运行中的后端；它不是项目的离线副本。
 
 端口、绑定和 TLS 请参阅[直接访问](remote-access.md)。无需开放入站端口即可配对设备，请使用[远程控制](remote-control.md)。开发和打包命令请参阅[源码构建](support.md#build-from-source)。

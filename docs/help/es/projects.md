@@ -25,6 +25,8 @@ La acción para cambiar de pestaña también selecciona una pestaña que espera 
 Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
 Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
 
+Elige **Abrir SideCar** y selecciona un SideCar en ejecución para abrirlo en una pestaña nueva.
+
 ## Cerrar una pestaña de proyecto {#close-stop}
 
 1. Usa el botón de cierre de la pestaña o **Cerrar pestaña** en la paleta de comandos (`Ctrl/Cmd+W` en el renderer).
@@ -73,6 +75,8 @@ Descartar se rechaza mientras haya una conversación en ejecución o la carpeta 
 1. Abre una conversación padre y usa su selector de worktree en el editor de mensajes. En disposiciones estrechas es un control que solo muestra una flecha.
 2. Selecciona un worktree descubierto existente o elige **+ Crear worktree**.
 3. Para crearlo, introduce el **Nombre** y elige **Crear y usar worktree**.
+
+Cada fila de worktree también ofrece **Copiar ruta** y, en proyectos locales de la aplicación de escritorio, **Abrir en el administrador de archivos**.
 
 Si el proyecto es una carpeta dentro de un repositorio, solo se muestran los worktrees que contienen esa carpeta. Para crear un worktree desde una carpeta así, Git debe seguirla. Un nombre de rama nuevo parte del HEAD de la copia de trabajo seleccionada. Un nombre de rama existente usa la revisión actual de esa rama; Git puede rechazar una rama que ya esté abierta en otro lugar. Los worktrees usan la ubicación predeterminada `.codenomad/worktrees`. Los cambios sin confirmar permanecen en la copia de trabajo original; la creación no los copia al worktree nuevo.
 

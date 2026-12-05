@@ -1,5 +1,7 @@
 # Dikte, oynatma ve sesli sohbet
 
+Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) kullanılamıyor.
+
 ## Ses ayarlarını yapılandırın {#configure}
 
 **Tercihler → Ses** bölümünü açın (tarayıcıda veya uzak pencerede **Ayarlar → Ses**). **Dikte**, **Oynatma** ve **Sohbet** kartlarının her biri kendi durumunu gösterir.
@@ -35,13 +37,11 @@ Oynatma testi seçilen modu ve biçimi hemen kullanır, ancak uç nokta, anahtar
 ## Bir istemi dikte edin {#dictate}
 
 1. **Ses** bölümünde **Prompt ses girişi** öğesini etkin tutun (varsayılan olarak açıktır).
-2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin. Diğer modu seçmeden önce etkin modun işaretini kaldırın.
+2. **Diğer eylemler** menüsünde **Dikte modu** seçeneğini işaretleyin. Diğer modu seçmeden önce etkin modun işaretini kaldırın. CodeNomad Rune'da modlardan birini işaretlemek doğrudan ona geçer ve düğmesini **Diğer eylemler** yanında gösterir.
 3. **Diğer eylemler** yanındaki mikrofonu basılı tutup konuşun, ardından metne dönüştürmek için bırakın. İstenirse mikrofon izni verin. Uyumlu uzak pencerede tıklamak yerel kayıt denetimlerini açar.
 4. Metni inceleyin. Yalnızca taslak ve seçim değişmediyse özgün seçimin yerini alır. Aksi hâlde yeniden dikte etmeden önce normal modda **Dikte metnini ekle** seçeneğini veya **Dikte metnini sil** seçeneğini kullanın. Dikte taslağı göndermez.
 
-API, Linux’ta Tauri ile WAV yedek modunu kullanıyorsa dikte ve giriş testi kaydı 24 saniyede durur. Kayıt, ses sağlayıcısına göndermek için **Yazıya dök** veya silmek için **İptal** seçeneğini kullanana kadar bu cihazda kalır.
-
-API için sıkıştırılan kayıtlar da boyut sınırında durur ve **Yazıya dök** ile **İptal et** seçeneklerini sunar.
+Yerel Hex kayıtları 120 saniyede durur. API kayıtları istek boyutu sınırında (masaüstü WAV kaydında yaklaşık 49 saniye veya tarayıcı boyut sınırı içinde en fazla 120 saniye) otomatik olarak durur ve yazıya dökülür.
 
 ### Masaüstünde motor seçin {#desktop-dictation}
 
@@ -57,10 +57,6 @@ Hex, kayıt başladığında modelini arka planda yükler ve son diktenin ardın
 
 Yerel tanıma, yerel uygulamada açılan WSL projelerinde de çevrimdışı çalışır. Uyumlu bir uzak pencerede **Bu cihazda dikte et** penceresini açmak için mikrofona tıklayın. Hedefi doğrulayın ve bu penceredeki kayıt ve ekleme denetimlerini kullanın. Taslağa yalnızca metin döner. Uzak proje için sunucu bağlantısı yine gerekir.
 
-Linux’ta uzak bir Tauri penceresinde **API girdisini test et**, dikte motorunu değiştirmeden sunucunun ses API’sini sınar. API için her kaydı onaylamadan önce yerel mikrofon iletişim kutusundaki sunucu adresini kontrol edin. Kayıt, PulseAudio veya PipeWire’ın PulseAudio hizmetini kullanır ve yukarıda açıklanan 24 saniyelik WAV sınırı her zaman geçerlidir.
-
-Gemini Live ve OpenAI Realtime, Linux’taki uzak Tauri pencerelerinde kullanılamaz: bu pencereler dikte ve girdi sınaması için yerel kayıt aracını kullanır, WebKit ise mikrofona doğrudan erişimi engeller.
-
 ## Mesajları yüksek sesle oku {#playback}
 
 1. TTS kullanılabiliyorsa bir mesajda **Mesajı seslendir** eylemini veya bir araç çağrısında aynı eylemi kullanın.
@@ -75,8 +71,8 @@ Gemini Live ve OpenAI Realtime yalnızca bu pencereyi açan sunucudaki oturumlar
 
 **Sohbet** kartında bir **Sohbet motoru** seçin:
 
-- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir.
-- **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini, sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin.
+- **Klasik** yalnızca desteklenen bir formatta oynatma ayarı gerektirir. **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini işaretleyin. CodeNomad etkin ana oturumda yanıtın tamamlanan `spoken` özetini seslendirir. Mod, kapatılana veya sayfa yeniden yüklenene kadar proje sekmesinde geçerlidir. CodeNomad Rune'da başlatmak veya durdurmak için **Diğer eylemler** yanındaki hoparlör düğmesini kullanın.
+- **Gemini Live** ve **OpenAI Realtime** için ayrı **API anahtarı**, **Model** ve isteğe bağlı **Ses** ayarlanır. Seçtiğiniz sağlayıcının ayarlarını kaydedin. Hedef oturumu açın, **Diğer eylemler** menüsünde **Konuşma modu** seçeneğini, sağlayıcının onay penceresi açıldığında **Kabul et ve başlat** seçeneğini kullanın. Mikrofona izin verin. CodeNomad Rune'da modu işaretlemek **Diğer eylemler** yanında bir hoparlör düğmesi gösterir; onay penceresini açmak için etkinleştirin.
 
 Onay penceresi açıkken sağlayıcı kullanılamaz hâle gelirse **Ses ayarları** ile sohbet kartını açın.
 

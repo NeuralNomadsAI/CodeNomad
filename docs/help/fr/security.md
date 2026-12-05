@@ -29,7 +29,7 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 ## Sessions navigateur et révocation {#sessions}
 
-Si Tauri ou Electron a lancé le serveur local sans mot de passe, l’application renouvelle la session expirée sur place. Les brouillons restent ouverts et les actions en échec ne sont pas rejouées. La déconnexion ou la révocation empêche le renouvellement.
+Si l’application de bureau a lancé le serveur local sans mot de passe, l’application renouvelle la session expirée sur place. Les brouillons restent ouverts et les actions en échec ne sont pas rejouées. La déconnexion ou la révocation empêche le renouvellement.
 
 La connexion directe crée une session opaque en mémoire du backend et un cookie `codenomad_session` (ou le nom configuré). Les cookies sont `HttpOnly`, `SameSite=Lax`, limités à `/` et marqués `Secure` s’ils sont émis en HTTPS. Le cookie est conservé sept jours, même après fermeture du navigateur ; le redémarrage du backend invalide les sessions en mémoire. Réauthentifiez-vous sur place si demandé plutôt que de renvoyer les modifications échouées.
 

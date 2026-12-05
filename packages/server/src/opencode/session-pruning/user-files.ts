@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { readInlineUserFile, USER_FILE_BASE64, USER_FILE_BYTES, USER_FILE_COUNT, userFileDigest, userFileLabel } from "./user-file-reference"
 import type { HistoryScope } from "./history-store"
-import { ownedSession } from "./navigation-scope"
+import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 
 const USER_MESSAGE_INPUT = 44 * 1024 * 1024
 export const USER_WINDOW_INPUT = 64 * 1024 * 1024
@@ -62,7 +62,9 @@ export function readStoredUserFile(db: DatabaseSync, scope: HistoryScope, target
   db.exec("BEGIN")
   try {
     const undo = ownedSession(db, scope)
-    if (undo && messageID >= undo) return { status: "missing" } as const
+    if (undo && !db.prepare(`SELECT 1 FROM session_message WHERE session_id=? AND id=?${BEFORE_REVERT}`).get(sessionID, messageID, undo)) {
+      return { status: "missing" } as const
+    }
     let file
     for (const value of userFiles(db, sessionID, messageID, fileIndex)) file = value
     if (file?.kind !== "object") return { status: "missing" } as const

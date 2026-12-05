@@ -29,20 +29,16 @@ Bei Problemen mit nativer OpenCode-Konfiguration statt CodeNomad-Steuerung beach
 
 ## Aus Quellcode bauen {#build-from-source}
 
-Verwenden Sie die in `.node-version` festgelegte Node.js-Version, npm, Git und eine kompatible OpenCode-CLI. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
+Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie die in `.node-version` festgelegte Node.js-Version (für Paketierungs- und Hilfe-Skripte). Installieren Sie auf x86_64-Desktop-Hosts und Linux `nasm` für die AVIF-Assemblierung; Linux benötigt zudem Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` startet den Electron-Entwicklungshost. Installieren Sie für Tauri zuerst dessen [Plattform-Build-Voraussetzungen](https://v2.tauri.app/start/prerequisites/) einschließlich Rust-Toolchain und führen Sie dann aus:
-
-```sh
-npm run dev:tauri
-```
+Für das WebAssembly-Browser-Bundle fügen Sie das Ziel `wasm32-unknown-unknown` hinzu (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), installieren die in `Cargo.lock` festgelegte Version von `wasm-bindgen-cli`, bauen mit `--profile wasm-dist` und paketieren mit `node scripts/rune/bundle-web.mjs`. Für Android fügen Sie `aarch64-linux-android` hinzu, richten Android SDK/NDK ein, bauen das `android`-Bibliotheksbeispiel mit `--features android` und erstellen die APK mit `node scripts/rune/bundle-android.mjs`.
 
 Native Paketierung benötigt passende Zielwerkzeuge; bevorzugen Sie Builds auf dem Ziel-OS.
 
@@ -50,27 +46,29 @@ Native Paketierung benötigt passende Zielwerkzeuge; bevorzugen Sie Builds auf d
 
 | Befehl vom Repository-Stamm aus | Zweck |
 | --- | --- |
-| `npm run build` | Electron-Anwendungsressourcen bauen. |
-| `npm run build:tauri` | Tauri-Anwendung mit nativen Voraussetzungen bauen. |
-| `npm run build:ui` | Browseroberfläche bauen. |
-| `npm run build --workspace @neuralnomads/codenomad` | Eigenständigen Server und gebündelte Dateien bauen. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Electron-Debian-Release paketieren. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Linux-Tauri-AppImage paketieren. |
-| `npm run typecheck` | Konfigurierte TypeScript-Workspaces des Stammprojekts prüfen. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Desktop-Client (`codenomad-rune`) bauen. |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Eigenständigen Rust-Server (`codenomad-rs`) bauen. |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | WebAssembly-Client für Browser- und Mobilzugriff bauen. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android-arm64-Bibliothek bauen (paketiert mit `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | Tests für Rust-Client und gemeinsame Crates ausführen. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Tests des Rust-Servers ausführen. |
+| `cargo fmt --all -- --check` | Formatierung des Rust-Workspace prüfen (`--manifest-path packages/server-rs/Cargo.toml` für den Server). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy-Prüfungen auf Korrektheit und verdächtigen Code ausführen. |
+| `cargo run --locked -p rune-style-policy` | Einhaltung von Theme-Tokens und Stilrichtlinien prüfen. |
 | `npm run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
 | `npm run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
 
-Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Paketierungsdetails siehe [BUILD.md](../../../BUILD.md), gezielte Validierung und PR-Konventionen [CONTRIBUTING.md](../../../CONTRIBUTING.md); verwenden Sie tatsächlich im Zielpaket vorhandene Skripte.
+Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Paketierungsdetails siehe [BUILD.md](../../../BUILD.md), gezielte Validierung und PR-Konventionen [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
 ## Paketübersicht und Beiträge {#contribute}
 
-| Paket | Zuständigkeit |
+| Paket / Crate | Zuständigkeit |
 | --- | --- |
-| `packages/server` | Arbeitsbereichs-/API-/Git-Steuerung, OpenCode-Verbindung, Authentifizierung, Ereignisse und Sprache. |
-| `packages/ui` | SolidJS-Arbeitsbereich, Bedienelemente, Lokalisierung und Browser-Hilfeeinstieg. |
-| `packages/electron-app` | Electron-Fenster, native Integration und Paketierung. |
-| `packages/tauri-app` | Tauri-Fenster, Plattformintegration und Paketierung. |
-| `packages/remote-tunnel` | Backendseitige OpenTunnel-Transportlaufzeit. |
+| `packages/rune-app` (`codenomad-rune-app`) | Nativer Desktop-, WebAssembly- und Android-Client-Arbeitsbereich, Bedienelemente und Plattformadapter. |
+| `packages/server-rs` (`codenomad-rs`) | Rust-Server: Arbeitsbereichs-/API-/Git-Steuerung, OpenCode-Verbindung, Authentifizierung, Fernsteuerung, Ereignisse und Sprache. |
+| `crates/rune-theme-codenomad` | Theme-Tokens, gemeinsame UI-Komponenten, Markdown-/Mathematik-Darstellung und Sprachkataloge in zehn Sprachen. |
+| `crates/codenomad-*` | Client-Protokoll (`codenomad-client`), PsychoScript-Panel-Skript-Laufzeit (`codenomad-panel-script`), Desktop-WebViews, Host-Prozess, Updater, Installer und Benachrichtigungen. |
+| `crates/rune-style-policy` | Build-Zeit-Prüfung für Theme-Tokens und Stilrichtlinien. |
 
 1. Besprechen Sie den Umfang im passenden Issue vor sich überschneidender Implementierung.
 2. Erstellen Sie einen Branch von `dev` und halten Sie die Änderung fokussiert.

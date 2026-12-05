@@ -29,20 +29,16 @@ CodeNomad の操作ではなく、OpenCode ネイティブ設定の問題は、[
 
 ## ソースからビルドする {#build-from-source}
 
-`.node-version` に固定されたバージョンの Node.js、npm、Git、互換性のある OpenCode CLI を使用します。開発用チェックアウトから実行します。
+Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` は Electron 開発ホストを起動します。Tauri を使う場合は、まず Rust ツールチェーンを含む[プラットフォームのビルド前提条件](https://v2.tauri.app/start/prerequisites/)をインストールし、次を実行します。
-
-```sh
-npm run dev:tauri
-```
+ブラウザー向け WebAssembly バンドルを作るには、`wasm32-unknown-unknown` ターゲットを追加し（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`）、`Cargo.lock` に固定されたバージョンの `wasm-bindgen-cli` をインストールして `--profile wasm-dist` でビルドしたあと、`node scripts/rune/bundle-web.mjs` でパッケージ化します。Android 向けには `aarch64-linux-android` を追加して Android SDK/NDK を構成し、`--features android` で `android` ライブラリ例をビルドしたあと、`node scripts/rune/bundle-android.mjs` で APK を組み立てます。
 
 ネイティブのパッケージ化には対象に合ったツールが必要です。対象 OS 上のビルドを優先してください。
 
@@ -50,27 +46,29 @@ npm run dev:tauri
 
 | リポジトリルートから実行するコマンド | 目的 |
 | --- | --- |
-| `npm run build` | Electron アプリケーションのリソースをビルド。 |
-| `npm run build:tauri` | ネイティブの前提条件を使用して Tauri アプリをビルド。 |
-| `npm run build:ui` | ブラウザー UI をビルド。 |
-| `npm run build --workspace @neuralnomads/codenomad` | スタンドアロンサーバーと同梱資産をビルド。 |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Electron の Debian リリースをパッケージ化。 |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Linux Tauri AppImage をパッケージ化。 |
-| `npm run typecheck` | ルートで設定された TypeScript ワークスペースをチェック。 |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | デスクトップクライアント（`codenomad-rune`）をビルド。 |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | スタンドアロン Rust サーバー（`codenomad-rs`）をビルド。 |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | ブラウザーおよびモバイルアクセス用の WebAssembly クライアントをビルド。 |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android arm64 ライブラリをビルド（`scripts/rune/bundle-android.mjs` で APK 化）。 |
+| `cargo test --locked --workspace` | Rust クライアントと共有クレートのテストを実行。 |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Rust サーバーのテストを実行。 |
+| `cargo fmt --all -- --check` | Rust ワークスペースの書式を確認（サーバーは `--manifest-path packages/server-rs/Cargo.toml`）。 |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy の正確性および疑わしいコードのリントを実行。 |
+| `cargo run --locked -p rune-style-policy` | テーマトークンとスタイル規約の適合性を検証。 |
 | `npm run test:help` | 公開ヘルプの全言語とリンクを検証。 |
 | `npm run build:help` | スタンドアロンの公開ヘルプを `dist/help` にビルド。 |
 
-ヘルプのビルドに、稼働中の CodeNomad や OpenCode サービスは不要です。パッケージ化の詳細は [BUILD.md](../../../BUILD.md)、対象を絞った検証と PR の規約は [CONTRIBUTING.md](../../../CONTRIBUTING.md) を参照してください。対象パッケージに実際に存在するスクリプトを使用します。
+ヘルプのビルドに、稼働中の CodeNomad や OpenCode サービスは不要です。パッケージ化の詳細は [BUILD.md](../../../BUILD.md)、対象を絞った検証と PR の規約は [CONTRIBUTING.md](../../../CONTRIBUTING.md) を参照してください。
 
 ## パッケージ構成と貢献 {#contribute}
 
-| パッケージ | 役割 |
+| パッケージ / クレート | 役割 |
 | --- | --- |
-| `packages/server` | ワークスペース／API／Git の制御、OpenCode 接続、認証、イベント、音声。 |
-| `packages/ui` | SolidJS のワークスペース、操作 UI、翻訳、ブラウザーヘルプの入口。 |
-| `packages/electron-app` | Electron のウィンドウ、ネイティブ連携、パッケージ化。 |
-| `packages/tauri-app` | Tauri のウィンドウ、プラットフォーム連携、パッケージ化。 |
-| `packages/remote-tunnel` | バックエンド側の OpenTunnel 通信ランタイム。 |
+| `packages/rune-app`（`codenomad-rune-app`） | ネイティブデスクトップ・WebAssembly・Android クライアントのワークスペース、操作 UI、プラットフォームアダプター。 |
+| `packages/server-rs`（`codenomad-rs`） | Rust サーバー：ワークスペース／API／Git 制御、OpenCode 接続、認証、リモートコントロール、イベント、音声。 |
+| `crates/rune-theme-codenomad` | テーマトークン、共有 UI コンポーネント、Markdown／数式レンダリング、10 言語カタログ。 |
+| `crates/codenomad-*` | クライアントプロトコル（`codenomad-client`）、PsychoScript パネルスクリプト実行環境（`codenomad-panel-script`）、デスクトップ WebView、ホストプロセス、アップデーター、インストーラー、通知。 |
+| `crates/rune-style-policy` | ビルド時のテーマおよびスタイル規約チェッカー。 |
 
 1. 重複する作業を実装する前に、関連 Issue で範囲を相談します。
 2. `dev` からブランチを作り、変更を絞ります。

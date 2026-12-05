@@ -1,0 +1,672 @@
+use super::*;
+use axum::{
+    middleware::from_fn_with_state,
+    routing::{get, post},
+};
+use serde_json::json;
+use std::sync::atomic::Ordering;
+use tokio::{net::TcpListener, sync::mpsc};
+
+fn target(workspace: &str, session: &str) -> Target {
+    Target { workspace_id: workspace.into(), session_id: session.into() }
+}
+
+#[test]
+fn renew_keeps_independent_holders_and_expiry_retargets() {
+    let mut registry = Registry::default();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let now = Instant::now();
+    let (tx, rx) = watch::channel(Vec::new());
+    registry.put(first, target("w-a", "s"), now, false).unwrap();
+    registry.sessions.insert("s".into(), tx);
+    registry.put(second, target("w-b", "s"), now, false).unwrap();
+    registry.put(first, target("w-a", "s"), now + Duration::from_secs(15), false).unwrap();
+    registry.sync(now + Duration::from_secs(44));
+    assert_eq!(&*rx.borrow(), &["w-b", "w-a"]);
+    registry.sync(now + HOLD);
+    assert_eq!(&*rx.borrow(), &["w-a"]);
+    registry.views.remove(&first);
+    registry.sync(now + HOLD);
+    assert!(rx.borrow().is_empty());
+    assert!(registry.sessions.is_empty());
+}
+
+#[test]
+fn cap_counts_sessions_and_can_reuse_a_slot() {
+    let mut registry = Registry::default();
+    let now = Instant::now();
+    let first = Uuid::new_v4();
+    for index in 0..MAX_SESSIONS {
+        let session = index.to_string();
+        let id = if index == 0 { first } else { Uuid::new_v4() };
+        registry.put(id, target("workspace", &session), now, false).unwrap();
+        registry.sessions.insert(session, watch::channel(Vec::new()).0);
+    }
+    let duplicate = Uuid::new_v4();
+    registry.put(duplicate, target("workspace", "0"), now, false).unwrap();
+    assert!(registry.put(first, target("workspace", "new"), now, false).is_err());
+    registry.views.remove(&duplicate);
+    assert!(registry.put(first, target("workspace", "new"), now, false).is_ok());
+}
+
+fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared {
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "fixture".into(),
+        password: None,
+        file: None,
+        cookie: "fixture".into(),
+        token: false,
+        skip: true,
+        managed_local: false,
+        idle: HOLD,
+        absolute: HOLD,
+    })
+    .unwrap();
+    let (tx, _) = mpsc::channel(1);
+    Arc::new(crate::App::new(
+        auth,
+        port,
+        dir.to_owned(),
+        dir.to_owned(),
+        false,
+        crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        )),
+        Value::Null,
+        crate::opencode::Native::test_connection(native),
+        Default::default(),
+        None,
+        crate::files::watch::Watches::new(tx),
+    ))
+}
+
+#[tokio::test]
+async fn http_admission_distinguishes_remote_invalid_unavailable_and_capacity() {
+    let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = local.local_addr().unwrap();
+    let remote_addr = remote.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-admission");
+    let app = app(&dir, addr.port(), addr);
+    let local_routes = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let remote_origin = "https://relay.example.test";
+    let remote_routes = routes()
+        .layer(from_fn_with_state((app.clone(), None), crate::auth::remote::admit))
+        .layer(Extension(crate::auth::tls::Channel {
+            origin: remote_origin.into(),
+            origins: Arc::from([remote_origin.into()]),
+            ingress: true,
+            socket: CancellationToken::new(),
+            principal: Arc::default(),
+        }))
+        .with_state(app.clone());
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(crate::shared::serve_local(local, local_routes, stop.clone(), || {}));
+    let remote_server = tokio::spawn(async move { axum::serve(remote, remote_routes).await.unwrap() });
+    let sweep = tokio::spawn(Holds::run(app.clone(), stop.clone()));
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = |id: &str| format!("http://{addr}{PREFIX}{id}");
+    let id = Uuid::new_v4().to_string();
+    let valid = json!({"workspaceId":"workspace","sessionId":"session"});
+    let status = async |req: reqwest::RequestBuilder| req.send().await.unwrap().status();
+
+    for method in [reqwest::Method::PUT, reqwest::Method::DELETE] {
+        assert_eq!(
+            status(
+                http.request(method, format!("http://{remote_addr}{PREFIX}bad"))
+                    .header("host", "relay.example.test")
+                    .header("origin", remote_origin)
+                    .json(&valid)
+            )
+            .await,
+            Status::UNAUTHORIZED
+        );
+    }
+    for header in ["forwarded", "x-forwarded-for", "via", "x-codenomad-server-request"] {
+        assert_eq!(status(http.put(url(&id)).header(header, "proxy").json(&valid)).await, Status::FORBIDDEN);
+    }
+    assert_eq!(status(http.put(url("bad")).json(&valid)).await, Status::BAD_REQUEST);
+    assert_eq!(status(http.delete(url("bad"))).await, Status::BAD_REQUEST);
+    for body in [
+        json!({"workspaceId":"workspace","sessionId":""}),
+        json!({"workspaceId":1,"sessionId":"session"}),
+        json!({"workspaceId":"😀".repeat(129),"sessionId":"session"}),
+        Value::Null,
+    ] {
+        assert_eq!(status(http.put(url(&id)).json(&body)).await, Status::BAD_REQUEST);
+    }
+    assert_eq!(status(http.put(url(&id)).json(&valid)).await, Status::CONFLICT);
+    app.native_browser.fixture_host.store(true, Ordering::Relaxed);
+    for index in 0..MAX_SESSIONS {
+        let hold = if index == 0 { id.clone() } else { Uuid::new_v4().to_string() };
+        assert_eq!(
+            status(http.put(url(&hold)).json(&json!({"workspaceId":"w", "sessionId":format!("s-{index}")}))).await,
+            Status::NO_CONTENT
+        );
+    }
+    let overflow = url(&Uuid::new_v4().to_string());
+    assert_eq!(status(http.put(&overflow).json(&valid)).await, Status::CONFLICT);
+    assert_eq!(status(http.delete(url(&id))).await, Status::NO_CONTENT);
+    assert_eq!(status(http.put(overflow).json(&valid)).await, Status::NO_CONTENT);
+    stop.cancel();
+    sweep.await.unwrap();
+    server.await.unwrap().unwrap();
+    remote_server.abort();
+    let _ = remote_server.await;
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_attachment_lookup_misses_without_a_diagnostic() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-lookup-quiet");
+    let app = app(&dir, addr.port(), addr);
+    let daemon =
+        Router::new().route("/api/session/ses_broken", get(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }));
+    let daemon = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
+    let source = EventSource { endpoint: app.native.endpoint().unwrap(), ended: CancellationToken::new() };
+    let capture = crate::automation::diagnostics::TestCapture::new();
+    assert_eq!(capture.scope(attachment::directory(&app, &source, "ses_broken")).await, None);
+    assert_eq!(capture.take(), Vec::<String>::new());
+    daemon.abort();
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn rpc_dispatch_deduplicates_and_retargets_only_while_an_owner_holds() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-rpc");
+    let root = dunce::canonicalize(&dir).unwrap();
+    let app = app(&root, addr.port(), addr);
+    let workspace = || crate::Workspace {
+        id: Uuid::new_v4(),
+        request_id: None,
+        path: root.clone(),
+        name: None,
+        status: "running",
+        proxy_path: String::new(),
+        binary_id: Default::default(),
+        binary_label: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({"directory":root}),
+        temporary: None,
+    };
+    let (a, b) = (workspace(), workspace());
+    app.inner.lock().unwrap().workspaces.extend([a.clone(), b.clone()]);
+    let (calls, mut trace) = mpsc::unbounded_channel::<(String, Value)>();
+    let daemon = Router::new()
+        .route("/api/info", get(|| async { Json(json!({"version":crate::opencode::admission::MINIMUM_VERSION})) }))
+        .route(
+            "/api/session/ses_browser",
+            get(move || {
+                let record = json!({"data":{"id":"ses_browser","location":{"directory":root}}});
+                async move { Json(record) }
+            }),
+        )
+        .route(
+            "/api/rpc/experimental.browser/{method}",
+            post(move |Path(method): Path<String>, Json(body): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    calls.send((method.clone(), body["input"].clone())).unwrap();
+                    match method.as_str() {
+                        "attach" => std::future::pending::<Json<Value>>().await,
+                        "command" => Json(json!({"output":{"action":{"type":"tabs.list"}}})),
+                        _ => Json(json!({})),
+                    }
+                }
+            }),
+        );
+    let daemon = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
+    let stop = CancellationToken::new();
+    let sweep = tokio::spawn(Holds::run(app.clone(), stop.clone()));
+    let endpoint = app.native.endpoint().unwrap();
+    let _source = app.native_browser.event_source(endpoint.clone());
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    app.native_browser.acquire(&app, first, target(&a.id.to_string(), "ses_browser"), false).unwrap();
+    app.native_browser.acquire(&app, second, target(&b.id.to_string(), "ses_browser"), false).unwrap();
+    let next = async |trace: &mut mpsc::UnboundedReceiver<(String, Value)>| {
+        tokio::time::timeout(Duration::from_secs(8), trace.recv()).await.unwrap().unwrap()
+    };
+    let (method, attach) = next(&mut trace).await;
+    assert_eq!(method, "attach");
+    assert_eq!(attach["version"], 4);
+    let control = |kind, request| json!({"type":kind,"connectionID":attach["connectionID"],"requestID":request});
+    app.native_browser.control(&endpoint, &control("attached", ""));
+    app.native_browser.control(&endpoint, &control("command", "r1"));
+    app.native_browser.control(&endpoint, &control("command", "r1"));
+    for method in ["state", "command", "state", "result"] {
+        let call = next(&mut trace).await;
+        assert_eq!(call.0, method);
+        if method == "result" {
+            assert_eq!(call.1["outcome"]["result"]["value"], json!({"tabs":[],"focusedTabID":null}));
+        }
+    }
+    app.native_browser.release(second);
+    let (method, retarget) = next(&mut trace).await;
+    assert_eq!(method, "attach");
+    assert_ne!(retarget["connectionID"], attach["connectionID"]);
+    app.native_browser.release(first);
+    stop.cancel();
+    sweep.await.unwrap();
+    assert!(app.native_browser.connections.lock().unwrap().is_empty());
+    assert!(app.native_browser.registry.lock().unwrap().sessions.is_empty());
+    daemon.abort();
+    let _ = daemon.await;
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn browser_dispatch_targets_verified_workspaces_and_does_not_retarget_stale_commands() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = calls.clone();
+    crate::host::native_parent::tests::REQUEST.scope(Box::new(move |method, params| {
+        captured.lock().unwrap().push((method.to_owned(), params.clone()));
+        Ok(if method == "browser.probe" {
+            json!({"available":true, "target":"witness:1", "registration":"guest", "url":"https://example.test/"})
+        } else {
+            json!({"url":"https://example.test/", "registration":"guest"})
+        })
+    }), async {
+        let holds = Holds::default();
+        holds.registry.lock().unwrap().put(Uuid::new_v4(), target("verified", "ses_test"), Instant::now(), false).unwrap();
+        let mut tab = tab::Tab::new("ses_test", &holds);
+        let owners = ["verified".into()];
+        let opened = tab.run(&json!({"action":{"type":"tabs.open", "url":"https://example.test/"}}), &owners).await;
+        assert_eq!(opened["type"], "success");
+        let stale = tab.run(&json!({"action":{"type":"snapshot"}, "generation":0}), &owners).await;
+        assert_eq!(stale["code"], "document_changed");
+        let wrong_tab = tab.run(&json!({"action":{"type":"navigate", "tabID":"retired", "url":"https://example.test/"}}), &owners).await;
+        assert_eq!(wrong_tab["type"], "failure");
+        let unsafe_url = tab.run(&json!({"action":{"type":"tabs.open", "url":"https://user:password@example.test/"}}), &owners).await;
+        assert_eq!(unsafe_url["code"], "unsupported");
+    }).await;
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|(_, params)| params["workspaceIDs"] == json!(["verified"])));
+    let executes: Vec<_> = calls.iter().filter(|(method, _)| method == "browser.execute").collect();
+    assert_eq!(executes.len(), 1);
+    assert_eq!(
+        executes[0].1,
+        json!({"sessionID":"ses_test","workspaceIDs":["verified"],"command":{"action":"open","url":"https://example.test/"}})
+    );
+}
+
+#[tokio::test]
+async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-secondary-window");
+    let app = app(&dir, addr.port(), addr);
+    app.native_browser.fixture_host.store(true, Ordering::Relaxed);
+    let stop = CancellationToken::new();
+    let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
+    let sweep = tokio::spawn(Holds::run(app.clone(), stop.clone()));
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
+    let lease = |id| format!("http://{addr}{PREFIX}{id}");
+    let first = lease(Uuid::new_v4());
+    let second = lease(Uuid::new_v4());
+    for (hold, workspace) in [(&first, "first"), (&second, "second")] {
+        assert_eq!(
+            http.put(hold)
+                .header(channel::HEADER, "1")
+                .json(&json!({"workspaceId":workspace,"sessionId":"ses_test"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            Status::NO_CONTENT,
+        );
+    }
+    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
+    let channel_address = format!("{second}/channel");
+    let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
+    let view = async {
+        for expected in ["browser.probe", "browser.execute"] {
+            let request: Value = http.get(&channel_address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], expected);
+            assert_eq!(request["params"]["workspaceIDs"], json!(["second"]));
+            let value = if expected == "browser.probe" {
+                ready.clone()
+            } else {
+                assert_eq!(request["params"]["target"], "secondary:1");
+                json!({"snapshot":"- heading \"Secondary\"","url":"https://example.test/"})
+            };
+            assert_eq!(
+                http.post(&channel_address)
+                    .json(&json!({"id":request["id"], "reply":{"type":"ok","value":value}}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                Status::NO_CONTENT,
+            );
+        }
+    };
+    let run = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        tab.run(&json!({"action":{"type":"snapshot"}}), &["second".into()]).await
+    };
+    let (_, outcome) = tokio::join!(view, run);
+    assert_eq!(outcome["result"]["value"]["content"], "- heading \"Secondary\"");
+    assert_eq!(http.delete(second).send().await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(http.get(channel_address).send().await.unwrap().status(), Status::NOT_FOUND);
+    stop.cancel();
+    sweep.await.unwrap();
+    server.await.unwrap().unwrap();
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn helpers_match_opencode_check_state_url_glob_and_key_refusal_rules() {
+    assert_eq!(tab::check_state(r#"- checkbox "Accept [e1] checked" [e1] unchecked"#, "e1"), Some("unchecked"));
+    assert_eq!(tab::check_state(r#"- checkbox "Terms" [e2] checked"#, "e2"), Some("checked"));
+    assert_eq!(tab::check_state(r#"- checkbox "Partial" [e3] checked=mixed"#, "e3"), Some("checked=mixed"));
+    assert_eq!(tab::check_state(r#"- button "Submit" [e4]"#, "e4"), None);
+
+    assert!(tab::matches_url("https://app.example.test/dashboard/1", "dashboard"));
+    assert!(tab::matches_url("https://app.example.test/dashboard/1", "**/dashboard/*"));
+    assert!(!tab::matches_url("https://app.example.test/settings", "**/dashboard/*"));
+
+    for blocked in
+        ["Control+C", "Meta+v", "Mod+x", "Shift+Insert", "Ctrl+Insert", "Shift+Delete", "Shift+F10", "ContextMenu"]
+    {
+        assert!(tab::key_refusal(blocked).is_some(), "expected refusal for {blocked}");
+    }
+    for allowed in ["Enter", "Shift+Tab", "Control+K", "ArrowDown", "Escape"] {
+        assert!(tab::key_refusal(allowed).is_none(), "unexpected refusal for {allowed}");
+    }
+}
+
+#[tokio::test]
+async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contract() {
+    let executed = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let log = executed.clone();
+    let checked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let checked_flag = checked.clone();
+    let probe_url = Arc::new(Mutex::new(String::from("https://example.test/start")));
+    let url_cell = probe_url.clone();
+    let witness = Arc::new(Mutex::new(String::from("witness:1")));
+    let witness_cell = witness.clone();
+
+    crate::host::native_parent::tests::REQUEST.scope(
+        Box::new(move |method, params| {
+            if method == "browser.probe" {
+                return Ok(json!({
+                    "available": true,
+                    "target": *witness_cell.lock().unwrap(),
+                    "registration": "guest",
+                    "url": *url_cell.lock().unwrap(),
+                    "title": "Example",
+                    "loading": false,
+                    "canGoBack": true,
+                    "canGoForward": false,
+                }));
+            }
+            let cmd = params["command"].clone();
+            log.lock().unwrap().push(cmd.clone());
+            match cmd["action"].as_str().unwrap_or("") {
+                "click" if cmd["ref"] == "e_stale" => Err("Unknown or stale ref in this preview".into()),
+                "click" if cmd["ref"] == "e_link" => {
+                    *url_cell.lock().unwrap() = "https://example.test/next".into();
+                    *witness_cell.lock().unwrap() = "witness:2".into();
+                    Ok(json!({ "url": "https://example.test/start", "pageChanged": true }))
+                }
+                "click" if cmd["ref"] == "e_box" => {
+                    checked_flag.store(true, Ordering::Relaxed);
+                    Ok(json!({ "url": *url_cell.lock().unwrap() }))
+                }
+                "snapshot" if cmd["ref"] == "e_box" => {
+                    let state = if checked_flag.load(Ordering::Relaxed) { "checked" } else { "unchecked" };
+                    Ok(json!({ "snapshot": format!(r#"- checkbox "Agree" [e_box] {state}"#), "url": *url_cell.lock().unwrap() }))
+                }
+                "checked" if cmd["ref"] == "e_box" => {
+                    Ok(json!({ "checked": checked_flag.load(Ordering::Relaxed), "url": *url_cell.lock().unwrap() }))
+                }
+                "hover" | "drag" | "type" | "select" | "scroll" | "press" => {
+                    Ok(json!({ "url": *url_cell.lock().unwrap() }))
+                }
+                "back" | "forward" | "reload" => {
+                    Ok(json!({ "url": *url_cell.lock().unwrap(), "registration": "guest", "target": *witness_cell.lock().unwrap() }))
+                }
+                "screenshot" => {
+                    Ok(json!({ "image": { "mime": "image/png", "data": "iVBORw0KGgo=" }, "url": *url_cell.lock().unwrap() }))
+                }
+                "wait" => {
+                    if cmd["text"] == "missing" {
+                        Err("\"missing\" did not appear within 50 ms".into())
+                    } else {
+                        Ok(json!({ "found": true, "waitedMs": 1, "url": *url_cell.lock().unwrap() }))
+                    }
+                }
+                "diagnostics" => Ok(json!({
+                    "epoch": "1:1",
+                    "events": [
+                        {
+                            "method": "Runtime.consoleAPICalled",
+                            "params": { "executionContextId": 1, "type": "warning", "args": [{ "value": "heads up" }] }
+                        },
+                        {
+                            "method": "Network.requestWillBeSent",
+                            "params": {
+                                "requestId": "req1",
+                                "timestamp": 1.0,
+                                "wallTime": 100.0,
+                                "type": "Fetch",
+                                "request": { "url": "https://example.test/api/data", "method": "GET", "headers": { "Authorization": "Bearer secret" } }
+                            }
+                        },
+                        {
+                            "method": "Network.responseReceived",
+                            "params": {
+                                "requestId": "req1",
+                                "response": { "status": 200, "mimeType": "application/json", "headers": { "Content-Type": "application/json" } }
+                            }
+                        },
+                        {
+                            "method": "Network.loadingFinished",
+                            "params": { "requestId": "req1", "timestamp": 1.05 }
+                        }
+                    ],
+                    "next": 4,
+                    "lost": { "messages": 0, "requests": 0 },
+                    "lostRequests": [],
+                    "more": false,
+                    "contexts": [{ "id": 1, "page": true }],
+                })),
+                "response-body" => Ok(json!({ "body": "{\"ok\":true}", "base64Encoded": false })),
+                other => Err(format!("unexpected test action {other}")),
+            }
+        }),
+        async {
+            let holds = Holds::default();
+            holds.registry.lock().unwrap().put(Uuid::new_v4(), target("verified", "ses_test"), Instant::now(), false).unwrap();
+            let mut tab = tab::Tab::new("ses_test", &holds);
+            let owners = ["verified".into()];
+
+            // Check & fill_form
+            let res = tab.run(&json!({"action":{"type":"check","ref":"@e_box","checked":true}}), &owners).await;
+            assert_eq!(res["type"], "success");
+            assert!(checked.load(Ordering::Relaxed));
+
+            let form = tab.run(&json!({"action":{"type":"fill_form","fields":[
+                {"type":"text","ref":"e1","value":"Alice"},
+                {"type":"select","ref":"e2","values":["opt1"]},
+                {"type":"check","ref":"e_box","checked":true}
+            ]}}), &owners).await;
+            assert_eq!(form["type"], "success");
+
+            // Interactive actions: hover, drag, fill, select, scroll, press, back, reload
+            for action in [
+                json!({"type":"hover","ref":"@e1"}),
+                json!({"type":"drag","from":"e1","to":"e2"}),
+                json!({"type":"fill","ref":"e1","text":"hi"}),
+                json!({"type":"select","ref":"e2","values":["a"]}),
+                json!({"type":"scroll","deltaX":0,"deltaY":120}),
+                json!({"type":"press","key":"Enter"}),
+                json!({"type":"back"}),
+                json!({"type":"reload"}),
+            ] {
+                let out = tab.run(&json!({"action": action}), &owners).await;
+                assert_eq!(out["type"], "success", "failed action {action}: {out}");
+            }
+
+            // Screenshot
+            let shot = tab.run(&json!({"action":{"type":"screenshot"}}), &owners).await;
+            assert_eq!(shot["type"], "success");
+            assert_eq!(shot["result"]["files"][0]["mime"], "image/png");
+
+            // Clipboard shortcut refusal
+            let refused = tab.run(&json!({"action":{"type":"press","key":"Control+C"}}), &owners).await;
+            assert_eq!(refused["code"], "operation_failed");
+
+            // Stale ref -> stale_ref
+            let stale = tab.run(&json!({"action":{"type":"click","ref":"e_stale"}}), &owners).await;
+            assert_eq!(stale["code"], "stale_ref");
+
+            // Unhonored option -> unsupported
+            let right_click = tab.run(&json!({"action":{"type":"click","ref":"e1","button":"right"}}), &owners).await;
+            assert_eq!(right_click["code"], "unsupported");
+
+            // Wait conditions: url, load, text, condition_unmet
+            assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"load","timeoutMs":50}}), &owners).await["type"], "success");
+            assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"url","url":"**/start","timeoutMs":50}}), &owners).await["type"], "success");
+            assert_eq!(tab.run(&json!({"action":{"type":"wait","condition":"text","text":"ready","timeoutMs":50}}), &owners).await["type"], "success");
+            let unmet = tab.run(&json!({"action":{"type":"wait","condition":"text","text":"missing","timeoutMs":50}}), &owners).await;
+            assert_eq!(unmet["code"], "condition_unmet");
+
+            // Console & Network diagnostics
+            let cons = tab.run(&json!({"action":{"type":"console","level":"warning","limit":10}}), &owners).await;
+            assert_eq!(cons["type"], "success");
+            assert_eq!(cons["result"]["value"]["messages"][0]["text"], "heads up");
+
+            let net = tab.run(&json!({"action":{"type":"network.list","urlContains":"/api/"}}), &owners).await;
+            assert_eq!(net["type"], "success");
+            let req_id = net["result"]["value"]["requests"][0]["id"].as_str().unwrap().to_owned();
+            let detail = tab.run(&json!({"action":{"type":"network.get","id":req_id,"includeResponseBody":true}}), &owners).await;
+            assert_eq!(detail["type"], "success");
+            assert_eq!(detail["result"]["value"]["responseBody"]["text"], "{\"ok\":true}");
+
+            // Click following a link (#1762) succeeds and returns updated tab URL
+            let followed = tab.run(&json!({"action":{"type":"click","ref":"e_link"}}), &owners).await;
+            assert_eq!(followed["type"], "success");
+            assert_eq!(followed["result"]["value"]["url"], "https://example.test/next");
+
+            // Stale generation fails with document_changed
+            let wrong_gen = tab.run(&json!({"action":{"type":"hover","ref":"e1"},"generation":1}), &owners).await;
+            assert_eq!(wrong_gen["code"], "document_changed");
+        },
+    )
+    .await;
+}
+
+#[test]
+fn key_refusal_blocks_mod_insert_and_clipboard_chords() {
+    for refused in [
+        "Mod+Insert",
+        "Control+Insert",
+        "Ctrl+Insert",
+        "Shift+Insert",
+        "Mod+C",
+        "Control+V",
+        "Meta+X",
+        "Shift+Delete",
+        "Shift+F10",
+        "ContextMenu",
+    ] {
+        assert!(tab::key_refusal(refused).is_some(), "expected {refused} to be refused");
+    }
+    for allowed in ["Enter", "Insert", "Mod+K", "Shift+Tab", "ArrowDown"] {
+        assert!(tab::key_refusal(allowed).is_none(), "expected {allowed} to be allowed");
+    }
+}
+
+#[tokio::test]
+async fn same_url_open_and_navigate_advance_generation_and_missing_params_fail_operation() {
+    let checked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let checked_flag = checked.clone();
+    crate::host::native_parent::tests::REQUEST
+        .scope(
+            Box::new(move |method, params| {
+                if method == "browser.probe" {
+                    return Ok(json!({
+                        "available": true,
+                        "target": "witness:1",
+                        "registration": "guest",
+                        "loading": false,
+                        "url": "https://example.test/same",
+                        "title": "Same"
+                    }));
+                }
+                let cmd = &params["command"];
+                match cmd["action"].as_str().unwrap_or("") {
+                    "open" | "navigate" => Ok(json!({
+                        "url": "https://example.test/same",
+                        "registration": "guest",
+                        "target": "witness:1"
+                    })),
+                    "snapshot" => {
+                        let attr = if checked_flag.load(Ordering::Relaxed) { "checked" } else { "unchecked" };
+                        Ok(json!({ "snapshot": format!("- checkbox \"Agree\" [e_box] {attr}"), "url": "https://example.test/same" }))
+                    }
+                    "checked" => {
+                        Ok(json!({ "checked": checked_flag.load(Ordering::Relaxed), "url": "https://example.test/same" }))
+                    }
+                    "click" => {
+                        checked_flag.fetch_xor(true, Ordering::Relaxed);
+                        Ok(json!({ "url": "https://example.test/same" }))
+                    }
+                    other => Err(format!("unexpected test action {other}")),
+                }
+            }),
+            async {
+                let holds = Holds::default();
+                holds.registry.lock().unwrap().put(Uuid::new_v4(), target("verified", "ses_test"), Instant::now(), false).unwrap();
+                let mut tab = tab::Tab::new("ses_test", &holds);
+                let owners = ["verified".into()];
+
+                let first = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(first["type"], "success");
+                let gen1 = first["result"]["value"]["generation"].as_u64().unwrap();
+
+                // Re-opening the same URL must still advance generation.
+                let second = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(second["type"], "success");
+                let gen2 = second["result"]["value"]["generation"].as_u64().unwrap();
+                assert!(gen2 > gen1, "expected same-URL tabs.open to advance generation: {gen1} -> {gen2}");
+
+                // Same-URL navigate must also advance generation.
+                let third = tab.run(&json!({"action":{"type":"navigate","url":"https://example.test/same"}}), &owners).await;
+                assert_eq!(third["type"], "success");
+                let gen3 = third["result"]["value"]["generation"].as_u64().unwrap();
+                assert!(gen3 > gen2, "expected same-URL navigate to advance generation: {gen2} -> {gen3}");
+
+                // Missing `checked` defaults to false (unchecking the currently checked box).
+                let unchecked = tab.run(&json!({"action":{"type":"check","ref":"e_box"}}), &owners).await;
+                assert_eq!(unchecked["type"], "success");
+                assert!(!checked.load(Ordering::Relaxed));
+
+                // Missing required parameters return operation_failed (not unsupported).
+                for invalid in [
+                    json!({"type":"click"}),
+                    json!({"type":"hover"}),
+                    json!({"type":"fill","ref":"e1"}),
+                    json!({"type":"select","ref":"e1"}),
+                    json!({"type":"drag","from":"e1"}),
+                    json!({"type":"find"}),
+                ] {
+                    let res = tab.run(&json!({"action": invalid}), &owners).await;
+                    assert_eq!(res["code"], "operation_failed", "expected operation_failed for {invalid}: {res}");
+                }
+            },
+        )
+        .await;
+}

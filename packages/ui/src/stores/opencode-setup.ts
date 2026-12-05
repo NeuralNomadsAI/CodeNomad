@@ -1,6 +1,8 @@
 import { createSignal, type Accessor } from "solid-js"
 import type { OpenCodeUpdateStatus } from "../../../server/src/api-types"
 import { serverApi, type ServerApi } from "../lib/api-client"
+import { hostDeclares } from "../lib/server-meta"
+import { hostSupports } from "../lib/backend-capabilities"
 
 export type OpenCodeSetupApi = Pick<
   ServerApi,
@@ -33,6 +35,8 @@ export interface OpenCodeSetupController {
 }
 
 interface OpenCodeSetupControllerOptions {
+  /** False when the backend has no OpenCode administration routes: no setup status to show. */
+  available?: () => Promise<boolean>
   onPresentation?: () => void
   onGenerationChange?: () => void
   canContinue?: () => boolean
@@ -92,6 +96,7 @@ export function createOpenCodeSetupController(
       do {
         request.again = false
         try {
+          if (controllerOptions.available && !await controllerOptions.available()) return
           const api = getApi()
           if (!api) throw new Error("OpenCode backend unavailable")
           // Only the explicit Check action asks the server to re-probe installations.
@@ -230,6 +235,7 @@ function takeWorkspaceResume() {
 }
 
 export const localOpenCodeSetup = createOpenCodeSetupController(() => serverApi, {
+  available: () => hostDeclares("opencode-admin"),
   onPresentation: () => { presentation++ },
   onGenerationChange: () => { localGeneration++ },
   canContinue: canContinueOpenCodeSetup,
@@ -289,7 +295,7 @@ export function openAutomaticOpenCodeSetup(): () => void {
 }
 
 export function reportOpenCodeSetupRequired() {
-  if (openCodeSetupBusy() || notifiedGeneration === localGeneration) return
+  if (openCodeSetupBusy() || notifiedGeneration === localGeneration || !hostSupports("opencode-admin")) return
   notifiedGeneration = localGeneration
   openOpenCodeSetup()
 }

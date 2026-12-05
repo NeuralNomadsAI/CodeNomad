@@ -1,6 +1,6 @@
 # Conversations
 
-Les messages affichent du Markdown, du code, des diffs et les images de résultats d’outils prises en charge. Un patch portant sur plusieurs fichiers affiche les changements par fichier dans la limite d’affichage ; la copie de la sortie de l’outil inclut tous les fichiers. **Contenu des messages** change la visibilité sans supprimer les parties enregistrées ; [Historique](history.md#operation-reference) distingue les commandes d’affichage du nettoyage.
+Les messages affichent du Markdown, des formules mathématiques LaTeX en Unicode, du code, des diffs et les images de résultats d’outils prises en charge. Les formules LaTeX en ligne (`$...$`, `\(...\)`) et en bloc (`$$...$$`, `\[...\]`) s’affichent en typographie Unicode lisible sans toucher aux montants monétaires, aux variables shell ni au code. Un patch portant sur plusieurs fichiers affiche les changements par fichier dans la limite d’affichage ; la copie de la sortie de l’outil inclut tous les fichiers. **Contenu des messages** change la visibilité sans supprimer les parties enregistrées ; [Historique](history.md#operation-reference) distingue les commandes d’affichage du nettoyage.
 
 Les en-têtes de raisonnement et d’outils indiquent la durée de chaque étape, comptée en direct pendant son exécution ; les durées inférieures à une seconde ne sont pas affichées. Lorsque **Tokens** est affiché dans **Contenu des messages** (le préréglage **Tout** l’affiche), chaque message d’agent se termine par une seule ligne de tokens et de coût après son texte final. Cette ligne additionne le message et les messages contenant les outils et raisonnements que couvre son action **Supprimer les outils et raisonnements de cette réponse**, dans la transcription chargée ; dépliez-la pour les comptes de raisonnement et de cache.
 
@@ -43,11 +43,15 @@ Ouvrez la recherche de sessions et choisissez **Sessions archivées** ou **Toute
 2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut.
 3. Envoyez le prochain prompt et vérifiez les métadonnées agent/modèle de la réponse pour diagnostiquer un résultat.
 
-Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les infobulles des sélecteurs indiquent leurs raccourcis.
+Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les profils de sous-agent portent un badge **sous-agent** dans le sélecteur d’agent et le sélecteur `@`. Les infobulles des sélecteurs indiquent leurs raccourcis.
 
 Ces choix d’exécution concernent les envois suivants, pas les réponses antérieures. Lire un ancien passage dans la chronologie ne remplace pas les choix actuels de la zone de saisie par les métadonnées historiques. La visibilité des modèles, les favoris et les connexions fournisseurs se gèrent dans [Fournisseurs](providers.md).
 
 ## Brouillons et pièces jointes {#drafts-attachments}
+
+Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
+
+Survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.
 
 1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.
 2. Choisissez **Joindre un fichier…** dans le menu **Plus d'actions** de la zone de saisie, ou déposez ou collez, pour des fichiers de cet appareil ; ou tapez `@` pour sélectionner des fichiers du projet, agents ou compétences.
@@ -79,7 +83,7 @@ Les brouillons sont un état de travail côté client, pas des messages natifs p
 ## Commandes et mode shell {#commands-shell}
 
 1. Tapez `/` et sélectionnez une commande personnalisée découverte, puis fournissez ses arguments.
-2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide pour entrer en **Mode shell**.
+2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide — ou pendant la lecture de la conversation avec une zone de saisie vide — pour lui donner le focus et entrer en **Mode shell**.
 3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
 
 Seuls les noms de commandes slash connus passent par le chemin des commandes personnalisées ; un `/text` inconnu est un prompt ordinaire. Les pièces jointes fichier/image ne sont pas envoyées par ce chemin et restent disponibles pour un prompt ultérieur ; le texte collé utilisé dans les arguments est résolu dans ceux-ci.
@@ -107,7 +111,7 @@ Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce
 
 C’est une demande au modèle distincte utilisant le contexte de la session. Elle n’exécute pas de boucle d’outils, n’effectue pas d’actions et n’ajoute pas sa question/réponse à la conversation. Les pièces jointes fichier/image restent dans la zone de saisie ; le texte collé utilisé dans la question est inclus comme texte.
 
-Fermer annule la demande annexe en attente sans interrompre la session principale. Quitter la conversation active efface cette fenêtre éphémère ; copiez d’abord ce dont vous avez besoin.
+La fenêtre de question annexe flotte en superposition non modale sur la conversation sans déplacer la zone de saisie ; appuyez sur **Échap** pour la fermer, puis envoyez à nouveau `/btw` pour rouvrir la dernière réponse sans nouvelle requête au modèle. Fermer annule une demande annexe en attente sans interrompre la session principale. Quitter la conversation active efface cette fenêtre éphémère ; copiez d’abord ce dont vous avez besoin.
 
 ## Continuer jusqu’à un objectif avec /goal {#goal}
 
@@ -127,6 +131,8 @@ Seules les automations appartenant à la conversation active s’affichent. La s
 
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
+L’annulation place le texte d’origine dans le composeur s’il est vide. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
+
 1. Sur un message, choisissez **Bifurquer après ce message** pour créer une conversation après ce point sans remplacer l’originale.
 2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** et **Rétablir le dernier message** pour l’annulation en cours. Annuler est désactivé sans message utilisateur annulable ; Rétablir est désactivé sans annulation en cours.
 3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
@@ -134,3 +140,5 @@ Seules les automations appartenant à la conversation active s’affichent. La s
 La bifurcation copie le contexte de conversation jusqu’au point sélectionné ; elle ne crée pas de worktree Git et n’isole pas les fichiers. Le retour en arrière n’est pas une simple navigation. Vérifiez les effets sur les fichiers et la limite d’annulation avant de continuer ; utilisez une bifurcation pour une discussion alternative sans réécrire le parcours initial.
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
+
+Une coupure du flux d’événements laisse l’envoi disponible dans la conversation ouverte. Un envoi refusé conserve le brouillon intact avec l’erreur ; un prompt sans confirmation reste bloqué jusqu’à son accusé ou la réconciliation de l’historique, une commande slash sans confirmation reste bloquée jusqu’à son accusé, et la reconnexion ne renvoie jamais ni l’un ni l’autre.

@@ -5,7 +5,7 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.
-2. Choose **Start Remote Control**. Wait for **Ready for remote connections**; first use may take time to provision the tunnel identity and certificate.
+2. Choose **Start Remote Control**. Wait for **Ready for remote connections**; first use may take time to provision the tunnel identity and certificate. Choose **Stop Remote Control** while **Connecting…** is shown to cancel startup.
 3. Under **Connect another device**, scan the QR code or choose **Copy link**, then open that one-use link on the intended device.
 4. Keep the paired browser's site data. Reopen the tunnel address to reconnect while the backend is running.
 

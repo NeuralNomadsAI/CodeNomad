@@ -1,0 +1,1334 @@
+//! Paired remote devices: one-time pairing links, the device registry under the data
+//! folder and the HTTPS pairing exchange that binds a device cookie.
+use crate::{
+    Shared,
+    auth::tls::{self, Channel, write_private},
+    shared::panic_guard::Lock,
+};
+use axum::{
+    Extension, Json,
+    body::Bytes,
+    extract::{Path as RoutePath, Request, State},
+    http::{StatusCode as Status, header},
+    response::{Html, IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+pub const COOKIE: &str = "__Host-codenomad_device";
+pub fn clear_cookie() -> String {
+    format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+}
+const INVALID: &str = "This pairing link is invalid, already used or expired";
+type Fail = Box<dyn std::error::Error>;
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Device {
+    id: Uuid,
+    name: String,
+    token_hash: String,
+    created_at: String,
+    last_seen_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    push_epoch: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    server: bool,
+}
+impl Device {
+    fn public(&self) -> Value {
+        let mut r = json!({"id":self.id,"name":self.name,"createdAt":self.created_at,"lastSeenAt":self.last_seen_at});
+        if let Some(origin) = &self.origin {
+            r["origin"] = json!(origin);
+        }
+        r
+    }
+    fn live(&self) -> bool {
+        DateTime::parse_from_rfc3339(&self.last_seen_at)
+            .is_ok_and(|t| t.timestamp_millis() + 30 * 86400000 > Utc::now().timestamp_millis())
+    }
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Document {
+    version: u8,
+    route: String,
+    devices: Vec<Device>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tunnel_push_epoch: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previews: Option<bool>,
+}
+struct Pairing {
+    hash: [u8; 32],
+    until: Instant,
+    origin: Option<String>,
+    id: Option<Uuid>,
+}
+pub struct Devices {
+    file: PathBuf,
+    doc: Document,
+    persisted: bool,
+    pairing: Option<Pairing>,
+    pub origin: String,
+    pub origins: Vec<String>,
+    pub ingress: bool,
+    pub disabled_by_admin: bool,
+    pub revocation_locked: bool,
+    pending_revocations: HashMap<Uuid, Value>,
+    tokens: HashMap<Uuid, (bool, CancellationToken)>,
+    written: HashMap<Uuid, Instant>,
+    failures: u32,
+    reset: Instant,
+    persist_gate: Arc<tokio::sync::Mutex<()>>,
+}
+fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
+    let mut b = [0; N];
+    getrandom::fill(&mut b).map_err(|_| "Random source unavailable")?;
+    Ok(b)
+}
+fn hash(s: &str) -> [u8; 32] {
+    Sha256::digest(s.as_bytes()).into()
+}
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
+pub fn direct_origin(origin: &str) -> bool {
+    reqwest::Url::parse(origin).is_ok_and(|url|url.scheme()=="https" && url.host_str().is_some_and(|host| {
+            let host=host.trim_matches(['[',']']).to_ascii_lowercase();
+            !host.starts_with("0.") && host.parse::<std::net::IpAddr>().map_or_else(|_|host!="localhost"&&!host.ends_with(".localhost"),
+                |ip| !ip.is_unspecified()&&!ip.is_loopback()&&!matches!(ip,std::net::IpAddr::V6(v) if v.to_ipv4_mapped().is_some_and(|v|v.is_loopback()||v.is_unspecified())))
+        }))
+}
+/// The reference's `remote-control-devices.json` in the private data folder, shared with it: a device
+/// paired by either server is admitted, and revoked, by both. An earlier `devices/` copy moves there once.
+pub fn open(data: &Path, tls: Option<&tls::Listener>) -> Result<Arc<Lock<Devices>>, Fail> {
+    let file = data.join("remote-control-devices.json");
+    let earlier = data.join("devices").join("remote-control-devices.json");
+    if !file.exists() && earlier.is_file() {
+        fs::rename(&earlier, &file)?;
+    }
+    let (origin, origins, ingress) = match tls {
+        Some(tls) => (tls.origin.clone(), tls.direct_origins.clone(), tls.ingress),
+        None => (String::new(), Vec::new(), false),
+    };
+    Ok(Arc::new(Lock::new(Devices::open(file, origin, origins, ingress)?)))
+}
+
+#[cfg(test)]
+pub(crate) fn open_for_test(data: &Path, origin: String, origins: Vec<String>) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
+        Devices::open_with_policy(data.join("remote-control-devices.json"), origin, origins, false, false).unwrap(),
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn open_for_test_with_policy(
+    data: &Path,
+    origin: String,
+    origins: Vec<String>,
+    disabled_by_admin: bool,
+) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
+        Devices::open_with_policy(data.join("remote-control-devices.json"), origin, origins, false, disabled_by_admin)
+            .unwrap(),
+    ))
+}
+#[cfg(test)]
+pub(crate) fn open_ingress_for_test(data: &Path, origin: String) -> Arc<Lock<Devices>> {
+    Arc::new(Lock::new(
+        Devices::open(data.join("remote-control-devices.json"), origin.clone(), vec![origin], true).unwrap(),
+    ))
+}
+/// Expired pairings and sessions leave the registry within 250 ms.
+pub async fn sweep(app: Shared, stop: CancellationToken) {
+    loop {
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+        }
+        if let Some(devices) = &app.devices {
+            devices.lock().unwrap().prune();
+        }
+    }
+}
+impl Devices {
+    pub fn is_paired(&self, id: Uuid, origin: Option<&str>) -> bool {
+        !self.disabled_by_admin
+            && !self.revocation_locked
+            && self.doc.devices.iter().any(|d| d.id == id && d.origin.as_deref() == origin && d.live())
+    }
+    pub(crate) fn is_authorized(&self, id: Uuid, tunnel_active: bool) -> bool {
+        if self.disabled_by_admin || self.revocation_locked {
+            return false;
+        }
+        self.doc.devices.iter().any(|d| {
+            d.id == id
+                && d.live()
+                && match d.origin.as_deref() {
+                    None => tunnel_active || self.ingress,
+                    Some(origin) => self.origins.iter().any(|o| o == origin) && direct_origin(origin),
+                }
+        })
+    }
+    /// Registry setting: previews are enabled by default unless explicitly turned off.
+    pub fn previews_allowed(&self) -> bool {
+        self.doc.previews != Some(false)
+    }
+    /// Effective remote preview admission, respecting administrator disable and revocation lock.
+    pub fn previews_allowed_for_remote(&self) -> bool {
+        !self.disabled_by_admin && !self.revocation_locked && self.previews_allowed()
+    }
+    pub fn starts_on_launch(&self) -> bool {
+        self.doc.enabled == Some(true)
+    }
+    pub fn is_persisted(&self) -> bool {
+        self.persisted && self.pending_revocations.is_empty()
+    }
+    pub fn paired_count(&self) -> usize {
+        self.doc.devices.iter().filter(|d| d.live()).count()
+    }
+    /// Cancels an unused tunnel code; a direct HTTPS code is independent of the tunnel.
+    pub fn cancel_tunnel_pairing(&mut self) {
+        if self.pairing.as_ref().is_some_and(|p| p.origin.is_none()) {
+            self.pairing = None;
+        }
+    }
+    pub fn issue_tunnel(&mut self, base_url: &str) -> Result<Value, Fail> {
+        self.issue_with_base(None, base_url)
+    }
+    pub(crate) fn tunnel_pairing_id(&self) -> Option<Uuid> {
+        let pairing = self.pairing.as_ref()?;
+        (pairing.origin.is_none() && pairing.until > Instant::now()).then_some(pairing.id).flatten()
+    }
+    fn open(file: PathBuf, origin: String, origins: Vec<String>, ingress: bool) -> Result<Self, Fail> {
+        let disabled_by_admin = match crate::config::remote_control().trim().to_ascii_lowercase().as_str() {
+            "" => false,
+            "disabled" => true,
+            _ => return Err("Unknown remote control policy".into()),
+        };
+        Self::open_with_policy(file, origin, origins, ingress, disabled_by_admin)
+    }
+    fn open_with_policy(
+        file: PathBuf,
+        origin: String,
+        origins: Vec<String>,
+        ingress: bool,
+        disabled_by_admin: bool,
+    ) -> Result<Self, Fail> {
+        let (doc, persisted) = match fs::File::open(&file) {
+            Ok(f) => {
+                let mut data = Vec::new();
+                f.take(65537).read_to_end(&mut data)?;
+                if data.len() > 65536 {
+                    return Err("Device registry exceeds limit".into());
+                }
+                (serde_json::from_slice(&data)?, true)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => (
+                Document { version: 1, route: format!("codenomad-{}", hex(&entropy::<6>()?)), ..Default::default() },
+                false,
+            ),
+            Err(e) => return Err(e.into()),
+        };
+        if doc.version != 1
+            || doc.devices.len() > 32
+            || doc.route.is_empty()
+            || doc.route.len() > 63
+            || !doc.route.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || doc.devices.iter().any(|d| {
+                d.token_hash.len() != 64
+                    || !d.token_hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    || DateTime::parse_from_rfc3339(&d.last_seen_at).is_err()
+                    || DateTime::parse_from_rfc3339(&d.created_at).is_err()
+                    || d.name.is_empty()
+                    || d.name.encode_utf16().count() > 80
+            })
+        {
+            return Err("Invalid device registry; left unchanged".into());
+        }
+        Ok(Self::new(file, doc, persisted, origin, origins, ingress, disabled_by_admin))
+    }
+    fn new(
+        file: PathBuf,
+        doc: Document,
+        persisted: bool,
+        origin: String,
+        origins: Vec<String>,
+        ingress: bool,
+        disabled_by_admin: bool,
+    ) -> Self {
+        let (tokens, written, reset) = (HashMap::new(), HashMap::new(), Instant::now());
+        Self {
+            file,
+            doc,
+            persisted,
+            pairing: None,
+            origin,
+            origins,
+            ingress,
+            disabled_by_admin,
+            revocation_locked: false,
+            pending_revocations: HashMap::new(),
+            tokens,
+            written,
+            failures: 0,
+            reset,
+            persist_gate: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+    fn valid_doc(doc: &Document) -> bool {
+        doc.version == 1
+            && doc.devices.len() <= 32
+            && !doc.route.is_empty()
+            && doc.route.len() <= 63
+            && doc.route.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && doc.devices.iter().all(|d| {
+                d.token_hash.len() == 64
+                    && d.token_hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    && DateTime::parse_from_rfc3339(&d.last_seen_at).is_ok()
+                    && DateTime::parse_from_rfc3339(&d.created_at).is_ok()
+                    && !d.name.is_empty()
+                    && d.name.encode_utf16().count() <= 80
+            })
+    }
+    fn read_disk(file: &Path) -> Result<Option<Document>, Fail> {
+        match fs::File::open(file) {
+            Ok(f) => {
+                let mut data = Vec::new();
+                f.take(65537).read_to_end(&mut data)?;
+                if data.len() > 65536 {
+                    return Err("Device registry exceeds limit".into());
+                }
+                let doc: Document = serde_json::from_slice(&data)?;
+                if !Self::valid_doc(&doc) {
+                    return Err("Invalid device registry; left unchanged".into());
+                }
+                Ok(Some(doc))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    fn apply_persisted_doc(&mut self, mut doc: Document, flushed_revocations: &HashSet<Uuid>, mark_persisted: bool) {
+        if mark_persisted {
+            self.persisted = true;
+            if !flushed_revocations.is_empty() {
+                self.pending_revocations.retain(|id, _| !flushed_revocations.contains(id));
+            }
+            if self.pending_revocations.is_empty() {
+                self.revocation_locked = false;
+            }
+        }
+        if !self.pending_revocations.is_empty() {
+            doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
+        }
+        self.doc = doc;
+    }
+    #[cfg(test)]
+    fn mutate_persisted<R>(&mut self, update: impl FnOnce(&mut Document) -> R) -> Result<R, Fail> {
+        let _lock = lock_registry_file(&self.file)?;
+        let mut doc = match Self::read_disk(&self.file)? {
+            Some(disk) => disk,
+            None => self.doc.clone(),
+        };
+        if !self.pending_revocations.is_empty() {
+            doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
+        }
+        let result = update(&mut doc);
+        persist_doc(&self.file, &doc)?;
+        self.doc = doc;
+        self.persisted = true;
+        self.pending_revocations.clear();
+        self.revocation_locked = false;
+        Ok(result)
+    }
+    fn drop_principal(&mut self, id: Uuid) {
+        if let Some((_, token)) = self.tokens.remove(&id) {
+            token.cancel();
+        }
+        self.written.remove(&id);
+    }
+    /// Cancels all tunnel device principals without affecting verified direct HTTPS devices.
+    pub fn drop_tunnel_principals(&mut self) {
+        let ids: Vec<Uuid> = self.tokens.iter().filter(|(_, (is_tunnel, _))| *is_tunnel).map(|(id, _)| *id).collect();
+        for id in ids {
+            self.drop_principal(id);
+        }
+    }
+    /// Cancels all device principals (both tunnel and direct HTTPS) on server shutdown.
+    pub fn drop_all_principals(&mut self) {
+        for (_, (_, token)) in self.tokens.drain() {
+            token.cancel();
+        }
+        self.written.clear();
+    }
+    pub fn prune(&mut self) {
+        let expired = self.doc.devices.iter().filter(|d| !d.live()).map(|d| d.id).collect::<Vec<_>>();
+        for id in expired {
+            self.drop_principal(id);
+        }
+    }
+    fn match_token(
+        &mut self,
+        token: &str,
+        origin: Option<&str>,
+        tunnel_active: bool,
+    ) -> Option<(Uuid, bool, String, bool)> {
+        if self.disabled_by_admin || self.revocation_locked || token.len() != 43 {
+            return None;
+        }
+        match origin {
+            None if !(tunnel_active || self.ingress) => return None,
+            Some(origin) if !self.origins.iter().any(|o| o == origin) || !direct_origin(origin) => return None,
+            _ => {}
+        }
+        let hashed = hex(&hash(token));
+        let d = self.doc.devices.iter_mut().find(|d| {
+            bool::from(d.token_hash.as_bytes().ct_eq(hashed.as_bytes())) && d.origin.as_deref() == origin && d.live()
+        })?;
+        let id = d.id;
+        let is_tunnel = d.origin.is_none();
+        let now = crate::now();
+        d.last_seen_at = now.clone();
+        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        Some((id, is_tunnel, now, needs_persist))
+    }
+    fn principal_token(&mut self, id: Uuid, is_tunnel: bool) -> CancellationToken {
+        let entry = self.tokens.entry(id).or_insert_with(|| (is_tunnel, CancellationToken::new()));
+        if entry.1.is_cancelled() {
+            *entry = (is_tunnel, CancellationToken::new());
+        }
+        entry.1.clone()
+    }
+    #[cfg(test)]
+    pub fn authenticate(
+        &mut self,
+        token: &str,
+        origin: Option<&str>,
+        tunnel_active: bool,
+    ) -> Option<(Uuid, CancellationToken)> {
+        let (id, is_tunnel, now, needs_persist) = self.match_token(token, origin, tunnel_active)?;
+        if needs_persist {
+            let still_present = self
+                .mutate_persisted(|doc| {
+                    if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
+                        entry.last_seen_at = now;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .ok()?;
+            if !still_present {
+                self.drop_principal(id);
+                return None;
+            }
+            self.written.insert(id, Instant::now());
+        }
+        Some((id, self.principal_token(id, is_tunnel)))
+    }
+    pub fn is_server_device(&self, id: Uuid) -> bool {
+        self.doc.devices.iter().any(|d| d.id == id && (d.server || d.name.starts_with("CodeNomad ·")))
+    }
+
+    fn issue_with_base(&mut self, origin: Option<String>, base: &str) -> Result<Value, Fail> {
+        let code = URL_SAFE_NO_PAD.encode(entropy::<24>()?);
+        let expires_at =
+            (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let url = format!("{base}/remote-pair#{code}");
+        let id = origin.is_none().then(Uuid::new_v4);
+        self.pairing =
+            Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id });
+        let mut reply = json!({"url":url,"expiresAt":expires_at});
+        if let Some(id) = id {
+            reply["id"] = json!(id);
+        }
+        Ok(reply)
+    }
+    fn prepare_exchange(
+        &mut self,
+        code: &str,
+        name: String,
+        origin: Option<&str>,
+        tunnel_active: bool,
+        server: bool,
+    ) -> Result<Option<(Device, Value, String)>, Fail> {
+        if self.disabled_by_admin || self.revocation_locked {
+            return Ok(None);
+        }
+        match origin {
+            None if !(tunnel_active || self.ingress) => return Ok(None),
+            Some(origin) if !self.origins.iter().any(|o| o == origin) || !direct_origin(origin) => return Ok(None),
+            _ => {}
+        }
+        if !self.pairing.as_ref().is_some_and(|p| {
+            p.origin.as_deref() == origin && p.until > Instant::now() && bool::from(p.hash.ct_eq(&hash(code)))
+        }) {
+            return Ok(None);
+        }
+        self.pairing = None;
+        self.prune();
+        let token = URL_SAFE_NO_PAD.encode(entropy::<32>()?);
+        let now = crate::now();
+        let visible: String = name.chars().filter(|c| !c.is_ascii_control()).collect();
+        let name = String::from_utf16_lossy(&visible.trim().encode_utf16().take(80).collect::<Vec<_>>());
+        let d = Device {
+            id: Uuid::new_v4(),
+            name: if name.is_empty() { "Device".into() } else { name },
+            token_hash: hex(&hash(&token)),
+            created_at: now.clone(),
+            last_seen_at: now,
+            origin: origin.map(str::to_owned),
+            push_epoch: None,
+            server,
+        };
+        let public = d.public();
+        Ok(Some((d, public, token)))
+    }
+    #[cfg(test)]
+    fn exchange(
+        &mut self,
+        code: &str,
+        name: String,
+        origin: Option<&str>,
+        tunnel_active: bool,
+        server: bool,
+    ) -> Result<Option<(Value, String, Option<Uuid>)>, Fail> {
+        let Some((d, public, token)) = self.prepare_exchange(code, name, origin, tunnel_active, server)? else {
+            return Ok(None);
+        };
+        let evicted = self.mutate_persisted(|doc| {
+            doc.devices.retain(Device::live);
+            let evicted = if doc.devices.len() >= 32 {
+                doc.devices.sort_by(|a, b| a.last_seen_at.cmp(&b.last_seen_at));
+                Some(doc.devices.remove(0).id)
+            } else {
+                None
+            };
+            doc.devices.push(d);
+            evicted
+        })?;
+        if let Some(id) = evicted {
+            self.drop_principal(id);
+        }
+        Ok(Some((public, token, evicted)))
+    }
+    fn failure(&mut self) -> Option<u64> {
+        let now = Instant::now();
+        if now >= self.reset {
+            self.failures = 0;
+            self.reset = now + Duration::from_secs(60);
+        }
+        self.failures = self.failures.saturating_add(1);
+        (self.failures > 10).then(|| self.reset.saturating_duration_since(now).as_millis().div_ceil(1000).max(1) as u64)
+    }
+}
+
+fn lock_registry_file(file: &Path) -> Result<fs::File, Fail> {
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let lock_path = file.with_extension("json.lock");
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let lock_file = opts.open(lock_path)?;
+    lock_file.lock()?;
+    Ok(lock_file)
+}
+
+fn persist_doc(file: &Path, doc: &Document) -> Result<(), Fail> {
+    Ok(write_private(file, format!("{}\n", serde_json::to_string_pretty(doc)?).as_bytes())?)
+}
+
+/// Serializes writes across backends and offloads the blocking file lock and disk I/O off Tokio
+/// workers inside a detached task holding an owned `persist_gate` guard so caller cancellation
+/// never releases the gate early or leaves memory out of sync with disk.
+async fn mutate_persisted_async<R, F>(devices: &Arc<Lock<Devices>>, update: F) -> Result<R, String>
+where
+    R: Send + 'static,
+    F: FnOnce(&mut Document) -> R + Send + 'static,
+{
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        let (file, fallback, pending_ids) = {
+            let d = devices.lock().unwrap();
+            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<(Document, R), String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
+                    Some(disk) => disk,
+                    None => fallback,
+                };
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                let result = update(&mut doc);
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok((doc, result))
+            })();
+            (io, res)
+        })
+        .await
+        .map_err(|e| format!("Device registry task failed: {e}"))?;
+        let (doc, result) = outcome?;
+        {
+            let mut d = devices.lock().unwrap();
+            d.apply_persisted_doc(doc, &pending_ids, true);
+        }
+        drop(io);
+        Ok(result)
+    })
+    .await
+    .map_err(|e| format!("Device registry task failed: {e}"))?
+}
+
+pub async fn set_starts_on_launch_async(devices: &Arc<Lock<Devices>>, enabled: bool) -> Result<(), String> {
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        let (file, fallback, persisted, starts_on_launch, pending_ids) = {
+            let d = devices.lock().unwrap();
+            (
+                d.file.clone(),
+                d.doc.clone(),
+                d.persisted,
+                d.starts_on_launch(),
+                d.pending_revocations.keys().copied().collect::<HashSet<_>>(),
+            )
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<Option<(Document, bool)>, String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let disk = Devices::read_disk(&file).map_err(|e| e.to_string())?;
+                if !enabled && disk.is_none() && !persisted && !starts_on_launch {
+                    return Ok(None);
+                }
+                let mut doc = disk.unwrap_or(fallback);
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                if enabled && doc.enabled == Some(true) && persisted && pending_for_task.is_empty() {
+                    return Ok(Some((doc, false)));
+                }
+                doc.enabled = Some(enabled);
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok(Some((doc, true)))
+            })();
+            (io, res)
+        })
+        .await
+        .map_err(|e| format!("Device registry task failed: {e}"))?;
+        let outcome = outcome?;
+        if let Some((doc, wrote)) = outcome {
+            let mut d = devices.lock().unwrap();
+            d.apply_persisted_doc(doc, &pending_ids, wrote);
+        }
+        drop(io);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Device registry task failed: {e}"))?
+}
+
+/// The stable tunnel route, persisted on first use so hosts that never enable Remote Control write nothing.
+pub async fn route_async(devices: &Arc<Lock<Devices>>) -> Result<String, String> {
+    {
+        let d = devices.lock().unwrap();
+        if d.persisted {
+            return Ok(d.doc.route.clone());
+        }
+    }
+    mutate_persisted_async(devices, |doc| doc.route.clone()).await
+}
+
+pub async fn authenticate_async(
+    devices: &Arc<Lock<Devices>>,
+    token: &str,
+    origin: Option<&str>,
+    tunnel_active: bool,
+) -> Option<(Uuid, CancellationToken)> {
+    let (id, is_tunnel, now) = {
+        let mut d = devices.lock().unwrap();
+        let (id, is_tunnel, now, needs_persist) = d.match_token(token, origin, tunnel_active)?;
+        if !needs_persist {
+            return Some((id, d.principal_token(id, is_tunnel)));
+        }
+        (id, is_tunnel, now)
+    };
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let io = gate.lock_owned().await;
+        // Re-check `written` under `persist_gate` to collapse concurrent 600 s touch bursts into one write.
+        let (file, fallback, pending_ids) = {
+            let mut d = devices.lock().unwrap();
+            if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(|x| x.id == id && x.live()) {
+                d.drop_principal(id);
+                return None;
+            }
+            if d.written.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+                return Some((id, d.principal_token(id, is_tunnel)));
+            }
+            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+        };
+        let pending_for_task = pending_ids.clone();
+        let (io, outcome) = tokio::task::spawn_blocking(move || {
+            let res = (|| -> Result<(Document, bool), String> {
+                let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
+                let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
+                    Some(disk) => disk,
+                    None => fallback,
+                };
+                if !pending_for_task.is_empty() {
+                    doc.devices.retain(|d| !pending_for_task.contains(&d.id));
+                }
+                let still_present = if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
+                    entry.last_seen_at = now;
+                    true
+                } else {
+                    false
+                };
+                persist_doc(&file, &doc).map_err(|e| e.to_string())?;
+                Ok((doc, still_present))
+            })();
+            (io, res)
+        })
+        .await
+        .ok()?;
+        let (doc, still_present) = outcome.ok()?;
+        let mut d = devices.lock().unwrap();
+        d.apply_persisted_doc(doc, &pending_ids, true);
+        drop(io);
+        if !still_present
+            || d.disabled_by_admin
+            || d.revocation_locked
+            || !d.doc.devices.iter().any(|x| x.id == id && x.live())
+        {
+            d.drop_principal(id);
+            return None;
+        }
+        d.written.insert(id, Instant::now());
+        Some((id, d.principal_token(id, is_tunnel)))
+    })
+    .await
+    .ok()?
+}
+
+async fn exchange_async(
+    app: &Shared,
+    devices: &Arc<Lock<Devices>>,
+    code: &str,
+    name: String,
+    origin: Option<&str>,
+    tunnel_active: bool,
+    server: bool,
+) -> Result<Option<(Value, String)>, String> {
+    let prepared = {
+        let mut d = devices.lock().unwrap();
+        d.prepare_exchange(code, name, origin, tunnel_active, server).map_err(|e| e.to_string())?
+    };
+    let Some((device, public, token)) = prepared else {
+        return Ok(None);
+    };
+    let app = app.clone();
+    let devices = devices.clone();
+    tokio::spawn(async move {
+        let evicted = mutate_persisted_async(&devices, move |doc| {
+            doc.devices.retain(Device::live);
+            let evicted = if doc.devices.len() >= 32 {
+                doc.devices.sort_by(|a, b| a.last_seen_at.cmp(&b.last_seen_at));
+                Some(doc.devices.remove(0).id)
+            } else {
+                None
+            };
+            doc.devices.push(device);
+            evicted
+        })
+        .await?;
+        if let Some(id) = evicted {
+            devices.lock().unwrap().drop_principal(id);
+            app.previews.revoke_device(id);
+        }
+        Ok(Some((public, token)))
+    })
+    .await
+    .map_err(|e| format!("Device pairing task failed: {e}"))?
+}
+
+pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else {
+        return crate::error(Status::BAD_REQUEST, "Invalid previews setting").into_response();
+    };
+    let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+        return crate::error(Status::BAD_REQUEST, "Invalid previews setting").into_response();
+    };
+    let Some(devices) = app.devices.clone() else { return crate::unavailable() };
+    let app_task = app.clone();
+    let saved = tokio::spawn(async move {
+        mutate_persisted_async(&devices, move |doc| {
+            doc.previews = (!enabled).then_some(false);
+        })
+        .await?;
+        if !enabled {
+            app_task.previews.revoke_devices();
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .is_ok_and(|res| res.is_ok());
+    if !saved {
+        return crate::error(Status::SERVICE_UNAVAILABLE, "Preview policy could not be saved").into_response();
+    }
+    Json(app.remote_control.status(&app, true)).into_response()
+}
+fn reply(status: Status, message: &str) -> Response {
+    (status, Json(json!({"error":message}))).into_response()
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Direct {
+    origin: String,
+}
+pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
+    let Some(devices) = &app.devices else { return crate::unavailable() };
+    let tunnel_url = app.remote_control.tunnel_url();
+    let mut d = devices.lock().unwrap();
+    if d.disabled_by_admin {
+        return (
+            Status::FORBIDDEN,
+            Json(json!({"error": crate::remote_control::REMOTE_CONTROL_DISABLED, "code": "remote_control_disabled"})),
+        )
+            .into_response();
+    }
+    let input = if body.is_empty() { Ok(None) } else { serde_json::from_slice::<Option<Direct>>(&body) };
+    let (origin, base) = match input {
+        Ok(None) => {
+            if let Some(url) = tunnel_url {
+                (None, url)
+            } else if d.ingress {
+                (None, d.origin.clone())
+            } else {
+                return reply(Status::CONFLICT, "Remote Control is not connected");
+            }
+        }
+        Ok(Some(body)) if body.origin.is_empty() || body.origin.encode_utf16().count() > 2048 => {
+            return reply(Status::BAD_REQUEST, "Invalid direct pairing body");
+        }
+        Ok(Some(body)) if !d.ingress && d.origins.contains(&body.origin) && direct_origin(&body.origin) => {
+            let base = body.origin.clone();
+            (Some(body.origin), base)
+        }
+        Ok(Some(_)) => return reply(Status::CONFLICT, "This origin cannot pair devices"),
+        Err(_) => return reply(Status::BAD_REQUEST, "Invalid direct pairing body"),
+    };
+    match d.issue_with_base(origin, &base) {
+        Ok(value) => Json(value).into_response(),
+        Err(_) => reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
+    }
+}
+/// `GET /api/remote-control/status`: live tunnel state, paired device count and (locally) direct HTTPS origins.
+pub async fn status(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Json<Value> {
+    Json(app.remote_control.status(&app, channel.is_none()))
+}
+pub async fn list(State(app): State<Shared>) -> Response {
+    let Some(d) = &app.devices else { return crate::unavailable() };
+    let d = d.lock().unwrap();
+    let mut devices: Vec<Value> = d.doc.devices.iter().filter(|d| d.live()).map(Device::public).collect();
+    devices.extend(d.pending_revocations.values().cloned());
+    Json(json!({"devices": devices})).into_response()
+}
+pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<String>) -> Response {
+    let Ok(id) = Uuid::parse_str(&raw_id) else {
+        return reply(Status::BAD_REQUEST, "Invalid device id");
+    };
+    let Some(devices) = app.devices.clone() else { return crate::unavailable() };
+    {
+        let mut d = devices.lock().unwrap();
+        let mut doc = d.doc.clone();
+        let removed = doc.devices.iter().find(|x| x.id == id).cloned();
+        doc.devices.retain(|x| x.id != id);
+        d.drop_principal(id);
+        if let Some(device) = removed {
+            let mut pending = device.public();
+            pending["revocationPending"] = json!(true);
+            d.pending_revocations.insert(id, pending);
+        } else if !d.pending_revocations.contains_key(&id) {
+            return reply(Status::NOT_FOUND, "Remote device not found");
+        }
+        // Refuse the old token immediately even if durable revocation fails.
+        d.doc = doc;
+    }
+    // Cut off any live remote preview streams owned by this device immediately before disk I/O.
+    app.previews.revoke_device(id);
+    let app_task = app.clone();
+    let persisted = tokio::spawn(async move {
+        let ok = mutate_persisted_async(&devices, move |disk| {
+            disk.devices.retain(|x| x.id != id);
+        })
+        .await
+        .is_ok();
+        if !ok {
+            {
+                let mut d = devices.lock().unwrap();
+                d.revocation_locked = true;
+                // Drain all active principals rather than leaving cancelled tokens in the map.
+                d.drop_all_principals();
+            }
+            app_task.previews.revoke_devices();
+        }
+        ok
+    })
+    .await
+    .unwrap_or(false);
+    if !persisted {
+        return reply(Status::SERVICE_UNAVAILABLE, "Revocation persistence unavailable");
+    }
+    Status::NO_CONTENT.into_response()
+}
+pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<Channel>, req: Request) -> Response {
+    let server = req.uri().path().ends_with("/server-pair");
+    let agent = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), 4096).await else {
+        return reply(Status::PAYLOAD_TOO_LARGE, "Request body is too large");
+    };
+    let parsed_json = serde_json::from_slice::<Value>(&bytes);
+    let invalid_json = parsed_json.is_err();
+    let value = parsed_json.unwrap_or(Value::Null);
+    let code = value["code"].as_str().filter(|s| !s.is_empty() && s.encode_utf16().count() <= 256);
+    let hostname =
+        value["hostName"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.encode_utf16().count() <= 255);
+    let valid_server = !invalid_json
+        && code.is_some_and(|code| {
+            code.len() == 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+        && hostname.is_some()
+        && value.as_object().is_some_and(|o| o.len() == 2);
+    let tunnel_active = app.remote_control.is_tunnel_active();
+    let devices = app.devices.as_ref().unwrap();
+    let code = code.filter(|_| !invalid_json && (!server || valid_server));
+    if let Some(code) = code {
+        let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
+        match exchange_async(
+            &app,
+            devices,
+            code,
+            name,
+            (!channel.ingress).then_some(&channel.origin),
+            tunnel_active,
+            server,
+        )
+        .await
+        {
+            Ok(Some((device, token))) => {
+                let no_store = (header::CACHE_CONTROL, "no-store".to_owned());
+                if server {
+                    return ([no_store], Json(json!({"device": device, "credential": token}))).into_response();
+                }
+                let cookie = format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000");
+                return ([no_store, (header::SET_COOKIE, cookie)], Json(json!({"device": device}))).into_response();
+            }
+            Err(_) => return reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
+            _ => {}
+        }
+    }
+    let rate_limit = if server || !channel.ingress { devices.lock().unwrap().failure() } else { None };
+    let mut failure = if let Some(seconds) = rate_limit {
+        (
+            Status::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, seconds.to_string())],
+            Json(json!({"error":"Pairing rate limited"})),
+        )
+            .into_response()
+    } else if server && !valid_server {
+        reply(Status::BAD_REQUEST, "Invalid server pairing body")
+    } else if invalid_json {
+        reply(Status::BAD_REQUEST, "Invalid pairing body")
+    } else {
+        reply(Status::UNAUTHORIZED, INVALID)
+    };
+    if server {
+        failure.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    }
+    failure
+}
+fn device_name(agent: &str) -> String {
+    let os = [
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "macOS"),
+        ("Macintosh", "macOS"),
+        ("Linux", "Linux"),
+    ]
+    .into_iter()
+    .find(|(s, _)| agent.contains(s))
+    .map_or("Device", |(_, n)| n);
+    let browser = [("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")]
+        .into_iter()
+        .find(|(s, _)| agent.contains(s))
+        .map_or("Browser", |(_, n)| n);
+    format!("{os} · {browser}")
+}
+pub async fn page() -> Response {
+    pairing_page(Html(include_str!("../../../server/src/server/routes/auth-pages/remote-pair.html")).into_response())
+}
+pub(super) fn pairing_page(mut response: Response) -> Response {
+    for (name, value) in [
+        (header::CACHE_CONTROL, "no-store"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+    ] {
+        response.headers_mut().insert(name, axum::http::HeaderValue::from_static(value));
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    #[test]
+    fn expired_and_wrong_channel_codes_never_persist() {
+        let doc = Document { version: 1, route: "test".into(), ..Default::default() };
+        let mut devices = Devices::new(
+            "not-used".into(),
+            doc,
+            false,
+            "https://localhost:1234".into(),
+            vec!["https://localhost:1234".into()],
+            true,
+            false,
+        );
+        let until = Instant::now() - Duration::from_secs(1);
+        devices.pairing = Some(Pairing { hash: hash("fixture"), until, origin: None, id: None });
+        assert!(devices.exchange("fixture", "Device".into(), None, true, false).unwrap().is_none());
+        devices.pairing.as_mut().unwrap().until = Instant::now() + Duration::from_secs(1);
+        assert!(
+            devices.exchange("fixture", "Device".into(), Some("https://other.invalid"), true, false).unwrap().is_none()
+        );
+        assert!(devices.doc.devices.is_empty());
+        assert!(devices.pairing.is_some());
+    }
+
+    #[test]
+    fn server_paired_device_persists_server_flag_distinct_from_browser() {
+        let dir = std::env::temp_dir().join(format!("cn-devices-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("remote-control.json");
+        let doc = Document { version: 1, route: "test".into(), ..Default::default() };
+        fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let mut devices = Devices::new(
+            path.clone(),
+            doc,
+            false,
+            "https://localhost:1234".into(),
+            vec!["https://localhost:1234".into()],
+            true,
+            false,
+        );
+
+        devices.pairing = Some(Pairing {
+            hash: hash("browser-code"),
+            until: Instant::now() + Duration::from_secs(60),
+            origin: None,
+            id: None,
+        });
+        let (browser_pub, _, evicted) =
+            devices.exchange("browser-code", "Browser".into(), None, true, false).unwrap().unwrap();
+        assert_eq!(evicted, None);
+        let browser_id = Uuid::parse_str(browser_pub["id"].as_str().unwrap()).unwrap();
+        assert!(!devices.is_server_device(browser_id));
+
+        devices.pairing = Some(Pairing {
+            hash: hash("server-code"),
+            until: Instant::now() + Duration::from_secs(60),
+            origin: None,
+            id: None,
+        });
+        let (server_pub, _, evicted) =
+            devices.exchange("server-code", "Host".into(), None, true, true).unwrap().unwrap();
+        assert_eq!(evicted, None);
+        let server_id = Uuid::parse_str(server_pub["id"].as_str().unwrap()).unwrap();
+        assert!(devices.is_server_device(server_id));
+
+        let reloaded: Document = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let reloaded_devices = Devices::new(
+            path,
+            reloaded,
+            false,
+            "https://localhost:1234".into(),
+            vec!["https://localhost:1234".into()],
+            true,
+            false,
+        );
+        assert!(!reloaded_devices.is_server_device(browser_id));
+        assert!(reloaded_devices.is_server_device(server_id));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn revoking_and_evicting_devices_revokes_previews() {
+        let dir = std::env::temp_dir().join(format!("cn-devices-revoke-preview-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native,
+            PathBuf::new(),
+            Some(devices),
+            crate::files::watch::Watches::new(tx),
+        ));
+
+        // 1. Explicit revocation increments the device's preview logout epoch.
+        let revoked_id = {
+            let mut d = app.devices.as_ref().unwrap().lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("revoke-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, _, _) =
+                d.exchange("revoke-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(app.previews.logout_epoch(revoked_id), 0);
+        let resp = revoke(State(app.clone()), RoutePath(revoked_id.to_string())).await;
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(app.previews.logout_epoch(revoked_id), 1);
+
+        // 2. Evicting the oldest device at the 32-device cap revokes its previews outside the lock.
+        let oldest_id = Uuid::new_v4();
+        {
+            let mut d = app.devices.as_ref().unwrap().lock().unwrap();
+            let base = Utc::now() - chrono::Duration::seconds(60);
+            d.mutate_persisted(|doc| {
+                doc.devices.clear();
+                for i in 0..32usize {
+                    let ts = (base + chrono::Duration::seconds(i as i64))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    doc.devices.push(Device {
+                        id: if i == 0 { oldest_id } else { Uuid::new_v4() },
+                        name: format!("Device {i}"),
+                        token_hash: hex(&hash(&format!("tok-{i}"))),
+                        created_at: ts.clone(),
+                        last_seen_at: ts,
+                        origin: Some(origin.clone()),
+                        push_epoch: None,
+                        server: false,
+                    });
+                }
+            })
+            .unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("evict-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+        }
+        assert_eq!(app.previews.logout_epoch(oldest_id), 0);
+        let channel = Channel {
+            origin: origin.clone(),
+            origins: Arc::from(vec![origin]),
+            ingress: false,
+            socket: CancellationToken::new(),
+            principal: Arc::new(std::sync::Mutex::new(None)),
+        };
+        let req = Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/api/remote-control/pair")
+            .header(header::USER_AGENT, "Chrome/")
+            .body(axum::body::Body::from(r#"{"code":"evict-code"}"#))
+            .unwrap();
+        let exchanged = exchange(State(app.clone()), Extension(channel), req).await;
+        assert_eq!(exchanged.status(), Status::OK);
+        assert_eq!(app.previews.logout_epoch(oldest_id), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn device_registry_lock_does_not_block_reactor_and_preserves_concurrent_revocation() {
+        let dir = crate::shared::test_dir("devices-nonblocking");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let (file, device_id, token) = {
+            let mut d = devices.lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("concurrent-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, token, _) =
+                d.exchange("concurrent-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            let id = Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap();
+            (d.file.clone(), id, token)
+        };
+
+        // Hold the OS registry lock while launching an async persistence mutation on a
+        // current_thread Tokio runtime: if lock_registry_file ran inline, this would deadlock.
+        let held = lock_registry_file(&file).unwrap();
+        let persist_task = {
+            let devices = devices.clone();
+            tokio::spawn(async move { set_starts_on_launch_async(&devices, true).await })
+        };
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!persist_task.is_finished(), "persistence must wait on spawn_blocking while OS lock is held");
+
+        // Record an in-memory pending revocation while `persist_task` is blocked on the OS lock;
+        // committing `persist_task` must never resurrect the revoked device or drop its pending mark.
+        {
+            let mut d = devices.lock().unwrap();
+            d.doc.devices.retain(|x| x.id != device_id);
+            d.drop_principal(device_id);
+            d.pending_revocations.insert(device_id, json!({"id": device_id, "revocationPending": true}));
+        }
+
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), persist_task).await.unwrap().unwrap().unwrap();
+
+        {
+            let d = devices.lock().unwrap();
+            assert!(d.starts_on_launch());
+            assert!(!d.is_paired(device_id, Some(&origin)), "revoked device must not be resurrected");
+            assert!(d.pending_revocations.contains_key(&device_id), "pending revocation must survive");
+        }
+        assert!(authenticate_async(&devices, &token, Some(&origin), false).await.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn revoke_immediately_revokes_previews_and_cancelled_set_previews_commits_side_effects() {
+        let dir = crate::shared::test_dir("devices-cancel-safe");
+        let origin = "https://192.168.1.50:9898".to_owned();
+        let devices = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native,
+            PathBuf::new(),
+            Some(devices.clone()),
+            crate::files::watch::Watches::new(tx),
+        ));
+        let (file, device_id) = {
+            let mut d = devices.lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("cancel-revoke-code"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, _, _) =
+                d.exchange("cancel-revoke-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
+            (d.file.clone(), Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap())
+        };
+
+        // 1. `revoke` cuts off device previews immediately before awaiting disk persistence.
+        let held = lock_registry_file(&file).unwrap();
+        let revoke_task = tokio::spawn(revoke(State(app.clone()), RoutePath(device_id.to_string())));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!revoke_task.is_finished(), "revoke must wait on disk persistence while OS lock is held");
+        assert_eq!(app.previews.logout_epoch(device_id), 1, "preview revocation must not wait for disk I/O");
+        drop(held);
+        let resp = tokio::time::timeout(Duration::from_secs(5), revoke_task).await.unwrap().unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+
+        // 2. Dropping `set_previews(false)` mid-I/O keeps `persist_gate` held until blocking I/O
+        //    finishes and still commits `previews: false` to memory.
+        let gate = devices.lock().unwrap().persist_gate.clone();
+        let held = lock_registry_file(&file).unwrap();
+        let previews_task = tokio::spawn(set_previews(State(app.clone()), Bytes::from_static(br#"{"enabled":false}"#)));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(gate.try_lock().is_err(), "detached persistence task must hold persist_gate");
+        previews_task.abort();
+        let _ = previews_task.await;
+        assert!(gate.try_lock().is_err(), "cancelling HTTP handler must not release persist_gate mid-I/O");
+        drop(held);
+        let _settled = tokio::time::timeout(Duration::from_secs(5), gate.lock()).await.unwrap();
+        assert!(!devices.lock().unwrap().previews_allowed(), "memory must reflect persisted previews=false");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

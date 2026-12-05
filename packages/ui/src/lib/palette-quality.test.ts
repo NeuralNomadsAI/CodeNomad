@@ -109,7 +109,7 @@ describe("palette quality", () => {
       // soft family. Its blue user/accent proximity is part of V1's identity.
       if (scheme.id === "classic") {
         assert.equal(c.userAccent, "#2196F3")
-        assert.equal(c.agentAccent, "#D97706")
+        assert.equal(c.agentAccent, "#D96906")
         return
       }
       const otherRoles: (keyof ColorSchemeColors)[] = ["accentPrimary", "statusSuccess", "statusWarning", "statusError", "compactionAccent"]

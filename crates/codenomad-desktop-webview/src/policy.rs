@@ -1,0 +1,208 @@
+//! Navigation, popup, download and SideCar URL security policies aligned with Tauri.
+
+/// Strict credential-free HTTP(S) check for user/host-initiated navigations.
+pub fn is_allowed_navigation_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.contains(char::is_control) {
+        return false;
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    !authority.is_empty() && !authority.contains('@')
+}
+
+/// Site-initiated navigation policy matching Tauri's `embedded_view::site_url_allowed`.
+pub fn site_url_allowed(raw: &str, origin: Option<&str>) -> bool {
+    if is_allowed_navigation_url(raw) || raw == "about:blank" {
+        return true;
+    }
+    if let Some(inner) = raw.strip_prefix("blob:")
+        && is_allowed_navigation_url(inner)
+        && let Some(expected) = origin
+    {
+        return extract_origin(inner).as_deref() == Some(expected);
+    }
+    false
+}
+
+/// Download URL policy matching Tauri's `embedded_view/browser.rs::download`: credential-free
+/// HTTP(S), same-origin `blob:`, and `data:` URLs only.
+pub fn download_url_allowed(raw: &str, origin: Option<&str>) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(char::is_control) {
+        return false;
+    }
+    if is_allowed_navigation_url(trimmed) {
+        return true;
+    }
+    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        return true;
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("blob:")
+        .or_else(|| trimmed.strip_prefix("BLOB:"))
+        && is_allowed_navigation_url(inner)
+        && let Some(expected) = origin
+    {
+        return extract_origin(inner).as_deref() == Some(expected);
+    }
+    false
+}
+
+/// True when `raw` points to a capability-bearing `/previews/` route that must never escape to the
+/// system browser via `NewWindowRequested`.
+pub fn is_private_preview_url(raw: &str) -> bool {
+    let Some((_, rest)) = raw.trim().split_once("://") else {
+        return false;
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let path = &rest[authority_end..];
+    path == "/previews" || path.starts_with("/previews/")
+}
+
+/// SideCar navigation guard: keeps top-level navigations locked to the owning server origin and
+/// exact `/sidecars/<id>` prefix boundary.
+pub fn sidecar_url_allowed(raw: &str, allowed_origin: &str, allowed_prefix: &str) -> bool {
+    if raw == "about:blank" {
+        return true;
+    }
+    if !is_allowed_navigation_url(raw) {
+        return false;
+    }
+    if extract_origin(raw).as_deref() != Some(allowed_origin) {
+        return false;
+    }
+    let Some((_, rest)) = raw.trim().split_once("://") else {
+        return false;
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let path_and_more = &rest[authority_end..];
+    let path_end = path_and_more
+        .find(['?', '#'])
+        .unwrap_or(path_and_more.len());
+    let raw_path = &path_and_more[..path_end];
+    if raw_path.contains('\\') {
+        return false;
+    }
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in raw_path.split('/') {
+        if seg.is_empty() || seg == "." || seg.eq_ignore_ascii_case("%2e") {
+            continue;
+        }
+        if seg == ".."
+            || seg.eq_ignore_ascii_case("%2e%2e")
+            || seg.eq_ignore_ascii_case(".%2e")
+            || seg.eq_ignore_ascii_case("%2e.")
+        {
+            segments.pop();
+            continue;
+        }
+        segments.push(seg);
+    }
+    let normalized = format!("/{}", segments.join("/"));
+    let prefix = allowed_prefix.trim_end_matches('/');
+    normalized == prefix
+        || normalized
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+pub fn extract_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some(format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_policy_blocks_credentials_and_unsafe_schemes() {
+        assert!(is_allowed_navigation_url("http://localhost:3000/app"));
+        assert!(is_allowed_navigation_url("https://staging.example.com/"));
+        assert!(!is_allowed_navigation_url("file:///C:/Windows/win.ini"));
+        assert!(!is_allowed_navigation_url("file:///etc/passwd"));
+        assert!(!is_allowed_navigation_url("javascript:alert(1)"));
+        assert!(!is_allowed_navigation_url("https://user:pass@example.com/"));
+
+        assert!(site_url_allowed("about:blank", None));
+        assert!(site_url_allowed(
+            "blob:https://example.com/abc",
+            Some("https://example.com")
+        ));
+        assert!(!site_url_allowed("blob:https://example.com/abc", None));
+        assert!(!site_url_allowed(
+            "blob:https://evil.example/abc",
+            Some("https://example.com")
+        ));
+
+        assert!(sidecar_url_allowed(
+            "http://127.0.0.1:9898/sidecars/docs",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+        assert!(sidecar_url_allowed(
+            "http://127.0.0.1:9898/sidecars/docs/guide?tab=1#top",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+        assert!(!sidecar_url_allowed(
+            "http://127.0.0.1:9898/sidecars/docs2/guide",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+        assert!(!sidecar_url_allowed(
+            "http://127.0.0.1:9898/sidecars/docs/../../api/sidecars",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+        assert!(!sidecar_url_allowed(
+            "http://127.0.0.1:9898/sidecars/docs/%2e%2e/%2e%2e/api/sidecars",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+        assert!(!sidecar_url_allowed(
+            "http://evil.example/sidecars/docs/",
+            "http://127.0.0.1:9898",
+            "/sidecars/docs"
+        ));
+
+        assert!(download_url_allowed(
+            "https://example.com/file.zip",
+            Some("https://example.com")
+        ));
+        assert!(download_url_allowed(
+            "data:text/plain;base64,SGVsbG8=",
+            None
+        ));
+        assert!(download_url_allowed(
+            "blob:https://example.com/123",
+            Some("https://example.com")
+        ));
+        assert!(!download_url_allowed(
+            "blob:https://evil.example/123",
+            Some("https://example.com")
+        ));
+        assert!(!download_url_allowed("file:///C:/secret.txt", None));
+        assert!(is_private_preview_url(
+            "https://host.example/previews/tok-123/index.html"
+        ));
+        assert!(!is_private_preview_url("https://host.example/app"));
+    }
+}

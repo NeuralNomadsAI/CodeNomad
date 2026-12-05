@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">QR コードをスキャン</string>
+    <string name="qr_scan_close">閉じる</string>
+    <string name="qr_scan_torch_on">ライトをオンにする</string>
+    <string name="qr_scan_torch_off">ライトをオフにする</string>
+</resources>

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify"
 import { PRUNING_RPC_ID } from "../../opencode/session-pruning/contract"
-import { navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "../../opencode/session-pruning/navigation-contract"
+import { navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, parseWindowFilterHeader, sessionAttachmentInputSchema, sessionAttachmentResultSchema, WINDOW_FILTER_HEADER } from "../../opencode/session-pruning/navigation-contract"
 import { locationRequestOptions, readLocationRef, sameLocation } from "../../opencode/compatibility/location"
 import { deferToolMedia, wantsDeferredMedia } from "../../opencode/session-media"
 import { awaitSessionMedia } from "../../opencode/session-media-fetch"
@@ -36,6 +36,7 @@ export function registerSessionNavigationRoutes(app: FastifyInstance, deps: Hist
       const parsed = inputs[method].safeParse(attachment ? { sessionID, messageID, fileIndex: Number(fileIndex), sha256 } : request.body)
       if (!parsed.success) return reply.code(400).send({ error: "Invalid history navigation request" })
       const reference = method === "window" && request.headers["x-codenomad-user-files"] === USER_FILES_REFERENCE
+      const windowFilter = method === "window" ? parseWindowFilterHeader(request.headers[WINDOW_FILTER_HEADER]) : undefined
       const manager = deps.workspaceManager
       const workspace = manager.get(id), base = manager.getServiceLocation(id)
       const fences = [deps.worktreeDeletionFence.captureDisplay(base ? [base.directory] : [])]
@@ -72,17 +73,21 @@ export function registerSessionNavigationRoutes(app: FastifyInstance, deps: Hist
         }
         await manager.desktopPluginsReady({ connection, location: { directory: location.directory }, signal, deadlineAt, assertCurrent: current })
         await revalidate()
-         const call = (rpcMethod: string, confirm = false) => {
+         const call = (rpcMethod: string, confirm = false, extra?: Record<string, unknown>) => {
           current()
           return client.rpc.call({ rpcID: PRUNING_RPC_ID, method: rpcMethod,
-           input: confirm ? { ...parsed.data, confirm: true } : JSON.parse(JSON.stringify(parsed.data)), location: { directory: location.directory } },
+           input: confirm ? { ...parsed.data, confirm: true } : extra ? { ...JSON.parse(JSON.stringify(parsed.data)), ...extra } : JSON.parse(JSON.stringify(parsed.data)), location: { directory: location.directory } },
         { ...locationRequestOptions(location), signal })
         }
         // The outline asks for layouts through the versioned method; a plugin
         // copy that predates it answers the legacy one.
+        const fallbackWindowMethod = reference ? "windowUserFilesV1" : method
         const response = method === "outline"
           ? await call("outlineLayout").catch(async (error: unknown) => { if (isMethodNotFound(error)) { await revalidate(); return call("outline") }; throw error })
-          : await call(reference ? "windowUserFilesV1" : method)
+          : method === "window" && windowFilter
+            ? await call("windowFilteredV1", false, { ...(reference ? { referenceFiles: true } : {}), filter: windowFilter })
+                .catch(async (error: unknown) => { if (isMethodNotFound(error)) { await revalidate(); return call(fallbackWindowMethod) }; throw error })
+            : await call(fallbackWindowMethod)
         const output = outputs[method].parse(response.output)
         await revalidate()
         if (reference && output.status === "window"

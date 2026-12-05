@@ -73,7 +73,9 @@ await applyUiSettings({ locale: "en", notificationRouting: {
   sessionDone: { screen: true, history: true, system: false },
   sessions: { screen: true, history: true, system: false },
 } as never })
-localBackend.api.patchStateOwner = async (_owner, patch) => patch as any
+let uiState: Record<string, unknown> = {}
+localBackend.api.fetchStateOwner = async () => uiState as any
+localBackend.api.patchStateOwner = async (_owner, patch) => (uiState = { ...uiState, ...(patch as object) }) as any
 const host = preferencesForBackend("local")
 await host.ensureLoaded()
 for (const id of ["A", "B"]) await host.saveRemoteServerProfile({ id, name: `Server ${id}`, baseUrl: `http://${id.toLowerCase()}.invalid` })

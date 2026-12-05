@@ -1,0 +1,429 @@
+use super::{Job, PendingDeferredSubmission, PendingJob, Ui, permission_diff};
+use crate::{
+    agent_api::{Action, Permission, PermissionDiff},
+    agent_forms,
+};
+
+impl Ui {
+    pub(crate) fn sync_descendants(
+        &mut self,
+        descendants: std::collections::HashSet<String>,
+    ) -> bool {
+        if self.descendant_sessions == descendants {
+            return false;
+        }
+        let was_external = !self.selected.is_empty() && self.is_external_request(&self.selected);
+        self.descendant_sessions = descendants;
+        if !self.selected_explicit {
+            if was_external
+                && !self.selected.is_empty()
+                && !self.is_external_request(&self.selected)
+            {
+                self.dock_collapsed = false;
+            }
+            self.reconcile_selected();
+        }
+        true
+    }
+
+    pub fn select_request(&mut self, id: String) {
+        if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
+            self.mission_question = None;
+            self.selected_explicit = true;
+            if self.selected != id {
+                if let Some(loaded) = self.permission_detail_loaded.take()
+                    && let Some(previous) = self.permissions.iter_mut().find(|p| p.id == loaded)
+                {
+                    previous.diff = Some(PermissionDiff::Deferred);
+                }
+                self.selected = id;
+                self.permission_detail_failed = None;
+                self.request_permission_detail();
+            }
+        }
+    }
+
+    pub(crate) fn step_request(&mut self, id: String) {
+        let external = self.is_external_request(&id);
+        self.select_request(id);
+        self.dock_collapsed = external;
+    }
+
+    pub(crate) fn open_request(&mut self, id: String) {
+        self.select_request(id);
+        self.dock_collapsed = false;
+    }
+
+    pub(crate) fn focus_session_request(&mut self, session_id: &str) -> bool {
+        let target = self
+            .permissions
+            .iter()
+            .find(|p| p.target_session(self.session_id()) == session_id)
+            .map(|p| p.id.clone())
+            .or_else(|| {
+                self.forms
+                    .iter()
+                    .find(|f| {
+                        !matches!(f.owner, crate::agent_api::FormOwner::Global(_))
+                            && f.owner.session_id(self.session_id()) == session_id
+                    })
+                    .map(|f| f.id.clone())
+            });
+        if let Some(id) = target {
+            self.open_request(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn reveal_mission_question(
+        &mut self,
+        question: codenomad_client::missions::RequestIdentity,
+    ) {
+        let form = question.form;
+        self.mission_question = Some(Box::new(question));
+        self.reconcile_mission_question(form, false);
+        if self.mission_question.is_some() {
+            if form {
+                self.refresh_forms();
+            } else {
+                self.refresh_permissions();
+            }
+        }
+    }
+
+    pub(super) fn reconcile_mission_question(&mut self, form: bool, authoritative: bool) {
+        let Some(question) = self
+            .mission_question
+            .as_ref()
+            .filter(|question| question.form == form)
+        else {
+            return;
+        };
+        let pending = if form {
+            self.forms.iter().any(|entry| {
+                entry.id == question.id
+                    && matches!(entry.owner, codenomad_client::agent_api::FormOwner::Session)
+            })
+        } else {
+            self.permissions.iter().any(|entry| entry.id == question.id)
+        };
+        if pending {
+            self.dock_collapsed = false;
+            let id = question.id.clone();
+            self.select_request(id);
+        }
+        if pending || authoritative {
+            self.mission_question = None;
+        }
+    }
+
+    pub(super) fn can_reply_permission(&self, permission: &Permission, decision: &str) -> bool {
+        match decision {
+            "reject" => self.can_reject_permission(),
+            "once" | "always" => {
+                !self.permissions_locked()
+                    && permission.supported
+                    && match &permission.diff {
+                        None => true,
+                        Some(PermissionDiff::Source { .. }) => self
+                            .permission_reviews
+                            .get(&permission.id)
+                            .is_some_and(permission_diff::Review::can_approve),
+                        Some(PermissionDiff::Unavailable | PermissionDiff::Deferred) => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn can_reject_permission(&self) -> bool {
+        !self.scope_missing
+            && self.online
+            && !self.permissions_lane.busy
+            && !self.permissions_lane.reconciling
+    }
+
+    pub fn reply_permission(&mut self, id: String, decision: &str) -> bool {
+        let Some(permission) = self.permissions.iter().find(|p| p.id == id) else {
+            return false;
+        };
+        if !self.can_reply_permission(permission, decision) {
+            return false;
+        }
+        let target_session = (!permission.session_id.is_empty()
+            && !self.handle.session_id.is_empty()
+            && permission.session_id != self.handle.session_id)
+            .then(|| permission.session_id.clone());
+        let diff = if decision == "reject" {
+            None
+        } else {
+            permission.diff.clone()
+        };
+        let message = self
+            .reasons
+            .get(&id)
+            .map(|v| v.text.clone())
+            .unwrap_or_default();
+        let action = Action::Permission(id, decision.into(), message, diff, target_session);
+        let generation = self.permissions_lane.generation.wrapping_add(1);
+        let started = codenomad_client::stream::pending_observation();
+        let sender = self
+            .handle
+            .permission_mutations
+            .as_ref()
+            .unwrap_or(&self.handle.permissions);
+        if sender
+            .try_send(PendingJob::Act(action, generation))
+            .is_err()
+        {
+            return false;
+        }
+        self.permissions_lane.generation = generation;
+        self.permissions_lane.started = started;
+        self.attention.invalidate_kind(0);
+        self.permissions_lane.busy = true;
+        self.permissions_lane.hint_during_job = false;
+        self.permissions_lane.error = false;
+        self.sync_error();
+        true
+    }
+    pub fn answer_form(&mut self, id: &str) {
+        self.reconcile_custom_focus();
+        if let Some(form) = self.forms.iter().find(|f| f.id == id) {
+            if let Ok((answer, deferred)) = agent_forms::answer_with_deferred(form, &self.drafts) {
+                let fields = form.fields.clone();
+                if !self.forms_locked() {
+                    self.pending_field_rejection = None;
+                    self.pending_deferred_submission = (!deferred.is_empty()).then(|| {
+                        Box::new(PendingDeferredSubmission {
+                            form_id: id.to_string(),
+                            submitted_fields: fields.clone(),
+                            deferred_fields: deferred,
+                        })
+                    });
+                }
+                self.act(Action::Answer(
+                    id.into(),
+                    answer,
+                    fields,
+                    form.owner.clone(),
+                ))
+            }
+        }
+    }
+    pub fn cancel_form(&mut self, id: String) {
+        if let Some(owner) = self
+            .forms
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.owner.clone())
+        {
+            self.pending_deferred_submission = None;
+            self.pending_field_rejection = None;
+            self.act(Action::Cancel(id, owner));
+        }
+    }
+    pub(crate) fn reconcile_custom_focus(&mut self) -> bool {
+        let mut changed = false;
+        for form in &self.forms {
+            for field in &form.fields {
+                if field["type"] != "multiselect" || field["custom"] != true {
+                    continue;
+                }
+                let Some(key) = field["key"].as_str() else {
+                    continue;
+                };
+                let Some(draft) = self.drafts.get_mut(&(form.id.clone(), key.to_string())) else {
+                    continue;
+                };
+                if draft.custom.focused {
+                    draft.custom_was_focused = true;
+                } else if draft.custom_was_focused {
+                    let options = agent_forms::normalized_options(field);
+                    if draft.reconcile_committed_multiselect_custom(&options) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+    pub(super) fn clear_form_editor_focus(&mut self) {
+        for draft in self.drafts.values_mut() {
+            draft.edit.focused = false;
+            draft.custom.focused = false;
+            draft.custom_was_focused = false;
+        }
+    }
+
+    pub(super) fn dispatch_session_job(&mut self, job: Job) -> bool {
+        if self.model_locked() || self.handle.jobs.try_send(job).is_err() {
+            return false;
+        }
+        self.busy = true;
+        self.session_error = false;
+        self.sync_error();
+        true
+    }
+
+    pub(super) fn act(&mut self, action: Action) {
+        match action {
+            Action::Model(_) | Action::Agent(_) | Action::AgentModel(_, _) => {
+                self.dispatch_session_job(Job::Act(action, self.model_generation));
+            }
+            Action::Permission(..) => {}
+            Action::Answer(_, _, _, _) | Action::Cancel(_, _) => {
+                if self.forms_locked() {
+                    return;
+                }
+                let settled_id = match &action {
+                    Action::Answer(id, _, _, _) | Action::Cancel(id, _) => Some(id.clone()),
+                    _ => None,
+                };
+                let generation = self.forms_lane.bump();
+                let started = codenomad_client::stream::pending_observation();
+                let target = self
+                    .handle
+                    .form_mutations
+                    .as_ref()
+                    .unwrap_or(&self.handle.forms);
+                if target.try_send(PendingJob::Act(action, generation)).is_ok() {
+                    self.reset_forms_followup();
+                    self.attention.invalidate_kind(1);
+                    self.clear_form_editor_focus();
+                    self.pending_form_mutation_id = settled_id;
+                    self.forms_lane.busy = true;
+                    self.forms_lane.started = started;
+                    self.forms_lane.hint_during_job = false;
+                    self.forms_lane.error = false;
+                    self.sync_error();
+                } else {
+                    self.pending_form_mutation_id = None;
+                    self.pending_deferred_submission = None;
+                }
+            }
+        }
+    }
+    pub fn stop(&mut self) {
+        if !self.scope_missing && !self.stopping && self.handle.stop.try_send(()).is_ok() {
+            self.stopping = true;
+            self.stop_error = false;
+            self.sync_error();
+        }
+    }
+
+    pub(crate) fn notice_request(&mut self, form: bool, id: String) {
+        self.attention.request(form, id);
+        if form {
+            self.forms_lane.hint_during_job |= self.forms_lane.reading || self.forms_lane.busy;
+            self.refresh_forms();
+        } else {
+            self.permissions_lane.hint_during_job |=
+                self.permissions_lane.reading || self.permissions_lane.busy;
+            self.refresh_permissions();
+        }
+        if !self.known {
+            self.refresh_session(false);
+        }
+    }
+
+    pub(crate) fn resolve_request(&mut self, form: bool, id: &str) {
+        self.attention.resolve_request(form, id);
+        self.refresh_settled_request(form, id);
+    }
+
+    pub(crate) fn refresh_settled_request(&mut self, form: bool, id: &str) {
+        let mutation_pending = if form {
+            self.forms_lane.mutation_pending()
+        } else {
+            self.permissions_lane.mutation_pending()
+        };
+        if mutation_pending {
+            self.settled_requests.record(form, id);
+        } else {
+            self.forget_pending_request(form, id);
+        }
+        if form {
+            self.refresh_forms();
+        } else {
+            self.refresh_permissions();
+        }
+    }
+
+    pub(crate) fn resolve_external_request(&mut self, form: bool, id: &str) {
+        self.forget_pending_request(form, id);
+        self.refresh_external_requests();
+    }
+
+    pub(super) fn forget_pending_request(&mut self, form: bool, id: &str) {
+        self.settled_requests.record(form, id);
+        if self
+            .mission_question
+            .as_ref()
+            .is_some_and(|question| question.form == form && question.id == id)
+        {
+            self.mission_question = None;
+        }
+        if form {
+            self.forms.retain(|f| f.id != id);
+            self.drafts.retain(|(form_id, _), _| form_id != id);
+            self.external_form_ids.retain(|_, ids| {
+                ids.remove(id);
+                !ids.is_empty()
+            });
+        } else {
+            self.permissions.retain(|p| p.id != id);
+            self.external_permission_ids.retain(|_, ids| {
+                ids.remove(id);
+                !ids.is_empty()
+            });
+            self.reasons.remove(id);
+            self.permission_reviews.remove(id);
+            if self.permission_detail_loaded.as_deref() == Some(id) {
+                self.permission_detail_loaded = None;
+            }
+        }
+        self.reconcile_selected();
+    }
+
+    pub(super) fn reconcile_selected(&mut self) {
+        let ids = self.ids();
+        if ids.is_empty() {
+            self.dock_collapsed = false;
+            self.selected_explicit = false;
+            self.selected.clear();
+            return;
+        }
+        let own_first = self
+            .permissions
+            .iter()
+            .find(|p| self.is_own_permission(p))
+            .map(|p| p.id.clone())
+            .or_else(|| {
+                self.forms
+                    .iter()
+                    .find(|f| self.is_own_form(f))
+                    .map(|f| f.id.clone())
+            });
+        let in_scope_first =
+            own_first.or_else(|| ids.iter().find(|id| !self.is_external_request(id)).cloned());
+        if ids.contains(&self.selected) {
+            if self.selected_explicit
+                || !self.is_external_request(&self.selected)
+                || in_scope_first.is_none()
+            {
+                return;
+            }
+        }
+        let next = in_scope_first
+            .or_else(|| ids.first().cloned())
+            .unwrap_or_default();
+        self.dock_collapsed = self.is_external_request(&next);
+        self.selected_explicit = false;
+        self.selected = next;
+        self.permission_detail_failed = None;
+        self.request_permission_detail();
+    }
+}

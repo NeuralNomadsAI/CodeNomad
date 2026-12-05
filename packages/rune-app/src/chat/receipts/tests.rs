@@ -1,0 +1,505 @@
+use super::*;
+use rune::{Env, Runtime};
+use serde_json::json;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hidden_tab_parks_receipt_reads_and_reconnect_replays_the_open_pages() {
+    use codenomad_client::transport::{Event, WorkspaceEvent};
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    crate::platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut backend =
+            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
+                .await
+                .unwrap();
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        let (out, incoming) = bounded(8);
+        s.incoming = Some(incoming);
+        s.transcript_display.receipts.bind(backend);
+
+        async fn serve(listener: &TcpListener, cursor: Option<&str>, next: Option<&str>) {
+            let (mut socket, _) = timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                assert!(request.len() < 4096);
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(request).unwrap();
+            let line = request.lines().next().unwrap();
+            assert!(line.starts_with(
+                "GET /api/workspaces/workspace/sessions/ses_fixture/permission-receipts?"
+            ));
+            assert!(line.contains("unanchored=true"));
+            assert_eq!(line.contains("cursor="), cursor.is_some());
+            if let Some(cursor) = cursor {
+                assert!(line.contains(&format!("cursor={cursor}")));
+            }
+            let body = json!({"receipts":[{
+                "requestId":if cursor.is_some() {"two"} else {"one"}, "sessionId":"ses_fixture",
+                "decision":"once","origin":"native","resources":[]
+            }],"next":next})
+            .to_string();
+            socket.write_all(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ).as_bytes()).await.unwrap();
+        }
+
+        async fn settle(s: &mut State, count: usize) {
+            timeout(Duration::from_secs(5), async {
+                while s.transcript_display.receipts.entries[&None].job.is_some() {
+                    crate::chat::events::poll_chat(s, 8);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let entry = &s.transcript_display.receipts.entries[&None];
+            assert_eq!(entry.receipt.len(), count);
+            assert_eq!(entry.pages, count);
+        }
+
+        crate::chat::events::poll_chat(&mut s, 8);
+        serve(&listener, None, Some("page-b")).await;
+        settle(&mut s, 1).await;
+        s.transcript_display
+            .receipts
+            .start(&None, true, &s.reads, &s.wake);
+        serve(&listener, Some("page-b"), None).await;
+        settle(&mut s, 2).await;
+
+        crate::chat::suspend(&mut s);
+        out.try_send(Event::AgentHint(true)).unwrap();
+        out.try_send(Event::Workspace(
+            WorkspaceEvent::PermissionReceiptsChanged { message: None },
+        ))
+        .unwrap();
+        crate::chat::events::poll_hidden_chat(&mut s, 8, true);
+        assert!(s.incoming.as_ref().unwrap().is_empty());
+        let entry = &s.transcript_display.receipts.entries[&None];
+        assert!(entry.dirty && entry.job.is_none());
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+
+        crate::chat::events::poll_chat(&mut s, 8);
+        // The new first page supplies a new cursor; the old snapshot stays visible.
+        serve(&listener, None, Some("page-c")).await;
+        assert_eq!(
+            s.transcript_display.receipts.entries[&None].receipt.len(),
+            2
+        );
+        serve(&listener, Some("page-c"), Some("page-d")).await;
+        settle(&mut s, 2).await;
+        assert_eq!(
+            s.transcript_display.receipts.entries[&None].next.as_deref(),
+            Some("page-d")
+        );
+    });
+}
+
+#[test]
+fn receipts_are_anchored_without_becoming_native_message_parts() {
+    let mut state = crate::init();
+    state.phase = crate::Phase::Ready;
+    for row in [
+        json!({
+            "id": "first",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [{ "type": "text", "text": "First native text" }],
+        }),
+        json!({
+            "id": "last",
+            "type": "user",
+            "text": "Last native text",
+        }),
+    ] {
+        state
+            .messages
+            .push(crate::history::decode_message(&row).unwrap().into());
+    }
+    for (message, reason) in [
+        (Some("first"), "Anchored reason"),
+        (None, "Unanchored reason"),
+    ] {
+        let receipt = serde_json::from_value(json!({
+            "requestId": "confirmed", "sessionId":"ses_fixture", "decision":"once",
+            "origin":"codenomad", "resources":["fixtures/**"], "reason":reason,
+            "source":message.map(|id| json!({"messageId":id,"callId":"call"}))
+        }))
+        .unwrap();
+        state.transcript_display.receipts.entries.insert(
+            message.map(str::to_owned),
+            Entry {
+                receipt: vec![receipt],
+                ..Entry::default()
+            },
+        );
+    }
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    let reason = tree.find("Anchored reason").unwrap();
+    assert!(
+        tree.find("First native text").unwrap() < reason
+            && reason < tree.find("Last native text").unwrap()
+    );
+    assert!(!tree.contains("Unanchored reason"));
+    for row in &rt.state.messages {
+        let expected_parts = usize::from(row.role == "assistant");
+        assert_eq!(row.parts.len(), expected_parts);
+        assert!(!row.body.contains("reason"));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    crate::platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut backend =
+            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
+                .await
+                .unwrap();
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        let mut s = crate::init();
+        s.screen = crate::screen::Screen::Chat {
+            launcher: Some(Box::new(crate::launcher::Launcher::new(
+                std::sync::Arc::new(|| {}),
+            ))),
+        };
+        s.phase = crate::Phase::Ready;
+        s.messages.push(
+            crate::history::decode_message(&json!({
+                "id": "msg_1",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "text", "text": "Hello from launcher chat" }]
+            }))
+            .unwrap()
+            .into(),
+        );
+        s.transcript_display.receipts.bind(backend);
+
+        let server = tokio::spawn(async move {
+            let mut served = 0usize;
+            while let Ok(Ok((mut socket, _))) =
+                timeout(Duration::from_secs(3), listener.accept()).await
+            {
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") && req.len() < 4096 {
+                    let Ok(byte) = socket.read_u8().await else {
+                        break;
+                    };
+                    req.push(byte);
+                }
+                let body = r#"{"receipts":[],"next":null}"#;
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+                served += 1;
+                if served >= 2 {
+                    break;
+                }
+            }
+            served
+        });
+
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (960.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        rt.poll = Some(crate::poll);
+        rt.frame(0.0);
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if rt
+                .state
+                .transcript_display
+                .receipts
+                .entries
+                .get(&Some("msg_1".into()))
+                .is_some_and(|entry| !entry.dirty && entry.job.is_none())
+            {
+                break;
+            }
+        }
+        assert!(
+            rt.state
+                .transcript_display
+                .receipts
+                .entries
+                .get(&Some("msg_1".into()))
+                .is_some_and(|entry| !entry.dirty && entry.job.is_none()),
+            "launcher-opened chat must fetch and settle visible message receipts"
+        );
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.wake_deadline().is_none(),
+            "settled launcher chat must not keep scheduling receipt wakes: {:?}",
+            rt.wake_deadline()
+        );
+
+        // When the transcript is inactive (Reconnecting/Failed), dirty visible rows must not
+        // spin wake_after(Duration::ZERO) on every frame.
+        rt.update(|s, _| {
+            s.phase = crate::Phase::Reconnecting;
+            s.transcript_display
+                .receipts
+                .invalidate(Some("msg_1".into()));
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.wake_deadline().is_none(),
+            "inactive reconnecting transcript must not spin receipt wakes: {:?}",
+            rt.wake_deadline()
+        );
+
+        let served = server.await.unwrap();
+        assert!(
+            served >= 2,
+            "expected unanchored + anchored receipt fetches, got {served}"
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    crate::platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut backend =
+            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
+                .await
+                .unwrap();
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        for row in [
+            json!({ "id": "msg_user", "type": "user", "text": "User prompt" }),
+            json!({ "id": "msg_compaction", "type": "compaction", "summary": "Compacted" }),
+            json!({ "id": "msg_shell", "type": "shell", "command": "ls", "output": "ok" }),
+            json!({
+                "id": "msg_asst",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "text", "text": "Assistant reply" }]
+            }),
+        ] {
+            s.messages
+                .push(crate::history::decode_message(&row).unwrap().into());
+        }
+        s.transcript_display.receipts.bind(backend);
+
+        let server = tokio::spawn(async move {
+            let mut urls = Vec::new();
+            while let Ok(Ok((mut socket, _))) =
+                timeout(Duration::from_millis(500), listener.accept()).await
+            {
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") && req.len() < 4096 {
+                    let Ok(byte) = socket.read_u8().await else {
+                        break;
+                    };
+                    req.push(byte);
+                }
+                let line = String::from_utf8_lossy(&req)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                urls.push(line);
+                let body = r#"{"receipts":[],"next":null}"#;
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+            urls
+        });
+
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (960.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        rt.poll = Some(crate::poll);
+        rt.frame(0.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if rt
+                .state
+                .transcript_display
+                .receipts
+                .entries
+                .get(&Some("msg_asst".into()))
+                .is_some_and(|entry| !entry.dirty && entry.job.is_none())
+            {
+                break;
+            }
+        }
+        let entries = &rt.state.transcript_display.receipts.entries;
+        assert!(
+            entries.contains_key(&Some("msg_asst".into())),
+            "assistant row must request per-message permission receipts"
+        );
+        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
+            assert!(
+                !entries.contains_key(&Some(non_asst.into())),
+                "non-assistant row {non_asst} must not request per-message permission receipts"
+            );
+        }
+        let urls = server.await.unwrap();
+        assert!(
+            urls.iter().any(|u| u.contains("messageId=msg_asst")),
+            "expected assistant messageId fetch, got: {urls:?}"
+        );
+        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
+            assert!(
+                urls.iter().all(|u| !u.contains(non_asst)),
+                "unexpected per-message receipt fetch for {non_asst}: {urls:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn session_receipt_banner_mutation_preserves_reading_anchor() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+    for i in 0..50usize {
+        s.messages.push(
+            crate::history::decode_message(&json!({
+                "id": format!("message-{i:05}"),
+                "type": "user",
+                "text": format!("Line {i}\nParagraph body for reading anchor preservation test."),
+            }))
+            .unwrap()
+            .into(),
+        );
+    }
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (1100.0, 920.0),
+        Env::new(false, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_key_to("message-00023", -37.0));
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    let find_y = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.rect[1])
+            .expect("anchored message must be mounted")
+    };
+    let before_y = find_y(&rt, "message-00023");
+
+    // Simulate an async session-level (`None`) permission receipt fetch failing (e.g. 503),
+    // which mounts the session-level receipt error banner above `rows`.
+    let (cancel, _cancelled) = bounded(1);
+    let (out, result) = bounded(1);
+    out.try_send(None).unwrap();
+    rt.update(|s, _| {
+        let backend =
+            crate::platform::block_on(Backend::connect("http://127.0.0.1:1", "")).unwrap();
+        let mut backend = backend;
+        backend.workspace = "workspace".into();
+        backend.session = "ses_fixture".into();
+        s.transcript_display.receipts.bind(backend);
+        s.transcript_display.receipts.entries.insert(
+            None,
+            Entry {
+                on_screen: true,
+                dirty: false,
+                job: Some(Job {
+                    _cancel: cancel,
+                    result,
+                    more: false,
+                }),
+                ..Entry::default()
+            },
+        );
+    });
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state
+            .transcript_display
+            .receipts
+            .entries
+            .get(&None)
+            .is_some_and(|entry| entry.failed),
+        "session-level receipt entry must settle as failed and mount the banner"
+    );
+    let after_y = find_y(&rt, "message-00023");
+    assert!(
+        (after_y - before_y).abs() <= 2.0,
+        "session receipt banner appearing above rows must preserve reading anchor: before={before_y}, after={after_y}"
+    );
+}

@@ -6,6 +6,7 @@ import { historyScopeSQL, historyContent, historyTexts, MAX_MESSAGE_BYTES, HISTO
 import { previewContent } from "./planner"
 import { projectStoredMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
+import { BEFORE_SESSION_REVERT, hasRevertSeq } from "./navigation-scope"
 import type { HistoryQuery, HistoryNativePage, HistoryHit } from "./history-contract"
 
 export interface HistoryScope { directory: string; workspaceID?: string; sessionID?: string; projectID?: string }
@@ -35,9 +36,10 @@ function findHit(content: unknown, query: string, includeTechnical: boolean): Pi
 export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, input: HistoryQuery, signal: AbortSignal): Promise<HistoryNativePage> {
   const binding = createHash("sha256").update(JSON.stringify([scope, input.query, input.includeTechnical, input.purpose])).digest("hex")
   const { where, params } = historyScopeSQL(scope)
+  const visible = input.purpose === "search" && hasRevertSeq(db) ? BEFORE_SESSION_REVERT : ""
   const cursor = input.cursor ? cursorSchema.parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString())) : {
     after: 0,
-    through: Number(db.prepare(`SELECT coalesce(max(m.rowid),0) AS maximum FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE ${where}`).get(...params)?.maximum ?? 0),
+    through: Number(db.prepare(`SELECT coalesce(max(m.rowid),0) AS maximum FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE ${where}${visible}`).get(...params)?.maximum ?? 0),
     binding,
   }
   if (cursor.binding !== binding || cursor.after > cursor.through) throw new Error("Invalid history cursor")
@@ -50,7 +52,7 @@ export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, in
   const rows = db.prepare(`SELECT m.rowid AS position,m.id,m.session_id,m.type,s.directory,s.workspace_id,
     ${dataColumn} AS data
     FROM ${countMessagesOnly ? "session_message" : storage.table} m JOIN session_v2 s ON s.id=m.session_id
-    WHERE ${where} AND m.rowid > ? AND m.rowid <= ? ORDER BY m.rowid LIMIT ${rowLimit}`)
+    WHERE ${where}${visible} AND m.rowid > ? AND m.rowid <= ? ORDER BY m.rowid LIMIT ${rowLimit}`)
   let after = cursor.after
   const started = performance.now()
   const query = input.query.trim().toLowerCase()

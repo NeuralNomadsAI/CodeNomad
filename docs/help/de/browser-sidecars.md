@@ -26,7 +26,7 @@ Für die Fernsteuerung sind **Web-Vorschauen** unter **Einstellungen → Remote-
 
 ## Geteilte Anmeldungen und Automatisierungsgrenzen {#signins-automation}
 
-Unter Electron und Tauri für Windows startet der automatisierte Neustart (`codenomad.act`, `restart`) das geprüfte Profil mit derselben Konfiguration und demselben Build neu. Wird das ursprüngliche Fenster wiederhergestellt, wird es erneut geprüft; andernfalls meldet die Automatisierung das fehlende Fenster und prüft kein anderes. Eine erfolgreiche Prüfung während der Wiederverbindung hat Vorrang.
+Der automatisierte Desktop-Neustart (`codenomad.act`, `restart`) startet das geprüfte Profil mit derselben Konfiguration und demselben Build neu. Wird das ursprüngliche Fenster wiederhergestellt, wird es erneut geprüft; andernfalls meldet die Automatisierung das fehlende Fenster und prüft kein anderes. Eine erfolgreiche Prüfung während der Wiederverbindung hat Vorrang.
 
 Wird der Neustart abgebrochen, listen Sie die offenen Fenster mit `codenomad.inspect` und `targets: true` auf und prüfen Sie das gewünschte Fenster anhand seines `target`.
 
@@ -34,31 +34,28 @@ Native Vorschauen teilen Cookies, Anmeldungen und Websitespeicher über Projekte
 
 Jede Sitzung hat eine native Vorschau. Zeigt eine doppelte Registerkarte **Vorschau in einer anderen Registerkarte geöffnet**, wählen Sie **Zur Registerkarte**, um dorthin zu wechseln, oder **Hier öffnen**, um die Vorschau im selben Fenster zu verschieben. Die bisherige Registerkarte zeigt dann dieselbe Meldung. Nach dem Schließen der Registerkarte mit der Vorschau lässt sie sich in einer anderen öffnen.
 
-Solange ein Desktop-Fenster eine Unterhaltung zeigt, können ihre Agenten deren Vorschau mit den Browser-Werkzeugen von OpenCode steuern (OpenCode 2.4 oder neuer); Seitenskripte auszuführen wird abgelehnt, und in der Tauri-App unter macOS und Linux können sie nicht zurück, vor oder neu laden. In Electron und der Windows-Tauri-App können sie außerdem Konsolenmeldungen und Netzwerkanfragen der Vorschau lesen; sie sehen Header und Textinhalte von Anfragen und Antworten, solange die Vorschau sie noch vorhält, außer den Werten der Cookie- und Autorisierungs-Header. Der Agent öffnet die Vorschau in der Registerkarte, der sie gehört, oder sonst in der zuletzt für die Sitzung verwendeten Registerkarte. Seitenaktionen gelten für die sichtbare native Vorschau. Seiten laden wie in der sichtbaren Vorschau über das Netzwerk dieses Computers; `localhost` ist also dieser Computer, auch wenn OpenCode in WSL läuft.
+Solange ein Desktop-Fenster eine Unterhaltung zeigt, können ihre Agenten deren sichtbare native Vorschau mit den Browser-Werkzeugen von OpenCode öffnen, navigieren und einen Snapshot davon erstellen (OpenCode 2.4 oder neuer); die Ausführung beliebiger Seitenskripte wird abgelehnt. Der Agent öffnet die Vorschau in der Registerkarte, der sie gehört, oder sonst in der zuletzt für die Sitzung verwendeten Registerkarte. Seitenaktionen gelten für die sichtbare native Vorschau. Seiten laden wie in der sichtbaren Vorschau über das Netzwerk dieses Computers; `localhost` ist also dieser Computer, auch wenn OpenCode in WSL läuft.
 
 Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. Ändert sich die Vorschau, bricht der Befehl ab, statt eine andere Vorschau zu verwenden.
 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |
-| Electron auf unterstützten Desktop-Plattformen | Nativer Chromium-Gast; OAuth-Pop-ups, Downloads und Dialoge | Für sichtbare zugehörige Sitzungsvorschau unterstützt | Android-/Chromium-Identität, Touch- und Dichteemulation |
-| Windows-Tauri | Natives WebView2-Unterfenster; OAuth-Pop-ups, Downloads und Dialoge | Für sichtbare zugehörige Sitzungsvorschau unterstützt | Android-/Chromium-Identität, Touch- und Dichteemulation |
-| macOS-Tauri (14+) | Natives WKWebView-Unterfenster; OAuth-Pop-ups, Downloads und Dialoge | Für sichtbare zugehörige Sitzungsvorschau unterstützt | Mobile WebKit-Identität und CSS-Viewport; native Eingabegrenzen |
-| Linux-Tauri | Natives WebKitGTK-Unterfenster; OAuth-Pop-ups, Downloads und Dialoge | Für sichtbare zugehörige Sitzungsvorschau unterstützt | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
-| Normaler Browser/Remote-Ansicht | Iframe-Ersatz | Kein lokales natives Vorschauziel | Nur Abmessungen |
+| Windows-Desktop | Eingebettete WebView2-Vorschau; OAuth-Pop-ups, Downloads und Dialoge | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Android-/Chromium-Identität, Touch- und Pixeldichte-Emulation |
+| macOS- und Linux-Desktop | Eingebettete WKWebView- (macOS) oder WebKitGTK-Vorschau (Linux); OAuth-Pop-ups, Downloads und Dialoge | Öffnen, Navigieren und Snapshot für die sichtbare zugehörige Sitzungsvorschau | Mobile WebKit-Identität und CSS-Viewport; native Dichte-/Eingabegrenzen |
+| Android-App | Eingebettete Android-WebView-Vorschau | Kein lokales Desktop-Vorschauziel | Passt sich dem verfügbaren Vorschaubereich an |
+| Webbrowser / Remote-Ansicht | Iframe-Fallback | Kein lokales Desktop-Vorschauziel | Nur Abmessungen |
 
-Elementkommentare sind im nativen Modus nicht verfügbar. GTK-Zwischenablagezugriff erfolgt ausdrücklich mit Strg+V; Schreiben und natives Kopieren/Einfügen funktionieren. Bei blockierter Iframe-Einbettung verwenden Sie einen externen Browser.
+Aktivieren Sie den **Kommentarmodus** in der Vorschau-Symbolleiste (verfügbar in Desktop- und Web-Vorschauen), wählen Sie ein Element auf der Seite, geben Sie Ihre Notiz ein und wählen Sie **Kommentar hinzufügen**, um sie in den Gesprächsentwurf einzufügen. Bei Websites, die eine Iframe-Einbettung in einer Browseransicht blockieren, öffnen Sie sie in einem externen Browser.
 
-Native Pop-ups teilen Vorschau-Anmeldungen, behalten `opener`/`postMessage` und schließen mit ihrer Ursprungsseite. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen mit bereinigten, eindeutigen Namen im Downloads-Ordner, ohne Überschreiben oder automatisches Öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Tauri und Electron unterstützen `alert`/`confirm`/`prompt`; Electrons Prompt-Dialog gilt für Hauptseiten der Vorschau, Pop-ups und Unterframes.
+Native Pop-ups teilen Vorschau-Anmeldungen, behalten `opener`/`postMessage` und schließen mit ihrer Ursprungsseite. Eingegebene/wiederhergestellte Adressen erlauben HTTP(S) ohne Zugangsdaten; Websites können auch leere und gleichursprüngliche Blob-Dokumente öffnen. Datei- und App-Schemata bleiben gesperrt. Downloads landen mit bereinigten, eindeutigen Namen im Downloads-Ordner, ohne Überschreiben oder automatisches Öffnen. Kamera, Mikrofon, Standort und Benachrichtigungen werden verweigert; klassifizierte Berechtigungen benötigen Zustimmung, unbekannte Anfragen zeigen einen Fehler. Desktop-Vorschauen unterstützen `alert`-, `confirm`- und `prompt`-Dialoge der Seite (in eingeschränkten Remote-Vorschauen blockiert).
 
-Websites können beim Schließen eines nativen Pop-ups eine Bestätigung verlangen. Von [WebKit 323277](https://bugs.webkit.org/show_bug.cgi?id=323277) betroffene WebKitGTK-Versionen, einschließlich 2.52.6, benötigen für Uploads die Dateiauswahl der Seite, da der Zugriff auf abgelegte Dateien aus Sicherheitsgründen gesperrt ist. Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fenster schließen oder neu laden.
-
-Fokussieren Sie unter Tauri macOS/Linux die Vorschau, um sie mit ⌘/Strg +, − oder 0 oder über das Zoommenü der App zu zoomen. Bei anderem Fokus zoomen diese Menüaktionen die App.
+Websites können beim Schließen eines nativen Pop-ups eine Bestätigung verlangen. Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fenster schließen oder neu laden.
 
 ## Eine von sechs Ansichtsgrößenvorlagen wählen {#templates}
 
-1. Öffnen Sie das Ansichtsgrößenmenü der Vorschau.
-2. Wählen Sie eine Vorlage unten. Verwenden Sie Hoch-/Querformat direkt; es gibt keine separate Drehsteuerung.
-3. Rechnen Sie in Electron und Windows-Tauri mit nativem Neuladen beim Aktivieren/Ändern mobiler Emulation oder Rückkehr zu einer reinen Abmessungsvorlage.
+1. Öffnen Sie die kompakte Schaltfläche **Viewport-Größe** in der Vorschau-Symbolleiste (dargestellt als aktuelles Gerätesymbol mit Pfeil).
+2. Wählen Sie eine Vorlage aus der Liste per Zeiger oder mit Pfeiltasten und Eingabe (`Escape` schließt die Liste und gibt den Fokus an die Schaltfläche zurück). Verwenden Sie Hoch- und Querformatvorlagen direkt; es gibt keine separate Drehsteuerung.
+3. Rechnen Sie bei Desktop-Vorschauen mit einem Neuladen beim Aktivieren, Ändern oder Verlassen der mobilen Emulation.
 
 | Vorlage | CSS-Ansichtsgröße |
 | --- | --- |
@@ -69,7 +66,7 @@ Fokussieren Sie unter Tauri macOS/Linux die Vorschau, um sie mit ⌘/Strg +, −
 | Mobile Ansichtsgröße | 390 × 844 |
 | Mobiles Querformat | 844 × 390 |
 
-Unter Electron und Windows-Tauri setzen Mobilvorlagen Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2.75 nur auf dem zugehörigen Gast. Rückkehr zu responsiv/Desktop/Tablet entfernt diese Überschreibungen und lädt neu. Tauri macOS/Linux verwenden eine generische mobile WebKit-Kennung für HTTP und JavaScript und passen CSS-Viewports unabhängig von App-Zoom/DPI ein; Vorlagenwechsel und Zurücksetzen laden neu. macOS nutzt DPR 2,75, soweit nativ verfügbar; GTK-Dichte folgt Einpassungszoom und Monitor. Der Iframe-Ersatz ändert nur die Größe. Die Profile dienen als Layoutreferenz; Telefontastaturen, Systemleisten und mobile Texteinstellungen liegen außerhalb ihres Umfangs. Sichern Sie Seitenarbeit vor Vorlagenwechsel, da Neuladen ungesendeten Seitenzustand verwerfen kann.
+Unter Windows setzen Mobilvorlagen Android-/Chromium-Identität, Ausrichtung, Touch und Pixeldichte (DPR 2,75) nur auf der zugehörigen Vorschau und laden beim Aktivieren, Ändern oder Verlassen der mobilen Emulation neu. Unter macOS und Linux wenden Mobilvorlagen eine mobile WebKit-Identität an und passen CSS-Viewports unabhängig vom App-Zoom ein, mit Neuladen beim Aktivieren oder Verlassen der mobilen Emulation; native Dichte- und Eingabegrenzen gelten weiterhin. Im Iframe-Fallback eines Webbrowsers ändern Vorlagen nur die Abmessungen. Die Profile dienen als Layoutreferenz; Telefontastaturen, Systemleisten und mobile Texteinstellungen liegen außerhalb ihres Umfangs. Sichern Sie Seitenarbeit vor dem Vorlagenwechsel, da ein Neuladen ungesendeten Seitenzustand verwerfen kann.
 
 ## SideCar registrieren {#register-sidecar}
 

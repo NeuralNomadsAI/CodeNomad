@@ -1,6 +1,6 @@
 # CodeNomad
 
-Das KI-Coding-Cockpit für OpenCode: ein Desktop- und Browser-Arbeitsbereich für Entwickler, die viele Agenten über Projekte, lange Unterhaltungen und Git-Worktrees hinweg betreiben.
+Das KI-Coding-Cockpit für OpenCode: ein nativer Desktop-, WebAssembly-Browser- und Android-Arbeitsbereich auf Basis von `codenomad-rs` für Entwickler, die viele Agenten über Projekte, lange Unterhaltungen und Git-Worktrees hinweg betreiben.
 
 [CodeNomad herunterladen](download.md)
 
@@ -30,24 +30,24 @@ Die öffentliche Hilfe funktioniert ohne CodeNomad, dessen Backend oder Anmeldun
 
 **Einstellungen** öffnet in einem lokalen Desktop-Client das native Fenster **Einstellungen**; Browser- und Remote-Clients verwenden eingebettete Einstellungen. Pfade wie **Einstellungen → Anbieter** bezeichnen auf beiden Oberflächen denselben Einstellungsbereich.
 
-Für einen eigenständigen Browser-Arbeitsbereich auf einem vorbereiteten Host erklärt die [Server-Anleitung](server.md) diesen Start sowie die Anforderungen an Authentifizierung und TLS:
+Für einen eigenständigen Browser-Arbeitsbereich auf einem vorbereiteten Host erklärt die [Server-Anleitung](server.md) den Betrieb von `codenomad-rs` sowie die Anforderungen an Authentifizierung und TLS:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
 ## Client auswählen {#choose-your-client}
 
-| Funktion | Lokaler Desktop | Direkter Browser oder Remote-Server-Fenster | Gekoppeltes Fernsteuerungsgerät |
+| Funktion | Lokaler Desktop | Direkter Browser (WASM) | Android-App & Fernsteuerung |
 | --- | --- | --- | --- |
-| Projekte, Unterhaltungen, Dateien und Verlauf | Ordner und native Sitzungen des Backends | Ordner und Sitzungen des verbundenen Servers | Autorisierte Arbeitsbereichsoberflächen des Hosts |
-| Native Einstellungen und Desktop-Fenster | Verfügbar | Browser-/Remote-Einstellungen bleiben im Client | Nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
-| Browser-Vorschau der Sitzung | Nativ in Rune, Tauri und Electron unter Windows, macOS und Linux | iframe, soweit verfügbar | iframe, solange der Host Web-Vorschauen erlaubt (Standard) |
-| Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster/Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
-| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Server-Passwortsitzung | Zugangsdaten des gekoppelten Geräts |
-| PWA-Installation | Native App oder Browser verwenden | Browserabhängig; sicherer Kontext erforderlich | Browserabhängig; Kopplung weiterhin erforderlich |
+| Projekte, Unterhaltungen, Dateien und Verlauf | Ordner und native Sitzungen des Backends | Ordner und Sitzungen des verbundenen Servers | Autorisierte Arbeitsbereichsoberflächen des Hosts (Android nutzt die System-Dateiauswahl für Anhänge und gespeicherte Dateien) |
+| Einstellungen und Desktop-Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen im Browser | Eingebettete Einstellungen; nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
+| Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
+| Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
+| Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Server-Passwortsitzung | Integrierter QR-Scanner oder Kopplungslink (Fernsteuerung) oder vertrauenswürdige HTTPS-Passwortanmeldung |
+| Installation und Updates | Native App mit signierten In-App-Updates | Bereitgestellt durch `codenomad-rs`; Browser-PWA optional über vertrauenswürdiges HTTPS | Signierte Android-`arm64`-APK mit In-App-Updates über **Installieren und neu starten** oder mobiler Browser/PWA |
 
-Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobil/PWA](mobile.md). Ein Remote-Fenster macht das Dateisystem Ihres Geräts nicht zum Server-Arbeitsbereich.
+Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobil/PWA](mobile.md). Das Verbinden von einem anderen Gerät macht dessen Dateisystem nicht zum Server-Arbeitsbereich.
 
 ## Zuständigkeit für den Zustand verstehen {#state-and-scope}
 

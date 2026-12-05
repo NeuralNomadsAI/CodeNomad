@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Install standalone CodeNomad Rust server (`codenomad-rs` + `public/` + `plugins/`).
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/rust/scripts/install-server.sh | sh
 #   curl -fsSL ... | sh -s -- --channel alpha
 set -eu
 
