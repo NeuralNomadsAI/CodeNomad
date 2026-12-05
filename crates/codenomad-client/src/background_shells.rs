@@ -31,6 +31,16 @@ pub struct ShellInfo {
     pub completed_at: Option<u64>,
 }
 
+impl ShellInfo {
+    pub fn session_id(&self) -> Option<&str> {
+        self.metadata
+            .get("sessionID")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellOutput {
     pub output: String,

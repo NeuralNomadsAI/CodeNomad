@@ -63,8 +63,13 @@ pub fn canonical_locale(locale: &str) -> &'static str {
     SOURCES[index(locale)].0
 }
 fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
-    if key.starts_with("panelExtensions.") {
-        return panel_messages()[locale][key].as_str();
+    if let Some(value) = panel_messages()
+        .get(locale)
+        .and_then(|map| map.get(key))
+        .or_else(|| panel_messages().get("en").and_then(|map| map.get(key)))
+        .and_then(Value::as_str)
+    {
+        return Some(value);
     }
     if key.starts_with("rune.servers.") {
         static SSH: OnceLock<Value> = OnceLock::new();

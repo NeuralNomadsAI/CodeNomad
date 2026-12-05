@@ -169,6 +169,18 @@ pub enum MutationOutcome {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteDoneOutcome {
+    Ok {
+        deleted: usize,
+        failed: usize,
+    },
+    Error {
+        message: Option<String>,
+        upstream: bool,
+    },
+}
+
 pub fn valid_automation_id(id: &str) -> bool {
     id.strip_prefix("aut_").is_some_and(|rest| {
         (1..=256).contains(&rest.len())
@@ -316,6 +328,82 @@ pub async fn mutate(
         return MutationOutcome::Error { message, upstream };
     }
     MutationOutcome::Ok(body.get("automation").and_then(parse_automation))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const BULK_DELETE_TIMEOUT: Duration = Duration::from_secs(35);
+
+pub async fn delete_done(
+    backend: &Backend,
+    workspace: &str,
+    session: &str,
+    fallback_ids: &[String],
+) -> DeleteDoneOutcome {
+    if !valid_id(workspace) || !valid_id(session) || session.starts_with("ses_cn_schedule_") {
+        return DeleteDoneOutcome::Error {
+            message: None,
+            upstream: false,
+        };
+    }
+    let request = backend
+        .client
+        .delete(format!(
+            "{}api/workspaces/{workspace}/sessions/{session}/automations/done",
+            backend.base
+        ))
+        .header(reqwest::header::CACHE_CONTROL, "no-store");
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.timeout(BULK_DELETE_TIMEOUT);
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_cache_no_store();
+    let Ok(response) = request.send().await else {
+        return DeleteDoneOutcome::Error {
+            message: None,
+            upstream: false,
+        };
+    };
+    let status = response.status().as_u16();
+    if status == 404 || status == 405 {
+        let mut deleted = 0usize;
+        let mut failed = 0usize;
+        for id in fallback_ids {
+            match mutate(backend, workspace, session, id, Action::Delete).await {
+                MutationOutcome::Ok(_) => deleted += 1,
+                MutationOutcome::Error { .. } => failed += 1,
+            }
+        }
+        return if deleted > 0 || failed == 0 {
+            DeleteDoneOutcome::Ok { deleted, failed }
+        } else {
+            DeleteDoneOutcome::Error {
+                message: None,
+                upstream: false,
+            }
+        };
+    }
+    let body = read_json(response).await.ok();
+    if !(200..300).contains(&status) {
+        let upstream = body
+            .as_ref()
+            .and_then(|v| v["upstream"].as_bool())
+            .unwrap_or(false);
+        let message = body
+            .as_ref()
+            .and_then(|v| v["error"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        return DeleteDoneOutcome::Error { message, upstream };
+    }
+    let deleted = body
+        .as_ref()
+        .and_then(|v| v["deleted"].as_u64())
+        .unwrap_or(0) as usize;
+    let failed = body
+        .as_ref()
+        .and_then(|v| v["failed"].as_u64())
+        .unwrap_or(0) as usize;
+    DeleteDoneOutcome::Ok { deleted, failed }
 }
 
 pub fn parse_list_response(value: &Value) -> ListOutcome {
@@ -495,5 +583,60 @@ mod tests {
         });
         let parsed = parse_automation(&float_count).expect("float runCount must parse");
         assert_eq!(parsed.run_count, 363);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn delete_done_uses_bulk_endpoint_and_falls_back_on_404() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut paths = Vec::new();
+                for (status, body) in [
+                    ("200 OK", r#"{"status":"ok","deleted":3,"failed":0}"#),
+                    ("404 Not Found", r#"{"error":"not found"}"#),
+                    ("200 OK", r#"{"status":"ok"}"#),
+                    ("200 OK", r#"{"status":"ok"}"#),
+                ] {
+                    let (mut sock, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 2048];
+                    let n = sock.read(&mut buf).await.unwrap();
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let first = head.lines().next().unwrap_or_default().to_owned();
+                    paths.push(first);
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                }
+                paths
+            });
+
+            let backend = Backend::connect(&format!("http://{addr}/"), "").await.unwrap();
+            let bulk = delete_done(&backend, "ws1", "ses1", &[]).await;
+            assert_eq!(bulk, DeleteDoneOutcome::Ok { deleted: 3, failed: 0 });
+
+            let fallback = delete_done(
+                &backend,
+                "ws1",
+                "ses1",
+                &["aut_d1".into(), "aut_d2".into()],
+            )
+            .await;
+            assert_eq!(fallback, DeleteDoneOutcome::Ok { deleted: 2, failed: 0 });
+
+            let paths = server.await.unwrap();
+            assert!(paths[0].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/done "));
+            assert!(paths[1].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/done "));
+            assert!(paths[2].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d1 "));
+            assert!(paths[3].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d2 "));
+        });
     }
 }

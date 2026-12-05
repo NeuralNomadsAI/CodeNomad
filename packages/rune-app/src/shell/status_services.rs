@@ -47,6 +47,28 @@ impl Services {
         self.goal.hide();
     }
 
+    #[cfg(test)]
+    pub(super) fn set_test_mcp(
+        &mut self,
+        expanded: bool,
+        snapshot: Option<codenomad_client::plugins::mcp::McpSnapshot>,
+    ) {
+        self.mcp.expanded = expanded;
+        self.mcp.snapshot = snapshot;
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_plugins(
+        &mut self,
+        expanded: bool,
+        unsupported: bool,
+        snapshot: Option<codenomad_client::plugins::Snapshot>,
+    ) {
+        self.plugins.expanded = expanded;
+        self.plugins.unsupported = unsupported;
+        self.plugins.snapshot = snapshot;
+    }
+
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
         self.mcp.switch_session(backend);
         self.plugins.switch_session(backend);
@@ -221,14 +243,19 @@ impl Services {
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
-        self.mcp.show(visible);
-        self.plugins.show(
-            visible
-                && !super::right_panel_customize::current()
-                    .is_section_hidden(super::right_panel_customize::SECTION_PLUGINS),
+        let cfg = super::right_panel_customize::current();
+        self.mcp
+            .show(visible && !cfg.is_section_hidden(super::right_panel_customize::SECTION_MCP));
+        self.plugins
+            .show(visible && !cfg.is_section_hidden(super::right_panel_customize::SECTION_PLUGINS));
+        self.automations.show(
+            visible && !cfg.is_section_hidden(super::right_panel_customize::SECTION_AUTOMATIONS),
         );
-        self.automations.show(visible);
-        self.background_shells.show(visible);
+        self.background_shells.show(
+            visible
+                && !cfg
+                    .is_section_hidden(super::right_panel_customize::SECTION_BACKGROUND_PROCESSES),
+        );
         if !visible {
             self.goal.hide();
             self.open_info = None;

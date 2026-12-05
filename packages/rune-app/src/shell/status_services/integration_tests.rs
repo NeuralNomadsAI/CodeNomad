@@ -613,7 +613,7 @@ fn open_catalog_recovers_controls_and_returns_focus_across_worktree_changes() {
         native.reply(501, json!({})).await;
         until(&mut rt, 4.0, |s| s.status_services.plugins.unsupported);
         assert!(node(&rt.accessibility_json(), CATALOG).is_none());
-        assert!(plugins_heading_focused(&rt));
+        assert!(node(&rt.accessibility_json(), "status-plugins").is_none());
 
         rt.update(|s, _| {
             s.status_services.online(false);
@@ -649,7 +649,7 @@ fn open_catalog_recovers_controls_and_returns_focus_across_worktree_changes() {
                 .is_some_and(|snapshot| snapshot.directory == "/repo/new-wt")
         });
         assert!(node(&rt.accessibility_json(), CATALOG).is_none());
-        assert!(plugins_heading_focused(&rt));
+        assert!(node(&rt.accessibility_json(), "status-plugins").is_none());
     });
 }
 

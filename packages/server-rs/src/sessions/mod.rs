@@ -38,6 +38,7 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/session-cleanup/{session}", post(cleanup::route))
         .route("/api/workspaces/{id}/sessions/{session}/goal", get(goal::read))
         .route("/api/workspaces/{id}/sessions/{session}/automations", get(automations::list))
+        .route("/api/workspaces/{id}/sessions/{session}/automations/done", delete(automations::delete_done))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/resume", post(automations::resume))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}", delete(automations::delete))

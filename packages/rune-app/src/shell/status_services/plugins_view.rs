@@ -27,9 +27,55 @@ use rune_theme_codenomad::{
 
 const PLUGINS_INFO_KEY: &str = "plugins";
 
+fn plugins_has_items(panel: &PluginsPanel, snap: &Snapshot) -> bool {
+    snap.visible_controls().next().is_some()
+        || snap.unmatched_runtime().next().is_some()
+        || !snap.unmatched_sources().is_empty()
+        || !panel.pending_specs_for(snap).is_empty()
+        || snap.controls_available
+}
+
+fn active_plugins_count(snap: &Snapshot) -> usize {
+    let active_controls = snap
+        .visible_controls()
+        .into_iter()
+        .filter(|control| {
+            control
+                .runtime
+                .as_ref()
+                .is_some_and(|rt| matches!(rt.state, RuntimeState::Active))
+        })
+        .count();
+    let active_unmatched = snap
+        .unmatched_runtime()
+        .into_iter()
+        .filter(|rt| matches!(rt.state, RuntimeState::Active))
+        .count();
+    active_controls + active_unmatched
+}
+
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.plugins;
     panel.backend.as_ref()?;
+    let has_error = panel.failed || panel.feedback_error.is_some();
+    if !has_error {
+        if panel.unsupported {
+            return None;
+        }
+        match &panel.snapshot {
+            None => return None,
+            Some(snap) if !plugins_has_items(panel, snap) => return None,
+            Some(_) => {}
+        }
+    }
+    let collapsed_summary = if panel.expanded {
+        None
+    } else {
+        panel.snapshot.as_ref().map(|snap| {
+            let active = active_plugins_count(snap);
+            format!("{active} {}", t("instanceShell.automations.status.active"))
+        })
+    };
     let mut body = col().full_width().separate(Space::Sm);
     if panel.expanded {
         let reading = panel.reading();
@@ -71,20 +117,10 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
 
         if panel.snapshot.is_none() {
-            if panel.unsupported {
-                body = body.child(
-                    git_panel::note(t("instanceServiceStatus.plugins.empty"), "status")
-                        .key("plugins-status"),
-                );
-            } else if panel.failed && !reading {
+            if panel.failed && !reading {
                 body = body.child(
                     settings::palette::save_error(t("instanceServiceStatus.plugins.errors.load"))
                         .key("plugins-load-error"),
-                );
-            } else {
-                body = body.child(
-                    git_panel::note(t("instanceServiceStatus.plugins.loading"), "status")
-                        .key("plugins-status"),
                 );
             }
         } else if let Some(snap) = &panel.snapshot {
@@ -99,11 +135,13 @@ pub(super) fn view(s: &State) -> Option<El> {
         title,
         t("instanceShell.rightPanel.sections.plugins.tooltip"),
     );
-    Some(crate::shell::right_panel::status_section(
+    Some(crate::shell::right_panel::status_section_with_header(
         s,
         "status-plugins",
         title,
         panel.expanded,
+        None,
+        collapsed_summary.as_deref(),
         Some(info),
         panel.expanded.then_some(body),
         screen::action(&s.input_scope, |s| {

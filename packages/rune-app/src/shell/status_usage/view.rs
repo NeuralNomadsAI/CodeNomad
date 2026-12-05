@@ -35,6 +35,72 @@ pub(super) fn ordered_windows<'a>(
     list
 }
 
+pub(super) fn has_section_content(usage: &Usage, s: &State) -> bool {
+    if !usage.supported
+        || matches!(
+            usage.unavailable_reason.as_deref(),
+            Some("openai-token-sharing-unsupported" | "minimax-limits-not-shared")
+        )
+    {
+        return false;
+    }
+    if unavailable(usage).is_some() {
+        return true;
+    }
+    let balance = settings::show_provider_usage_credit_balance(s);
+    usage.configured
+        && usage.ok
+        && (usage.console.is_some() || !ordered_windows(usage, balance).is_empty())
+}
+
+pub(super) fn collapsed_header(usage: &Usage, s: &State) -> (Option<El>, Option<String>) {
+    if !usage.supported || !usage.configured || !usage.ok {
+        return (None, unavailable(usage).map(|(msg, _)| msg));
+    }
+    let balance = settings::show_provider_usage_credit_balance(s);
+    let windows = ordered_windows(usage, balance);
+    if let Some((key, window)) = windows.iter().find(|(_, w)| w.used_percent.is_some())
+        && let Some(percent) = window.used_percent
+    {
+        let label = window_label(key);
+        let displayed = value(usage, window);
+        let resets = reset(window.reset_at);
+        let tip = reading_help(&label, &displayed, resets.as_deref());
+        let progress_label = t("providerUsage.progressLabel").replace("{window}", &label);
+        let compact_value = format!("{}%", numbers::decimal(locale(), percent.round()));
+        let bar = chrome::compact_quota_bar(&progress_label, percent, &compact_value);
+        return (Some(bar), Some(tip));
+    }
+    if let Some((key, window)) = windows.first() {
+        let label = window_label(key);
+        let displayed = value(usage, window);
+        let resets = reset(window.reset_at);
+        return (
+            None,
+            Some(reading_help(&label, &displayed, resets.as_deref())),
+        );
+    }
+    if let Some(console) = &usage.console {
+        for (range, label_key) in [
+            ("24h", "providerUsage.console.today"),
+            ("7d", "providerUsage.console.sevenDays"),
+            ("30d", "providerUsage.console.thirtyDays"),
+        ] {
+            if let Some(count) = console.requests.get(range) {
+                return (
+                    None,
+                    Some(format!(
+                        "{}: {}",
+                        t(label_key),
+                        numbers::exact(locale(), *count)
+                    )),
+                );
+            }
+        }
+    }
+    (None, None)
+}
+
 pub(crate) fn usage(usage: &Usage, s: &State) -> El {
     let balance = settings::show_provider_usage_credit_balance(s);
     let windows = ordered_windows(usage, balance);

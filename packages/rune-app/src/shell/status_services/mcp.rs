@@ -10,7 +10,7 @@ use codenomad_client::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, git_panel,
+    Space,
     layout::{self, Layout},
     settings, shell,
 };
@@ -442,25 +442,31 @@ fn failed_banner(s: &State, panel: &McpPanel) -> El {
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.mcp;
     panel.backend.as_ref()?;
+    let has_error = panel.failed || panel.action_error.is_some();
+    let servers = panel.snapshot.as_ref().map(|snap| snap.servers.as_slice());
+    if !has_error && (panel.unsupported || servers.is_none_or(|list| list.is_empty())) {
+        return None;
+    }
+
+    let collapsed_summary = if panel.expanded {
+        None
+    } else {
+        servers.filter(|list| !list.is_empty()).map(|list| {
+            let running = list
+                .iter()
+                .filter(|server| matches!(server.status, McpState::Running))
+                .count();
+            if running == list.len() {
+                running.to_string()
+            } else {
+                format!("{running}/{}", list.len())
+            }
+        })
+    };
+
     let mut body = col().full_width().separate(Space::Xs);
     if panel.expanded {
-        if panel.snapshot.is_none() && !panel.unsupported && !panel.failed {
-            body = body.child(
-                git_panel::note(t("instanceServiceStatus.mcp.loading"), "status").key("mcp-status"),
-            );
-        } else if panel.unsupported
-            || panel
-                .snapshot
-                .as_ref()
-                .is_some_and(|snap| snap.servers.is_empty())
-        {
-            body = body.child(
-                rune_theme_codenomad::status_panel::empty_state_note(t(
-                    "instanceServiceStatus.mcp.empty",
-                ))
-                .key("mcp-status"),
-            );
-        } else if panel.failed && panel.snapshot.is_none() {
+        if panel.failed && panel.snapshot.is_none() {
             body = body.child(failed_banner(s, panel));
         }
         if panel.failed && panel.snapshot.is_some() {
@@ -543,11 +549,13 @@ pub(super) fn view(s: &State) -> Option<El> {
         title,
         t("instanceShell.rightPanel.sections.mcp.tooltip"),
     );
-    Some(crate::shell::right_panel::status_section(
+    Some(crate::shell::right_panel::status_section_with_header(
         s,
         "status-mcp",
         title,
         panel.expanded,
+        None,
+        collapsed_summary.as_deref(),
         Some(info),
         panel.expanded.then_some(body),
         screen::action(&s.input_scope, |s| {

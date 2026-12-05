@@ -42,6 +42,7 @@ pub(crate) struct BackgroundShellsPanel {
     was_running: bool,
     read: Option<ReadFlight>,
     removing: Vec<(String, Receiver<Result<(), ()>>)>,
+    workspace_items: Vec<ShellInfo>,
     pub(crate) items: Vec<ShellInfo>,
     pub(crate) confirm_remove_id: Option<String>,
     pub(crate) error: Option<String>,
@@ -63,6 +64,7 @@ impl Default for BackgroundShellsPanel {
             was_running: false,
             read: None,
             removing: Vec::new(),
+            workspace_items: Vec::new(),
             items: Vec::new(),
             confirm_remove_id: None,
             error: None,
@@ -72,6 +74,20 @@ impl Default for BackgroundShellsPanel {
 }
 
 impl BackgroundShellsPanel {
+    fn filter_for_session(backend: Option<&Backend>, shells: &[ShellInfo]) -> Vec<ShellInfo> {
+        let Some(session) = backend
+            .map(|b| b.session.as_str())
+            .filter(|id| !id.is_empty())
+        else {
+            return Vec::new();
+        };
+        shells
+            .iter()
+            .filter(|shell| shell.session_id() == Some(session))
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
         if self
             .backend
@@ -79,8 +95,10 @@ impl BackgroundShellsPanel {
             .is_some_and(|old| old.same_checkout(backend))
         {
             self.backend = Some(backend.clone());
+            self.items = Self::filter_for_session(self.backend.as_ref(), &self.workspace_items);
             self.confirm_remove_id = None;
             self.output_dialog = None;
+            self.dirty = true;
         } else {
             self.bind(backend);
         }
@@ -310,7 +328,9 @@ impl BackgroundShellsPanel {
             match outcome {
                 BackgroundShellsListOutcome::Ok { directory, shells } => {
                     self.directory = Some(directory);
-                    self.items = shells;
+                    self.workspace_items = shells;
+                    self.items =
+                        Self::filter_for_session(self.backend.as_ref(), &self.workspace_items);
                     self.failed = false;
                     self.unsupported = false;
                     if let Some(confirm) = &self.confirm_remove_id
@@ -331,6 +351,7 @@ impl BackgroundShellsPanel {
                 BackgroundShellsListOutcome::Unsupported => {
                     self.unsupported = true;
                     self.failed = false;
+                    self.workspace_items.clear();
                     self.items.clear();
                     self.confirm_remove_id = None;
                 }
@@ -357,6 +378,7 @@ impl BackgroundShellsPanel {
                                     })
                                     .unwrap_or_else(|| "status-background-processes".to_owned())
                             });
+                        self.workspace_items.retain(|item| item.id != id);
                         self.items.retain(|item| item.id != id);
                         let was_confirming = self.confirm_remove_id.as_deref() == Some(id.as_str());
                         if was_confirming {
@@ -385,12 +407,12 @@ impl BackgroundShellsPanel {
         }
 
         if self.visible
-            && self.expanded
             && self.online
             && self.dirty
             && self.supported()
             && self.read.is_none()
             && let Some(backend) = self.backend.clone()
+            && !backend.session.trim().is_empty()
         {
             self.dirty = false;
             self.loading = true;
@@ -596,6 +618,9 @@ pub(super) fn view(s: &State) -> Option<El> {
     if !panel.supported() {
         return None;
     }
+    if panel.items.is_empty() && panel.error.is_none() && !panel.failed {
+        return None;
+    }
 
     let title = t("instanceShell.rightPanel.sections.backgroundProcesses");
     let info = super::right_panel::section_info_tip(
@@ -605,6 +630,30 @@ pub(super) fn view(s: &State) -> Option<El> {
         title,
         t("instanceShell.rightPanel.sections.backgroundProcesses.tooltip"),
     );
+
+    let collapsed_summary = if panel.expanded || panel.items.is_empty() {
+        None
+    } else {
+        let running = panel
+            .items
+            .iter()
+            .filter(|shell| row_state(shell) == ShellRowState::Running)
+            .count();
+        let total = panel.items.len();
+        Some(if running > 0 && running == total {
+            format!(
+                "{running} {}",
+                t("instanceShell.backgroundProcesses.status.running")
+            )
+        } else if running > 0 {
+            format!(
+                "{running}/{total} {}",
+                t("instanceShell.backgroundProcesses.status.running")
+            )
+        } else {
+            total.to_string()
+        })
+    };
 
     let body = if panel.expanded {
         let mut content = col().full_width().separate(Space::Xs);
@@ -627,19 +676,7 @@ pub(super) fn view(s: &State) -> Option<El> {
             );
         }
 
-        if panel.loading && panel.items.is_empty() {
-            content = content.child(
-                git_panel::note(t("instanceShell.backgroundProcesses.loading"), "status")
-                    .key("background-shells-loading"),
-            );
-        } else if panel.items.is_empty() && !panel.failed {
-            content = content.child(
-                rune_theme_codenomad::status_panel::empty_state_note(t(
-                    "instanceShell.backgroundProcesses.empty",
-                ))
-                .key("background-shells-empty"),
-            );
-        } else if !panel.items.is_empty() {
+        if !panel.items.is_empty() {
             let loc = locale();
             let mut list = col()
                 .key("background-shells-list")
@@ -690,11 +727,13 @@ pub(super) fn view(s: &State) -> Option<El> {
         None
     };
 
-    Some(super::right_panel::status_section(
+    Some(super::right_panel::status_section_with_header(
         s,
         "status-background-processes",
         title,
         panel.expanded,
+        None,
+        collapsed_summary.as_deref(),
         Some(info),
         body,
         screen::action(&s.input_scope, |s| {

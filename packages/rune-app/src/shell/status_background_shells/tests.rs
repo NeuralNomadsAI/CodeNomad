@@ -134,7 +134,18 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
                     "file": "/tmp/sh_live.log",
                     "status": "running",
                     "pid": 1234,
+                    "metadata": { "sessionID": "ses_bg" },
                     "time": { "started": 1700000000000u64 }
+                }, {
+                    "id": "sh_other_session",
+                    "command": "npm run other",
+                    "cwd": "/repo",
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_other.log",
+                    "status": "running",
+                    "pid": 5678,
+                    "metadata": { "sessionID": "ses_other" },
+                    "time": { "started": 1700000000001u64 }
                 }]
             }),
         )
@@ -659,5 +670,81 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
             json!({"data": {"output": "ok\n", "cursor": 3, "size": 3, "truncated": false}}),
         )
         .await;
+    });
+}
+
+#[test]
+fn filters_shells_to_active_session_and_hides_empty_section() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_a".into();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = crate::init();
+        s.show_chat();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+
+        let shell_for = |id: &str, session: Option<&str>| -> Value {
+            let mut val = json!({
+                "id": id,
+                "command": format!("cmd {id}"),
+                "cwd": "/repo",
+                "shell": "/bin/bash",
+                "file": format!("/tmp/{id}.log"),
+                "status": "running",
+                "pid": 42,
+                "time": { "started": 1700000000000u64 }
+            });
+            if let Some(sid) = session {
+                val["metadata"] = json!({ "sessionID": sid });
+            }
+            val
+        };
+
+        let mut tx = Tx::default();
+        s.status_services
+            .background_shells
+            .poll(0.0, false, None, &s.reads, &s.wake, &mut tx);
+        let req = http.accept().await;
+        req.reply(
+            200,
+            json!({
+                "location": { "directory": "/repo" },
+                "data": [
+                    shell_for("sh_a", Some("ses_a")),
+                    shell_for("sh_b", Some("ses_b")),
+                    shell_for("sh_unowned", None),
+                ]
+            }),
+        )
+        .await;
+        for _ in 0..50 {
+            if s.status_services
+                .background_shells
+                .poll(0.1, false, None, &s.reads, &s.wake, &mut tx)
+                && !s.status_services.background_shells.loading
+            {
+                break;
+            }
+            platform::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(s.status_services.background_shells.items.len(), 1);
+        assert_eq!(s.status_services.background_shells.items[0].id, "sh_a");
+        assert!(crate::strings::with_locale("en", || view(&s)).is_some());
+
+        // Switching to ses_b immediately refilters cached workspace shells to ses_b.
+        backend.session = "ses_b".into();
+        s.status_services.background_shells.switch_session(&backend);
+        assert_eq!(s.status_services.background_shells.items.len(), 1);
+        assert_eq!(s.status_services.background_shells.items[0].id, "sh_b");
+
+        // Switching to ses_empty hides the section completely (no "No background shells." clutter).
+        backend.session = "ses_empty".into();
+        s.status_services.background_shells.switch_session(&backend);
+        assert!(s.status_services.background_shells.items.is_empty());
+        assert!(crate::strings::with_locale("en", || view(&s)).is_none());
     });
 }

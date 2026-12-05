@@ -17,6 +17,8 @@ use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
 #[cfg(any(target_arch = "wasm32", not(test)))]
 pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization-v1";
+pub(crate) const SECTION_GOAL: &str = "goal";
+pub(crate) const SECTION_AUTOMATIONS: &str = "automations";
 pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
 pub(crate) const SECTION_PROVIDER_USAGE: &str = "provider-usage";
@@ -24,7 +26,9 @@ pub(crate) const SECTION_BACKGROUND_PROCESSES: &str = "background-processes";
 pub(crate) const SECTION_MCP: &str = "mcp";
 pub(crate) const SECTION_PLUGINS: &str = "plugins";
 
-pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 6] = [
+pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 8] = [
+    SECTION_GOAL,
+    SECTION_AUTOMATIONS,
     SECTION_TOKENS,
     SECTION_PERMISSIONS,
     SECTION_PROVIDER_USAGE,
@@ -328,6 +332,8 @@ pub(crate) fn tab_label(tab: RightPanelTab) -> &'static str {
 
 pub(crate) fn section_label(id: &str) -> &'static str {
     t(match id {
+        SECTION_GOAL => "instanceShell.goal.label",
+        SECTION_AUTOMATIONS => "instanceShell.automations.label",
         SECTION_TOKENS => "instanceShell.rightPanel.sections.tokens",
         SECTION_PERMISSIONS => "permissions.title",
         SECTION_PROVIDER_USAGE => "providerUsage.title",
@@ -1297,6 +1303,8 @@ mod tests {
                 SECTION_PROVIDER_USAGE,
                 SECTION_TOKENS,
                 SECTION_PLUGINS,
+                SECTION_GOAL,
+                SECTION_AUTOMATIONS,
                 SECTION_BACKGROUND_PROCESSES
             ]
         );
@@ -1326,6 +1334,8 @@ mod tests {
         assert_eq!(
             after,
             vec![
+                SECTION_GOAL,
+                SECTION_AUTOMATIONS,
                 SECTION_TOKENS,
                 SECTION_PERMISSIONS,
                 SECTION_PROVIDER_USAGE,
@@ -1334,6 +1344,8 @@ mod tests {
             ]
         );
         for id in [
+            SECTION_GOAL,
+            SECTION_AUTOMATIONS,
             SECTION_TOKENS,
             SECTION_PERMISSIONS,
             SECTION_PLUGINS,
@@ -1383,6 +1395,8 @@ mod tests {
                 SECTION_TOKENS,
                 SECTION_PLUGINS,
                 SECTION_BACKGROUND_PROCESSES,
+                SECTION_GOAL,
+                SECTION_AUTOMATIONS,
             ]
         );
         assert!(parsed.is_section_hidden(SECTION_MCP));
@@ -1408,6 +1422,8 @@ mod tests {
                 SECTION_TOKENS,
                 SECTION_PLUGINS,
                 SECTION_BACKGROUND_PROCESSES,
+                SECTION_GOAL,
+                SECTION_AUTOMATIONS,
             ]
         );
 

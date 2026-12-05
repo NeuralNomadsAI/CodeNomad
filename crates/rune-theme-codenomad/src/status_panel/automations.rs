@@ -27,7 +27,21 @@ impl AutomationBadgeTone {
     }
 }
 
-/// Container block above the Status sections (matching `status-automations.css`).
+/// Compact rounded status pill shared by automations rows and collapsed Goal/Automations headers.
+pub fn status_badge_pill(status_label: &str, tone: AutomationBadgeTone) -> El {
+    let t = tokens(layout::dark());
+    let (badge_bg, badge_fg) = tone.colors();
+    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
+    row()
+        .center()
+        .px(t.space(Space::Xs).px() + 2.0)
+        .py(2.0)
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(t.color(badge_bg))
+        .child(text(status_label).font(badge_font).color(t.color(badge_fg)))
+}
+
+/// Container block inside the Automations Status section (uses `--surface-secondary`, never black canvas).
 pub fn automations_block(label: &str, children: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     col()
@@ -35,9 +49,7 @@ pub fn automations_block(label: &str, children: impl IntoIterator<Item = El>) ->
         .full_width()
         .role("group")
         .label(label)
-        .fill(t.color("surface-canvas"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .border_layout()
+        .fill(t.color("surface-secondary"))
         .children(children)
 }
 
@@ -126,8 +138,6 @@ pub fn automation_row<S: 'static>(
         .full_width()
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .pl(t.space(Space::Md).px())
-        .pr(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .child(summary_btn);
 
@@ -160,6 +170,18 @@ pub fn automations_done_toggle<S: 'static>(
     show_divider: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    automations_done_toggle_with_clear(label, expanded, show_divider, press, None)
+}
+
+/// Collapsible completed-automations toggle row with an optional trailing trash button
+/// to delete all finished automations at once.
+pub fn automations_done_toggle_with_clear<S: 'static>(
+    label: &str,
+    expanded: bool,
+    show_divider: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+    clear_done: Option<(&str, bool, Box<dyn Fn(&mut S, &mut Tx)>)>,
+) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 12.0).color(t.color("text-muted"));
     let action = Rc::new(press);
@@ -169,14 +191,13 @@ pub fn automations_done_toggle<S: 'static>(
     } else {
         26.0
     };
-    let mut btn = row()
+    let toggle_btn = row()
         .key("status-automations-done-toggle")
-        .full_width()
+        .grow(1.0)
+        .min_w(0.0)
         .min_h(toggle_min_h)
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .pl(t.space(Space::Md).px())
-        .pr(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .role("button")
         .label(label)
@@ -200,10 +221,23 @@ pub fn automations_done_toggle<S: 'static>(
                 .shrink()
                 .min_w(0.0),
         );
+    let mut bar = row()
+        .key("status-automations-done-row")
+        .full_width()
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(toggle_btn);
+    if let Some((clear_label, busy, on_clear)) = clear_done {
+        let on_clear = Rc::new(on_clear);
+        bar = bar.child(
+            compact_ghost_button(&TRASH_2, clear_label, busy, move |s, tx| on_clear(s, tx))
+                .key("status-automations-clear-done"),
+        );
+    }
     if show_divider {
-        btn = btn
+        bar = bar
             .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
             .border_layout();
     }
-    btn
+    bar
 }

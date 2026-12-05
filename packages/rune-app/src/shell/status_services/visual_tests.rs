@@ -158,7 +158,7 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
 
         for dark in [false, true] {
             crate::strings::with_locale("en", || {
-                // 1) Empty MCP & empty Plugins states use muted status note.
+                // 1) Empty MCP & unsupported Plugins states stay hidden in Status.
                 let mut empty_state = crate::init();
                 empty_state.status_services.bind(&backend);
                 empty_state.status_services.online(true);
@@ -178,17 +178,18 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 );
                 rt.frame(0.0);
                 let nodes = rt.elements();
-                let find = |key: &str| {
+                assert!(
                     nodes
                         .iter()
-                        .find(|node| node.key.as_deref() == Some(key))
-                        .unwrap_or_else(|| panic!("missing `{key}` in dark={dark}"))
-                };
-                let ref_muted = find("ref-muted");
-                assert_eq!(find("mcp-status").role, "status");
-                assert_eq!(find("mcp-status").text_color, ref_muted.text_color);
-                assert_eq!(find("plugins-status").role, "status");
-                assert_eq!(find("plugins-status").text_color, ref_muted.text_color);
+                        .all(|node| node.key.as_deref() != Some("status-mcp")),
+                    "empty MCP section must stay hidden in dark={dark}"
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .all(|node| node.key.as_deref() != Some("status-plugins")),
+                    "unsupported Plugins section must stay hidden in dark={dark}"
+                );
 
                 // 2) Populated MCP + Plugins cards, errors, badges, switches, and Add form.
                 let mut state = crate::init();

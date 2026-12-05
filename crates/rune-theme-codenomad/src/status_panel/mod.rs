@@ -21,6 +21,7 @@ mod tests;
 pub use crate::icons::{MORE_HORIZONTAL, PAUSE, PLAY, TRASH_2};
 pub use automations::{
     AutomationBadgeTone, automation_row, automations_block, automations_done_toggle,
+    automations_done_toggle_with_clear, status_badge_pill,
 };
 pub use customize::{
     Move, Offer, Press, customization_disclosure, customization_divider, customization_item_row,
@@ -30,7 +31,9 @@ pub use customize::{
 pub use extensions::{
     extension_note, extension_removal, extension_review, extension_row, extension_toolbar,
 };
-pub use goal::{GoalLine, goal_line, goal_line_with_prefix};
+pub use goal::{
+    GoalLine, goal_collapsed_summary, goal_line, goal_line_with_prefix, goal_section_row,
+};
 pub use overlays::{Hints, collect_overlays, info_tip};
 use plugins::compact_ghost_button;
 pub use plugins::{
@@ -40,7 +43,7 @@ pub use plugins::{
 };
 pub use sections::{
     SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_header,
-    status_section_item, token_metric_chip, token_metrics_row,
+    status_section_header_with_extra, status_section_item, token_metric_chip, token_metrics_row,
 };
 
 const COMPACT_ICON_BTN: f32 = 24.0;
