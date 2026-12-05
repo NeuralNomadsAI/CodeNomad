@@ -153,7 +153,7 @@ impl Host {
         self.active_panel().is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn is_detached(&self, id: &str) -> bool {
         self.detached.contains_key(id)
     }

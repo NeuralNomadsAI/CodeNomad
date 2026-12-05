@@ -246,11 +246,7 @@ fn open_detached_window(
             _lifetime: lifetime.clone(),
             main_wake: Some(main_wake),
         };
-        let win_title = if package.name.is_empty() {
-            strings::with_locale(locale, || strings::t("panelExtensions.title")).to_owned()
-        } else {
-            package.name.clone()
-        };
+        let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
         let mut spec = settings::spec(win_title, FloatingState::default, render_floating);
         spec.poll = Some(poll_floating);
         let window_id = format!("panel-extension-{}", package.id);
