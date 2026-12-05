@@ -41,7 +41,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/rune/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Extensions/releases/download";
-const PERMISSIONS: [&str; 7] = [
+const PERMISSIONS: [&str; 8] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -49,6 +49,7 @@ const PERMISSIONS: [&str; 7] = [
     "images.conversation",
     "opencode.designAgent",
     "panel.preferences",
+    "integration.viewport",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 static MODULE: LazyLock<Regex> =
@@ -471,8 +472,16 @@ fn permission(method: &str) -> Option<&'static str> {
         "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
         "composer.references" => "composer.prefill",
         "preferences.get" | "preferences.set" => "panel.preferences",
+        "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
         _ => return None,
     })
+}
+
+fn valid_integration_id(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
 async fn call(
@@ -567,6 +576,32 @@ async fn call(
                     "displayedIsImages": session.is_some() && found["sessionID"].as_str() == session,
                     "gitExclusion": null,
                 })
+            }
+            "viewport.state" | "viewport.frame" | "viewport.input" => {
+                let integration =
+                    p.input["integration"].as_str().filter(|id| valid_integration_id(id)).ok_or(INVALID)?;
+                let rpc_method = match p.method.as_str() {
+                    "viewport.state" => "viewportState",
+                    "viewport.frame" => "viewportFrame",
+                    _ => "viewportInput",
+                };
+                let route = format!("neuralnomads.{integration}/{rpc_method}");
+                let mut payload = p.input.clone();
+                if let (Some(obj), Some(sid)) = (payload.as_object_mut(), session) {
+                    obj.insert("sessionID".into(), json!(sid));
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let dir = workspace.path.to_string_lossy();
+                let resp = tokio::time::timeout(remaining, app.native.rpc(&endpoint, &route, &dir, &payload).send())
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .map_err(|_| UNAVAILABLE)?;
+                if !resp.status().is_success() {
+                    json!({"status": "unavailable"})
+                } else {
+                    let body: Value = resp.json().await.map_err(|_| UNAVAILABLE)?;
+                    body.get("output").cloned().unwrap_or(body)
+                }
             }
             mode => {
                 let mode = if mode == "conversation.open" { "open" } else { "new" };
@@ -913,6 +948,7 @@ mod tests {
             archive(zip(&[("manifest.json", &manifest(permissions)), ("init.js", "module.exports = {};")])).is_ok()
         };
         assert!(admitted(r#"["session.context"]"#));
+        assert!(admitted(r#"["session.context","integration.viewport"]"#));
         assert!(!admitted(r#"["session.images.read"]"#), "every package reads the context");
         assert!(!admitted(r#"["session.context","process.run"]"#));
         assert!(!admitted(r#"["session.context","session.context"]"#));
@@ -924,6 +960,11 @@ mod tests {
         assert_eq!(permission("images.read"), Some("session.images.read"));
         assert_eq!(permission("preferences.set"), Some("panel.preferences"));
         assert_eq!(permission("conversation.open"), Some("images.conversation"));
+        assert_eq!(permission("viewport.state"), Some("integration.viewport"));
+        assert_eq!(permission("viewport.frame"), Some("integration.viewport"));
+        assert_eq!(permission("viewport.input"), Some("integration.viewport"));
+        assert!(valid_integration_id("usd"));
+        assert!(!valid_integration_id("../usd"));
         assert_eq!(permission("process.run"), None);
     }
 }

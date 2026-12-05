@@ -17,12 +17,12 @@ use crate::{State, backend::Backend, platform, strings};
 pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 
 /// What a running panel asked that only the window can do.
-enum Request {
+pub(super) enum Request {
     Prefill(String, Completer),
     Show(String),
 }
 
-struct Lent {
+pub(super) struct Lent {
     backend: Backend,
     id: String,
     digest: String,
@@ -30,6 +30,7 @@ struct Lent {
     session: Rc<RefCell<Option<String>>>,
     cache: ImageCache,
     images: RefCell<HashMap<String, rune::Image>>,
+    viewport_images: RefCell<HashMap<String, (u64, rune::Image)>>,
     ready: Cell<usize>,
     wake: codenomad_client::Wake,
 }
@@ -39,6 +40,8 @@ struct Lent {
 struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
     bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
+    /// Latest live frame bytes for each integration viewport (`(seq, encoded bytes)`).
+    viewport_frames: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
     requests: Mutex<Vec<Request>>,
     arrived: Mutex<bool>,
 }
@@ -53,6 +56,9 @@ fn name(method: Method) -> &'static str {
         Method::ConversationStartNew => "conversation.startNew",
         Method::PreferencesGet => "preferences.get",
         Method::PreferencesSet => "preferences.set",
+        Method::ViewportState => "viewport.state",
+        Method::ViewportFrame => "viewport.frame",
+        Method::ViewportInput => "viewport.input",
     }
 }
 
@@ -118,6 +124,13 @@ impl Services for Lent {
             method,
             Method::ConversationOpen | Method::ConversationStartNew
         );
+        let viewport_key = (method == Method::ViewportFrame).then(|| {
+            input
+                .get("integration")
+                .as_str()
+                .unwrap_or("default")
+                .to_owned()
+        });
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -129,6 +142,20 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
+            if let (Some(key), Some(ans)) = (viewport_key, answer.as_ref())
+                && let Some(b64) = ans["data_base64"].as_str()
+            {
+                use base64::Engine;
+                if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    let seq = ans["frame_seq"].as_u64().unwrap_or(0);
+                    shared
+                        .viewport_frames
+                        .lock()
+                        .unwrap()
+                        .insert(key, (seq, Arc::from(decoded)));
+                    *shared.arrived.lock().unwrap() = true;
+                }
+            }
             if shows
                 && let Some(session) = answer
                     .as_ref()
@@ -217,26 +244,97 @@ impl Services for Lent {
             }
         }
     }
+
+    fn viewport_frame(&self, integration: &str) -> Option<rune::Image> {
+        let latest = self
+            .shared
+            .viewport_frames
+            .lock()
+            .unwrap()
+            .get(integration)
+            .cloned();
+        let (seq, bytes) = latest?;
+        let mut cache = self.viewport_images.borrow_mut();
+        if let Some((cached_seq, image)) = cache.get(integration)
+            && *cached_seq == seq
+        {
+            return Some(image.clone());
+        }
+        let image = self.cache.load(bytes);
+        cache.insert(integration.to_owned(), (seq, image.clone()));
+        Some(image)
+    }
 }
 
 impl Lent {
     /// Whether a picture arrived or finished decoding since the last look.
-    fn changed(&self) -> bool {
+    pub(super) fn changed(&self) -> bool {
         let arrived = std::mem::take(&mut *self.shared.arrived.lock().unwrap());
         let ready = self
             .images
             .borrow()
             .values()
             .filter(|image| image.is_ready())
-            .count();
+            .count()
+            + self
+                .viewport_images
+                .borrow()
+                .values()
+                .filter(|(_, image)| image.is_ready())
+                .count();
         arrived || self.ready.replace(ready) != ready
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn drain_requests(&self) -> Vec<Request> {
+        std::mem::take(&mut *self.shared.requests.lock().unwrap())
     }
 }
 
 pub(super) struct Running {
     pub(super) digest: String,
+    package: Package,
+    modules: Vec<(String, String)>,
     panel: Panel,
     lent: Rc<Lent>,
+}
+
+pub(super) fn build_panel<S: 'static>(
+    backend: Backend,
+    package: &Package,
+    modules: Vec<(String, String)>,
+    session: Rc<RefCell<Option<String>>>,
+    wake: &codenomad_client::Wake,
+) -> (Panel, Rc<Lent>) {
+    let permissions: Vec<Permission> = package
+        .permissions
+        .iter()
+        .filter_map(|name| Permission::parse(name))
+        .collect();
+    let mut sources = Sources::new();
+    for (name, text) in modules {
+        sources = sources.with(name, text);
+    }
+    let lent = Rc::new(Lent {
+        backend,
+        id: package.id.clone(),
+        digest: package.digest.clone(),
+        shared: Arc::default(),
+        session: session.clone(),
+        cache: ImageCache::new(wake.clone()),
+        images: RefCell::default(),
+        viewport_images: RefCell::default(),
+        ready: Cell::new(0),
+        wake: wake.clone(),
+    });
+    let context = Context {
+        session_id: session.borrow().clone(),
+        locale: strings::locale().to_owned(),
+        dark: rune_theme_codenomad::layout::dark(),
+    };
+    let panel = Panel::new::<S>(&package.id, sources, &permissions, context, lent.clone());
+    panel.script().set_waker(wake.clone());
+    (panel, lent)
 }
 
 impl Host {
@@ -244,11 +342,30 @@ impl Host {
         self.panels.get(self.active.as_ref()?)
     }
 
+    pub(super) fn detach_payload(
+        &self,
+        id: &str,
+    ) -> Option<(Backend, Package, Vec<(String, String)>)> {
+        let backend = self.backend.clone()?;
+        let running = self.panels.get(id)?;
+        Some((backend, running.package.clone(), running.modules.clone()))
+    }
+
     /// The installed packages whose panels run.
     pub(crate) fn enabled(&self) -> impl Iterator<Item = &Package> {
         self.packages
             .iter()
             .filter(|package| package.enabled && self.panels.contains_key(&package.id))
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_for_test(
+        &mut self,
+        package: &Package,
+        modules: Vec<(String, String)>,
+        wake: &codenomad_client::Wake,
+    ) {
+        self.start(package, modules, wake);
     }
 
     fn start(
@@ -260,37 +377,19 @@ impl Host {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let permissions: Vec<Permission> = package
-            .permissions
-            .iter()
-            .filter_map(|name| Permission::parse(name))
-            .collect();
-        let mut sources = Sources::new();
-        for (name, text) in modules {
-            sources = sources.with(name, text);
-        }
-        let lent = Rc::new(Lent {
+        let (panel, lent) = build_panel::<State>(
             backend,
-            id: package.id.clone(),
-            digest: package.digest.clone(),
-            shared: Arc::default(),
-            session: self.session.clone(),
-            cache: ImageCache::new(wake.clone()),
-            images: RefCell::default(),
-            ready: Cell::new(0),
-            wake: wake.clone(),
-        });
-        let context = Context {
-            session_id: self.session.borrow().clone(),
-            locale: strings::locale().to_owned(),
-            dark: rune_theme_codenomad::layout::dark(),
-        };
-        let panel = Panel::new::<State>(&package.id, sources, &permissions, context, lent.clone());
-        panel.script().set_waker(wake.clone());
+            package,
+            modules.clone(),
+            self.session.clone(),
+            wake,
+        );
         self.panels.insert(
             package.id.clone(),
             Running {
                 digest: package.digest.clone(),
+                package: package.clone(),
+                modules,
                 panel,
                 lent,
             },

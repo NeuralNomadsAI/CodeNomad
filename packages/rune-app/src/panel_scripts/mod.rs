@@ -2,6 +2,8 @@
 //! backend stores, the one panel each enabled package runs, and the application's side of their
 //! permissions.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod detached;
 mod import;
 mod poll;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +22,8 @@ use codenomad_client::{
 
 use crate::{backend::Backend, platform};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use detached::{detach_active, focus_if_detached};
 pub(crate) use import::choose_zip;
 pub(crate) use poll::poll;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +94,8 @@ pub(crate) struct Host {
     #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
     #[cfg(not(target_arch = "wasm32"))]
+    detached: HashMap<String, detached::DetachedWindow>,
+    #[cfg(not(target_arch = "wasm32"))]
     session: Rc<RefCell<Option<String>>>,
     /// The package whose panel covers the right panel's own tabs.
     #[cfg(not(target_arch = "wasm32"))]
@@ -144,6 +150,11 @@ impl Host {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn covers_status(&self) -> bool {
         self.active_panel().is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_detached(&self, id: &str) -> bool {
+        self.detached.contains_key(id)
     }
 
     pub(crate) fn installed(&self) -> &[Package] {

@@ -1,0 +1,372 @@
+//! Floating secondary native windows for detached right-panel extensions.
+//! Any PsychoScript right-panel extension can detach from the narrow right-panel column into its
+//! own resizable OS window (e.g. on a second monitor) and reattach back to the right panel in one
+//! click while sharing the active session, locale, appearance, and composer/navigation actions.
+
+#[cfg(not(test))]
+use std::cell::RefCell;
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+
+use codenomad_client::panel_scripts::Package;
+#[cfg(not(test))]
+use codenomad_panel_script::{Context, Panel};
+use rune::Tx;
+#[cfg(not(test))]
+use rune::{Cx, El};
+use rune_theme_codenomad::layout;
+#[cfg(not(test))]
+use rune_theme_codenomad::{layout::Layout, settings, status_panel};
+
+#[cfg(not(test))]
+use super::runtime::{Lent, Request, build_panel};
+#[cfg(not(test))]
+use crate::strings;
+use crate::{State, backend::Backend};
+
+#[derive(Default)]
+struct Bridge {
+    session: Option<String>,
+    locale: &'static str,
+    dark: bool,
+    reattach: bool,
+    prefills: Vec<String>,
+    shows: Vec<String>,
+}
+
+pub(super) struct DetachedWindow {
+    window: Option<rune::WindowHandle>,
+    lifetime: Rc<()>,
+    bridge: Arc<Mutex<Bridge>>,
+}
+
+impl DetachedWindow {
+    pub(super) fn is_alive(&self) -> bool {
+        Rc::strong_count(&self.lifetime) > 1
+    }
+
+    pub(super) fn focus(&self) {
+        if let Some(window) = &self.window {
+            window.focus();
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+    }
+}
+
+#[cfg(not(test))]
+struct FloatingState {
+    title: String,
+    panel: Option<Panel>,
+    lent: Option<Rc<Lent>>,
+    session_cell: Rc<RefCell<Option<String>>>,
+    bridge: Arc<Mutex<Bridge>>,
+    _lifetime: Rc<()>,
+    main_wake: Option<codenomad_client::Wake>,
+}
+
+#[cfg(not(test))]
+impl Default for FloatingState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            panel: None,
+            lent: None,
+            session_cell: Rc::new(RefCell::new(None)),
+            bridge: Arc::default(),
+            _lifetime: Rc::new(()),
+            main_wake: None,
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
+    let (locale, dark) = {
+        let b = state.bridge.lock().unwrap();
+        (if b.locale.is_empty() { "en" } else { b.locale }, b.dark)
+    };
+    let reattach_label = strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
+    let reattach = status_panel::reattach_trigger(reattach_label, |s: &mut FloatingState, _| {
+        s.bridge.lock().unwrap().reattach = true;
+        if let Some(wake) = &s.main_wake {
+            wake();
+        }
+    });
+    let body = state.panel.as_ref().map_or_else(rune::el, |panel| {
+        panel
+            .script()
+            .render_uncached::<FloatingState>("render", dark)
+    });
+    let title = state.title.clone();
+    layout::render(cx, |_| {
+        status_panel::detached_panel_window(&title, reattach, body)
+    })
+    .locale_direction(locale)
+}
+
+#[cfg(not(test))]
+fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
+    let (session, locale, dark) = {
+        let b = state.bridge.lock().unwrap();
+        (
+            b.session.clone(),
+            if b.locale.is_empty() { "en" } else { b.locale },
+            b.dark,
+        )
+    };
+    let mut changed = false;
+    if *state.session_cell.borrow() != session {
+        *state.session_cell.borrow_mut() = session.clone();
+        changed = true;
+    }
+    if let Some(panel) = &state.panel {
+        panel.set_context(Context {
+            session_id: session,
+            locale: locale.to_owned(),
+            dark,
+        });
+        if let Some(lent) = &state.lent {
+            if lent.changed() {
+                panel.redraw();
+                changed = true;
+            }
+            let requests = lent.drain_requests();
+            if !requests.is_empty() {
+                let mut b = state.bridge.lock().unwrap();
+                for req in requests {
+                    match req {
+                        Request::Prefill(text, done) => {
+                            b.prefills.push(text);
+                            done.complete("added");
+                        }
+                        Request::Show(session_id) => {
+                            b.shows.push(session_id);
+                        }
+                    }
+                }
+                if let Some(wake) = &state.main_wake {
+                    wake();
+                }
+                changed = true;
+            }
+        }
+        changed |= panel.script().poll(now, tx);
+    }
+    changed
+}
+
+/// Detaches the currently active right-panel extension into a floating OS window and returns the
+/// main window's right panel to its core tabs (e.g. Files / Status).
+pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
+    let Some(id) = s.panel_scripts.active.take() else {
+        return;
+    };
+    if let Some(existing) = s.panel_scripts.detached.get(&id)
+        && existing.is_alive()
+    {
+        existing.focus();
+        return;
+    }
+    let Some((backend, package, modules)) = s.panel_scripts.detach_payload(&id) else {
+        return;
+    };
+    let locale = crate::settings::app_locale(s);
+    let dark = layout::dark();
+    let session = s.panel_scripts.session.borrow().clone();
+    let wake = s.wake.clone();
+    let detached = open_detached_window(backend, package, modules, session, locale, dark, wake);
+    s.panel_scripts.detached.insert(id, detached);
+}
+
+/// Focuses a detached extension window if it is still alive; returns true when focused.
+pub(crate) fn focus_if_detached(s: &mut State, id: &str) -> bool {
+    if let Some(existing) = s.panel_scripts.detached.get(id)
+        && existing.is_alive()
+    {
+        existing.focus();
+        return true;
+    }
+    false
+}
+
+fn open_detached_window(
+    backend: Backend,
+    package: Package,
+    modules: Vec<(String, String)>,
+    session: Option<String>,
+    locale: &'static str,
+    dark: bool,
+    main_wake: codenomad_client::Wake,
+) -> DetachedWindow {
+    let lifetime = Rc::new(());
+    let bridge = Arc::new(Mutex::new(Bridge {
+        session: session.clone(),
+        locale,
+        dark,
+        reattach: false,
+        prefills: Vec::new(),
+        shows: Vec::new(),
+    }));
+
+    #[cfg(test)]
+    let window = {
+        let _ = (backend, package, modules, main_wake);
+        // Keep one synthetic strong reference in tests so lifecycle tests exercise detach/reattach
+        // without opening a real OS window.
+        None
+    };
+
+    #[cfg(not(test))]
+    let window = {
+        let session_cell = Rc::new(RefCell::new(session));
+        let (panel, lent) = build_panel::<FloatingState>(
+            backend,
+            &package,
+            modules,
+            session_cell.clone(),
+            &main_wake,
+        );
+        let state = FloatingState {
+            title: package.name.clone(),
+            panel: Some(panel),
+            lent: Some(lent),
+            session_cell,
+            bridge: bridge.clone(),
+            _lifetime: lifetime.clone(),
+            main_wake: Some(main_wake),
+        };
+        let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
+        let mut spec = settings::spec(win_title, FloatingState::default, render_floating);
+        spec.poll = Some(poll_floating);
+        let window_id = format!("panel-extension-{}", package.id);
+        Some(rune::open_window(
+            rune::WindowSpec::new(&window_id, spec).state(state),
+        ))
+    };
+
+    DetachedWindow {
+        window,
+        lifetime,
+        bridge,
+    }
+}
+
+pub(super) fn poll_detached(
+    s: &mut State,
+    session: Option<String>,
+    locale: &'static str,
+    dark: bool,
+    tx: &mut Tx,
+) -> bool {
+    let mut changed = false;
+    let mut reattach_ids = Vec::new();
+    let mut dead_ids = Vec::new();
+    let mut prefills = Vec::new();
+    let mut shows = Vec::new();
+
+    for (id, entry) in &s.panel_scripts.detached {
+        let alive = entry.is_alive();
+        let mut b = entry.bridge.lock().unwrap();
+        if b.session != session || b.locale != locale || b.dark != dark {
+            b.session = session.clone();
+            b.locale = locale;
+            b.dark = dark;
+            changed = true;
+        }
+        prefills.append(&mut b.prefills);
+        shows.append(&mut b.shows);
+        if b.reattach {
+            reattach_ids.push(id.clone());
+        } else if !alive && entry.window.is_some() {
+            dead_ids.push(id.clone());
+        }
+    }
+
+    for id in dead_ids {
+        s.panel_scripts.detached.remove(&id);
+        changed = true;
+    }
+    for id in reattach_ids {
+        if let Some(mut entry) = s.panel_scripts.detached.remove(&id) {
+            entry.close();
+        }
+        if s.panel_scripts.panels.contains_key(&id) {
+            s.panel_scripts.active = Some(id);
+        }
+        changed = true;
+    }
+    for text in prefills {
+        s.draft.insert(&text);
+        changed = true;
+    }
+    for session_id in shows {
+        crate::launcher::choose_mission_conversation(s, session_id, None, None, tx);
+        changed = true;
+    }
+    changed
+}
+
+#[cfg(test)]
+pub(super) fn request_reattach_for_test(entry: &DetachedWindow) {
+    entry.bridge.lock().unwrap().reattach = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codenomad_client::panel_scripts::Package;
+
+    fn sample_package(id: &str) -> Package {
+        Package {
+            id: id.to_owned(),
+            name: "USD RTX".to_owned(),
+            version: "0.1.0".to_owned(),
+            api_version: 1,
+            digest: "d1".to_owned(),
+            author: "NeuralNomadsAI".to_owned(),
+            license: "MIT".to_owned(),
+            repository: "https://github.com/NeuralNomadsAI/opencode-integrations".to_owned(),
+            description: "USD RTX viewport".to_owned(),
+            permissions: vec!["session.context".into(), "integration.viewport".into()],
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn detach_active_frees_right_panel_and_reattach_restores_extension() {
+        let mut s = crate::init();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        let mut backend = backend;
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+
+        let pkg = sample_package("neuralnomads.usd");
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('USD'); } };".to_owned(),
+        )];
+        s.panel_scripts.packages.push(pkg.clone());
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let mut tx = Tx::default();
+        detach_active(&mut s, &mut tx);
+        assert_eq!(s.panel_scripts.active, None);
+        assert!(s.panel_scripts.is_detached("neuralnomads.usd"));
+
+        // Request reattach from the floating window and poll
+        request_reattach_for_test(s.panel_scripts.detached.get("neuralnomads.usd").unwrap());
+        let changed = poll_detached(&mut s, Some("ses-1".into()), "fr", true, &mut tx);
+        assert!(changed);
+        assert!(!s.panel_scripts.is_detached("neuralnomads.usd"));
+        assert_eq!(s.panel_scripts.active.as_deref(), Some("neuralnomads.usd"));
+    }
+}

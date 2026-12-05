@@ -18,10 +18,11 @@ pub enum Permission {
     ImagesConversation,
     DesignAgent,
     PanelPreferences,
+    IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 7] = [
+    pub const ALL: [Permission; 8] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -29,6 +30,7 @@ impl Permission {
         Permission::ImagesConversation,
         Permission::DesignAgent,
         Permission::PanelPreferences,
+        Permission::IntegrationViewport,
     ];
 
     pub fn name(self) -> &'static str {
@@ -40,6 +42,7 @@ impl Permission {
             Permission::ImagesConversation => "images.conversation",
             Permission::DesignAgent => "opencode.designAgent",
             Permission::PanelPreferences => "panel.preferences",
+            Permission::IntegrationViewport => "integration.viewport",
         }
     }
 
@@ -59,10 +62,13 @@ pub enum Method {
     ConversationStartNew,
     PreferencesGet,
     PreferencesSet,
+    ViewportState,
+    ViewportFrame,
+    ViewportInput,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 8] = [
+const METHODS: [(Permission, &str, &str, Method); 11] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -110,6 +116,24 @@ const METHODS: [(Permission, &str, &str, Method); 8] = [
         "preferences",
         "set",
         Method::PreferencesSet,
+    ),
+    (
+        Permission::IntegrationViewport,
+        "viewport",
+        "state",
+        Method::ViewportState,
+    ),
+    (
+        Permission::IntegrationViewport,
+        "viewport",
+        "frame",
+        Method::ViewportFrame,
+    ),
+    (
+        Permission::IntegrationViewport,
+        "viewport",
+        "input",
+        Method::ViewportInput,
     ),
 ];
 
@@ -161,10 +185,16 @@ pub trait Services {
     /// `session.images.read`: one image of the displayed conversation for `ui.image`, once
     /// the application holds it.
     fn image(&self, target: &Data, thumbnail: bool) -> Option<rune::Image>;
+    /// `integration.viewport`: latest live frame texture for `ui.viewport`, once the application
+    /// holds one for the named integration.
+    fn viewport_frame(&self, _integration: &str) -> Option<rune::Image> {
+        None
+    }
 }
 
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
+const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
 const REDRAW: &str = "codenomad.redraw";
 
 const MAX_CALL_INPUT_DEPTH: usize = 16;
@@ -328,12 +358,58 @@ impl Panel {
                 }),
             );
         }
+        if held.contains(&Permission::IntegrationViewport) {
+            let lend = services.clone();
+            options = options.node(
+                HostNode::new("viewport", move |args| {
+                    let integration = args.string("integration").unwrap_or("default").to_owned();
+                    let label = args
+                        .string("label")
+                        .unwrap_or(integration.as_str())
+                        .to_owned();
+                    let on_press = args.press_later("onPress");
+                    let image = lend.viewport_frame(&integration);
+                    let Some((image, [width, height])) =
+                        image.and_then(|image| image.size().map(|size| (image, size)))
+                    else {
+                        return Ok(rune::col().children(std::mem::take(&mut args.children)));
+                    };
+                    let ratio = args
+                        .number("aspect")
+                        .filter(|value| value.is_finite() && *value > 0.1)
+                        .map(|value| value as f32)
+                        .unwrap_or_else(|| width as f32 / height.max(1) as f32);
+                    let mut picture = rune::el()
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                        .w_full()
+                        .aspect_ratio(ratio)
+                        .role("img")
+                        .label(label);
+                    if let Some(press) = on_press {
+                        picture = picture.on_press_tx(move |s: &mut S, tx| {
+                            press.run(s, tx, Vec::new());
+                        });
+                    }
+                    Ok(picture)
+                })
+                .props(|name| {
+                    matches!(
+                        name,
+                        "integration" | "label" | "aspect" | "onPress" | "onDrag" | "onZoom"
+                    )
+                }),
+            );
+        }
         let options = options.setup(move |host| {
             let context_changed = host.signal(CONTEXT_CHANGED)?;
             let redraw_signal = host.signal(REDRAW)?;
             let images_changed = held
                 .contains(&Permission::SessionImagesRead)
                 .then(|| host.signal(IMAGES_CHANGED))
+                .transpose()?;
+            let viewport_changed = held
+                .contains(&Permission::IntegrationViewport)
+                .then(|| host.signal(VIEWPORT_CHANGED))
                 .transpose()?;
 
             let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
@@ -404,6 +480,11 @@ impl Panel {
             {
                 ctx.obj_set_str(images, "changed", changed);
             }
+            if let Some(changed) = viewport_changed
+                && let Some(viewport) = ctx.obj_get_str(module, "viewport")
+            {
+                ctx.obj_set_str(viewport, "changed", changed);
+            }
 
             host.register_module("@codenomad", module);
             Ok(())
@@ -443,6 +524,14 @@ impl Panel {
                 ("gallery", gallery.into()),
                 ("status", status.into()),
             ])],
+        );
+    }
+
+    /// Tells the panel that an attached integration viewport produced a new frame or state.
+    pub fn viewport_changed(&self, integration: &str) {
+        self.script.fire(
+            VIEWPORT_CHANGED,
+            [map([("integration", Data::String(integration.to_owned()))])],
         );
     }
 }
@@ -622,7 +711,65 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images preferences"
+            "composer conversation images preferences viewport"
+        );
+    }
+
+    #[test]
+    fn viewport_permission_exposes_node_methods_and_changed_signal() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const ui = require("@rune/ui");
+            const codenomad = require("@codenomad");
+            let notified = "";
+            codenomad.viewport.changed.Connect((e) => {
+                notified = e.integration || "";
+            });
+            module.exports = {
+                async sendOrbit() {
+                    return await codenomad.viewport.input({ kind: "orbit", dx: 4, dy: -2 });
+                },
+                notified() {
+                    return notified;
+                },
+                render() {
+                    return ui.viewport({ integration: "usd", label: "USD RTX" }, [
+                        ui.text("Waiting for host"),
+                    ]);
+                },
+            };
+        "#;
+        let p = Panel::new::<Panel>(
+            "usd",
+            Sources::single(src),
+            &[Permission::SessionContext, Permission::IntegrationViewport],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "fr".into(),
+                dark: true,
+            },
+            lent.clone(),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        let mut rt = Runtime::new(
+            p,
+            |panel: &Panel, _: &mut Cx<Panel>| {
+                panel.script().render_uncached::<Panel>("render", true)
+            },
+            (320.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        rt.state.script().call("sendOrbit", []).unwrap();
+        rt.state.viewport_changed("usd");
+        rt.frame(0.1);
+        assert_eq!(text(&rt, "notified"), "usd");
+        assert!(
+            lent.0
+                .borrow()
+                .iter()
+                .any(|(m, _)| *m == Method::ViewportInput)
         );
     }
 
