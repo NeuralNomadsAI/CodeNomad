@@ -243,6 +243,9 @@ impl Ui {
                         let fresh = generation == self.permissions_lane.generation;
                         let settled_external = ok.then_some(external_id.as_deref()).flatten();
                         self.permissions_lane.error = !ok || (fresh && permissions.is_none());
+                        if fresh && permissions.is_some() {
+                            self.permissions_lane.settle_read(true);
+                        }
                         self.sync_error();
                         if fresh {
                             self.permissions_lane.reconciling = permissions.is_none();

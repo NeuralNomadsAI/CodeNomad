@@ -254,6 +254,11 @@ impl Ui {
         self.session_retry_at = None;
         self.reconcile_retry_attempts = 0;
         self.reconcile_retry_at = None;
+        // A failed read keeps its flag until a read succeeds, with a fresh retry budget.
+        for lane in [&mut self.permissions_lane, &mut self.forms_lane] {
+            lane.read_retry_attempts = 0;
+            lane.read_retry_at = None;
+        }
     }
 
     pub(crate) fn poll_recovery_reads(&mut self, now: f64, tx: &mut rune::Tx) {
