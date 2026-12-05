@@ -433,94 +433,118 @@ impl Panel {
                         .label(label);
                     if on_drag.is_some() || on_press.is_some() {
                         let last_delta = std::cell::Cell::new((0.0f32, 0.0f32));
-                        picture = picture.on_drag(move |s: &mut S, d: &mut rune::Drag, tx| {
-                            let w = d.w.max(1.0);
-                            let h = d.h.max(1.0);
-                            let nx = (d.x / w).clamp(0.0, 1.0) as f64;
-                            let ny = (d.y / h).clamp(0.0, 1.0) as f64;
-                            match d.phase {
-                                rune::Phase::Down => {
-                                    last_delta.set((0.0, 0.0));
-                                    if let Some(drag) = &on_drag {
-                                        drag.run(
-                                            s,
-                                            tx,
-                                            vec![
-                                                ("phase", Data::from("down")),
-                                                ("x", Data::Number(nx)),
-                                                ("y", Data::Number(ny)),
-                                                ("dx", Data::Number(0.0)),
-                                                ("dy", Data::Number(0.0)),
-                                                ("totalDx", Data::Number(0.0)),
-                                                ("totalDy", Data::Number(0.0)),
-                                                ("width", Data::Number(w as f64)),
-                                                ("height", Data::Number(h as f64)),
-                                            ],
-                                        );
+                        picture = picture
+                            .pointer_buttons([
+                                rune::PointerButton::Secondary,
+                                rune::PointerButton::Middle,
+                            ])
+                            .on_drag(move |s: &mut S, d: &mut rune::Drag, tx| {
+                                let w = d.w.max(1.0);
+                                let h = d.h.max(1.0);
+                                let nx = (d.x / w).clamp(0.0, 1.0) as f64;
+                                let ny = (d.y / h).clamp(0.0, 1.0) as f64;
+                                let button = match tx.button() {
+                                    rune::PointerButton::Secondary => "right",
+                                    rune::PointerButton::Middle => "middle",
+                                    _ => "left",
+                                };
+                                let mods = tx.mods();
+                                match d.phase {
+                                    rune::Phase::Down => {
+                                        last_delta.set((0.0, 0.0));
+                                        if let Some(drag) = &on_drag {
+                                            drag.run(
+                                                s,
+                                                tx,
+                                                vec![
+                                                    ("phase", Data::from("down")),
+                                                    ("button", Data::from(button)),
+                                                    ("shift", Data::Bool(mods.shift)),
+                                                    ("alt", Data::Bool(mods.alt)),
+                                                    ("ctrl", Data::Bool(mods.ctrl)),
+                                                    ("x", Data::Number(nx)),
+                                                    ("y", Data::Number(ny)),
+                                                    ("dx", Data::Number(0.0)),
+                                                    ("dy", Data::Number(0.0)),
+                                                    ("totalDx", Data::Number(0.0)),
+                                                    ("totalDy", Data::Number(0.0)),
+                                                    ("width", Data::Number(w as f64)),
+                                                    ("height", Data::Number(h as f64)),
+                                                ],
+                                            );
+                                        }
+                                    }
+                                    rune::Phase::Move => {
+                                        let (prev_x, prev_y) = last_delta.get();
+                                        let step_x = d.dx - prev_x;
+                                        let step_y = d.dy - prev_y;
+                                        last_delta.set((d.dx, d.dy));
+                                        if let Some(drag) = &on_drag
+                                            && (step_x != 0.0 || step_y != 0.0)
+                                        {
+                                            drag.run(
+                                                s,
+                                                tx,
+                                                vec![
+                                                    ("phase", Data::from("move")),
+                                                    ("button", Data::from(button)),
+                                                    ("shift", Data::Bool(mods.shift)),
+                                                    ("alt", Data::Bool(mods.alt)),
+                                                    ("ctrl", Data::Bool(mods.ctrl)),
+                                                    ("x", Data::Number(nx)),
+                                                    ("y", Data::Number(ny)),
+                                                    ("dx", Data::Number(step_x as f64)),
+                                                    ("dy", Data::Number(step_y as f64)),
+                                                    ("totalDx", Data::Number(d.dx as f64)),
+                                                    ("totalDy", Data::Number(d.dy as f64)),
+                                                    ("width", Data::Number(w as f64)),
+                                                    ("height", Data::Number(h as f64)),
+                                                ],
+                                            );
+                                        }
+                                    }
+                                    rune::Phase::Up => {
+                                        if let Some(drag) = &on_drag {
+                                            drag.run(
+                                                s,
+                                                tx,
+                                                vec![
+                                                    ("phase", Data::from("up")),
+                                                    ("button", Data::from(button)),
+                                                    ("shift", Data::Bool(mods.shift)),
+                                                    ("alt", Data::Bool(mods.alt)),
+                                                    ("ctrl", Data::Bool(mods.ctrl)),
+                                                    ("cancelled", Data::Bool(d.cancelled())),
+                                                    ("x", Data::Number(nx)),
+                                                    ("y", Data::Number(ny)),
+                                                    ("dx", Data::Number(0.0)),
+                                                    ("dy", Data::Number(0.0)),
+                                                    ("totalDx", Data::Number(d.dx as f64)),
+                                                    ("totalDy", Data::Number(d.dy as f64)),
+                                                    ("width", Data::Number(w as f64)),
+                                                    ("height", Data::Number(h as f64)),
+                                                ],
+                                            );
+                                        }
+                                        if !d.cancelled()
+                                            && button == "left"
+                                            && d.dx.hypot(d.dy) <= 4.0
+                                            && let Some(press) = &on_press
+                                        {
+                                            press.run(
+                                                s,
+                                                tx,
+                                                vec![
+                                                    ("x", Data::Number(nx)),
+                                                    ("y", Data::Number(ny)),
+                                                    ("width", Data::Number(w as f64)),
+                                                    ("height", Data::Number(h as f64)),
+                                                ],
+                                            );
+                                        }
                                     }
                                 }
-                                rune::Phase::Move => {
-                                    let (prev_x, prev_y) = last_delta.get();
-                                    let step_x = d.dx - prev_x;
-                                    let step_y = d.dy - prev_y;
-                                    last_delta.set((d.dx, d.dy));
-                                    if let Some(drag) = &on_drag
-                                        && (step_x != 0.0 || step_y != 0.0)
-                                    {
-                                        drag.run(
-                                            s,
-                                            tx,
-                                            vec![
-                                                ("phase", Data::from("move")),
-                                                ("x", Data::Number(nx)),
-                                                ("y", Data::Number(ny)),
-                                                ("dx", Data::Number(step_x as f64)),
-                                                ("dy", Data::Number(step_y as f64)),
-                                                ("totalDx", Data::Number(d.dx as f64)),
-                                                ("totalDy", Data::Number(d.dy as f64)),
-                                                ("width", Data::Number(w as f64)),
-                                                ("height", Data::Number(h as f64)),
-                                            ],
-                                        );
-                                    }
-                                }
-                                rune::Phase::Up => {
-                                    if let Some(drag) = &on_drag {
-                                        drag.run(
-                                            s,
-                                            tx,
-                                            vec![
-                                                ("phase", Data::from("up")),
-                                                ("cancelled", Data::Bool(d.cancelled())),
-                                                ("x", Data::Number(nx)),
-                                                ("y", Data::Number(ny)),
-                                                ("dx", Data::Number(0.0)),
-                                                ("dy", Data::Number(0.0)),
-                                                ("totalDx", Data::Number(d.dx as f64)),
-                                                ("totalDy", Data::Number(d.dy as f64)),
-                                                ("width", Data::Number(w as f64)),
-                                                ("height", Data::Number(h as f64)),
-                                            ],
-                                        );
-                                    }
-                                    if !d.cancelled()
-                                        && d.dx.hypot(d.dy) <= 4.0
-                                        && let Some(press) = &on_press
-                                    {
-                                        press.run(
-                                            s,
-                                            tx,
-                                            vec![
-                                                ("x", Data::Number(nx)),
-                                                ("y", Data::Number(ny)),
-                                                ("width", Data::Number(w as f64)),
-                                                ("height", Data::Number(h as f64)),
-                                            ],
-                                        );
-                                    }
-                                }
-                            }
-                        });
+                            });
                     }
                     if let Some(zoom) = on_zoom {
                         picture = picture.on_wheel(move |s: &mut S, ev: rune::WheelEvent, tx| {
@@ -681,6 +705,17 @@ impl Panel {
         self.script.fire(
             VIEWPORT_CHANGED,
             [map([("integration", Data::String(integration.to_owned()))])],
+        );
+    }
+
+    /// Delivers a pushed state snapshot from a direct local viewport stream without an HTTP round-trip.
+    pub fn viewport_state_pushed(&self, integration: &str, state: Data) {
+        self.script.fire(
+            VIEWPORT_CHANGED,
+            [map([
+                ("integration", Data::String(integration.to_owned())),
+                ("state", state),
+            ])],
         );
     }
 }

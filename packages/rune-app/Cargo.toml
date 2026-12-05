@@ -52,7 +52,7 @@ codenomad-host-process = { path = "../../crates/codenomad-host-process" }
 codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
 rune = { workspace = true, features = ["native-file-dialog"] }
 codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
