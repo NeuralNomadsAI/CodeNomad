@@ -1,10 +1,10 @@
-use super::{COMPACT_ICON_BTN, SETTINGS_2};
+use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, col, el, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
@@ -34,8 +34,92 @@ pub fn customize_trigger<S: 'static>(
         .key("right-panel-customize-toggle")
 }
 
+/// Detach active right-panel extension to a floating secondary window.
+pub fn detach_trigger<S: 'static>(
+    label: &str,
+    touch: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
+    let action = Rc::new(press);
+    let on_press = action.clone();
+    IconButton::new(&DETACH_WINDOW)
+        .label(label)
+        .help(label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(if touch {
+            ControlSize::Large
+        } else {
+            ControlSize::Regular
+        })
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .build(&k)
+        .on_key(enter_action(action))
+        .key("right-panel-detach-toggle")
+}
+
+/// Reattach a floating extension window back to the main window's right panel.
+pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
+    let action = Rc::new(press);
+    let on_press = action.clone();
+    IconButton::new(&DOCK_BACK)
+        .label(label)
+        .help(label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .build(&k)
+        .on_key(enter_action(action))
+        .key("detached-panel-reattach")
+}
+
+/// Shell chrome for a detached floating right-panel extension window.
+pub fn detached_panel_window(title: &str, reattach_btn: El, body: El) -> El {
+    let t = tokens(layout::dark());
+    let border = t.metric("tabActive", "borderBottomWidth").px();
+    let edge = t.color("tab-border");
+    col()
+        .full_width()
+        .full_height()
+        .reading_surface()
+        .child(
+            row()
+                .w_full()
+                .h(t.length(Length::PanelHeader).px())
+                .px(t.space(Space::Sm).px())
+                .gap(t.space(Space::Sm).px())
+                .items_center()
+                .fill(t.color("surface-shade-light"))
+                .border_sides([0.0, 0.0, border, 0.0], edge)
+                .border_layout()
+                .child(
+                    text(title)
+                        .font(customize_font("font-weight-semibold"))
+                        .color(t.color("text-primary"))
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(reattach_btn),
+        )
+        .child(body.remaining())
+}
+
 /// Right-panel header bar with the customize icon button positioned to the left of the tabs.
 pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, tabs: El) -> El {
+    right_panel_header_with_action(left, right, touch, customize, tabs, None)
+}
+
+/// Right-panel header bar with optional trailing action (such as detaching an extension tab).
+pub fn right_panel_header_with_action(
+    left: bool,
+    right: bool,
+    touch: bool,
+    customize: El,
+    tabs: El,
+    trailing_action: Option<El>,
+) -> El {
     let t = tokens(layout::dark());
     let control = t
         .length(if touch {
@@ -70,11 +154,16 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, t
         )
         .child(tabs)
         .child(
-            el().grow(1.0)
+            row()
+                .grow(1.0)
                 .min_w(inset(right))
                 .h_full()
+                .pr(inset(right))
+                .justify_end()
+                .items_center()
                 .border_sides([0.0, 0.0, border, 0.0], edge)
-                .border_layout(),
+                .border_layout()
+                .children(trailing_action.map(|btn| row().h(action_h).items_center().child(btn))),
         )
 }
 

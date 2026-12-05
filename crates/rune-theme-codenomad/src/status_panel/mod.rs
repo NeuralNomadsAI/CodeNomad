@@ -24,7 +24,8 @@ pub use automations::{
 };
 pub use customize::{
     Move, Offer, Press, customization_disclosure, customization_divider, customization_item_row,
-    customization_popover, customization_status_parent_row, customize_trigger, right_panel_header,
+    customization_popover, customization_status_parent_row, customize_trigger, detach_trigger,
+    detached_panel_window, reattach_trigger, right_panel_header, right_panel_header_with_action,
 };
 pub use extensions::{
     extension_note, extension_removal, extension_review, extension_row, extension_toolbar,
@@ -94,4 +95,16 @@ pub static SHIELD: Icon = Icon {
     name: "lucide-shield",
     view: 24.0,
     body: r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static DETACH_WINDOW: Icon = Icon {
+    name: "lucide-picture-in-picture-2",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="1"/></g>"#,
+};
+
+pub static DOCK_BACK: Icon = Icon {
+    name: "lucide-panel-right-open",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="1"/><path d="M15 3v18"/><path d="m10 15-3-3 3-3"/></g>"#,
 };

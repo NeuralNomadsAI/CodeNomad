@@ -293,9 +293,16 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    s.panel_scripts.active = index
+                    let next_script = index
                         .checked_sub(core_tabs)
                         .and_then(|at| scripts.get(at).cloned());
+                    if let Some(id) = next_script.as_deref()
+                        && crate::panel_scripts::focus_if_detached(s, id)
+                    {
+                        tx.instant();
+                        return;
+                    }
+                    s.panel_scripts.active = next_script;
                 }
                 if let Some(tab) = tabs_for_click.get(index).copied() {
                     s.status_services.close_customization();
@@ -339,16 +346,34 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     let popover =
         right_panel_customize::popover_view(s, width, touch, &available_tabs, &available_sections);
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let detach_btn = active_script.map(|_| {
+        let scope_detach = s.input_scope.clone();
+        status_panel::detach_trigger(
+            t("panelExtensions.detach"),
+            touch,
+            move |s: &mut State, tx: &mut Tx| {
+                if s.current_scope(&scope_detach) {
+                    crate::panel_scripts::detach_active(s, tx);
+                    tx.instant();
+                }
+            },
+        )
+    });
+    #[cfg(target_arch = "wasm32")]
+    let detach_btn: Option<El> = None;
+
     crate::chat::reading::track_other_scroller_hover(
         col()
             .full_width()
             .full_height()
-            .child(status_panel::right_panel_header(
+            .child(status_panel::right_panel_header_with_action(
                 floating,
                 true,
                 touch,
                 customize_btn,
                 picker,
+                detach_btn,
             ))
             .child(match (script_view, active_tab) {
                 (Some(script), _) => script.remaining(),

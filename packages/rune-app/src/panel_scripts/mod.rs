@@ -2,6 +2,8 @@
 //! backend stores, the one panel each enabled package runs, and the application's side of their
 //! permissions.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod detached;
 mod import;
 mod poll;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +22,8 @@ use codenomad_client::{
 
 use crate::{backend::Backend, platform};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use detached::{detach_active, focus_if_detached};
 pub(crate) use import::choose_zip;
 pub(crate) use poll::poll;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +94,8 @@ pub(crate) struct Host {
     #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
     #[cfg(not(target_arch = "wasm32"))]
+    detached: HashMap<String, detached::DetachedWindow>,
+    #[cfg(not(target_arch = "wasm32"))]
     session: Rc<RefCell<Option<String>>>,
     /// The package whose panel covers the right panel's own tabs.
     #[cfg(not(target_arch = "wasm32"))]
@@ -114,6 +120,7 @@ pub(crate) struct Host {
 #[derive(Clone)]
 enum ReviewSource {
     Catalogue,
+    Integration(String),
     Zip(Arc<[u8]>),
     Solid(SolidExtension),
 }
@@ -144,6 +151,11 @@ impl Host {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn covers_status(&self) -> bool {
         self.active_panel().is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_detached(&self, id: &str) -> bool {
+        self.detached.contains_key(id)
     }
 
     pub(crate) fn installed(&self) -> &[Package] {
@@ -380,10 +392,14 @@ impl Host {
         });
     }
 
-    /// Opens the catalogue package's review, where its permissions are read before installing.
+    /// Opens the catalogue or integration-bundled package's review before installing.
     pub(crate) fn review(&mut self, package: Package) {
         if self.can_review() {
-            self.review_package(package, ReviewSource::Catalogue);
+            let source = match package.integration_id.clone() {
+                Some(integration_id) => ReviewSource::Integration(integration_id),
+                None => ReviewSource::Catalogue,
+            };
+            self.review_package(package, source);
         }
     }
 
@@ -440,6 +456,14 @@ impl Host {
             match source {
                 ReviewSource::Catalogue => backend
                     .install_panel_script(&package, replaces.as_deref())
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Integration(integration_id) => backend
+                    .install_integration_panel_script(
+                        &integration_id,
+                        &package,
+                        replaces.as_deref(),
+                    )
                     .await
                     .map_err(|_| "panelExtensions.error"),
                 ReviewSource::Solid(solid) => backend

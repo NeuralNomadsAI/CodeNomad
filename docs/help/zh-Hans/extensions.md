@@ -63,6 +63,9 @@
 | `repository.workItems.read` | 读取此项目的仓库名称及其在 GitHub、GitLab 或 Gitea/Forgejo 上的 issue 和 pull request(通过已登录的 gh、glab 或 tea,公开仓库可匿名读取),并在浏览器中打开。 |
 | `repository.worktrees.read`(需要 `repository.workItems.read`) | 查看哪些 issue 和 pull request 拥有 CodeNomad 创建的本地分支,以及是否有 worktree 使用该分支。 |
 | `repository.worktrees.write`(需要 `repository.worktrees.read`) | 请求为 issue 或 pull request 创建分支和 worktree(从仓库获取 pull request),并将当前显示的对话移到那里。CodeNomad 每次都会询问你。 |
+| `integration.viewport` | 显示并与已连接的 OpenCode 集成的实时视口交互。 |
+
+已启用的 Rune 面板扩展可通过**分离为浮动窗口**移出右侧面板，并通过**重新停靠到面板**放回；附带面板的活跃 OpenCode 集成会出现在**扩展**中，遵循同样的显式审查与默认停用安装流程。
 
 资源访问跟随当前挂载的宿主/会话，而非作者选择的会话。 切换会话、断开连接或撤销同意会使旧访问失效。
 

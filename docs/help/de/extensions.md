@@ -63,6 +63,9 @@ Jeder Ersatz widerruft die Aktivierung in allen Projekten, selbst bei unverände
 | `repository.workItems.read` | Den Repository-Namen dieses Projekts und seine Issues und Pull Requests auf GitHub, GitLab oder Gitea/Forgejo lesen (über Ihr angemeldetes gh, glab oder tea, oder anonym bei öffentlichen Repositorys) und im Browser öffnen. |
 | `repository.worktrees.read` (erfordert `repository.workItems.read`) | Sehen, welche Issues und Pull Requests einen von CodeNomad erstellten lokalen Branch haben und ob ein Worktree ihn verwendet. |
 | `repository.worktrees.write` (erfordert `repository.worktrees.read`) | Anfragen, einen Branch und einen Worktree für ein Issue oder einen Pull Request zu erstellen (der Pull Request wird aus dem Repository abgerufen) und die angezeigte Unterhaltung dorthin zu verschieben. CodeNomad fragt Sie jedes Mal. |
+| `integration.viewport` | Live-Viewport einer verbundenen OpenCode-Integration anzeigen und steuern. |
+
+Aktive Rune-Panel-Erweiterungen lassen sich mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 

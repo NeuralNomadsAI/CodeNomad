@@ -63,6 +63,9 @@ Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etki
 | `repository.workItems.read` | Bu projenin depo adını ve GitHub, GitLab veya Gitea/Forgejo'daki issue ve pull request'lerini okumak (oturum açılmış gh, glab veya tea üzerinden ya da herkese açık depolar için anonim olarak) ve tarayıcınızda açmak. |
 | `repository.worktrees.read` (`repository.workItems.read` gerektirir) | Hangi issue ve pull request'lerin CodeNomad'ın oluşturduğu yerel bir dalı olduğunu ve bir worktree'nin onu kullanıp kullanmadığını görmek. |
 | `repository.worktrees.write` (`repository.worktrees.read` gerektirir) | Bir issue veya pull request için dal ve worktree oluşturmayı (pull request depodan alınır) ve görüntülenen konuşmayı oraya taşımayı istemek. CodeNomad her seferinde size sorar. |
+| `integration.viewport` | Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar. |
+
+Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Eklentiler** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 

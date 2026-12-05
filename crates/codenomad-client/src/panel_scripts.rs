@@ -2,7 +2,7 @@
 //! TypeScript (PsychoScript) that the
 //! backend stores, their modules, the calls a running one makes and the online catalogue.
 use crate::{
-    backend::{Backend, read_json_limited},
+    backend::{Backend, read_bytes_limited, read_json_limited},
     history::Result,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -14,6 +14,27 @@ const LIST_BYTES: usize = 512 * 1024;
 const INSPECT_BYTES: usize = 8192;
 const SOURCES_BYTES: usize = 4 * 1024 * 1024;
 const CALL_BYTES: usize = 12 * 1024 * 1024;
+const FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Binary live frame delivered by `/api/panel-scripts/{id}/viewport-frame`.
+#[derive(Debug)]
+pub enum ViewportFramePayload {
+    /// Raw straight-alpha sRGB RGBA8 bytes (`width * height * 4`), zero base64 / zero decode.
+    Rgba {
+        width: u32,
+        height: u32,
+        seq: u64,
+        bytes: Vec<u8>,
+    },
+    /// Encoded PNG/JPEG/WebP binary frame bytes, zero base64 over HTTP.
+    Encoded {
+        width: u32,
+        height: u32,
+        seq: u64,
+        bytes: Vec<u8>,
+    },
+    Unavailable,
+}
 
 /// One package, installed or listed by the catalogue.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,6 +50,8 @@ pub struct Package {
     pub permissions: Vec<String>,
     pub digest: String,
     pub enabled: bool,
+    /// When present, this package is bundled by the named active OpenCode integration.
+    pub integration_id: Option<String>,
 }
 
 /// Read-only identity of an installed Solid extension.
@@ -122,6 +145,7 @@ fn package(row: &Value) -> Option<Package> {
             .collect(),
         digest: text(&row["digest"])?,
         enabled: row["enabled"] == true,
+        integration_id: text(&row["integrationId"]),
     })
 }
 
@@ -164,6 +188,66 @@ impl Backend {
     /// The packages the online catalogue lists.
     pub async fn panel_script_catalog(&self) -> Result<Vec<Package>> {
         self.panel_script_rows("/catalog").await
+    }
+
+    /// Rune panels bundled by active OpenCode integrations in this workspace.
+    pub async fn panel_script_integrations(&self) -> Result<Vec<Package>> {
+        if self.workspace.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = timed(
+            self.client
+                .get(self.panel_scripts_url("/integrations"))
+                .query(&[("instanceId", self.workspace.as_str())]),
+            15,
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+        let body = read_json_limited(response, LIST_BYTES).await?;
+        Ok(body
+            .as_array()
+            .ok_or("unexpected integration panel scripts response")?
+            .iter()
+            .filter_map(package)
+            .collect())
+    }
+
+    /// Installs an explicitly reviewed panel bundled by an active OpenCode integration (disabled).
+    pub async fn install_integration_panel_script(
+        &self,
+        integration_id: &str,
+        package: &Package,
+        installed: Option<&str>,
+    ) -> Result<()> {
+        let body = json!({
+            "instanceId": self.workspace,
+            "integrationId": integration_id,
+            "id": package.id,
+            "digest": package.digest,
+            "manifest": {
+                "id": package.id,
+                "name": package.name,
+                "version": package.version,
+                "author": package.author,
+                "license": package.license,
+                "repository": package.repository,
+                "apiVersion": package.api_version,
+                "permissions": package.permissions,
+            },
+            "installed": installed,
+            "acknowledged": true,
+        });
+        timed(
+            self.client
+                .post(self.panel_scripts_url("/integrations/install"))
+                .json(&body),
+            30,
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+        Ok(())
     }
 
     /// Solid extensions on the captured backend's profile that lack an installed Rune package.
@@ -345,6 +429,73 @@ impl Backend {
             CALL_BYTES,
         )
         .await
+    }
+
+    /// Binary live viewport frame fetch (zero-base64 RGBA8 on local desktop or binary PNG/JPEG).
+    pub async fn fetch_panel_viewport_frame(
+        &self,
+        id: &str,
+        digest: &str,
+        session: Option<&str>,
+        input: Value,
+        prefer_rgba: bool,
+    ) -> Result<ViewportFramePayload> {
+        let mut body = json!({
+            "instanceId": self.workspace,
+            "digest": digest,
+            "input": input,
+            "preferRgba": prefer_rgba,
+        });
+        if let Some(session) = session {
+            body["sessionID"] = json!(session);
+        }
+        let response = timed(
+            self.client
+                .post(self.panel_scripts_url(&format!("/{id}/viewport-frame")))
+                .json(&body),
+            20,
+        )
+        .send()
+        .await?;
+        if response.status().as_u16() == 204 {
+            return Ok(ViewportFramePayload::Unavailable);
+        }
+        let response = response.error_for_status()?;
+        let header_u64 = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let format = response
+            .headers()
+            .get("x-frame-format")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("encoded")
+            .to_owned();
+        let width = header_u64("x-frame-width") as u32;
+        let height = header_u64("x-frame-height") as u32;
+        let seq = header_u64("x-frame-seq");
+        let bytes = read_bytes_limited(response, FRAME_BYTES).await?;
+        if format == "rgba8" && width > 0 && height > 0 {
+            Ok(ViewportFramePayload::Rgba {
+                width,
+                height,
+                seq,
+                bytes,
+            })
+        } else if !bytes.is_empty() {
+            Ok(ViewportFramePayload::Encoded {
+                width,
+                height,
+                seq,
+                bytes,
+            })
+        } else {
+            Ok(ViewportFramePayload::Unavailable)
+        }
     }
 }
 

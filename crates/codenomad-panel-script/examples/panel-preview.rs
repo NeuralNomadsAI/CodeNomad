@@ -106,6 +106,7 @@ fn init() -> State {
             .unwrap_or("en")
             .to_owned(),
         dark: rune_theme_codenomad::layout::dark(),
+        ..Context::default()
     };
     let standin = Rc::new(StandIn {
         dir: dir.clone(),
