@@ -2,17 +2,13 @@
 
 ## Rune
 
-`rune-alpha-release.yml` builds alpha prereleases tagged `vX.Y.Z-alpha-YYYYMMDD-SHA8`.
-`rune-release.yml` publishes stable releases by dispatch from the selected ref, using
-the exact `package.json` version and a separate `rune-vX.Y.Z` tag. The reusable
-workflow checks the tag against the version when dispatched on a tag or called
-from a tag push. Rune releases leave GitHub's repository-wide latest release
-designation to Tauri. A rerun uses the original commit and tag retained by the
-release plan artifact.
-GitHub registers the scheduled alpha and manual stable workflows from `dev`,
-the repository's default branch. The alpha artifact script accepts the legacy
-default-branch alpha caller's `stage` and `merge` commands while the shared
-release workflow uses `merge-signed`.
+`release.yml` (on `main`) publishes stable `vX.Y.Z` releases via `reusable-release.yml`
+and `reusable-rune-release.yml`. `dev-release.yml` (nightly/manual on `dev`) publishes
+`vX.Y.Z-dev-YYYYMMDD-SHA8` prereleases through the same reusable pipeline. Manual
+fallback workflows (`rune-release.yml` with `rune-vX.Y.Z`, `rune-alpha-release.yml`
+with `vX.Y.Z-alpha-YYYYMMDD-SHA8`) remain available for direct dispatch. A rerun uses
+the original commit and tag retained by the release plan artifact.
+The alpha artifact script accepts `stage`, `merge`, and `merge-signed`.
 
 One `build-rune-web` job on Ubuntu 22.04 packages the web bundle and server
 plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup

@@ -76,7 +76,7 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
       assert.equal(await page.locator('.topics').getAttribute('open'), null)
       assert.equal(await page.locator('.outline details').getAttribute('open'), null)
       assert.ok(await page.locator('.table-scroll').evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), 'wide tables scroll locally')
-      assert.ok(await page.locator('pre').evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), 'long code scrolls locally')
+      assert.ok(await page.locator('pre').evaluateAll((elements) => elements.every(element => getComputedStyle(element).overflowX === 'auto')), 'code blocks allow local horizontal scrolling')
       for (const selector of ['#help-query', '.search-controls button']) assert.ok((await page.locator(selector).boundingBox()).height >= 44)
     }
     assert.ok(await page.locator(size === 'desktop' ? '.outline-wide' : '.outline summary').isVisible(), 'outline remains available at every width')
@@ -239,7 +239,10 @@ test("the download button reveals one platform, fits narrow screens, and stays h
       assert.equal(await page.locator(".download-primary [data-download-os]:visible").count(), 1)
       const button = await page.locator('[data-download-os="linux"] .download-main').boundingBox()
       assert.ok(button.height >= 44, "the button keeps a 44px target")
-      if (width === 390) assert.ok(button.width >= (await page.locator("article").boundingBox()).width - 1, "the button spans narrow screens")
+      if (width === 390) {
+        assert.ok(button.width >= (await page.locator("article").boundingBox()).width - 1, "the button spans narrow screens")
+        assert.ok(await page.locator("pre").evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), "long code scrolls locally")
+      }
       assert.equal(await page.locator(".download-main").first().evaluate((element) => getComputedStyle(element).borderRadius), "0px")
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       assert.deepEqual(errors, [])
@@ -253,7 +256,9 @@ test("the download button reveals one platform, fits narrow screens, and stays h
     const page = await context.newPage()
     await page.goto(`${base}en/download.html`)
     assert.equal(await page.locator(".download-primary").isVisible(), false)
-    assert.ok(await page.locator("article table").isVisible(), "the full table is the download path without JavaScript")
+    assert.equal(await page.locator("article table").count(), 2, "desktop/mobile and standalone server tables are both rendered")
+    assert.ok(await page.locator("article table").first().isVisible(), "the full table is the download path without JavaScript")
+    assert.ok(await page.locator("article table").nth(1).isVisible(), "the standalone server table is visible without JavaScript")
   } finally { await context.close() }
 })
 

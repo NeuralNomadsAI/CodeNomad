@@ -201,9 +201,10 @@ For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) an
 | Workflow | Purpose |
 | --- | --- |
 | [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): generators, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
-| [`.github/workflows/rune-alpha-release.yml`](.github/workflows/rune-alpha-release.yml) | Nightly and manual alpha releases via `reusable-rune-release.yml` |
-| [`.github/workflows/rune-release.yml`](.github/workflows/rune-release.yml) | Stable releases via `reusable-rune-release.yml` |
-| [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) | Shared release pipeline producing platform artifacts and signed `latest-rune.json` / `latest-rune.json.sig` updater manifests |
+| [`.github/workflows/rune-ios.yml`](.github/workflows/rune-ios.yml) | iOS simulator verification and unsigned `.ipa` packaging |
+| [`.github/workflows/dev-release.yml`](.github/workflows/dev-release.yml) | Nightly and manual `dev` prereleases (`vX.Y.Z-dev-*`) via `reusable-release.yml` and `reusable-rune-release.yml` |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Stable `main` releases (`vX.Y.Z`) via `reusable-release.yml`, `reusable-rune-release.yml`, and `update-winget.yml` |
+| [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) | Shared release pipeline producing desktop, mobile, standalone server artifacts, and signed `latest-rune.json` / `latest-rune.json.sig` updater manifests |
 
 Release asset naming convention and signing conditions:
 
@@ -213,7 +214,9 @@ Release asset naming convention and signing conditions:
 - `CodeNomad-Rune-linux-x64-<version>.AppImage`
 - `CodeNomad-Rune-linux-arm64-<version>.AppImage`
 - `CodeNomad-Rune-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-Rune-android-arm64-<version>-debug.apk` (debug-signed alpha build when Android keystore secrets are unset; Android is optional via `include_android`)
-- `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))
+- `CodeNomad-Rune-ios-<version>-unsigned.ipa` (unsigned iPhone build for sideloading)
+- `CodeNomad-Server-windows-x64-<version>.zip` and `CodeNomad-Server-{macos,linux}-{arm64,x64}-<version>.tar.gz` (standalone `codenomad-rs` server archives with bundled plugins and WebAssembly UI)
+- `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, standalone server keys `*-server`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))
 
 ## Public help site
 

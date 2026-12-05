@@ -1,6 +1,6 @@
 # CodeNomad をダウンロード
 
-Windows、macOS、Linux 向けの無料のオープンソース（MIT）デスクトップアプリと、Android 向けリモートアプリです。お使いの OpenCode サービスに接続します。まず[要件](install.md#requirements)を確認してください。
+Windows、macOS、Linux、Android 向けの無料のオープンソース（MIT）ネイティブアプリです。デスクトップ版には `codenomad-rs` バックエンドが同梱されており、お使いの OpenCode サービスに接続します。まず[要件](install.md#requirements)を確認してください。
 
 ## デスクトップおよび Android アプリ {#desktop}
 
@@ -8,14 +8,14 @@ Windows、macOS、Linux 向けの無料のオープンソース（MIT）デス�
 
 {{download-button}}
 
-| プラットフォーム | Rune（新ネイティブ） | Tauri | Electron |
-| --- | --- | --- | --- |
-| Windows 10 以降 | [インストーラー、x64](release:rune-windows-x64) | [インストーラー、x64](release:tauri-windows-x64) | [ZIP、x64](release:electron-windows-x64) |
-| macOS — Rune・Tauri は 14 以降、Electron は 13.5 以降 | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | [ZIP、Apple Silicon](release:tauri-macos-arm64) · [ZIP、Intel](release:tauri-macos-x64) | [ZIP、Apple Silicon](release:electron-macos-arm64) · [ZIP、Intel](release:electron-macos-x64) |
-| Linux（Ubuntu 24.04 でテスト済み） | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | [AppImage、x64](release:tauri-linux-x64) | [Debian パッケージ、x64](release:electron-linux-x64) |
-| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | — | — |
+| プラットフォーム | ダウンロード | 備考 |
+| --- | --- | --- |
+| Windows 10 以降 | [インストーラー、x64](release:rune-windows-x64) | ユーザー単位インストーラー（`setup.exe`）。埋め込みプレビューには WebView2 を使用します。 |
+| macOS 14 以降（プロファイル別プレビュー） | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | `CodeNomad Rune.app` を展開します。埋め込みプレビューには WKWebView を使用します。 |
+| Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | 埋め込みプレビューには Vulkan/OpenGL ドライバーと WebKitGTK 4.1 が必要です。 |
+| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルと PWA](mobile.md#android-app)を参照してください。 |
 
-3 つのデスクトップビルドはいずれも同じワークスペースを提供し、Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。Rune は新しいネイティブ Rust アプリ（Node.js ランタイム不要の `codenomad-rs` バックエンドを同梱し、Linux arm64 および Android リモート APK に対応）です。Rune と Tauri はアプリ内から更新をインストールでき、Electron は新しいリリースをダウンロードして更新します。macOS/Linux の Rune と Tauri はネイティブの WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ビルドを比較する](install.md#desktop-downloads)。
+デスクトップリリースには、ネイティブアプリ、`codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが含まれ、アプリ内更新に対応しており Node.js や npm は不要です。Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[プラットフォーム別の詳細](install.md#desktop-downloads)。
 
 ## スタンドアロン Rust サーバー {#standalone-server}
 
@@ -37,30 +37,29 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-## パッケージマネージャー {#package-managers}
+## パッケージマネージャーとスタンドアロンサーバー {#package-managers}
 
-Windows では、winget で Rune ビルドまたは Tauri ビルドをインストールできます。
+Windows では、winget で Windows デスクトップアプリをインストールできます。
 
 ```sh
 winget install NeuralNomadsAI.CodeNomadRune
-winget install NeuralNomadsAI.CodeNomad
 ```
 
-CodeNomad をスタンドアロンサーバーとして実行してブラウザーで使うには、Node.js 24 があるホストで npm を使って起動します。
+CodeNomad をスタンドアロンサーバーとして実行してブラウザーで使うには、ホスト上で `public/` WebAssembly UI バンドルとともに `codenomad-rs` を起動します。
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-[スタンドアロンサーバー](server.md#run)のページでは、初回ログイン、グローバルインストール、アドレス、認証を説明しています。[要件](install.md#requirements)には Node.js、Git、OpenCode が記載されています。
+[スタンドアロンサーバー](server.md#run)のページでは、初回ログイン、UI バンドルの配置、アドレス、認証を説明しています。[要件](install.md#requirements)には Git と OpenCode が記載されています（サーバーホストに Node.js ランタイムは不要です）。
 
 ## インストールと初回起動 {#verify-and-install}
 
 ダウンロードはこのページまたは[公式リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases)からのみ行い、警告を回避するためだけに信頼できないアーカイブを実行しないでください。
 
-- **Linux**：AppImage を実行可能にする（Rune x64/arm64 または Tauri x64）か、Electron の Debian パッケージをインストールします。[Linux へのインストール](install.md#linux-install)を参照してください。
-- **macOS**：macOS が初回起動をブロックする場合は、[macOS の隔離属性](troubleshooting.md#macos-quarantine)を参照してください。
-- **Android**：署名済み Rune APK をインストールし、実行中の CodeNomad ホストとペアリングします。[モバイルと PWA](mobile.md)を参照してください。
+- **Linux**：AppImage を実行可能にします（FUSE が利用できない場合は `--appimage-extract-and-run` を付けて実行します）。[Linux へのインストール](install.md#linux-install)を参照してください。
+- **macOS**：`CodeNomad Rune.app` を展開します。macOS が初回起動をブロックする場合は、[macOS の隔離属性](troubleshooting.md#macos-quarantine)を参照してください。
+- **Android**：署名済み APK をインストールし、ホストとペアリングします。[Android アプリ](mobile.md#android-app)を参照してください。
 - **すべてのプラットフォーム**：[要件](install.md#requirements)に記載された Git と互換性のある OpenCode CLI をインストールし、[初回起動時に OpenCode を選びます](install.md#first-launch)。その他の起動の問題は[トラブルシューティング](troubleshooting.md#desktop-launch)で説明しています。
 
 ## 開発を支援する {#support-development}

@@ -27,7 +27,7 @@
 在 **PowerShell** 中：
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 在 Windows 快捷方式的**目标**中填写 `"C:\path\to\codenomad-rune.exe" --new-window`（`&` 属于 PowerShell 语法）。Linux 下使用 AppImage 可执行文件，例如 `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`。

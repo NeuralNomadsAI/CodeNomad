@@ -17,7 +17,7 @@ Bevorzugen Sie geschützte Umgebungs-/Dienstgeheimnisse gegenüber Passwörtern 
 
 ## Dauerhaftes Passwort erstmalig einrichten {#bootstrap}
 
-1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad --host 127.0.0.1 --https=false --http=true --generate-token --launch`.
+1. Starten Sie lokal ohne Laufzeit-Passwortüberschreibung. Verwenden Sie zur Loopback-Ersteinrichtung ohne vorherige Zertifikatseinrichtung `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token`.
 2. Öffnen Sie auf dem Backend-Rechner `/auth/token` an der ausgegebenen **Local Connection URL** und übermitteln Sie den nach `CODENOMAD_BOOTSTRAP_TOKEN:` ausgegebenen Wert. Teilen Sie diese Ausgabe nicht.
 3. Öffnen Sie **Einstellungen → Remote-Zugriff → Direktzugriff (lokales Netzwerk, erweitert) → Server-Passwort**.
 4. Wählen Sie **Passwort festlegen**, füllen Sie **Neues Passwort** und **Passwort bestätigen** mit mindestens acht Zeichen aus und wählen Sie **Passwort speichern**.

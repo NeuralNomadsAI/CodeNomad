@@ -27,7 +27,7 @@ Añade estos argumentos después del ejecutable de escritorio (`codenomad-rune`)
 En **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 En el **Destino** del acceso directo de Windows, escribe `"C:\path\to\codenomad-rune.exe" --new-window` (`&` corresponde a PowerShell). En Linux usa el ejecutable AppImage, por ejemplo `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

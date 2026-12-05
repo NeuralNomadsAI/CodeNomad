@@ -14,6 +14,8 @@ Ein Klick auf einen `localhost`- oder `127.0.0.1`-Link in einer Unterhaltung öf
 
 Die Seite der nativen Vorschau bleibt erhalten, wenn Sie zum Chat zurückkehren oder sie im selben Fenster verschieben.
 
+Wählen Sie auf dem Desktop in der Vorschau-Symbolleiste **Schwebendes Fenster**, um die Sitzungsvorschau in ein schwebendes Fenster auszulagern, während der Chat im Hauptfenster sichtbar bleibt. Wählen Sie erneut **Schwebendes Fenster** oder den Vorschau-Umschalter in der Kopfzeile der Unterhaltung, um sie wieder anzudocken; das Schließen des schwebenden Fensters schließt die Vorschau. Die Agenten-Browser-Automatisierung bleibt verbunden, solange das schwebende Fenster angezeigt wird und nicht minimiert ist. **Kommentarmodus** und die Auswahl **Viewport-Größe** bleiben im angedockten Zustand verfügbar.
+
 Jede Registerkarte speichert ihre Chat-/Vorschauwahl; die Sitzung speichert gemeinsame URL, Viewport-Vorlage und Verlauf. Gespeicherte Seiten laden erst beim ausdrücklichen erneuten Öffnen des Sitzungsbrowsers. Gespeichert werden URLs und ein Zeiger; aktive Formulare, DOM, POST-Inhalte und JavaScript-Speicher enden mit dem Dokument. Der Verlauf ist auf 32 URLs je Sitzung und ein gemeinsames Fensterbudget begrenzt; ältere Einträge können gekürzt werden. Eine wiederhergestellte URL kann neu geladen werden.
 
 Remote-Vorschauen nutzen den Projektserver und zeigen die Anwendungs-URL. Schließen der Vorschau oder des Tabs, Trennen des Servers oder Beenden beendet die Live-Seite. Beim erneuten Öffnen werden Adresse und Verlauf geladen, ungespeicherte Eingaben gehen verloren. Halten Sie interne Ladeadressen privat.

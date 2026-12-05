@@ -14,6 +14,8 @@ Cliquer sur un lien `localhost` ou `127.0.0.1` dans une conversation l'ouvre dan
 
 L’aperçu natif conserve sa page lorsque vous revenez au chat ou que vous le déplacez dans la même fenêtre.
 
+Sur ordinateur, choisissez **Fenêtre flottante** dans la barre d’outils de l’aperçu pour détacher l’aperçu de la session dans une fenêtre flottante tout en gardant le chat visible dans la fenêtre principale. Choisissez à nouveau **Fenêtre flottante** ou le bouton d’aperçu dans l’en-tête de la conversation pour le rattacher ; fermer la fenêtre flottante ferme l’aperçu. L’automatisation navigateur par agent reste rattachée tant que la fenêtre flottante est affichée et non réduite. **Mode commentaire** et le sélecteur **Taille du viewport** restent disponibles lorsque l’aperçu est rattaché.
+
 Chaque onglet enregistre son choix chat/aperçu ; la session enregistre l’URL, le modèle de viewport et l’historique partagés. Les pages enregistrées se chargent seulement à la réouverture explicite du navigateur de session. La persistance conserve les URL et un curseur ; formulaires actifs, DOM, corps POST et mémoire JavaScript disparaissent avec le document. L’historique est limité à 32 URL par session et à un budget partagé par fenêtre ; les anciennes entrées peuvent être retirées. Restaurer une URL peut recharger la page.
 
 L’aperçu distant passe par le serveur du projet et affiche l’URL de l’application. Fermer l’aperçu ou l’onglet, déconnecter le serveur ou quitter termine la page active. À la réouverture, l’adresse et l’historique reviennent, sans le travail non enregistré. Gardez les adresses internes privées.

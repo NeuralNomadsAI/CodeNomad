@@ -17,7 +17,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 ## İlk kurulumla kalıcı parola belirleyin {#bootstrap}
 
-1. Çalışma zamanı parola geçersiz kılması olmadan yerel olarak başlatın. Önce sertifika kurmadan loopback üzerinden ilk kurulum yapmak için `codenomad --host 127.0.0.1 --https=false --http=true --generate-token --launch` komutunu kullanın.
+1. Çalışma zamanı parola geçersiz kılması olmadan yerel olarak başlatın. Önce sertifika kurmadan loopback üzerinden ilk kurulum yapmak için `codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token` komutunu kullanın.
 2. Arka uç makinesinde yazdırılan **Local Connection URL** adresinde `/auth/token` yolunu açıp `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri gönderin. Bu çıktıyı paylaşmayın.
 3. **Ayarlar → Uzak Erişim → Doğrudan erişim (yerel ağ, gelişmiş) → Sunucu şifresi** öğesini açın.
 4. **Şifre belirle** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarına en az sekiz karakter girip **Şifreyi kaydet** eylemini seçin.

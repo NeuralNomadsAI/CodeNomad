@@ -1,6 +1,6 @@
 # CodeNomad डाउनलोड गर्नुहोस्
 
-Windows, macOS र Linux का लागि निःशुल्क र खुला-स्रोत (MIT) डेस्कटप एप तथा Android का लागि रिमोट एप। यो तपाईंको OpenCode सेवासँग जोडिन्छ; पहिले [आवश्यकता](install.md#requirements) जाँच्नुहोस्।
+Windows, macOS, Linux र Android का लागि निःशुल्क र खुला-स्रोत (MIT) नेटिभ एप। डेस्कटप build मा `codenomad-rs` ब्याकएन्ड समावेश हुन्छ र यो तपाईंको OpenCode सेवासँग जोडिन्छ; पहिले [आवश्यकता](install.md#requirements) जाँच्नुहोस्।
 
 ## डेस्कटप र Android एप {#desktop}
 
@@ -8,14 +8,14 @@ Windows, macOS र Linux का लागि निःशुल्क र खु
 
 {{download-button}}
 
-| प्लेटफर्म | Rune (नयाँ नेटिभ) | Tauri | Electron |
-| --- | --- | --- | --- |
-| Windows 10 वा पछिको | [Installer, x64](release:rune-windows-x64) | [Installer, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
-| macOS — Rune र Tauri: 14 वा पछिको; Electron: 13.5 वा पछिको | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
-| Linux (Ubuntu 24.04 मा परीक्षण गरिएको) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | [AppImage, x64](release:tauri-linux-x64) | [Debian प्याकेज, x64](release:electron-linux-x64) |
-| Android 8.0 (API 26) वा पछिको | [Signed APK, arm64](release:rune-android-arm64) | — | — |
+| प्लेटफर्म | डाउनलोड | टिप्पणी |
+| --- | --- | --- |
+| Windows 10 वा पछिको | [Installer, x64](release:rune-windows-x64) | प्रति-प्रयोगकर्ता installer (`setup.exe`); एम्बेडेड प्रिभ्यूले WebView2 प्रयोग गर्छ। |
+| macOS 14 वा पछिको (प्रति-प्रोफाइल प्रिभ्यू) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड प्रिभ्यूले WKWebView प्रयोग गर्छ। |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | एम्बेडेड प्रिभ्यूका लागि Vulkan/OpenGL ड्राइभर र WebKitGTK 4.1 आवश्यक पर्छ। |
+| Android 8.0 (API 26) वा पछिको | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल र PWA](mobile.md#android-app) हेर्नुहोस्। |
 
-तीनवटै डेस्कटप build ले उही कार्यस्थान र Windows, macOS तथा Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन दिन्छन्। Rune नयाँ नेटिभ Rust एप हो (जसमा Node.js रनटाइम बिनाको `codenomad-rs` ब्याकएन्ड, Linux arm64 र Android रिमोट APK समावेश छन्); Rune र Tauri ले एपभित्रैबाट अपडेट स्थापना गर्न सक्छन्, जबकि Electron नयाँ रिलिज डाउनलोड गरेर अपडेट हुन्छ। macOS/Linux मा Rune र Tauri ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका नेटिभ WebKit प्रिभ्यू प्रयोग गर्छन्। [build हरू तुलना गर्नुहोस्](install.md#desktop-downloads)।
+डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
 
 ## स्वतन्त्र Rust सर्भर {#standalone-server}
 
@@ -37,30 +37,29 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-## प्याकेज म्यानेजर {#package-managers}
+## प्याकेज म्यानेजर र स्वतन्त्र सर्भर {#package-managers}
 
-Windows मा winget ले Rune build वा Tauri build स्थापना गर्छ:
+Windows मा winget ले Windows डेस्कटप एप स्थापना गर्छ:
 
 ```sh
 winget install NeuralNomadsAI.CodeNomadRune
-winget install NeuralNomadsAI.CodeNomad
 ```
 
-CodeNomad लाई स्वतन्त्र सर्भरका रूपमा चलाएर ब्राउजरमा प्रयोग गर्न, Node.js 24 भएको होस्टमा npm बाट सुरु गर्नुहोस्:
+CodeNomad लाई स्वतन्त्र सर्भरका रूपमा चलाएर ब्राउजरमा प्रयोग गर्न, होस्टमा `public/` WebAssembly UI बन्डलसहित `codenomad-rs` सुरु गर्नुहोस्:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-[स्वतन्त्र सर्भर](server.md#run) पृष्ठले पहिलो साइन-इन, global स्थापना, ठेगाना र प्रमाणीकरण समेट्छ; [आवश्यकता](install.md#requirements) मा Node.js, Git र OpenCode सूचीबद्ध छन्।
+[स्वतन्त्र सर्भर](server.md#run) पृष्ठले पहिलो साइन-इन, UI बन्डल राख्ने स्थान, ठेगाना र प्रमाणीकरण समेट्छ; [आवश्यकता](install.md#requirements) मा Git र OpenCode सूचीबद्ध छन् (सर्भर होस्टमा Node.js रनटाइम आवश्यक पर्दैन)।
 
 ## स्थापना र पहिलो सुरुवात {#verify-and-install}
 
 यो पृष्ठ वा [आधिकारिक रिलिज](https://github.com/NeuralNomadsAI/CodeNomad/releases) बाट मात्र डाउनलोड गर्नुहोस्, र चेतावनी छल्नकै लागि अविश्वसनीय archive कहिल्यै नचलाउनुहोस्।
 
-- **Linux**: AppImage लाई executable बनाउनुहोस् (Rune x64/arm64 वा Tauri x64) वा Electron को Debian प्याकेज स्थापना गर्नुहोस्; [Linux मा स्थापना](install.md#linux-install) हेर्नुहोस्।
-- **macOS**: macOS ले पहिलो सुरुवात रोकेमा [macOS quarantine](troubleshooting.md#macos-quarantine) हेर्नुहोस्।
-- **Android**: साइन गरिएको Rune APK स्थापना गरी चलिरहेको CodeNomad होस्टसँग जोडी बनाउनुहोस्; [मोबाइल र PWA](mobile.md) हेर्नुहोस्।
+- **Linux**: AppImage लाई executable बनाउनुहोस् (वा FUSE उपलब्ध नभए `--appimage-extract-and-run` सहित चलाउनुहोस्); [Linux मा स्थापना](install.md#linux-install) हेर्नुहोस्।
+- **macOS**: `CodeNomad Rune.app` निकाल्नुहोस्; macOS ले पहिलो सुरुवात रोकेमा [macOS quarantine](troubleshooting.md#macos-quarantine) हेर्नुहोस्।
+- **Android**: साइन गरिएको APK स्थापना गरी आफ्नो होस्टसँग जोडी बनाउनुहोस्; [Android एप](mobile.md#android-app) हेर्नुहोस्।
 - **हरेक प्लेटफर्म**: [आवश्यकता](install.md#requirements) मा सूचीबद्ध Git र अनुकूल OpenCode CLI स्थापना गर्नुहोस्, त्यसपछि [पहिलो सुरुवातमा OpenCode चयन गर्नुहोस्](install.md#first-launch)। सुरुवातका अन्य समस्या [समस्या समाधान](troubleshooting.md#desktop-launch) मा समेटिएका छन्।
 
 ## विकासलाई आर्थिक सहयोग गर्नुहोस् {#support-development}

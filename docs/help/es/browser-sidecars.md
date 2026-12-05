@@ -14,6 +14,8 @@ Pulsar un enlace `localhost` o `127.0.0.1` en una conversación lo abre en la vi
 
 La vista previa nativa conserva la página al volver al chat o al moverla dentro de la misma ventana.
 
+En escritorio, elige **Ventana flotante** en la barra de herramientas de la vista previa para separar la vista previa de la sesión en una ventana flotante mientras el chat permanece visible en la ventana principal. Vuelve a elegir **Ventana flotante** o el botón de vista previa de la cabecera de la conversación para acoplarla de nuevo; cerrar la ventana flotante cierra la vista previa. La automatización de navegador del agente permanece conectada mientras la ventana flotante esté visible y sin minimizar. **Modo de comentarios** y el selector **Tamaño del viewport** siguen disponibles cuando la vista previa está acoplada.
+
 Cada pestaña guarda su elección de chat/vista previa; la sesión guarda la URL, la plantilla de viewport y el historial compartidos. Las páginas guardadas se cargan solo al reabrir explícitamente el navegador de sesión. Se conservan URL y un cursor; formularios activos, DOM, cuerpos POST y memoria JavaScript terminan con el documento. El historial se limita a 32 URL por sesión y a un presupuesto compartido por ventana; las entradas antiguas pueden recortarse. Restaurar una URL puede cargar de nuevo la página.
 
 Las vistas previas remotas usan el servidor del proyecto y muestran la URL de la aplicación. Cerrar la vista previa o su pestaña, desconectar el servidor o salir termina la página activa. Al reabrir se cargan la dirección y el historial, no los cambios sin guardar. Mantén privadas las direcciones internas.

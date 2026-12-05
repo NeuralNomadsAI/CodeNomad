@@ -74,7 +74,7 @@ Les options remplacent leurs équivalents d’environnement. Les options à vale
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Non défini ; relaie l’interface via l’écoute HTTP locale. Pour le développement, utilisez `--https=false --http=true` ; l’écoute HTTPS ne relaie pas l’interface de développement. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Acceptées pour la compatibilité CLI ; `codenomad-rs` sert directement son interface intégrée ou celle indiquée par `--ui-dir`. |
 
-`--launch` (`CLI_LAUNCH`) et `--upgrade` ne sont pas pris en charge par `codenomad-rs` et quittent avec une erreur s’ils sont passés.
+`--launch` (`CLI_LAUNCH`) n’est pas pris en charge par `codenomad-rs` et quitte avec une erreur s’il est passé. Utilisez `--upgrade [stable|preview|alpha]` (ou `codenomad-rs upgrade [stable|preview|alpha] [--check]`) pour mettre à jour une installation autonome de `codenomad-rs` sur place depuis le manifeste signé `latest-rune.json`.
 
 ### Environnement de déploiement supplémentaire {#deployment-environment}
 

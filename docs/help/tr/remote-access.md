@@ -16,12 +16,10 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 ## Doğrudan erişimi etkinleştir {#enable-direct-access}
 
-CodeNomad Rune'da **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp Rune'u yeniden açın. Başka bir cihazı bağlamak için **Uzaktan Kontrol** bölümünde **HTTPS eşleştirme bağlantısı oluştur**'u seçin. Tünel kapalı olsa da doğrudan HTTPS erişimi eşleştirme gerektirir. `CODENOMAD_REMOTE_CONTROL=disabled` eşleştirmeyi devre dışı bırakır.
-
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Sunucu şifresi** altında **Şifre belirle** veya **Şifreyi değiştir** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarını doldurup **Şifreyi kaydet** eylemini seçin. Çalışma zamanından sağlanan parola burada değiştirilemez; bkz. [Güvenlik](security.md).
-3. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın. Yeniden başlatma uyarısını okuyun ve yalnızca geçici kesintiye hazır olduğunuzda **Şimdi yeniden başlat** öğesini seçin.
-4. Yeniden başlattıktan sonra **Yenile** öğesini kullanın ve **Erişilebilir adresler** öğesini kontrol edin. Ulaşılabilir HTTPS adresini diğer cihazda açın veya ana bilgisayarda **QR göster** öğesini seçip diğer cihazla tarayın ve ardından oturum açın.
+3. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
+4. Yeniden açtıktan sonra **Yenile** öğesini kullanın ve **Erişilebilir adresler** öğesini kontrol edin. Ulaşılabilir HTTPS adresini diğer cihazda açıp (veya ana bilgisayarda **QR göster** öğesini seçip tarayarak) oturum açın ya da tünel kapalı olsa bile doğrudan HTTPS üzerinden eşleştirmek için **Uzaktan Kontrol** bölümünde **HTTPS eşleştirme bağlantısı oluştur**'u seçin (`CODENOMAD_REMOTE_CONTROL=disabled` eşleştirmeyi devre dışı bırakır).
 
 Bu, tek projeyi veya Uzaktan Kontrolü değil, ana bilgisayarın doğrudan dinleme modunu değiştirir. Sunucu localhost dışını dinlerken bölüm kendiliğinden açılır. Otomatik yeniden başlatma yoksa CodeNomad'i elle yeniden başlatın; bağımsız kurulumlarda başlangıç `--host` ayarı tutarlı olmalıdır. Dış erişimi kaldırmak için anahtarı kapatıp yeniden başlatın veya CLI'yi loopback bağlamasıyla başlatın. Bu, eşleştirilmiş Uzaktan Kontrol cihazlarını iptal etmez.
 
@@ -41,13 +39,13 @@ Somut bir LAN adresinin geridöngü bağlantılarını kabul etmesi gerekmez. `0
 Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 Yalnızca geri döngü HTTP için, örneğin yerel güvenilir bir proxy'nin arkasında:
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 9898 veya 9899 portunu varsaymayın: belirtilmeyen portlar doluyken başka port kullanılabilir. Açıkça verilen sıfır olmayan `--https-port` veya HTTP etkinken `--http-port` portu sabitler ve bağlanamazsa başarısız olur; `0` işletim sisteminden port atamasını ister. Yazdırılan **Local Connection URL** ve **Remote Connection URL** ile yenilenen **Erişilebilir adresler** o çalıştırma için yetkili bilgidir. Tam [sunucu CLI başvurusuna](server.md) bakın.

@@ -16,12 +16,10 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 ## Activer l’accès direct {#enable-direct-access}
 
-Dans CodeNomad Rune, activez **Autoriser les connexions depuis d'autres IP**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez Rune. Utilisez **Créer un lien d’appairage HTTPS** dans **Contrôle à distance** pour connecter un autre appareil. L’accès HTTPS direct exige un appairage, même lorsque le tunnel est arrêté. `CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage.
-
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Sous **Mot de passe du serveur**, choisissez **Définir le mot de passe** ou **Changer le mot de passe**, saisissez **Nouveau mot de passe** et **Confirmer le mot de passe**, puis **Enregistrer le mot de passe**. Les mots de passe fournis à l’exécution ne se changent pas ici ; voir [Sécurité](security.md).
-3. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**. Lisez l’avertissement et choisissez **Redémarrer maintenant** seulement lorsque vous êtes prêt pour l’interruption temporaire.
-4. Après redémarrage, utilisez **Rafraîchir** et vérifiez **Adresses accessibles**. Ouvrez l’adresse HTTPS accessible sur l’autre appareil, ou choisissez **Afficher le QR** sur l’hôte et scannez-le avec l’autre appareil, puis connectez-vous.
+3. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
+4. Après réouverture, utilisez **Rafraîchir** et vérifiez **Adresses accessibles**. Ouvrez l’adresse HTTPS accessible sur l’autre appareil (ou choisissez **Afficher le QR** sur l’hôte et scannez-le) puis connectez-vous, ou utilisez **Créer un lien d’appairage HTTPS** dans **Contrôle à distance** pour appairer en HTTPS direct même lorsque le tunnel est arrêté (`CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage).
 
 Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contrôle à distance. La section s’ouvre automatiquement tant que le serveur écoute au-delà de localhost. Si le redémarrage automatique est indisponible, redémarrez CodeNomad manuellement ; les déploiements autonomes doivent régler leur `--host` de lancement de manière cohérente. Pour retirer l’exposition, désactivez le commutateur et redémarrez, ou relancez la CLI en boucle locale. Cela ne révoque pas les appareils appairés au Contrôle à distance.
 
@@ -41,13 +39,13 @@ Une adresse LAN précise n’accepte pas nécessairement les connexions de boucl
 Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md), puis exécutez :
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 Pour du HTTP en boucle locale uniquement, par exemple derrière un proxy local de confiance :
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 Ne supposez pas le port 9898 ou 9899 : les ports omis peuvent changer s’ils sont occupés. Un `--https-port` explicite non nul, ou un `--http-port` avec HTTP activé, fixe le port et échoue si l’écoute est impossible ; `0` demande au système d’en attribuer un. Les **Local Connection URL** et **Remote Connection URL** affichées, et les **Adresses accessibles** actualisées, font autorité pour cette exécution. Voir la [référence CLI serveur](server.md) complète.

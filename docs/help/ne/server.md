@@ -74,7 +74,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |
 
-`--launch` (`CLI_LAUNCH`) र `--upgrade` लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ।
+`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। हस्ताक्षरित `latest-rune.json` बाट स्ट्यान्डअलोन `codenomad-rs` स्थापना यथास्थान अपडेट गर्न `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्।
 
 ### थप deployment environment {#deployment-environment}
 

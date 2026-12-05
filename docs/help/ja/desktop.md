@@ -27,7 +27,7 @@
 **PowerShell** では次のように実行します。
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 Windows ショートカットの **リンク先** には `"C:\path\to\codenomad-rune.exe" --new-window` と記載します（`&` は PowerShell 用です）。Linux では AppImage 実行ファイルを使います（例：`./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`）。

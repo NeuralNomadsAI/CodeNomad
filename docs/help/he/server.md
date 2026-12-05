@@ -74,7 +74,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |
 
-`--launch` (`CLI_LAUNCH`) ו־`--upgrade` אינם נתמכים על ידי `codenomad-rs` ויוצאים עם שגיאה אם מעבירים אותם.
+`--launch` (`CLI_LAUNCH`) אינו נתמך על ידי `codenomad-rs` ויוצא עם שגיאה אם מעבירים אותו. השתמשו ב־`--upgrade [stable|preview|alpha]` (או `codenomad-rs upgrade [stable|preview|alpha] [--check]`) כדי לעדכן התקנה עצמאית של `codenomad-rs` במקום מתוך `latest-rune.json` חתום.
 
 ### משתני פריסה נוספים {#deployment-environment}
 

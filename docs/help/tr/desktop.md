@@ -27,7 +27,7 @@ Bu argümanları masaüstü çalıştırılabilir dosyasından (`codenomad-rune`
 **PowerShell** içinde:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 Windows kısayolunun **Hedef** alanına `"C:\path\to\codenomad-rune.exe" --new-window` yazın (`&` PowerShell'e aittir). Linux'ta AppImage çalıştırılabilir dosyasını kullanın; örneğin `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

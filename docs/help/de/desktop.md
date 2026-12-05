@@ -27,7 +27,7 @@ Geben Sie diese Argumente nach der Desktop-Programmdatei (`codenomad-rune`) an, 
 In **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 Im **Ziel** der Windows-Verknüpfung steht `"C:\path\to\codenomad-rune.exe" --new-window` (`&` gehört zu PowerShell). Unter Linux verwenden Sie die AppImage-Datei, etwa `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.

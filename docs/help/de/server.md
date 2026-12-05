@@ -74,7 +74,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Nicht gesetzt; UI über den lokalen HTTP-Listener weiterleiten. Für Entwicklung `--https=false --http=true` verwenden; der HTTPS-Listener leitet die Entwicklungs-UI nicht weiter. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aus CLI-Kompatibilitätsgründen akzeptiert; `codenomad-rs` liefert seine gebündelte oder per `--ui-dir` angegebene UI direkt aus. |
 
-`--launch` (`CLI_LAUNCH`) und `--upgrade` werden von `codenomad-rs` nicht unterstützt und beenden sich bei Angabe mit einem Fehler.
+`--launch` (`CLI_LAUNCH`) wird von `codenomad-rs` nicht unterstützt und beendet sich bei Angabe mit einem Fehler. Verwenden Sie `--upgrade [stable|preview|alpha]` (oder `codenomad-rs upgrade [stable|preview|alpha] [--check]`), um eine eigenständige `codenomad-rs`-Installation direkt über die signierte `latest-rune.json` zu aktualisieren.
 
 ### Zusätzliche Bereitstellungsumgebung {#deployment-environment}
 

@@ -27,7 +27,7 @@
 **PowerShell** मा:
 
 ```powershell
-& "$env:LOCALAPPDATA\CodeNomad\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
 ```
 
 Windows सर्टकटको **Target** मा `"C:\path\to\codenomad-rune.exe" --new-window` राख्नुहोस् (`&` PowerShell का लागि हो)। Linux मा AppImage executable प्रयोग गर्नुहोस्, जस्तै `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`।

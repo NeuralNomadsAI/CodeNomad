@@ -36,11 +36,9 @@ export const TOUR_URL = "https://youtu.be/IGuOApJ6-Kc"
 // A paragraph holding nothing but one link to another help page is a call to action.
 const ACTION = /^<a href="[a-z0-9-]+\.html(?:#[a-z0-9-]+)?">[^<]+<\/a>$/
 const DIRECTIVE = /^\{\{([a-z0-9-]+)\}\}$/
-const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/
-const RUNE_RELEASE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
+const RELEASE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
 const RELEASE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const ASSET_NAME = /^[A-Za-z0-9._-]+$/
-const RELEASES_PAGE = `${repo}/releases`
 const LATEST_RELEASE = `${repo}/releases/latest`
 
 const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
@@ -97,7 +95,7 @@ const DOWNLOAD_KEYS = ["label", "windows", "windowsDetail", "macos", "macosDetai
 export async function readChromeStrings(locales, directory = chrome) {
   const strings = {}
   for (const locale of locales) strings[locale] = await readJson(resolve(directory, `i18n/${locale}.json`))
-  const expected = ["language", "siteTitle", "brand", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem", "github", ...DOWNLOAD_KEYS.map((key) => `download.${key}`), "languageLabel", "projectLinks", "helpTopics", "scope", "findHint", "untranslated", ...SECTION_IDS.map((id) => `sections.${id}`), ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`), ...["published", "publishedRune", "unavailable"].map((key) => `release.${key}`), ...["label", "poster", "caption"].map((key) => `tour.${key}`), ...["label", "action"].map((key) => `funding.${key}`)].sort().join()
+  const expected = ["language", "siteTitle", "brand", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem", "github", ...DOWNLOAD_KEYS.map((key) => `download.${key}`), "languageLabel", "projectLinks", "helpTopics", "scope", "findHint", "untranslated", ...SECTION_IDS.map((id) => `sections.${id}`), ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`), ...["published", "unavailable"].map((key) => `release.${key}`), ...["label", "poster", "caption"].map((key) => `tour.${key}`), ...["label", "action"].map((key) => `funding.${key}`)].sort().join()
   for (const locale of locales) {
     if (flatKeys(strings[locale]).join() !== expected) throw new Error(`docs/help/i18n/${locale}.json: keys differ from en.json`)
     if (Object.keys(strings[locale].sections).join() !== SECTION_IDS.join()) throw new Error(`docs/help/i18n/${locale}.json: section labels must follow site.json order`)
@@ -114,7 +112,7 @@ export async function readDownloads(directory = chrome) {
   for (const entry of downloads) {
     if (!exactKeys(entry, "arch,host,id,platform,template")) throw new Error("downloads.json: each entry needs exactly id, platform, host, arch and template")
     if (!ID_PATTERN.test(entry.id) || ids.has(entry.id)) throw new Error(`downloads.json: invalid or duplicate id ${entry.id}`)
-    if (!["windows", "macos", "linux", "android"].includes(entry.platform) || !["tauri", "electron", "rune", "server"].includes(entry.host) || !["x64", "arm64"].includes(entry.arch)) throw new Error(`downloads.json: unsupported platform, host or arch for ${entry.id}`)
+    if (!["windows", "macos", "linux", "android"].includes(entry.platform) || !["rune", "server"].includes(entry.host) || !["x64", "arm64"].includes(entry.arch)) throw new Error(`downloads.json: unsupported platform, host or arch for ${entry.id}`)
     if (typeof entry.template !== "string" || entry.template.split("{version}").length !== 2 || !ASSET_NAME.test(entry.template.replace("{version}", "0")) || templates.has(entry.template)) throw new Error(`downloads.json: ${entry.id} needs a unique asset name with one {version}`)
     ids.add(entry.id)
     templates.add(entry.template)
@@ -143,43 +141,25 @@ export async function readFunding(directory = chrome) {
 /**
  * Revalidates resolved release data before anything reaches a page: every downloads.json asset
  * must be the exact NeuralNomadsAI/CodeNomad download URL for its release tag with a positive size.
- * The primary vMAJOR.MINOR.PATCH release supplies Tauri/Electron assets; the optional `rune`
- * block supplies Rune assets from a stable rune-vMAJOR.MINOR.PATCH release.
  */
 export function validateRelease(release, downloads) {
   const fail = (message) => { throw new Error(`release data: ${message}`) }
-  const validateStream = (data, tagPattern, streamDownloads, prefix, allowRuneKey) => {
-    const keys = plainObject(data) ? Object.keys(data).sort().join() : ""
-    const expectedKeys = allowRuneKey && Object.hasOwn(data ?? {}, "rune") ? "assets,publishedAt,rune,tag,version" : "assets,publishedAt,tag,version"
-    if (keys !== expectedKeys) fail(`${prefix}expected exactly tag, version, publishedAt and assets${allowRuneKey ? " (plus optional rune)" : ""}`)
-    const version = typeof data.tag === "string" ? tagPattern.exec(data.tag)?.[1] : undefined
-    if (!version || data.version !== version) fail(`${prefix}tag and version must match its release stream`)
-    const published = typeof data.publishedAt === "string" && RELEASE_DATE.test(data.publishedAt) ? new Date(data.publishedAt) : null
-    if (!published || Number.isNaN(published.getTime()) || published.toISOString().slice(0, 19) !== data.publishedAt.slice(0, 19)) fail(`${prefix}publishedAt must be a valid UTC timestamp`)
-    if (!exactKeys(data.assets, streamDownloads.map((entry) => entry.id).sort().join())) fail(`${prefix}assets must list exactly the stream's downloads.json ids`)
-    const assets = new Map()
-    for (const entry of streamDownloads) {
-      const asset = data.assets[entry.id]
-      const url = `${repo}/releases/download/${encodeURIComponent(data.tag)}/${encodeURIComponent(entry.template.replace("{version}", version))}`
-      if (!exactKeys(asset, "size,url")) fail(`${entry.id} needs exactly url and size`)
-      if (asset.url !== url) fail(`${entry.id} must be ${url}`)
-      if (!Number.isSafeInteger(asset.size) || asset.size <= 0) fail(`${entry.id} size must be a positive integer`)
-      assets.set(entry.id, { url, size: asset.size })
-    }
-    return { tag: data.tag, version, published, assets }
+  if (!exactKeys(release, "assets,publishedAt,tag,version")) fail("expected exactly tag, version, publishedAt and assets")
+  const version = typeof release.tag === "string" ? RELEASE_TAG.exec(release.tag)?.[1] : undefined
+  if (!version || release.version !== version) fail("tag and version must match vMAJOR.MINOR.PATCH or rune-vMAJOR.MINOR.PATCH")
+  const published = typeof release.publishedAt === "string" && RELEASE_DATE.test(release.publishedAt) ? new Date(release.publishedAt) : null
+  if (!published || Number.isNaN(published.getTime()) || published.toISOString().slice(0, 19) !== release.publishedAt.slice(0, 19)) fail("publishedAt must be a valid UTC timestamp")
+  if (!exactKeys(release.assets, downloads.map((entry) => entry.id).sort().join())) fail("assets must list exactly the downloads.json ids")
+  const assets = new Map()
+  for (const entry of downloads) {
+    const asset = release.assets[entry.id]
+    const url = `${repo}/releases/download/${encodeURIComponent(release.tag)}/${encodeURIComponent(entry.template.replace("{version}", version))}`
+    if (!exactKeys(asset, "size,url")) fail(`${entry.id} needs exactly url and size`)
+    if (asset.url !== url) fail(`${entry.id} must be ${url}`)
+    if (!Number.isSafeInteger(asset.size) || asset.size <= 0) fail(`${entry.id} size must be a positive integer`)
+    assets.set(entry.id, { url, size: asset.size })
   }
-  const isRuneStream = (entry) => entry.host === "rune" || entry.host === "server"
-  const classicDownloads = downloads.filter((entry) => !isRuneStream(entry))
-  const runeDownloads = downloads.filter(isRuneStream)
-  const primary = validateStream(release, RELEASE_TAG, classicDownloads, "", true)
-  const assets = new Map(primary.assets)
-  let rune = null
-  if (Object.hasOwn(release, "rune")) {
-    if (!runeDownloads.length) fail("rune release data supplied without Rune downloads.json entries")
-    rune = validateStream(release.rune, RUNE_RELEASE_TAG, runeDownloads, "rune: ", false)
-    for (const [id, value] of rune.assets) assets.set(id, value)
-  }
-  return { version: primary.version, published: primary.published, assets, rune }
+  return { version, published, assets }
 }
 
 function renderMarkdown(markdown, file, media, report, { locale, page, strings, release, downloads, funding }) {
@@ -227,12 +207,12 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
       let target = href
       let suffix = ""
       if (href.startsWith("release:")) {
-        // Without resolved release data (or before a rune-v* stable release is published), links open releases.
+        // Without resolved release data, links open the latest release page.
         const id = href.slice("release:".length)
         const entry = downloadsById.get(id)
         const asset = release?.assets.get(id)
         if (!entry) report("unknown-release-asset", `${href} is not listed in docs/help/downloads.json`)
-        target = asset?.url ?? (entry?.host === "rune" || entry?.host === "server" ? RELEASES_PAGE : LATEST_RELEASE)
+        target = asset?.url ?? LATEST_RELEASE
         if (asset) suffix = ` <span class="download-size">${escape(formatSize(locale, asset.size))}</span>`
       } else if (!SCHEME.test(href) && !href.startsWith("//")) {
         const [path, fragment] = href.split("#", 2)
@@ -258,15 +238,13 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     },
   } })
   // One hidden block per detected platform, each with its final label and target; help-download.js
-  // reveals at most one. Prefers Rune when a complete rune-v* release is resolved, falling back to
-  // Tauri (or the latest release page without release data).
+  // reveals at most one.
   const downloadButton = () => {
     const t = strings.download
     const preferred = (platform, arch) => {
-      const runeEntry = downloads.find((candidate) => candidate.host === "rune" && candidate.platform === platform && candidate.arch === arch)
-      const tauriEntry = downloads.find((candidate) => candidate.host === "tauri" && candidate.platform === platform && candidate.arch === arch)
-      if (!tauriEntry && !runeEntry) report("unknown-release-asset", `{{download-button}} needs a Rune or Tauri ${platform} ${arch} entry in docs/help/downloads.json`)
-      return (runeEntry && release?.assets.get(runeEntry.id)) ?? (tauriEntry && release?.assets.get(tauriEntry.id))
+      const entry = downloads.find((candidate) => candidate.host === "rune" && candidate.platform === platform && candidate.arch === arch)
+      if (!entry) report("unknown-release-asset", `{{download-button}} needs a Rune ${platform} ${arch} entry in docs/help/downloads.json`)
+      return entry && release?.assets.get(entry.id)
     }
     const detail = (text, asset) => `<p>${escape(text)}${asset ? ` · <span class="download-size">${escape(formatSize(locale, asset.size))}</span>` : ""}</p>`
     const block = (os, href, label, lines) => `<div data-download-os="${os}" hidden><a class="download-main" href="${escape(href)}">${escape(label)}</a>${lines.join("")}</div>`
@@ -307,9 +285,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
   const generate = {
     release: () => {
       if (!release) return `<p class="release-line"><a href="${LATEST_RELEASE}">${escape(strings.release.unavailable)}</a></p>\n`
-      const classicLine = format(strings.release.published, { version: escape(release.version), date: escape(formatDate(locale, release.published)) })
-      const runeLine = release.rune ? format(strings.release.publishedRune, { version: escape(release.rune.version), date: escape(formatDate(locale, release.rune.published)) }) : null
-      return `<p class="release-line">${runeLine ? `${runeLine} · ${classicLine}` : classicLine}</p>\n`
+      return `<p class="release-line">${format(strings.release.published, { version: escape(release.version), date: escape(formatDate(locale, release.published)) })}</p>\n`
     },
     "download-button": downloadButton,
     "tour-video": tourVideo,

@@ -16,12 +16,10 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 
 ## प्रत्यक्ष पहुँच सक्षम {#enable-direct-access}
 
-CodeNomad Rune मा **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** चालू गरेर **पुष्टि गर्नुहोस्** रोज्नुहोस्। त्यसपछि उक्त प्रोफाइलका सबै विन्डो बन्द गरेर Rune फेरि खोल्नुहोस्। अर्को उपकरण जडान गर्न **रिमोट कन्ट्रोल** मा **HTTPS जोडी लिंक बनाउनुहोस्** रोज्नुहोस्। टनेल बन्द हुँदा पनि प्रत्यक्ष HTTPS पहुँचका लागि जोडी बनाउनुपर्छ। `CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ।
-
 1. host मा **सेटिङहरू → रिमोट पहुँच** खोली **प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत)** विस्तार गर्नुहोस्।
 2. **सर्भर पासवर्ड** मा **पासवर्ड सेट गर्नुहोस्** वा **पासवर्ड परिवर्तन गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** भरेर **पासवर्ड बचत गर्नुहोस्**। runtime-supplied password यहाँ बदल्न मिल्दैन; [सुरक्षा](security.md) हेर्नुहोस्।
-3. **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई **लिस्निङ मोड (Listening mode)** अन्तर्गत चालू गर्नुहोस्। restart चेतावनी पढेर अस्थायी अवरोधका लागि तयार हुँदा मात्र **अहिले रिस्टार्ट गर्नुहोस्** रोज्नुहोस्।
-4. restart पछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। अर्को device मा पहुँचयोग्य HTTPS ठेगाना खोल्नुहोस्, वा host मा **QR देखाउनुहोस्** रोजेर अर्को device बाट scan गरी sign in गर्नुहोस्।
+3. **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई **लिस्निङ मोड (Listening mode)** अन्तर्गत चालू गरेर **पुष्टि गर्नुहोस्** रोज्नुहोस्, त्यसपछि उक्त प्रोफाइलका सबै विन्डो बन्द गरेर CodeNomad फेरि खोल्नुहोस्।
+4. फेरि खोलेपछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। अर्को device मा पहुँचयोग्य HTTPS ठेगाना खोल्नुहोस् (वा host मा **QR देखाउनुहोस्** रोजेर scan गर्नुहोस्) र sign in गर्नुहोस्, वा टनेल बन्द हुँदा पनि प्रत्यक्ष HTTPS मा जोडी बनाउन **रिमोट कन्ट्रोल** मा **HTTPS जोडी लिंक बनाउनुहोस्** रोज्नुहोस् (`CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ)।
 
 यसले host को direct listening mode बदल्छ, एउटै project वा Remote Control होइन। localhost बाहिर server सुन्दा disclosure स्वतः खुल्छ। automatic restart उपलब्ध नभए CodeNomad हातैले restart गर्नुहोस्; standalone deployment ले launch-time `--host` मिलाउनुपर्छ। exposure हटाउन switch बन्द गरी restart, वा loopback binding मा CLI पुनःसुरु गर्नुहोस्। यसले paired Remote Control device revoke गर्दैन।
 
@@ -41,13 +39,13 @@ CodeNomad Rune मा **अन्य IP हरूबाट जडान अन�
 standalone HTTPS deployment मा [bootstrap प्रक्रिया](security.md) बाट password सेट गरी चलाउनुहोस्:
 
 ```sh
-codenomad --host 0.0.0.0 --https=true --http=false
+codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
 loopback-मात्र HTTP का लागि, जस्तै local trusted proxy पछाडि:
 
 ```sh
-codenomad --host 127.0.0.1 --https=false --http=true
+codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 ```
 
 9898 वा 9899 port नमान्नुहोस्: नदिएका port व्यस्त भए अर्कोमा जान सक्छन्। स्पष्ट nonzero `--https-port`, वा HTTP सक्षम हुँदा `--http-port`, ले port स्थिर गरी bind नसके असफल हुन्छ; `0` ले OS लाई चयन गर्न दिन्छ। छापिएका **Local Connection URL**, **Remote Connection URL** र ताजा **पहुँचयोग्य ठेगानाहरू** त्यस run का आधिकारिक हुन्। पूर्ण [server CLI सन्दर्भ](server.md) हेर्नुहोस्।

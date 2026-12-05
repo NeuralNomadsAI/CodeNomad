@@ -1,6 +1,6 @@
 # Download CodeNomad
 
-Free and open-source (MIT) desktop app for Windows, macOS and Linux, plus a remote Android app. It connects to your OpenCode service; check the [requirements](install.md#requirements) first.
+Free and open-source (MIT) native app for Windows, macOS, Linux and Android. Desktop builds bundle the `codenomad-rs` backend and connect to your OpenCode service; check the [requirements](install.md#requirements) first.
 
 ## Desktop and Android apps {#desktop}
 
@@ -8,14 +8,14 @@ Free and open-source (MIT) desktop app for Windows, macOS and Linux, plus a remo
 
 {{download-button}}
 
-| Platform | Rune (new native) | Tauri | Electron |
-| --- | --- | --- | --- |
-| Windows 10 or later | [Installer, x64](release:rune-windows-x64) | [Installer, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
-| macOS — Rune & Tauri 14+; Electron 13.5+ | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
-| Linux (tested on Ubuntu 24.04) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | [AppImage, x64](release:tauri-linux-x64) | [Debian package, x64](release:electron-linux-x64) |
-| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | — | — |
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows 10 or later | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
+| macOS 14 or later (per-profile previews) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad Rune.app`; embedded previews use WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
+| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Mobile and PWA](mobile.md#android-app). |
 
-All three desktop builds provide the same workspace and native agent browser automation on Windows, macOS and Linux. Rune is the new native Rust app (bundling the `codenomad-rs` backend without a Node.js runtime, plus Linux arm64 and an Android remote APK); Rune and Tauri can install updates from within the app, while Electron is updated by downloading a new release. Rune and Tauri on macOS/Linux use native WebKit previews with engine-specific density and input limits. [Compare the builds](install.md#desktop-downloads).
+Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. [Platform details](install.md#desktop-downloads).
 
 ## Standalone Rust server {#standalone-server}
 
@@ -37,30 +37,29 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-## Package managers {#package-managers}
+## Package managers and standalone server {#package-managers}
 
-On Windows, winget installs either the Rune build or the Tauri build:
+On Windows, winget installs the Windows desktop app:
 
 ```sh
 winget install NeuralNomadsAI.CodeNomadRune
-winget install NeuralNomadsAI.CodeNomad
 ```
 
-To run CodeNomad as a standalone server and use it in a browser, start it with npm on a host with Node.js 24:
+To run CodeNomad as a standalone server and use it in a browser, start `codenomad-rs` on the host with its `public/` WebAssembly UI bundle:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-The [standalone server](server.md#run) page covers the first sign-in, global installation, addresses and authentication; the [requirements](install.md#requirements) list Node.js, Git and OpenCode.
+The [standalone server](server.md#run) page covers first sign-in, UI bundle placement, addresses and authentication; the [requirements](install.md#requirements) list Git and OpenCode (no Node.js runtime is needed on the server host).
 
 ## Install and first launch {#verify-and-install}
 
 Download only from this page or the [official releases](https://github.com/NeuralNomadsAI/CodeNomad/releases), and never run an untrusted archive merely to bypass a warning.
 
-- **Linux**: make the AppImage executable (Rune x64/arm64 or Tauri x64) or install the Electron Debian package; see [Install on Linux](install.md#linux-install).
-- **macOS**: if macOS blocks the first launch, see [macOS quarantine](troubleshooting.md#macos-quarantine).
-- **Android**: install the signed Rune APK and pair with a running CodeNomad host; see [Mobile and PWA](mobile.md).
+- **Linux**: make the AppImage executable (or run with `--appimage-extract-and-run` if FUSE is unavailable); see [Install on Linux](install.md#linux-install).
+- **macOS**: extract `CodeNomad Rune.app`; if macOS blocks the first launch, see [macOS quarantine](troubleshooting.md#macos-quarantine).
+- **Android**: install the signed APK and pair with your host; see [Android app](mobile.md#android-app).
 - **Every platform**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements), then [select OpenCode on first launch](install.md#first-launch). Other launch problems are covered in [troubleshooting](troubleshooting.md#desktop-launch).
 
 ## Support development {#support-development}

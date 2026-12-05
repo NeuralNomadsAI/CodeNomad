@@ -184,7 +184,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for generat
 ### Quick Start
 
 ```bash
-git clone --branch rust https://github.com/NeuralNomadsAI/CodeNomad.git
+git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
 cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml

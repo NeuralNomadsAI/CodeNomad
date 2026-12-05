@@ -74,7 +74,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aceptadas por compatibilidad de CLI; `codenomad-rs` sirve directamente su interfaz integrada o la indicada en `--ui-dir`. |
 
-`codenomad-rs` no admite `--launch` (`CLI_LAUNCH`) ni `--upgrade` y termina con un error si se pasan.
+`codenomad-rs` no admite `--launch` (`CLI_LAUNCH`) y termina con un error si se pasa. Usa `--upgrade [stable|preview|alpha]` (o `codenomad-rs upgrade [stable|preview|alpha] [--check]`) para actualizar una instalación independiente de `codenomad-rs` en el sitio desde `latest-rune.json` firmado.
 
 ### Entorno adicional de despliegue {#deployment-environment}
 

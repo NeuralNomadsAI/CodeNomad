@@ -49,34 +49,31 @@ page, including the locale directory.
 ## Release links and generated blocks
 
 `docs/help/downloads.json` (untranslated, read from this repository even with
-`--content`) lists the stable release assets in display order across Tauri,
-Electron and Rune: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
-`host` (`tauri`/`electron`/`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
+`--content`) lists the stable Rune and standalone server release assets in display
+order: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
+`host` (`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
 `template` with one `{version}` (the tag's `MAJOR.MINOR.PATCH`). Templates must
 match the real asset names of a published release.
 
 `[label](release:<id>)` links to that asset. With release data the link is the
 exact download URL followed by `<span class="download-size">`, decimal megabytes
-formatted for the page locale; without release data (local and pull-request builds,
-or before a stable `rune-v*` release is published for Rune entries) Tauri/Electron
-links open `releases/latest` and Rune links open `releases` without a size. An id
-missing from `downloads.json` is an `unknown-release-asset` problem.
+formatted for the page locale; without release data (local and pull-request builds)
+links open `releases/latest` without a size. An id missing from `downloads.json`
+is an `unknown-release-asset` problem.
 
 A directive is a top-level paragraph containing only `{{name}}`; the builder
 replaces it with generated HTML that has no headings and never becomes the meta
 description. `{{release}}` renders a `release-line` paragraph from
-`release.published` (and `release.publishedRune` ahead of it when a stable Rune
-release is resolved) or, without release data, `release.unavailable` linked to
+`release.published` or, without release data, `release.unavailable` linked to
 the latest release.
 `{{download-button}}` is allowed only on `download.md` (elsewhere `misplaced-directive`)
 and makes that page load `help-download.js` (see below). It renders a hidden
 `div.download-primary` holding one hidden `data-download-os` block per target
 (`windows`, `macos`, `linux`, `mobile`), each with its final `a.download-main` label and
 href: the Rune Windows x64, macOS arm64 and Linux x64 assets from `downloads.json`
-when resolved (falling back to the matching Tauri assets if no stable `rune-v*`
-release is resolved) with a detail line and size, a secondary Intel Mac link
-(macOS x64), and `mobile.html` for phones and tablets. Without release data the
-desktop targets open `releases/latest`.
+with a detail line and size, a secondary Intel Mac link (macOS x64), and
+`mobile.html` for phones and tablets. Without release data the desktop targets
+open `releases/latest`.
 Labels are the `download.*` chrome strings; search excerpts omit the hidden block.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
 `<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
@@ -105,17 +102,16 @@ A paragraph containing nothing but one link to a help page (`[Download CodeNomad
 gets `class="action"` and renders as the accent button, full width under 720px. Only
 the home page uses one; write such a lone link elsewhere only for a primary call to action.
 
-Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } }, rune?: { tag, version, publishedAt, assets } }`,
+Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } } }`,
 passed as `buildHelp({ release })` or `--release <file>`; the builder never makes
 network requests. It revalidates the data and throws on any deviation: exact
-stream keys, a `vMAJOR.MINOR.PATCH` tag for Tauri/Electron assets and (when
-present) a `rune-vMAJOR.MINOR.PATCH` tag for Rune assets with each `version`
-equal to its `MAJOR.MINOR.PATCH`, valid UTC timestamps, exact stream
-`downloads.json` ids, each URL equal to
+keys, a `vMAJOR.MINOR.PATCH` or `rune-vMAJOR.MINOR.PATCH` tag with `version`
+equal to its `MAJOR.MINOR.PATCH`, valid UTC timestamps, exact `downloads.json`
+ids, each URL equal to
 `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/<tag>/<asset>`
 with URI-encoded components, and safe positive integer sizes. Version, date and
 size are escaped before they fill chrome templates. Tests use the offline fixture
-`scripts/fixtures/help-release.json` (`v1.0.0` + `rune-v1.2.1`) and fail if `fetch` is called.
+`scripts/fixtures/help-release.json` (`rune-v1.2.1`) and fail if `fetch` is called.
 
 ## Funding channels
 
