@@ -197,8 +197,12 @@ fn needs_backend_proxy(backend: &Backend) -> bool {
     }
 }
 
-pub(crate) fn is_active_sidecar(s: &State) -> bool {
+pub(crate) fn has_sidecar_preview(s: &State) -> bool {
     s.preview.active_sidecar.is_some()
+}
+
+pub(crate) fn is_active_sidecar(s: &State) -> bool {
+    s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s)
 }
 
 pub(crate) fn sidecar_preview_owner(s: &State) -> Option<&str> {
@@ -544,6 +548,15 @@ pub(crate) fn open_sidecar_with_backend(
     tx.instant();
 }
 
+pub(crate) fn close_sidecar_preview(s: &mut State, tx: &mut Tx) {
+    if s.preview.active_sidecar.take().is_some() {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+        sync(s);
+        tx.instant();
+    }
+}
+
 pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
     s.preview.viewport_picker_scope = None;
     #[cfg(any(
@@ -556,11 +569,12 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
     {
         s.preview.comment = Default::default();
     }
-    if s.preview.active_sidecar.take().is_some() {
-        s.preview.viewport_bounds = None;
-        s.preview.platform.close();
-        sync(s);
-        tx.instant();
+    if s.preview.active_sidecar.is_some() {
+        if let Some(tab_key) = crate::workspace::active_sidecar_tab_key(s) {
+            crate::workspace::close(s, &tab_key, tx);
+            return;
+        }
+        close_sidecar_preview(s, tx);
         return;
     }
     if let Some(session_id) = active_session_id(s) {
@@ -1054,7 +1068,9 @@ pub(crate) fn sync(s: &mut State) {
     if occluded {
         s.preview.viewport_picker_scope = None;
     }
-    let desired = if let Some(sidecar) = &s.preview.active_sidecar {
+    let desired = if is_active_sidecar(s)
+        && let Some(sidecar) = &s.preview.active_sidecar
+    {
         Some((
             ViewKind::SideCar,
             sidecar.platform_key(),

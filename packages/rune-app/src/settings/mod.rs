@@ -326,10 +326,12 @@ pub(crate) fn take_pending_sidecar_open(
 }
 
 pub(crate) fn finish_sidecar_open(s: &mut State) {
-    #[cfg(mobile)]
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    if let Some(opener) = &s.settings.opener {
+        opener.focus();
+    }
+    #[cfg(any(target_arch = "wasm32", mobile))]
     web::finish_server_open(s);
-    #[cfg(not(mobile))]
-    let _ = s;
 }
 
 pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
@@ -1121,6 +1123,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
                 crate::preview::on_sidecar_removed(s, Some(&owner), &id);
+                if sidecar_host(s).is_some_and(|host| host.client_id == owner) {
+                    crate::workspace::close_sidecar_tabs(s, &id, tx);
+                }
             }
             _ => {}
         }
