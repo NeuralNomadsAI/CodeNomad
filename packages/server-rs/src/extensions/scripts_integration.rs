@@ -322,7 +322,10 @@ pub(super) async fn discover_integration_panels(
     let integration_ids: Vec<String> = snapshot
         .runtime
         .iter()
-        .filter(|entry| matches!(entry.state, RuntimeState::Active) && entry.features.rpc == Some(true))
+        .filter(|entry| {
+            matches!(entry.state, RuntimeState::Active)
+                && (entry.features.rpc == Some(true) || entry.features.server == Some(true))
+        })
         .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
         .filter(|id| valid_integration_id(id) && seen.insert((*id).to_owned()))
         .take(MAX_INTEGRATION_PROBES)
