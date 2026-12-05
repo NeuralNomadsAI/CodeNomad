@@ -57,7 +57,7 @@
 | `session.images.prompts`（需要 `session.images.read`） | 读取项目“Design”对话中生成的每张图像的提示词和模型。 |
 | `composer.prefill` | 向所显示对话的输入框添加文本。绝不会发送消息。 |
 | `images.conversation` | 打开或开始此项目的“Design”对话。 |
-| `opencode.designAgent` | 在此扩展启用期间，将 CodeNomad 的 Design 智能体及其图像技能添加到 OpenCode。 |
+| `opencode.agents` | 在此扩展启用期间，将其附带的 OpenCode 智能体和技能（如 Design 智能体及其图像技能）添加到 OpenCode。 |
 | `panel.preferences` | 记住此面板自身的设置。 |
 | `panel.notes` | 为此项目的每个对话保存一条笔记，列出和删除笔记，并打开其对话。移除此扩展会删除这些笔记。 |
 | `repository.workItems.read` | 读取此项目的仓库名称及其在 GitHub、GitLab 或 Gitea/Forgejo 上的 issue 和 pull request(通过已登录的 gh、glab 或 tea,公开仓库可匿名读取),并在浏览器中打开。 |
@@ -105,6 +105,6 @@
 
 ### 不使用 CodeNomad 时使用 Design 智能体 {#design-without-codenomad}
 
-Design 智能体及其技能是普通的 OpenCode 文件。要在没有 CodeNomad 的情况下于 OpenCode TUI 或其他客户端中使用，请将 [Design 内容文件夹](../../../packages/server/src/opencode/design/opencode/)中的内容复制到项目的 `.opencode/` 文件夹或全局 OpenCode 配置文件夹（`~/.config/opencode/`），并将 `NOTICE.md` 和许可证一同保留。然后选择 **design** 智能体；它按名称加载自己的技能，其他智能体只有在你点名时才会使用这些技能。
+Design 智能体及其技能是普通的 OpenCode 文件。要在没有 CodeNomad 的情况下于 OpenCode TUI 或其他客户端中使用，请将 [Design 内容文件夹](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode)中的内容复制到项目的 `.opencode/` 文件夹或全局 OpenCode 配置文件夹（`~/.config/opencode/`），并将 `NOTICE.md` 和许可证一同保留。然后选择 **design** 智能体；它按名称加载自己的技能，其他智能体只有在你点名时才会使用这些技能。
 
 Design 智能体及其技能改编了 [Open Design](https://github.com/nexu-io/open-design)（Apache-2.0）和 [taste-skill](https://github.com/Leonxlnx/taste-skill)（MIT）的材料；`NOTICE.md` 列出了每个改编的文件。Design 扩展复用了 MCP Assets 扩展的代码（MIT）。

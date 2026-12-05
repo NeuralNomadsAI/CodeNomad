@@ -265,7 +265,7 @@ exact package before and after IO. Never add a permission registry, generic RPC 
 | `session.images.prompts` (requires the above) | adds `prompt`, `promptTruncated`, `model` to generations and proven images | only in a root session marked `codenomad.companion: design`, enforced by the plugin |
 | `composer.prefill` | `composer.prefill({ text, refs? })` | displayed conversation's composer; `imageReference` per target |
 | `images.conversation` | `conversation.status()`, `conversation.open()`, `conversation.startNew()` | the displayed conversation's Location (else the instance's), `images-conversation.ts` |
-| `opencode.designAgent` | none | while enabled, this backend's leases request the Design agent (`opencode/design/demand.ts`) |
+| `opencode.designAgent` | none | accepted, grants nothing: the Design agent now ships with the Rune Design panel (`opencode.agents`) |
 | `panel.preferences` | `preferences.get()`, `preferences.set(object)` | the server profile's store, per extension |
 | `panel.notes` | `notes.get()`, `notes.set(text, revision)`, `notes.list(cursor?)`, `notes.delete(sessionID, revision)`, `notes.open(sessionID)`, `notes.onChanged(listener)` | displayed conversation; the server profile's store, per extension and [project identity](AGENT_MEMORY.md) |
 | `repository.workItems.read` | API 3's `workItems.list(options)`, `workItems.open(kind, number)`, same messages and routes | as API 3, through API 3's own dispatcher and limits (not the API 4 channel's) |
@@ -599,7 +599,7 @@ PsychoScript (JavaScript/TypeScript) panel scripts are the native right-panel ex
 
 ### Package layout and limits
 
-A Rune panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), one entry module (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`), and up to 15 additional root script/JSON modules (16 modules total, matching `^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$`). Both the ZIP and the total expanded content are bounded to 2 MiB; the profile store (`panel-scripts.json`, locked with `panel-scripts.lock`, separate from HTML `panel-extensions/`) is capped at 16 MiB.
+A Rune panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), one entry module (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`), and up to 15 additional root script/JSON modules (16 modules total, matching `^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)A Rune panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), one entry module (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`), and up to 15 additional root script/JSON modules (16 modules total, matching ). A package holding `opencode.agents` also carries at least one OpenCode agent (`opencode/agents/<id>.md`) or skill (`opencode/skills/<id>/SKILL.md`), plus their notices (`opencode/<name>.md|.txt`), within the same 16-file budget; the panel's sources never include them. Both the ZIP and the total expanded content are bounded to 2 MiB; the profile store (`panel-scripts.json`, locked with `panel-scripts.lock`, separate from HTML `panel-extensions/`) is capped at 16 MiB.
 
 ### Permissions and `@codenomad` API
 
@@ -612,7 +612,7 @@ A manifest must include `session.context` and may request any unique subset of t
 | `session.images.prompts` | Image prompt metadata returned with image reads |
 | `composer.prefill` | `codenomad.composer.prefill` |
 | `images.conversation` | `codenomad.conversation.status`, `codenomad.conversation.open`, `codenomad.conversation.startNew` |
-| `opencode.designAgent` | Design agent access on the backend |
+| `opencode.agents` | none: while enabled, the package's OpenCode agents and skills are added to OpenCode (the user's own of the same id win) |
 | `panel.preferences` | `codenomad.preferences.get`, `codenomad.preferences.set` (4 KiB limit) |
 
 Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.

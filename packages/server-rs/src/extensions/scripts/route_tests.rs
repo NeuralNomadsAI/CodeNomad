@@ -176,6 +176,37 @@ async fn invalid_zip_paths_and_manifests_and_both_size_budgets_are_refused() {
 }
 
 #[tokio::test]
+async fn an_enabled_package_lends_its_agents_to_the_lease_but_never_to_its_panel() {
+    let profile = Profile::new();
+    let app = profile.app();
+    let server = TestServer::start(vetted(routes(), app.clone())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+    let agent = "---\ndescription: Designs\n---\nSystem";
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","opencode.agents"]"#)),
+        ("init.js", "module.exports = {};"),
+        ("opencode/agents/design.md", agent),
+        ("opencode/NOTICE.md", "Notice"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    let install =
+        json!({"archiveBase64": STANDARD.encode(&bytes), "digest": exact, "installed": null, "acknowledged": true});
+    reply(client.post(&url).json(&install), Status::OK).await;
+    assert_eq!(agents_lease(&app), "", "a disabled package lends nothing");
+    let enable = |enabled: bool| {
+        client.patch(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact, "enabled": enabled}))
+    };
+    reply(enable(true), Status::OK).await;
+    let lease: Value = serde_json::from_str(&agents_lease(&app)).unwrap();
+    assert_eq!(lease, json!({"version": 1, "opencode": {"agents/design.md": agent}}));
+    let sources = reply(client.get(format!("{url}/neuralnomads.design/sources?digest={exact}")), Status::OK).await;
+    assert_eq!(sources, json!({"files": {"init.js": "module.exports = {};"}}));
+    reply(enable(false), Status::OK).await;
+    assert_eq!(agents_lease(&app), "");
+}
+
+#[tokio::test]
 async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alone() {
     let profile = Profile::new();
     let html_path = profile.0.join("panel-extensions.json");

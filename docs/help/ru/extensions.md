@@ -57,7 +57,7 @@
 | `session.images.prompts` (требует `session.images.read`) | Читать промпт и модель каждого изображения, созданного в разговоре «Design» проекта. |
 | `composer.prefill` | Добавлять текст в поле ввода отображаемого разговора. Никогда не отправляет сообщение. |
 | `images.conversation` | Открывать или начинать разговор «Design» этого проекта. |
-| `opencode.designAgent` | Добавляет в OpenCode агент Design от CodeNomad и его навыки работы с изображениями, пока это расширение включено. |
+| `opencode.agents` | Добавляет в OpenCode агентов и навыки, которые несёт это расширение, например агент Design и его навыки работы с изображениями, пока оно включено. |
 | `panel.preferences` | Запоминать собственные настройки этой панели. |
 | `panel.notes` | Хранить по одной заметке на каждый разговор этого проекта, показывать и удалять заметки и открывать их разговоры. Удаление расширения удаляет заметки. |
 | `repository.workItems.read` | Читать имя репозитория этого проекта и его issues и pull requests на GitHub, GitLab или Gitea/Forgejo (через ваш авторизованный gh, glab или tea либо анонимно для публичных репозиториев) и открывать их в браузере. |
@@ -105,6 +105,6 @@
 
 ### Агент Design без CodeNomad {#design-without-codenomad}
 
-Агент Design и его навыки — обычные файлы OpenCode. Чтобы использовать их в TUI OpenCode или другом клиенте без CodeNomad, скопируйте содержимое [папки контента Design](../../../packages/server/src/opencode/design/opencode/) в папку `.opencode/` проекта или в глобальную папку конфигурации OpenCode (`~/.config/opencode/`) вместе с `NOTICE.md` и лицензией. Затем выберите агента **design**; он загружает свои навыки по имени, а другие агенты используют их, только когда вы их называете.
+Агент Design и его навыки — обычные файлы OpenCode. Чтобы использовать их в TUI OpenCode или другом клиенте без CodeNomad, скопируйте содержимое [папки контента Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) в папку `.opencode/` проекта или в глобальную папку конфигурации OpenCode (`~/.config/opencode/`) вместе с `NOTICE.md` и лицензией. Затем выберите агента **design**; он загружает свои навыки по имени, а другие агенты используют их, только когда вы их называете.
 
 Агент Design и его навыки адаптируют материалы [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) и [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT); `NOTICE.md` перечисляет каждый адаптированный файл. Расширение Design повторно использует код расширения MCP Assets (MIT).

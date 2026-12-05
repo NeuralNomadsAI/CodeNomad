@@ -16,7 +16,7 @@ pub enum Permission {
     SessionImagesPrompts,
     ComposerPrefill,
     ImagesConversation,
-    DesignAgent,
+    OpenCodeAgents,
     PanelPreferences,
     IntegrationViewport,
 }
@@ -28,7 +28,7 @@ impl Permission {
         Permission::SessionImagesPrompts,
         Permission::ComposerPrefill,
         Permission::ImagesConversation,
-        Permission::DesignAgent,
+        Permission::OpenCodeAgents,
         Permission::PanelPreferences,
         Permission::IntegrationViewport,
     ];
@@ -40,7 +40,7 @@ impl Permission {
             Permission::SessionImagesPrompts => "session.images.prompts",
             Permission::ComposerPrefill => "composer.prefill",
             Permission::ImagesConversation => "images.conversation",
-            Permission::DesignAgent => "opencode.designAgent",
+            Permission::OpenCodeAgents => "opencode.agents",
             Permission::PanelPreferences => "panel.preferences",
             Permission::IntegrationViewport => "integration.viewport",
         }
@@ -725,6 +725,26 @@ mod tests {
     use rune::{Cx, Env, Runtime};
 
     use super::*;
+
+    /// The install review lists each permission by its sentence and skips one it cannot name:
+    /// every permission a package may hold, the context aside, must have one.
+    #[test]
+    fn every_permission_beyond_the_context_has_a_review_sentence() {
+        for permission in Permission::ALL {
+            if permission == Permission::SessionContext {
+                continue;
+            }
+            let key = format!("panelExtensions.api4.{}", permission.name());
+            for locale in [
+                "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
+            ] {
+                assert!(
+                    rune_theme_codenomad::catalogue::message(locale, &key).is_some(),
+                    "{locale}: {key}"
+                );
+            }
+        }
+    }
 
     #[derive(Default)]
     struct Lent {
