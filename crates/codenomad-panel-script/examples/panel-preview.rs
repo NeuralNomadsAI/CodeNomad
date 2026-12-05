@@ -41,6 +41,9 @@ impl Services for StandIn {
             Method::ConversationStartNew => "conversation.startNew",
             Method::PreferencesGet => "preferences.get",
             Method::PreferencesSet => "preferences.set",
+            Method::ViewportState => "viewport.state",
+            Method::ViewportFrame => "viewport.frame",
+            Method::ViewportInput => "viewport.input",
         };
         eprintln!("panel-preview: {name} {input:?}");
         done.complete(data(&self.calls[name]));
