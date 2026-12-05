@@ -71,7 +71,9 @@ impl Ui {
                     self.reading = false;
                     if !self.scope_missing {
                         let session_known = s.session_known;
-                        self.session_error |= !session_known;
+                        // A plain read settles its own failure (a session just created, the
+                        // service still loading plugins); action errors stay in session_error.
+                        self.session_read_failed = !session_known;
                         self.sync_error();
                         self.apply_session(s, generation);
                         self.sync_catalog_scope(session_known, catalog_dir, catalog);
@@ -83,7 +85,7 @@ impl Ui {
                         if permissions.is_some() {
                             self.permissions_lane.reconciling = false;
                         }
-                        self.permissions_lane.error |= permissions.is_none();
+                        self.permissions_lane.settle_read(permissions.is_some());
                         self.sync_error();
                         self.apply_permissions(permissions);
                     }
@@ -96,7 +98,7 @@ impl Ui {
                     if !self.scope_missing && generation == self.forms_lane.generation {
                         self.forms_lane.known = session_forms.is_some();
                         self.sync_pending_known();
-                        self.forms_lane.error |= session_forms.is_none();
+                        self.forms_lane.settle_read(session_forms.is_some());
                         self.sync_error();
                         if let Some(mut fresh_session) = session_forms {
                             self.forms_lane.reconciling = false;

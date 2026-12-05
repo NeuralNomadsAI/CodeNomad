@@ -93,11 +93,25 @@ struct RequestLane {
     reconciling: bool,
     trailing: bool,
     error: bool,
+    /// The last plain read failed: shown with `error`, cleared by the next read, retried on its
+    /// own (it locks nothing, unlike `reconciling` after an action).
+    read_failed: bool,
+    read_retry_attempts: u8,
+    read_retry_at: Option<f64>,
     generation: u64,
     hint_during_job: bool,
     started: u64,
 }
 impl RequestLane {
+    /// Records a plain read's outcome: a success clears the failure and its retries.
+    fn settle_read(&mut self, ok: bool) {
+        self.read_failed = !ok;
+        if ok {
+            self.read_retry_attempts = 0;
+            self.read_retry_at = None;
+        }
+    }
+
     fn observation(&self) -> u64 {
         if self.started == 0 {
             codenomad_client::stream::pending_observation()
@@ -191,6 +205,8 @@ pub struct Ui {
     pub stopping: bool,
     pub error: bool,
     session_error: bool,
+    /// The last plain session read failed; cleared by the next one.
+    session_read_failed: bool,
     catalog_error: bool,
     stop_error: bool,
     pub known: bool,
@@ -289,8 +305,11 @@ impl Ui {
 
     pub(super) fn sync_error(&mut self) {
         self.error = self.session_error
+            || self.session_read_failed
             || self.permissions_lane.error
+            || self.permissions_lane.read_failed
             || self.forms_lane.error
+            || self.forms_lane.read_failed
             || self.catalog_error
             || self.stop_error;
     }
@@ -436,6 +455,7 @@ impl Ui {
             stopping: false,
             error: false,
             session_error: false,
+            session_read_failed: false,
             catalog_error: false,
             stop_error: false,
             known: false,
