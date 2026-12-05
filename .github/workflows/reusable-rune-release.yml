@@ -10,7 +10,7 @@ on:
       ref:
         description: "Git ref (branch, tag, or SHA) to build from"
         required: false
-        default: "rust"
+        default: "dev"
         type: string
       windows_signing_policy:
         description: "SignPath signing policy for the Windows installer"
@@ -137,14 +137,8 @@ jobs:
             fi
 
             if [[ "$CHANNEL" == alpha ]]; then
-              COMPARE_STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...refs/heads/rust" | jq -r '.status')
-              if [[ "$COMPARE_STATUS" != identical && "$COMPARE_STATUS" != ahead ]]; then
-                echo "Refusing alpha commit ${sha}: not reachable from refs/heads/rust (status=${COMPARE_STATUS})" >&2
-                exit 1
-              fi
-            else
               REACHABLE=false
-              for branch in refs/heads/rust refs/heads/dev refs/heads/main; do
+              for branch in refs/heads/dev refs/heads/rust; do
                 if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...${branch}" 2>/dev/null | jq -r '.status'); then
                   if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
                     REACHABLE=true
@@ -153,7 +147,21 @@ jobs:
                 fi
               done
               if [[ "$REACHABLE" != true ]]; then
-                echo "Refusing stable commit ${sha}: not reachable from refs/heads/rust, refs/heads/dev, or refs/heads/main" >&2
+                echo "Refusing alpha commit ${sha}: not reachable from refs/heads/dev or refs/heads/rust" >&2
+                exit 1
+              fi
+            else
+              REACHABLE=false
+              for branch in refs/heads/dev refs/heads/main refs/heads/rust; do
+                if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...${branch}" 2>/dev/null | jq -r '.status'); then
+                  if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
+                    REACHABLE=true
+                    break
+                  fi
+                fi
+              done
+              if [[ "$REACHABLE" != true ]]; then
+                echo "Refusing stable commit ${sha}: not reachable from refs/heads/dev, refs/heads/main, or refs/heads/rust" >&2
                 exit 1
               fi
             fi
@@ -650,16 +658,17 @@ jobs:
           case "$CHANNEL" in
             stable)
               if [[ -n "$SHARED_RELEASE_TAG" ]]; then
-                TARGET_REF="${INPUT_REF:-rust}"
+                TARGET_REF="${INPUT_REF:-dev}"
                 case "$TARGET_REF" in refs/pull/*|pull/*)
                   echo "Refusing pull request ref for unified release" >&2
                   exit 1
                 esac
-                if [[ "$TARGET_REF" == rust ]]; then
-                  RESOLVE_REF="refs/heads/rust"
-                else
-                  RESOLVE_REF="$TARGET_REF"
-                fi
+                case "$TARGET_REF" in
+                  dev) RESOLVE_REF="refs/heads/dev" ;;
+                  main) RESOLVE_REF="refs/heads/main" ;;
+                  rust) RESOLVE_REF="refs/heads/rust" ;;
+                  *) RESOLVE_REF="$TARGET_REF" ;;
+                esac
                 ENCODED_REF=$(jq -rn --arg ref "$RESOLVE_REF" '$ref | @uri')
                 SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
               else
@@ -667,16 +676,16 @@ jobs:
               fi
               ;;
             alpha)
-              TARGET_REF="${INPUT_REF:-rust}"
+              TARGET_REF="${INPUT_REF:-dev}"
               case "$TARGET_REF" in refs/pull/*|pull/*)
                 echo "Refusing pull request ref for alpha release" >&2
                 exit 1
               esac
-              if [[ "$TARGET_REF" == rust ]]; then
-                RESOLVE_REF="refs/heads/rust"
-              else
-                RESOLVE_REF="$TARGET_REF"
-              fi
+              case "$TARGET_REF" in
+                dev) RESOLVE_REF="refs/heads/dev" ;;
+                rust) RESOLVE_REF="refs/heads/rust" ;;
+                *) RESOLVE_REF="$TARGET_REF" ;;
+              esac
               ENCODED_REF=$(jq -rn --arg ref "$RESOLVE_REF" '$ref | @uri')
               SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
               ;;
