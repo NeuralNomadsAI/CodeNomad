@@ -895,23 +895,16 @@ fn extension_section(s: &State) -> Vec<El> {
             true,
         ));
     }
-    if host.solid_failed() {
-        out.push(status_panel::extension_note(
-            "panel-extension-solid-error",
-            t("panelExtensions.solid.error"),
-            true,
-        ));
-    }
     let installed = host.installed();
     let offered = host.offered();
-    let solid = host.solid_extensions();
     let wanted = host.query.text.trim().to_lowercase();
     let listed: Vec<_> = installed
         .iter()
-        .chain(offered.iter().filter(|package| {
-            !installed.iter().any(|row| row.id == package.id)
-                && !solid.iter().any(|row| row.equivalent(package))
-        }))
+        .chain(
+            offered
+                .iter()
+                .filter(|package| !installed.iter().any(|row| row.id == package.id)),
+        )
         .filter(|package| {
             let entry = offered.iter().find(|entry| entry.id == package.id);
             format!(
@@ -924,19 +917,7 @@ fn extension_section(s: &State) -> Vec<El> {
             .contains(&wanted)
         })
         .collect();
-    let legacy: Vec<_> = solid
-        .iter()
-        .filter(|row| !installed.iter().any(|package| row.id == package.id))
-        .filter_map(|row| {
-            let equivalent = offered.iter().find(|entry| row.equivalent(entry));
-            let description = equivalent.map_or("", |entry| entry.description.as_str());
-            format!("{} {} {description}", row.name, row.id)
-                .to_lowercase()
-                .contains(&wanted)
-                .then_some((row, equivalent))
-        })
-        .collect();
-    if listed.is_empty() && legacy.is_empty() && !host.reading() {
+    if listed.is_empty() && !host.reading() {
         out.push(status_panel::extension_note(
             "panel-extension-empty",
             t("panelExtensions.catalog.empty"),
@@ -987,31 +968,6 @@ fn extension_section(s: &State) -> Vec<El> {
             install.map(|press| (install_label, busy || host.reading(), press)),
             remove.map(|press| (t("panelExtensions.remove"), busy, press)),
             below,
-        ));
-    }
-    for (row, equivalent) in legacy {
-        let install = equivalent.cloned().map(|package| {
-            let solid = row.clone();
-            scoped(s, move |s, _| {
-                s.panel_scripts.review_solid(solid.clone(), package.clone())
-            })
-        });
-        let status =
-            (equivalent.is_none() && matches!(host.catalogue, Catalogue::Listed(_))).then(|| {
-                status_panel::extension_note(
-                    &format!("panel-extension-solid-unavailable-{}", row.id),
-                    t("panelExtensions.solid.noEquivalent"),
-                    false,
-                )
-            });
-        out.push(status_panel::extension_row(
-            &format!("solid-{}", row.id),
-            &row.name,
-            &format!("{} · {}", row.version, t("panelExtensions.solid.label")),
-            &format!("{}\n{}\n{}", row.id, row.repository, row.digest),
-            install.map(|press| (t("panelExtensions.solid.install"), busy, press)),
-            None,
-            status,
         ));
     }
     out

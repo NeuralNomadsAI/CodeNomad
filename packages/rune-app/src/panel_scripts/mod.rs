@@ -19,7 +19,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use codenomad_client::{
     Receiver, bounded,
-    panel_scripts::{Package, SolidExtension, transient_inventory_error},
+    panel_scripts::{Package, transient_inventory_error},
 };
 
 use crate::{backend::Backend, platform};
@@ -32,7 +32,6 @@ pub(crate) use poll::poll;
 pub(crate) use runtime::view;
 
 type Listing = std::result::Result<Vec<Package>, ()>;
-type SolidListing = std::result::Result<Vec<SolidExtension>, ()>;
 type Mutation = Result<(), &'static str>;
 const RETRY_DELAY_SECS: f64 = 4.0;
 const MAX_RETRY_DELAY_SECS: f64 = 60.0;
@@ -84,8 +83,6 @@ pub(crate) struct Host {
     list_failed: bool,
     cataloguing: Option<Receiver<Listing>>,
     changing: Option<(After, Receiver<Mutation>)>,
-    solid: Option<SolidListing>,
-    solid_read: Option<(bool, Receiver<SolidListing>)>,
     import: import::Import,
     #[cfg(not(target_arch = "wasm32"))]
     list_generation: u64,
@@ -124,7 +121,6 @@ enum ReviewSource {
     Catalogue,
     Integration(String),
     Zip(Arc<[u8]>),
-    Solid(SolidExtension),
 }
 
 /// What closes once a change has succeeded.
@@ -221,20 +217,12 @@ impl Host {
                 failed.retry_once = true;
             }
         }
-        self.invalidate_solid();
     }
 
     fn next_list_retry_delay(&mut self) -> f64 {
         let shift = self.list_retry_failures.min(4);
         self.list_retry_failures = self.list_retry_failures.saturating_add(1);
         (RETRY_DELAY_SECS * f64::from(1u32 << shift)).min(MAX_RETRY_DELAY_SECS)
-    }
-
-    fn invalidate_solid(&mut self) {
-        self.solid = None;
-        if let Some((stale, _)) = &mut self.solid_read {
-            *stale = true;
-        }
     }
 
     pub(crate) fn revalidate_from(&mut self, backend: &Backend) {
@@ -310,39 +298,13 @@ impl Host {
             self.list_generation = self.list_generation.wrapping_add(1);
             self.failed_loads.clear();
         }
-        self.invalidate_solid();
         self.list(wake);
         self.read_catalogue(wake);
     }
 
-    fn read_solid(&mut self, wake: &codenomad_client::Wake) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let ((send, receive), wake) = (bounded(1), wake.clone());
-        platform::spawn(async move {
-            let _ = send
-                .send(backend.solid_panel_extensions().await.map_err(|_| ()))
-                .await;
-            wake();
-        });
-        self.solid_read = Some((false, receive));
-    }
-
-    pub(crate) fn solid_extensions(&self) -> &[SolidExtension] {
-        self.solid
-            .as_ref()
-            .and_then(|result| result.as_ref().ok())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    pub(crate) fn solid_failed(&self) -> bool {
-        matches!(self.solid, Some(Err(())))
-    }
-
     /// Whether the catalogue or the installed packages are being read.
     pub(crate) fn reading(&self) -> bool {
-        self.cataloguing.is_some() || self.listing.is_some() || self.solid_read.is_some()
+        self.cataloguing.is_some() || self.listing.is_some()
     }
 
     /// The catalogue's packages, empty until it is read.
@@ -405,20 +367,6 @@ impl Host {
         }
     }
 
-    pub(crate) fn review_solid(&mut self, solid: SolidExtension, package: Package) {
-        if self.can_review()
-            && !self.packages.iter().any(|row| row.id == solid.id)
-            && self
-                .solid_extensions()
-                .iter()
-                .any(|row| row.id == solid.id && row.digest == solid.digest)
-            && solid.equivalent(&package)
-            && self.offered().contains(&package)
-        {
-            self.review_package(package, ReviewSource::Solid(solid));
-        }
-    }
-
     fn review_package(&mut self, package: Package, source: ReviewSource) {
         self.close_review();
         self.error = None;
@@ -466,10 +414,6 @@ impl Host {
                         &package,
                         replaces.as_deref(),
                     )
-                    .await
-                    .map_err(|_| "panelExtensions.error"),
-                ReviewSource::Solid(solid) => backend
-                    .install_solid_panel_script(&package, &solid)
                     .await
                     .map_err(|_| "panelExtensions.error"),
                 ReviewSource::Zip(bytes) => backend

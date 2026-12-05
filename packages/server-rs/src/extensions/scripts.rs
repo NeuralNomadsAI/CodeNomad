@@ -39,8 +39,8 @@ pub(super) const MODULES: usize = 16;
 const PREFERENCES_LIMIT: usize = 4096;
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
-const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/rune/catalog.json";
-const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Extensions/releases/download";
+const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
+const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
 const PERMISSIONS: [&str; 8] = [
     "session.context",
     "session.images.read",
@@ -96,7 +96,6 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/panel-scripts", get(root).post(root))
         .route("/api/panel-scripts/inspect", post(inspect))
-        .route("/api/panel-scripts/solid", get(solid))
         .route("/api/panel-scripts/catalog", get(catalog))
         .route("/api/panel-scripts/catalog/install", post(catalog_install))
         .route("/api/panel-scripts/integrations", get(super::scripts_integration::integrations_catalog))
@@ -315,19 +314,9 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     Ok(true)
 }
 
-pub(super) fn store(
-    app: &App,
-    record: Record,
-    seen: Option<Option<&str>>,
-    solid_digest: Option<&str>,
-) -> Result<Value, Failure> {
+pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Result<Value, Failure> {
     let _locked = lock_store(app)?;
     let mut data = read(app)?;
-    if let Some(exact) = solid_digest
-        && !super::solid::inventory(app)?.iter().any(|row| row.matches(&record.manifest) && row.digest == exact)
-    {
-        return Err(CONFLICT);
-    }
     if place(&mut data, record, seen)? {
         save(app, &data)?;
     }
@@ -366,7 +355,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        store(&app, record, Some(p.installed.as_deref()), None)
+        store(&app, record, Some(p.installed.as_deref()))
     }
     .await;
     response(result)
@@ -386,17 +375,6 @@ async fn inspect(State(app): State<Shared>, req: Request) -> Response {
         }
         .await,
     )
-}
-
-async fn solid(State(app): State<Shared>) -> Response {
-    response((|| {
-        let installed = read(&app)?;
-        let rows: Vec<_> = super::solid::inventory(&app)?
-            .into_iter()
-            .filter(|row| !installed.iter().any(|package| package.manifest.id == row.id))
-            .collect();
-        Ok(json!(rows))
-    })())
 }
 
 async fn change(
@@ -626,7 +604,7 @@ async fn call(
             mode => {
                 let mode = if mode == "conversation.open" { "open" } else { "new" };
                 let found =
-                    plugin("imagesConversation", session, json!({"mode": mode, "title": "Images"}), 64 * 1024).await?;
+                    plugin("imagesConversation", session, json!({"mode": mode, "title": "Design"}), 64 * 1024).await?;
                 json!({"opened": found["status"] == "found", "created": found["created"] == true, "sessionID": found["sessionID"]})
             }
         };
@@ -836,8 +814,6 @@ async fn catalog_install(
         /// client from before the review sends none, and nothing is compared.
         #[serde(default, deserialize_with = "sent")]
         installed: Option<Option<String>>,
-        #[serde(rename = "solidDigest")]
-        solid_digest: Option<String>,
         acknowledged: bool,
     }
     fn sent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
@@ -849,9 +825,6 @@ async fn catalog_install(
             if !p.acknowledged
                 || !digest(&p.digest)
                 || p.installed.as_ref().and_then(Option::as_deref).is_some_and(|value| !digest(value))
-                || p.solid_digest
-                    .as_deref()
-                    .is_some_and(|value| !digest(value) || p.installed != Some(None) || p.manifest.is_none())
             {
                 return Err(INVALID);
             }
@@ -873,7 +846,7 @@ async fn catalog_install(
             {
                 return Err(CONFLICT);
             }
-            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()), p.solid_digest.as_deref())
+            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()))
         }
         .await,
     )

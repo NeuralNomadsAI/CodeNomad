@@ -15,7 +15,7 @@ export async function testSessionImagesNative({ client, second, location, locati
   assert.equal(new Set(opened.map(result => result.sessionID)).size, 1)
   const images = opened[0].sessionID
   const session = await client.session.get({ sessionID: images })
-  assert.deepEqual([session.title, session.metadata, session.parentID ?? null], ["Images", { "codenomad.companion": "images" }, null])
+  assert.deepEqual([session.title, session.metadata, session.parentID ?? null], ["Design", { "codenomad.companion": "design" }, null])
   for (let n = 0; n < 60; n++) await client.session.create({ location }, locationOptions)
   // Children inherit their parent's metadata; a newer marked child is never the conversation.
   await client.session.create({ parentID: images })

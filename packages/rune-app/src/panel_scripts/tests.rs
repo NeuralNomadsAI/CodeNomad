@@ -118,7 +118,6 @@ fn zip_import_requires_a_current_review_and_explicit_trust() {
         reply_to_listing(&mut s, http.accept().await, 200, json!([installed])).await;
         s.status_services.customize.popover_open = true;
         s.panel_scripts.section_open = true;
-        s.panel_scripts.solid = Some(Ok(Vec::new()));
         let selected = || rune::file_dialog::FileHandle::from_bytes("panel.zip", b"ZIP".to_vec());
         let oversized = rune::file_dialog::FileHandle::from_bytes(
             "oversized.zip",
@@ -188,7 +187,7 @@ fn zip_import_requires_a_current_review_and_explicit_trust() {
 }
 
 #[test]
-fn solid_continuity_only_reviews_the_available_counterpart() {
+fn catalogue_install_needs_explicit_trust_and_sends_the_reviewed_manifest() {
     platform::block_on(async {
         let http = Http::new().await;
         let mut s = ready(&http);
@@ -203,21 +202,10 @@ fn solid_continuity_only_reviews_the_available_counterpart() {
                 .starts_with("GET /api/panel-scripts/catalog ")
         );
         catalog.reply(200, json!([package_row()])).await;
-        frame(&mut s);
-        let solid = http.accept().await;
-        assert!(solid.header.starts_with("GET /api/panel-scripts/solid "));
-        solid.reply(200, json!([
-            {"id":"test.design","name":"Design","version":"2.0.0","repository":"https://github.com/example/design","digest":"legacy"},
-            {"id":"test.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/other","digest":"other"},
-        ])).await;
         until(&mut s, |host| !host.reading()).await;
-        let rows = s.panel_scripts.solid_extensions().to_vec();
+        http.quiet().await;
         let offered = s.panel_scripts.offered()[0].clone();
-        s.panel_scripts
-            .review_solid(rows[1].clone(), offered.clone());
-        assert!(s.panel_scripts.reviewed.is_none());
-        s.panel_scripts.review_solid(rows[0].clone(), offered);
-        assert_eq!(s.panel_scripts.reviewed.as_ref().unwrap().id, "test.design");
+        s.panel_scripts.review(offered);
         s.panel_scripts.install(&s.wake);
         http.quiet().await;
         s.panel_scripts.trusted = true;
@@ -228,7 +216,6 @@ fn solid_continuity_only_reviews_the_available_counterpart() {
                 .header
                 .starts_with("POST /api/panel-scripts/catalog/install ")
         );
-        assert_eq!(install.body["solidDigest"], "legacy");
         assert_eq!(install.body["manifest"], package_row()["manifest"]);
         assert_eq!(install.body["digest"], "reviewed");
         assert_eq!(install.body["acknowledged"], true);
@@ -236,17 +223,7 @@ fn solid_continuity_only_reviews_the_available_counterpart() {
         install.reply(200, json!({"installed":true})).await;
         until(&mut s, |host| host.reviewed.is_none()).await;
         reply_to_listing(&mut s, http.accept().await, 200, json!([package_row()])).await;
-        let refreshed = http.accept().await;
-        assert!(
-            refreshed
-                .header
-                .starts_with("GET /api/panel-scripts/solid ")
-        );
-        refreshed.reply(200, json!([{
-            "id":"test.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/other","digest":"other",
-        }])).await;
-        until(&mut s, |host| !host.reading()).await;
-        assert_eq!(s.panel_scripts.solid_extensions()[0].id, "test.other");
+        http.quiet().await;
     });
 }
 

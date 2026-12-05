@@ -13,7 +13,7 @@ import { registerPanelExtensionApi4Routes } from "./panel-extension-api4"
 import { brokerIdentities } from "./rpc-broker-test-fixture"
 
 const target = { messageID: "msg_a", part: 1, index: 0, digest: "a".repeat(64) }
-const marked = { "codenomad.companion": "images" }
+const marked = { "codenomad.companion": "design" }
 const model = (id: string, input: string[]) => ({ providerID: "p", id, capabilities: { tools: true, input, output: ["text"] } })
 
 async function fixture(t: TestContext, permissions: string[], options: {

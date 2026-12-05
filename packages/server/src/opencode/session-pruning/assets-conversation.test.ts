@@ -10,7 +10,7 @@ import { storageDirectory } from "./storage-path"
 
 const directory = process.platform === "win32" ? "C:\\repo" : "/repo"
 const scope = { directory, projectID: "p" }
-const marked = JSON.stringify({ "codenomad.companion": "images" })
+const marked = JSON.stringify({ "codenomad.companion": "design" })
 function database() {
   const db = new DatabaseSync(":memory:")
   db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,project_id TEXT,workspace_id TEXT,parent_id TEXT,directory TEXT,metadata TEXT,
@@ -104,12 +104,12 @@ test("concurrent opens create one conversation; new always creates and becomes t
   const opened = await Promise.all([1, 2, 3].map(() => imagesConversation(db, scope, { mode: "open", title: "Images", agent: "design",
     model: { providerID: "fake", id: "chat" } }, create, signal())))
   assert.equal(created.length, 1)
-  assert.deepEqual(created[0], { title: "Images", agent: "design", model: { providerID: "fake", id: "chat" }, metadata: { "codenomad.companion": "images" } })
+  assert.deepEqual(created[0], { title: "Images", agent: "design", model: { providerID: "fake", id: "chat" }, metadata: { "codenomad.companion": "design" } })
   assert.deepEqual(opened.map(result => result.status === "found" && [result.sessionID, result.created]),
     [["ses_created_1", true], ["ses_created_1", false], ["ses_created_1", false]])
   const fresh = await imagesConversation(db, scope, { mode: "new" }, create, signal())
   assert.deepEqual(fresh, { status: "found", sessionID: "ses_created_2", created: true })
-  assert.deepEqual(created[1], { metadata: { "codenomad.companion": "images" } })
+  assert.deepEqual(created[1], { metadata: { "codenomad.companion": "design" } })
   assert.deepEqual(await imagesConversation(db, scope, { mode: "open" }, create, signal()), { status: "found", sessionID: "ses_created_2", created: false })
   assert.deepEqual(await imagesConversation(db, scope, { mode: "lookup" }, create, signal()), { status: "found", sessionID: "ses_created_2", created: false })
   const cancelled = new AbortController(); cancelled.abort()
