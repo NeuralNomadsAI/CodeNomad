@@ -1,5 +1,8 @@
 //! Internal shared UI primitives reused across theme modules.
-use crate::{layout, tokens};
+use crate::{
+    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    layout, tokens,
+};
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
 use std::rc::Rc;
 
@@ -90,23 +93,41 @@ fn bordered_icon_button_with_mirror<S: 'static>(
     mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let Some(ink_role) = spec.ink_role else {
+        return IconButton::with_template(
+            glyph,
+            label,
+            IconButtonTemplate::from_active(spec.active),
+        )
+        .size(spec.side)
+        .icon_size(spec.glyph_size)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: spec.idle_fill_role,
+            border_width: spec.border_width,
+        })
+        .disabled(spec.disabled)
+        .disabled_opacity(0.55)
+        .mirror_in_rtl(mirror_in_rtl)
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build_for(spec.dark);
+    };
     let t = tokens(spec.dark);
+    let k = crate::kit(spec.dark);
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let pressed = spec.active == Some(true) && !spec.disabled;
-    let (fill, hover) = if pressed {
-        t.icon_toggle_active_fills()
+    let (fill, hover, press_fill) = if pressed {
+        let (active_bg, active_hover) = t.icon_toggle_active_fills();
+        (active_bg, active_hover, active_hover)
     } else {
-        (t.color(spec.idle_fill_role), t.color("surface-hover"))
+        (t.color(spec.idle_fill_role), k.c.hover, k.c.pressed)
     };
-    let ink = t.color(if let Some(role) = spec.ink_role {
-        role
-    } else if pressed {
-        "text-primary"
-    } else {
-        "icon-button-color"
-    });
+    let ink = t.color(ink_role);
     let label = label.into();
-    let mut glyph_el = icon(glyph, spec.glyph_size).color(ink).a11y_hidden();
+    let mut glyph_el = icon(glyph, spec.glyph_size)
+        .key("icon")
+        .color(ink)
+        .a11y_hidden();
     if mirror_in_rtl {
         glyph_el = glyph_el.mirror_in_rtl();
     }
@@ -135,8 +156,9 @@ fn bordered_icon_button_with_mirror<S: 'static>(
     } else {
         let action: TxAction<S> = Rc::new(press);
         let click = action.clone();
-        button
-            .hover(hover)
+        k.interactive_with(button, hover, press_fill)
+            .hover_group_pointer()
+            .press_color(ink)
             .on_press_tx(move |s, tx| click(s, tx))
             .on_key(layout::enter_action(action))
     }
@@ -197,46 +219,19 @@ fn control_icon_button_with_mirror<S: 'static>(
     mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let mut glyph_el = icon(glyph, 16.0)
-        .color(t.color(if disabled {
-            "text-muted"
-        } else {
-            "text-primary"
-        }))
-        .a11y_hidden();
-    if mirror_in_rtl {
-        glyph_el = glyph_el.mirror_in_rtl();
-    }
-    let mut btn = el()
-        .role("button")
-        .label(label)
-        .help(label)
+    IconButton::action(glyph, label)
+        .size(side)
+        .icon_size(16.0)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
         .disabled(disabled)
-        .focusable(!disabled)
-        .size(side, side)
-        .center()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .motion(Spring::NONE)
-        .child(glyph_el);
-    if disabled {
-        btn = btn.opacity(disabled_opacity);
-    } else {
-        let action: TxAction<S> = Rc::new(press);
-        let click = action.clone();
-        btn = btn
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| click(s, tx));
-        btn = if activate_on_space {
-            btn.on_key(enter_or_space_action(action))
-        } else {
-            btn.on_key(layout::enter_action(action))
-        };
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
+        .disabled_opacity(disabled_opacity)
+        .mirror_in_rtl(mirror_in_rtl)
+        .activate_on_space(activate_on_space)
+        .on_press_tx(press)
+        .build()
 }
 
 /// Shared accessible info-button container used by Settings and Status info tips.

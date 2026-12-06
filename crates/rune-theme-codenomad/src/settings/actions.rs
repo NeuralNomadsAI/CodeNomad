@@ -52,14 +52,22 @@ fn discreet_info_button<S: 'static>(
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let action: crate::primitives::TxAction<S> = std::rc::Rc::new(press);
+    let (rest, lit) = match open {
+        Some(true) => (kit.c.icon_base, kit.c.icon_base),
+        Some(false) => (kit.c.icon_muted, kit.c.icon_accent),
+        None => (kit.c.icon_muted, kit.c.icon_base),
+    };
     let glyph = text("ⓘ")
         .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
+        .color(rest)
+        .group_color(lit)
         .a11y_hidden();
     let mut btn =
         crate::primitives::info_button_base(label, help, kit.c.border_focus, glyph, action.clone())
             .help(help)
             .hover(t.color("surface-hover-overlay"))
+            .hover_group_pointer()
+            .press_color(lit)
             .on_key(layout::enter_action(action));
     if let Some(open) = open {
         btn = btn.help_open(open).expanded(open);

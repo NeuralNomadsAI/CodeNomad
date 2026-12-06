@@ -162,6 +162,44 @@ impl RightPanelCustomization {
         set_hidden(&mut self.hidden_status_section_ids, id, hidden)
     }
 
+    pub(crate) fn reorder_tab(
+        &mut self,
+        displayed: &[&str],
+        source_id: &str,
+        target_id: &str,
+        after: bool,
+    ) -> bool {
+        let next = reorder_items_at(&self.tab_order, displayed, source_id, target_id, after);
+        if next == self.tab_order {
+            return false;
+        }
+        self.tab_order = next;
+        true
+    }
+
+    pub(crate) fn order_tab_entries<T>(&self, entries: Vec<(String, T)>) -> Vec<(String, T)> {
+        if self.tab_order.is_empty()
+            || !entries
+                .iter()
+                .any(|(id, _)| self.tab_order.iter().any(|saved| saved == id))
+        {
+            return entries;
+        }
+        let mut ranked: Vec<(usize, (String, T))> = Vec::new();
+        let mut unranked: Vec<(String, T)> = Vec::new();
+        for entry in entries {
+            if let Some(pos) = self.tab_order.iter().position(|saved| saved == &entry.0) {
+                ranked.push((pos, entry));
+            } else {
+                unranked.push(entry);
+            }
+        }
+        ranked.sort_by_key(|(pos, _)| *pos);
+        let mut result: Vec<(String, T)> = ranked.into_iter().map(|(_, entry)| entry).collect();
+        result.extend(unranked);
+        result
+    }
+
     pub(crate) fn reorder_status_section(
         &mut self,
         displayed: &[&str],
@@ -261,6 +299,8 @@ pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
+    pub(crate) dragging_section_preview: Option<(Option<usize>, f32)>,
+    pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     pub(crate) confirm_disable_missions: bool,
     missions_activation: Option<MissionsActivationFlight>,
     queued_missions_activation: Option<(Backend, String, bool)>,
@@ -279,6 +319,10 @@ impl Default for CustomizationState {
             popover_open: false,
             status_group_expanded: true,
             dragging_section: None,
+            dragging_section_preview: None,
+            tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::with_scroll_key(
+                "right-panel-tabs-scroll",
+            ),
             confirm_disable_missions: false,
             missions_activation: None,
             queued_missions_activation: None,
@@ -292,6 +336,9 @@ impl CustomizationState {
         self.confirm_disable_missions = false;
         self.missions_activation = None;
         self.queued_missions_activation = None;
+        self.dragging_section = None;
+        self.dragging_section_preview = None;
+        self.tab_strip.cancel_drag();
     }
 
     pub(crate) fn handle_section_drag(
@@ -303,12 +350,22 @@ impl CustomizationState {
         match drag {
             status_panel::SectionDrag::Start => {
                 self.dragging_section = Some(section_id);
+                self.dragging_section_preview = None;
+            }
+            status_panel::SectionDrag::Move {
+                insert_before,
+                ghost_y,
+            } => {
+                if self.dragging_section == Some(section_id) {
+                    self.dragging_section_preview = Some((insert_before, ghost_y));
+                }
             }
             status_panel::SectionDrag::Step(dir) => {
                 mutate(|cfg| cfg.move_status_section(displayed, section_id, dir));
             }
             status_panel::SectionDrag::End => {
                 self.dragging_section = None;
+                self.dragging_section_preview = None;
             }
         }
     }
@@ -1046,6 +1103,30 @@ fn materialize_order(ordered_ids: &[String], displayed: &[&str]) -> Vec<String> 
         order.insert(insert_at, id.to_owned());
     }
     order
+}
+
+fn reorder_items_at(
+    ordered_ids: &[String],
+    displayed: &[&str],
+    source_id: &str,
+    target_id: &str,
+    after: bool,
+) -> Vec<String> {
+    let order = materialize_order(ordered_ids, displayed);
+    if !displayed.contains(&source_id) || !displayed.contains(&target_id) || source_id == target_id
+    {
+        return order;
+    }
+    let mut next: Vec<String> = order
+        .into_iter()
+        .filter(|entry| entry != source_id)
+        .collect();
+    let Some(at) = next.iter().position(|entry| entry == target_id) else {
+        return next;
+    };
+    let insert_at = if after { at + 1 } else { at };
+    next.insert(insert_at, source_id.to_owned());
+    next
 }
 
 fn reorder_items(

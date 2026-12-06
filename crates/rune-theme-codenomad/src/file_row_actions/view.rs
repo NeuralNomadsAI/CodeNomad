@@ -12,45 +12,70 @@ fn button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let k = kit(dark);
     let hover = state.hovered.as_deref() == Some(key.as_str()) && !item.disabled;
     let focus =
         state.focused.as_deref() == Some(key.as_str()) && state.focus_visible && !item.disabled;
+    let is_toggle = item.checked.is_some();
     let active = item.checked == Some(true) && !item.disabled;
-    let bg = if active {
-        t.color(if hover {
-            "file-row-active-hover-bg"
-        } else {
-            "file-row-active-bg"
-        })
+    let (bg, hover_bg, press_bg, rest_ink, lit_ink) = if active {
+        let (active_bg, active_hover) = t.icon_toggle_active_fills();
+        (
+            active_bg,
+            active_hover,
+            active_hover,
+            k.c.icon_base,
+            k.c.icon_base,
+        )
+    } else if is_toggle {
+        (
+            Color::TRANSPARENT,
+            k.c.hover,
+            k.c.pressed,
+            k.c.icon_muted,
+            k.c.icon_accent,
+        )
     } else {
-        Color::TRANSPARENT
+        (
+            Color::TRANSPARENT,
+            k.c.hover,
+            k.c.pressed,
+            k.c.icon_muted,
+            k.c.icon_base,
+        )
     };
-    let ink = t.color(if active || hover || focus {
-        "text-primary"
+    let ink = if active || hover || focus {
+        lit_ink
     } else {
-        "text-muted"
-    });
+        rest_ink
+    };
     let alpha = if active || hover || focus {
         1.0
     } else {
         t.metric("fileRowAction", "opacity").px()
     };
+    let disabled = item.disabled;
     let glyph = item.icon.clone();
     let label = item.label.clone();
     let mut e = Button::new(&label)
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| {
             glyph.map_or_else(rune::el, |glyph| {
-                glyph()
+                let icon_el = glyph()
                     .size(
                         t.metric("fileRowActionGlyph", "width").px(),
                         t.metric("fileRowActionGlyph", "height").px(),
                     )
-                    .color(ink)
+                    .color(ink);
+                if disabled {
+                    icon_el
+                } else {
+                    icon_el.group_color(lit_ink)
+                }
             })
         })
-        .build(&kit(dark))
-        .disabled(item.disabled)
+        .build(&k)
+        .disabled(disabled)
         .key(&key)
         .help(&label)
         .size(
@@ -61,14 +86,16 @@ fn button<S: 'static>(
         .gap(0.0)
         .radius(0.0)
         .fill(bg)
-        // Like every icon button, the shared hover fill under the lit icon; an active one's own
-        // fill already steps on hover.
-        .hover(if active {
+        .hover(if disabled {
             Color::TRANSPARENT
         } else {
-            kit(dark).c.hover
+            hover_bg
         })
-        .press(Color::TRANSPARENT)
+        .press(if disabled {
+            Color::TRANSPARENT
+        } else {
+            press_bg
+        })
         .opacity(alpha)
         .motion(rune::Spring::NONE)
         .focus_ring(
@@ -79,10 +106,12 @@ fn button<S: 'static>(
     if let Some(on) = item.checked {
         e = e.checked(on)
     }
-    if !item.disabled {
+    if !disabled {
         let action = item.on_select.clone();
         let enter = action.clone();
         e = e
+            .hover_group_pointer()
+            .press_color(lit_ink)
             .on_press_tx(move |s, tx| action(s, tx))
             .on_key(move |s: &mut S, event, tx| {
                 if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {

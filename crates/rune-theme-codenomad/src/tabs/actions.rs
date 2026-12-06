@@ -1,6 +1,9 @@
-use crate::{Length, catalogue, layout, tokens};
+use crate::{
+    Length, catalogue,
+    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    layout, tokens,
+};
 use rune::{El, Icon, Tx};
-use std::rc::Rc;
 
 pub(super) const TOUCH_BAR_TARGET: f32 = 44.0;
 
@@ -66,7 +69,14 @@ pub(crate) fn bar_action_button<S: 'static>(
     } else {
         tokens(layout::dark()).length(Length::TouchCompact).px()
     };
-    bar_button_state(icon, label, help, side, active, invoke)
+    bar_button_state(
+        icon,
+        label,
+        help,
+        side,
+        IconButtonTemplate::Toggle(active),
+        invoke,
+    )
 }
 
 pub(crate) fn bar_action_button_compact<S: 'static>(
@@ -82,7 +92,14 @@ pub(crate) fn bar_action_button_compact<S: 'static>(
     } else {
         tokens(layout::dark()).length(Length::Control).px()
     };
-    bar_button_state(icon, label, help, side, active, invoke)
+    bar_button_state(
+        icon,
+        label,
+        help,
+        side,
+        IconButtonTemplate::Toggle(active),
+        invoke,
+    )
 }
 
 pub(super) fn bar_button<S: 'static>(
@@ -92,7 +109,7 @@ pub(super) fn bar_button<S: 'static>(
     side: f32,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    bar_button_state(icon, label, help, side, false, invoke)
+    bar_button_state(icon, label, help, side, IconButtonTemplate::Action, invoke)
 }
 
 fn bar_button_state<S: 'static>(
@@ -100,40 +117,17 @@ fn bar_button_state<S: 'static>(
     label: &str,
     help: &str,
     side: f32,
-    active: bool,
+    template: IconButtonTemplate,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (fill, hover) = if active {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color("new-tab-bg"), t.color("new-tab-hover-bg"))
-    };
-    let invoke = Rc::new(invoke);
-    let press = invoke.clone();
-    rune::row()
-        .role("button")
-        .focusable(true)
-        .label(label)
+    IconButton::with_template(icon, label, template)
         .help(help)
-        .size(side, side)
-        .center()
-        .fill(fill)
-        .hover(hover)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            t.metric("button", "borderTopWidth").px(),
-            t.color("accent-primary"),
-        )
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(invoke))
-        .child(
-            rune::icon(icon, t.length(Length::Icon).px())
-                .color(t.color(if active {
-                    "text-primary"
-                } else {
-                    "new-tab-text"
-                }))
-                .a11y_hidden(),
-        )
+        .size(side)
+        .icon_size(t.length(Length::Icon).px())
+        .surface(IconButtonSurface::Fill("new-tab-bg"))
+        .focus_ring_role("accent-primary")
+        .activate_on_space(false)
+        .on_press_tx(invoke)
+        .build()
 }

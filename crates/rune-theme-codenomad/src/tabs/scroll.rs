@@ -1,6 +1,7 @@
-//! Horizontal tab-strip scroll controls and pointer drag-to-reorder state.
+//! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
+//! Shared by both project tabs and right-panel tabs.
 use crate::{
-    Length, catalogue,
+    TextRole, kit,
     layout::{self, DrawnRect},
     tokens,
 };
@@ -13,29 +14,37 @@ use std::{
 };
 
 pub const SCROLL_KEY: &str = "project-tabs-scroll";
-pub const SCROLL_PREV_KEY: &str = "project-tabs-scroll-prev";
-pub const SCROLL_NEXT_KEY: &str = "project-tabs-scroll-next";
 pub const DROP_INDICATOR_KEY: &str = "project-tabs-drop-indicator";
+pub const DRAG_GHOST_KEY: &str = "project-tabs-drag-ghost";
 
-const TOUCH_BAR_TARGET: f32 = 44.0;
 const DRAG_THRESHOLD: f32 = 6.0;
 const SCROLL_EPSILON: f32 = 0.5;
 const EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
 const EDGE_AUTOSCROLL_STEP: f32 = 16.0;
 const DROP_INDICATOR_WIDTH: f32 = 2.0;
 
-// Lucide ChevronLeft, paired with shell::icons::CHEVRON_RIGHT for horizontal tab scrolling.
-static CHEVRON_LEFT: Icon = Icon {
-    name: "lucide-chevron-left",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></g>"#,
-};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DragPreview {
     pub tab_id: String,
     /// Insertion boundary in `0..=tab_count`; `None` when pointing at a no-op slot.
     pub drop_slot: Option<usize>,
+    /// Pointer horizontal position in window coordinates.
+    pub pointer_x: f32,
+    /// Pointer offset from the dragged tab's leading edge captured on pointer down.
+    pub grab_offset_x: f32,
+    /// Width of the dragged tab captured on pointer down.
+    pub tab_width: f32,
+    /// Tab strip container `[left, width]` in window coordinates.
+    pub bar_left: f32,
+    pub bar_width: f32,
+}
+
+impl DragPreview {
+    /// Clamped local X offset inside the tab strip container for placing the floating drag ghost.
+    pub fn ghost_left(&self) -> f32 {
+        let max_left = (self.bar_width - self.tab_width).max(0.0);
+        (self.pointer_x - self.grab_offset_x - self.bar_left).clamp(0.0, max_left)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -43,21 +52,23 @@ struct ActiveDrag {
     tab_id: String,
     activated: bool,
     drop_slot: Option<usize>,
+    grab_offset_x: f32,
+    pointer_x: f32,
+    tab_width: f32,
 }
 
-/// Interactive state for one project tab strip (scroll overflow + drag-reorder).
+/// Interactive state for one horizontal tab strip (scroll overflow + drag-reorder).
 pub struct TabStripState {
+    scroll_key: &'static str,
     live_scroll: Rc<Cell<ScrollPos>>,
+    bar_rect: DrawnRect,
     viewport_rect: DrawnRect,
     content_rect: DrawnRect,
     viewport_layout_w: f32,
     content_layout_w: f32,
     tab_rects: RefCell<BTreeMap<String, DrawnRect>>,
     close_rects: RefCell<BTreeMap<String, DrawnRect>>,
-    shown_scroll: (bool, bool),
-    rendered_scroll: Cell<(bool, bool)>,
     known_offset: f32,
-    scroll_button_width: f32,
     drag: Option<ActiveDrag>,
     suppress_press: Option<String>,
 }
@@ -70,29 +81,28 @@ impl Default for TabStripState {
 
 impl TabStripState {
     pub fn new() -> Self {
+        Self::with_scroll_key(SCROLL_KEY)
+    }
+
+    pub fn with_scroll_key(scroll_key: &'static str) -> Self {
         Self {
+            scroll_key,
             live_scroll: Rc::new(Cell::new(ScrollPos::default())),
+            bar_rect: DrawnRect::new([0.0; 4]),
             viewport_rect: DrawnRect::new([0.0; 4]),
             content_rect: DrawnRect::new([0.0; 4]),
             viewport_layout_w: 0.0,
             content_layout_w: 0.0,
             tab_rects: RefCell::new(BTreeMap::new()),
             close_rects: RefCell::new(BTreeMap::new()),
-            shown_scroll: (false, false),
-            rendered_scroll: Cell::new((false, false)),
             known_offset: 0.0,
-            scroll_button_width: 0.0,
             drag: None,
             suppress_press: None,
         }
     }
 
-    pub fn scroll_visibility(&self) -> (bool, bool) {
-        self.shown_scroll
-    }
-
-    pub(super) fn note_rendered_scroll(&self, shown: (bool, bool)) {
-        self.rendered_scroll.set(shown);
+    pub fn scroll_key(&self) -> &'static str {
+        self.scroll_key
     }
 
     pub fn scroll_offset(&self) -> f32 {
@@ -108,19 +118,27 @@ impl TabStripState {
         self.effective_scroll().1
     }
 
-    pub(super) fn live_scroll_handle(&self) -> Rc<Cell<ScrollPos>> {
+    pub fn has_overflow(&self) -> bool {
+        self.scroll_max() > SCROLL_EPSILON
+    }
+
+    pub(crate) fn live_scroll_handle(&self) -> Rc<Cell<ScrollPos>> {
         self.live_scroll.clone()
     }
 
-    pub(super) fn viewport_rect(&self) -> &DrawnRect {
+    pub(crate) fn bar_rect(&self) -> &DrawnRect {
+        &self.bar_rect
+    }
+
+    pub(crate) fn viewport_rect(&self) -> &DrawnRect {
         &self.viewport_rect
     }
 
-    pub(super) fn content_rect(&self) -> &DrawnRect {
+    pub(crate) fn content_rect(&self) -> &DrawnRect {
         &self.content_rect
     }
 
-    pub(super) fn tab_rect(&self, id: &str) -> DrawnRect {
+    pub(crate) fn tab_rect(&self, id: &str) -> DrawnRect {
         let mut rects = self.tab_rects.borrow_mut();
         rects
             .entry(id.to_owned())
@@ -136,7 +154,7 @@ impl TabStripState {
             .clone()
     }
 
-    pub(super) fn retain_tabs(&self, ids: &[&str]) {
+    pub(crate) fn retain_tabs(&self, ids: &[&str]) {
         self.tab_rects
             .borrow_mut()
             .retain(|key, _| ids.contains(&key.as_str()));
@@ -147,9 +165,15 @@ impl TabStripState {
 
     pub fn drag_preview(&self) -> Option<DragPreview> {
         let active = self.drag.as_ref()?;
+        let bar = self.bar_rect.get();
         active.activated.then(|| DragPreview {
             tab_id: active.tab_id.clone(),
             drop_slot: active.drop_slot,
+            pointer_x: active.pointer_x,
+            grab_offset_x: active.grab_offset_x,
+            tab_width: active.tab_width,
+            bar_left: bar[0],
+            bar_width: bar[2],
         })
     }
 
@@ -164,7 +188,7 @@ impl TabStripState {
         had_active
     }
 
-    pub(super) fn take_suppressed_press(&mut self, id: &str) -> bool {
+    pub(crate) fn take_suppressed_press(&mut self, id: &str) -> bool {
         if self.suppress_press.as_deref() == Some(id) {
             self.suppress_press = None;
             true
@@ -202,157 +226,54 @@ impl TabStripState {
         (offset, max_x, vp_w)
     }
 
-    fn desired_visibility(&self, button_width: f32) -> (bool, bool, f32, f32) {
-        let (offset, max_x, vp_w) = self.effective_scroll();
-        let ct_w = if self.content_layout_w > 0.0 {
-            self.content_layout_w
-        } else {
-            self.content_rect.get()[2]
-        };
-        let mounted_buttons = usize::from(self.shown_scroll.0) + usize::from(self.shown_scroll.1);
-        let natural_vp = vp_w + (mounted_buttons as f32) * button_width;
-        if vp_w > 0.0 && ct_w > 0.0 && ct_w <= natural_vp + SCROLL_EPSILON {
-            return (false, false, 0.0, 0.0);
-        }
-        let can_start = max_x > SCROLL_EPSILON && offset > SCROLL_EPSILON;
-        let can_end = max_x > SCROLL_EPSILON && offset + SCROLL_EPSILON < max_x;
-        (can_start, can_end, offset, max_x)
-    }
-
-    pub(super) fn note_viewport_layout(
-        &mut self,
-        rect: [f32; 4],
-        button_width: f32,
-        tx: &mut Tx,
-    ) -> bool {
+    pub(crate) fn note_viewport_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
         self.viewport_layout_w = rect[2];
-        self.sync_scroll(button_width, Some(tx))
+        self.sync_scroll(Some(tx))
     }
 
-    pub(super) fn note_content_layout(
-        &mut self,
-        rect: [f32; 4],
-        button_width: f32,
-        tx: &mut Tx,
-    ) -> bool {
+    pub(crate) fn note_content_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
         self.content_layout_w = rect[2];
-        self.sync_scroll(button_width, Some(tx))
+        self.sync_scroll(Some(tx))
     }
 
-    /// Reconciles scroll chevron visibility from latest layout/scroll readings.
-    /// Returns `true` when visibility flipped and a redraw is needed.
-    pub(super) fn sync_scroll(&mut self, button_width: f32, tx: Option<&mut Tx>) -> bool {
-        self.scroll_button_width = button_width;
-        let (can_start, can_end, offset, max_x) = self.desired_visibility(button_width);
-        let prev = self.shown_scroll;
-        self.shown_scroll = (can_start, can_end);
+    fn sync_scroll(&mut self, tx: Option<&mut Tx>) -> bool {
+        let (offset, max_x, _) = self.effective_scroll();
         self.known_offset = offset;
-        let flipped = prev != self.shown_scroll;
-        if let Some(tx) = tx {
-            if max_x <= SCROLL_EPSILON && self.live_scroll.get().offset[0] > SCROLL_EPSILON {
-                tx.scroll_to_instant(SCROLL_KEY, 0.0, 0.0);
-                let mut pos = self.live_scroll.get();
-                pos.offset[0] = 0.0;
-                pos.max[0] = 0.0;
-                self.live_scroll.set(pos);
+        if max_x <= SCROLL_EPSILON && self.live_scroll.get().offset[0] > SCROLL_EPSILON {
+            if let Some(tx) = tx {
+                tx.scroll_to_instant(self.scroll_key, 0.0, 0.0);
             }
-            if flipped {
-                tx.instant();
-            }
-        } else if max_x <= SCROLL_EPSILON && self.live_scroll.get().offset[0] > SCROLL_EPSILON {
             let mut pos = self.live_scroll.get();
             pos.offset[0] = 0.0;
             pos.max[0] = 0.0;
             self.live_scroll.set(pos);
+            self.known_offset = 0.0;
+            return true;
         }
-        flipped
+        false
     }
 
-    /// Polled on frame ticks so direct scroll/touch/glide transitions update scroll buttons.
+    /// Clamps stale scroll offsets when content shrinks back to fit.
     pub fn poll_scroll(&mut self, tx: &mut Tx) -> bool {
-        let changed = if self.scroll_button_width <= 0.0 {
-            self.shown_scroll != self.rendered_scroll.get()
-        } else {
-            let flipped = self.sync_scroll(self.scroll_button_width, Some(tx));
-            flipped || self.shown_scroll != self.rendered_scroll.get()
-        };
+        let changed = self.sync_scroll(Some(tx));
         if changed {
             tx.instant();
         }
         changed
     }
 
-    /// Steps horizontal scroll when a scroll chevron button is activated.
-    pub(super) fn step_scroll(
-        &mut self,
-        forward: bool,
-        button_width: f32,
-        active_id: Option<&str>,
-        tx: &mut Tx,
-    ) {
-        self.scroll_button_width = button_width;
-        let (offset, max_x, vp_w) = self.effective_scroll();
-        if max_x <= SCROLL_EPSILON {
-            self.shown_scroll = (false, false);
-            return;
-        }
-        let step = if vp_w > 0.0 {
-            (vp_w * 0.75).max(120.0)
-        } else {
-            160.0
-        };
-        let next = if forward {
-            (offset + step).min(max_x)
-        } else {
-            (offset - step).max(0.0)
-        };
-        tx.scroll_to_instant(SCROLL_KEY, next, 0.0);
-        let mut pos = self.live_scroll.get();
-        pos.offset[0] = next;
-        pos.max[0] = max_x;
-        if pos.viewport[0] <= 0.0 {
-            pos.viewport[0] = vp_w;
-        }
-        self.live_scroll.set(pos);
-        self.known_offset = next;
-        let can_start = next > SCROLL_EPSILON;
-        let can_end = next + SCROLL_EPSILON < max_x;
-        if self.shown_scroll != (can_start, can_end) {
-            tx.instant();
-        }
-        self.shown_scroll = (can_start, can_end);
-
-        // Preserve keyboard focus if the focused scroll button unmounts at the edge.
-        let clicked_key = if forward {
-            SCROLL_NEXT_KEY
-        } else {
-            SCROLL_PREV_KEY
-        };
-        let still_visible = if forward { can_end } else { can_start };
-        if !still_visible && tx.focused() == Some(clicked_key) {
-            if forward && can_start {
-                tx.focus(SCROLL_PREV_KEY, true);
-            } else if !forward && can_end {
-                tx.focus(SCROLL_NEXT_KEY, true);
-            } else if let Some(active) = active_id {
-                tx.focus(format!("t-{active}"), true);
-            }
-        }
-    }
-
     /// Converts vertical mouse-wheel movement over an overflowing tab strip into horizontal scroll.
-    pub(super) fn handle_wheel(&mut self, button_width: f32, ev: WheelEvent, tx: &mut Tx) -> bool {
+    pub(crate) fn handle_wheel(&mut self, ev: WheelEvent, tx: &mut Tx) -> bool {
         if ev.touch || ev.dx.abs() > ev.dy.abs() || ev.dy == 0.0 {
             return false;
         }
-        self.scroll_button_width = button_width;
         let (offset, max_x, vp_w) = self.effective_scroll();
         if max_x <= SCROLL_EPSILON {
             return false;
         }
         let next = (offset - ev.dy).clamp(0.0, max_x);
         if (next - offset).abs() > 0.01 {
-            tx.scroll_to_instant(SCROLL_KEY, next, 0.0);
+            tx.scroll_to_instant(self.scroll_key, next, 0.0);
             let mut pos = self.live_scroll.get();
             pos.offset[0] = next;
             pos.max[0] = max_x;
@@ -361,17 +282,12 @@ impl TabStripState {
             }
             self.live_scroll.set(pos);
             self.known_offset = next;
-            let next_shown = (next > SCROLL_EPSILON, next + SCROLL_EPSILON < max_x);
-            if self.shown_scroll != next_shown {
-                tx.instant();
-            }
-            self.shown_scroll = next_shown;
         }
         true
     }
 
     /// Processes a pointer drag gesture on a tab and returns `(from_id, target_id, after)` on drop.
-    pub(super) fn handle_tab_drag(
+    pub(crate) fn handle_tab_drag(
         &mut self,
         tab_id: &str,
         tab_ids: &[String],
@@ -397,10 +313,21 @@ impl TabStripState {
                     tx.live_only();
                     return None;
                 }
+                let tab_rect = self
+                    .tab_rects
+                    .borrow()
+                    .get(tab_id)
+                    .map(DrawnRect::get)
+                    .unwrap_or([point[0], 0.0, 120.0, 0.0]);
+                let tab_width = tab_rect[2].max(48.0);
+                let grab_offset_x = (point[0] - tab_rect[0]).clamp(0.0, tab_width);
                 self.drag = Some(ActiveDrag {
                     tab_id: tab_id.to_owned(),
                     activated: false,
                     drop_slot: None,
+                    grab_offset_x,
+                    pointer_x: point[0],
+                    tab_width,
                 });
                 tx.live_only();
                 None
@@ -450,17 +377,18 @@ impl TabStripState {
                     if let Some(d) = delta {
                         let next = (offset + d).clamp(0.0, max_x);
                         if (next - offset).abs() > 0.1 {
-                            tx.scroll_to_instant(SCROLL_KEY, next, 0.0);
+                            tx.scroll_to_instant(self.scroll_key, next, 0.0);
                             self.known_offset = next;
-                            self.shown_scroll =
-                                (next > SCROLL_EPSILON, next + SCROLL_EPSILON < max_x);
                         }
                     }
                 }
 
                 let prev_slot = active.drop_slot;
+                let prev_x = active.pointer_x;
+                active.pointer_x = point[0];
                 active.drop_slot = self.compute_drop_slot(point[0], from_idx, tab_ids, rtl);
-                let changed = !was_active || active.drop_slot != prev_slot;
+                let moved = (active.pointer_x - prev_x).abs() > 0.5;
+                let changed = !was_active || active.drop_slot != prev_slot || moved;
                 self.drag = Some(active);
                 if changed {
                     tx.instant();
@@ -539,107 +467,86 @@ impl TabStripState {
     }
 }
 
-pub(super) fn observe_scroll(
+pub(crate) fn observe_scroll(
     live: Rc<Cell<ScrollPos>>,
-    shown: (bool, bool),
-    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    _wake: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> impl Fn(ScrollPos) + 'static {
     move |at| {
         live.set(at);
-        let can_start = at.max[0] > SCROLL_EPSILON && at.offset[0] > SCROLL_EPSILON;
-        let can_end = at.max[0] > SCROLL_EPSILON && at.offset[0] + SCROLL_EPSILON < at.max[0];
-        if (can_start, can_end) != shown
-            && let Some(wake) = &wake
-        {
-            wake();
-        }
     }
 }
 
-pub(super) fn scroll_button_width(touch: bool) -> f32 {
-    if touch {
-        TOUCH_BAR_TARGET
-    } else {
-        tokens(layout::dark()).length(Length::Control).px()
-    }
+/// Shared transparent overlay horizontal scrollbar drawn over overflowing tab strips without
+/// adding vertical height or capturing clicks outside the thumb.
+pub(crate) fn overlay_scrollbar_style(dark: bool) -> rune_kit::ScrollBarStyle {
+    let k = kit(dark);
+    rune_kit::ScrollBarStyle::scroll_view(&k)
+        .horizontal()
+        .thumb(k.c.border_strong.alpha(0.55))
+        .thumb_hover(k.c.border_strong.alpha(0.9))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn scroll_button<S: 'static>(
-    forward: bool,
-    rtl: bool,
-    touch: bool,
-    height: f32,
-    locale: &str,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let width = scroll_button_width(touch);
-    let key = if forward {
-        SCROLL_NEXT_KEY
-    } else {
-        SCROLL_PREV_KEY
-    };
-    let label = catalogue::message(
-        locale,
-        if forward {
-            "commands.nextInstance.label"
-        } else {
-            "commands.previousInstance.label"
-        },
-    )
-    .expect("generated tab scroll label");
-    let icon = if forward != rtl {
-        &crate::shell::icons::CHEVRON_RIGHT
-    } else {
-        &CHEVRON_LEFT
-    };
-    let border = t.metric("tabActive", "borderBottomWidth").px();
-    let inner_right = !forward;
-    let sides = [
-        0.0,
-        if inner_right { border } else { 0.0 },
-        border,
-        if inner_right { 0.0 } else { border },
-    ];
-    let invoke = Rc::new(invoke);
-    let press = invoke.clone();
-    rune::row()
-        .key(key)
-        .role("button")
-        .focusable(true)
-        .tab_index(if skip_tab { -1 } else { 0 })
-        .label(label)
-        .help(label)
-        .size(width, height)
-        .center()
-        .fill(t.color("new-tab-bg"))
-        .hover(t.color("new-tab-hover-bg"))
-        .border_sides(sides, t.color("tab-border"))
-        .border_layout()
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            t.metric("button", "borderTopWidth").px(),
-            t.color("accent-primary"),
-        )
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(invoke))
-        .child(
-            rune::icon(icon, t.length(Length::Icon).px())
-                .color(t.color("new-tab-text"))
-                .a11y_hidden(),
-        )
-}
-
-pub(super) fn drop_indicator(height: f32) -> El {
+pub(crate) fn drop_indicator(key: &'static str, height: f32) -> El {
     let t = tokens(layout::dark());
     rune::el()
-        .key(DROP_INDICATOR_KEY)
+        .key(key)
         .w(DROP_INDICATOR_WIDTH)
         .h(height)
         .fill(t.color("accent-primary"))
+        .inert()
         .a11y_hidden()
+}
+
+/// Floating lifted tab preview following the pointer during horizontal tab drag.
+pub(crate) fn drag_ghost(
+    key: &'static str,
+    title: &str,
+    glyph: Option<&'static Icon>,
+    height: f32,
+    width: f32,
+    left: f32,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let font = t.text(TextRole::Body);
+    let ink = t.color("text-primary");
+    let mut content = rune::row()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.metric("tabActive", "columnGap").px());
+    if let Some(glyph) = glyph {
+        content = content.child(
+            rune::icon(glyph, t.metric("tabGlyph", "width").px())
+                .color(ink)
+                .a11y_hidden(),
+        );
+    }
+    content = content.child(
+        rune::text(title)
+            .font(font)
+            .color(ink)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            .dir(rune::Direction::Auto),
+    );
+    let card = rune::row()
+        .key(key)
+        .pin(Some(left), None, None, Some(0.0))
+        .w(width.max(48.0))
+        .h(height)
+        .px(t.metric("tabActive", "paddingLeft").px())
+        .items_center()
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("accent-primary"))
+        .border_layout()
+        .opacity(0.94)
+        .inert()
+        .a11y_hidden()
+        .child(content);
+    k.elevate(card, &k.elevation.floating)
 }
 
 fn contains([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {

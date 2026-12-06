@@ -6,7 +6,7 @@ use crate::{
     tokens, transcript,
 };
 use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, State, syntax};
+use rune_kit::{ControlSize, syntax};
 use std::rc::Rc;
 
 const CHEVRON_SIZE: f32 = 12.0;
@@ -349,26 +349,11 @@ pub fn rail_wrap_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    k.elevation.button_neutral = Vec::new();
-    k.c.icon_muted = t.color("text-secondary");
-    k.c.icon_base = t.color("text-primary");
-    k.c.pressed = Color::TRANSPARENT;
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    // A toggle: the shared hover fill, the accent icon on hover, the full-strength icon when on.
-    IconButton::new(&git_panel::WRAP_TEXT)
-        .variant(IconButtonVariant::GhostMuted)
+    crate::icon_button::IconButton::toggle(&git_panel::WRAP_TEXT, label, active)
         .control_size(ControlSize::Small)
-        .label(label)
-        .help(label)
-        .pressed(active)
-        .state(State::Rest)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(layout::enter_action(action))
+        .activate_on_space(false)
+        .on_press_tx(move |s, _| press(s))
+        .build()
 }
 
 /// Bounded scrollable tool output container (15 compact / 30 large lines at Solid's 1.4em unit).

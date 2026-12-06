@@ -11,6 +11,7 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Tx};
+use rune_kit::ScrollBar;
 use std::{rc::Rc, sync::Arc};
 
 const COMPACT_BAR_WIDTH: f32 = 640.0;
@@ -189,7 +190,7 @@ pub(super) fn strip_inner<S: 'static>(
     let mut items = Vec::with_capacity(tabs.len() + usize::from(drop_slot.is_some()));
     for (i, descriptor) in tabs.iter().enumerate() {
         if drop_slot == Some(i) {
-            items.push(scroll::drop_indicator(height));
+            items.push(scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, height));
         }
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
@@ -241,7 +242,7 @@ pub(super) fn strip_inner<S: 'static>(
         ));
     }
     if drop_slot == Some(tabs.len()) {
-        items.push(scroll::drop_indicator(height));
+        items.push(scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, height));
     }
     let active_index = tabs
         .iter()
@@ -352,20 +353,33 @@ pub(super) fn strip_inner<S: 'static>(
                     .children(actions),
             )
     };
-    let scroll_btn_width = scroll::scroll_button_width(touch);
-    let (prev_btn, next_btn, scroller) = if let Some(ix) = interaction {
+    let drag_ghost = drag_preview.as_ref().and_then(|preview| {
+        let tab = tabs.iter().find(|tab| tab.id == preview.tab_id)?;
+        let glyph = (!tab.blank).then_some(if tab.temporary {
+            &crate::shell::icons::HOURGLASS
+        } else {
+            &crate::icons::FOLDER
+        });
+        Some(scroll::drag_ghost(
+            scroll::DRAG_GHOST_KEY,
+            tab.title,
+            glyph,
+            strip_height,
+            preview.tab_width,
+            preview.ghost_left(),
+        ))
+    });
+    let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
+    let scroller = if let Some(ix) = interaction {
         let state_mut = ix.state_mut;
-        let (can_start, can_end) = ix.state.scroll_visibility();
-        ix.state.note_rendered_scroll((can_start, can_end));
-        let active_owned = active.map(str::to_owned);
         list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
             move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_content_layout(rect, scroll_btn_width, tx) {
+                if !(state_mut)(s).note_content_layout(rect, tx) {
                     tx.live_only();
                 }
             },
         );
-        let scroller = rune::row()
+        rune::row()
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
@@ -374,61 +388,28 @@ pub(super) fn strip_inner<S: 'static>(
             .drawn_rect_into(ix.state.viewport_rect())
             .on_scroll_offset(scroll::observe_scroll(
                 ix.state.live_scroll_handle(),
-                (can_start, can_end),
                 ix.wake,
             ))
             .on_layout_tx(move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_viewport_layout(rect, scroll_btn_width, tx) {
+                if !(state_mut)(s).note_viewport_layout(rect, tx) {
                     tx.live_only();
                 }
             })
-            .on_wheel(move |s: &mut S, ev, tx| {
-                (state_mut)(s).handle_wheel(scroll_btn_width, ev, tx)
-            })
-            .child(list);
-        let active_prev = active_owned.clone();
-        let prev_btn = can_start.then(|| {
-            scroll::scroll_button(
-                false,
-                rtl,
-                touch,
-                height,
-                locale,
-                skip_tab,
-                move |s: &mut S, tx: &mut Tx| {
-                    (state_mut)(s).step_scroll(false, scroll_btn_width, active_prev.as_deref(), tx);
-                },
-            )
-        });
-        let next_btn = can_end.then(|| {
-            scroll::scroll_button(
-                true,
-                rtl,
-                touch,
-                height,
-                locale,
-                skip_tab,
-                move |s: &mut S, tx: &mut Tx| {
-                    (state_mut)(s).step_scroll(true, scroll_btn_width, active_owned.as_deref(), tx);
-                },
-            )
-        });
-        (prev_btn, next_btn, scroller)
+            .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(layout::dark()))
     } else {
-        let scroller = rune::row()
+        rune::row()
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
             .h(strip_height)
             .scroll_x()
-            .child(list);
-        (None, None, scroller)
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(layout::dark()))
     };
-    // Solid reserves the top scrollbar lane plus the strip's baseline.
-    let bar_height = (t.length(Length::Chrome).px()
-        + t.space(crate::Space::Xs).px()
-        + t.length(Length::Scrollbar).px()
-        + baseline)
+    // Overlay scrollbars draw in transparency over the tabs and need no reserved lane above them.
+    let bar_height = (t.length(Length::Chrome).px() + baseline)
         .max(height + if compact { baseline } else { 0.0 });
     let mut bar = rune::row()
         .key("project-tabs")
@@ -447,13 +428,14 @@ pub(super) fn strip_inner<S: 'static>(
                 .inert()
                 .a11y_hidden(),
         );
+    if let Some(rect) = bar_rect {
+        bar = bar.drawn_rect_into(&rect);
+    }
     if compact {
         bar = bar.px(t.space(crate::Space::Xs).px());
     }
     let touch_margin = (bar_height - new_size + baseline) / 2.0;
-    bar.children(prev_btn)
-        .child(scroller)
-        .children(next_btn)
+    bar.child(scroller)
         .child(new.mb(if compact {
             touch_margin
         } else {
@@ -467,5 +449,6 @@ pub(super) fn strip_inner<S: 'static>(
         } else {
             actions_row.self_center()
         })
+        .children(drag_ghost)
         .locale_direction(locale)
 }

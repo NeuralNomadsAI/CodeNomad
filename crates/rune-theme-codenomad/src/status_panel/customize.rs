@@ -1,11 +1,12 @@
 use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
+    icon_button::{IconButton, ToggleAria},
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::ControlSize;
 use std::rc::Rc;
 
 /// Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
@@ -15,23 +16,16 @@ pub fn customize_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), open);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&SETTINGS_2)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::toggle(&SETTINGS_2, label, open)
+        .toggle_aria(ToggleAria::Expanded)
         .control_size(if touch {
             ControlSize::Large
         } else {
             ControlSize::Regular
         })
-        .expanded(open)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("right-panel-customize-toggle")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Detach active right-panel extension to a floating secondary window.
@@ -40,38 +34,24 @@ pub fn detach_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&DETACH_WINDOW)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::action(&DETACH_WINDOW, label)
         .control_size(if touch {
             ControlSize::Large
         } else {
             ControlSize::Regular
         })
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("right-panel-detach-toggle")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Reattach a floating extension window back to the main window's right panel.
 pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&DOCK_BACK)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::action(&DOCK_BACK, label)
         .control_size(ControlSize::Regular)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("detached-panel-reattach")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Shell chrome for a detached floating right-panel extension window.

@@ -16,16 +16,18 @@ pub fn trigger<S: 'static>(
     touch: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let invoke = Rc::new(invoke);
-    let press = invoke.clone();
-    super::control(&super::icons::PENCIL, label, touch)
-        .label(label)
+    crate::icon_button::IconButton::toggle(&super::icons::PENCIL, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
         .help(help)
-        .expanded(open)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(layout::dark()))
-        .on_key(layout::enter_action(invoke))
+        .control_size(if touch {
+            rune_kit::ControlSize::Large
+        } else {
+            rune_kit::ControlSize::Regular
+        })
         .key(TRIGGER)
+        .activate_on_space(false)
+        .on_press_tx(invoke)
+        .build()
 }
 
 #[allow(clippy::too_many_arguments)]

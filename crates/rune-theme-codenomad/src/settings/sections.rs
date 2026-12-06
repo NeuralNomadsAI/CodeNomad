@@ -122,22 +122,13 @@ pub fn binary_row_item<S: 'static>(
         .fill(fill)
         .child(content_btn);
     if let Some((remove_key, remove_label, on_remove)) = remove {
-        let on_remove_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| on_remove(s));
-        let click_rm = on_remove_rc.clone();
-        let rm_btn = rune_kit::IconButton::new(&icons::TRASH_2)
-            .variant(rune_kit::IconButtonVariant::GhostMuted)
+        let rm_btn = crate::icon_button::IconButton::danger(&icons::TRASH_2, remove_label)
             .control_size(rune_kit::ControlSize::Small)
-            .label(remove_label)
-            .help(remove_label)
             .disabled(disabled)
-            .on_press_tx(move |s, tx| click_rm(s, tx))
-            .build(kit)
-            .key(remove_key);
-        let rm_btn = if disabled {
-            rm_btn
-        } else {
-            rm_btn.on_key(layout::enter_action(on_remove_rc))
-        };
+            .activate_on_space(false)
+            .key(remove_key)
+            .on_press_tx(move |s, _| on_remove(s))
+            .build();
         line = line.child(el().pr(t.space(Space::Xs).px()).child(rm_btn));
     }
     line

@@ -1079,53 +1079,38 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
         rt.frame(1.0 / 60.0);
     }
 
-    // Overflowing tabs in 640px shell show end chevron only.
+    // Overflowing tabs in 640px shell scroll with an overlay scrollbar (no chevron buttons).
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some(scroll::SCROLL_NEXT_KEY)),
-        "expected scroll-next chevron in overflowing shell tab bar"
+        rt.state.shell.tab_strip.has_overflow(),
+        "expected overflowing shell tab bar"
     );
     assert!(
         !rt.elements()
             .iter()
-            .any(|e| e.key.as_deref() == Some(scroll::SCROLL_PREV_KEY))
+            .any(|e| e.key.as_deref() == Some("project-tabs-scroll-next")
+                || e.key.as_deref() == Some("project-tabs-scroll-prev"))
     );
 
-    // Click scroll-next chevron -> scrolls right and reveals scroll-prev chevron.
-    let next_el = rt
+    // Wheel over the overflowing tab strip scrolls horizontally and returns cleanly to 0.
+    let scroller = rt
         .elements()
         .into_iter()
-        .find(|e| e.key.as_deref() == Some(scroll::SCROLL_NEXT_KEY))
+        .find(|e| e.key.as_deref() == Some(scroll::SCROLL_KEY))
         .unwrap();
-    let nx = next_el.rect[0] + next_el.rect[2] * 0.5;
-    let ny = next_el.rect[1] + next_el.rect[3] * 0.5;
-    rt.pointer_down(nx, ny);
-    rt.pointer_up(nx, ny);
+    let sx = scroller.rect[0] + scroller.rect[2] * 0.5;
+    let sy = scroller.rect[1] + scroller.rect[3] * 0.5;
+    rt.wheel_event(rune::WheelEvent::new(0.0, -140.0).at(sx, sy));
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.state.shell.tab_strip.scroll_offset() > 50.0);
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some(scroll::SCROLL_PREV_KEY))
-    );
-
-    // Scroll back to 0 so tab-0..tab-2 are in view, then drag tab-0 after tab-1.
-    let prev_el = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(scroll::SCROLL_PREV_KEY))
-        .unwrap();
-    let px = prev_el.rect[0] + prev_el.rect[2] * 0.5;
-    let py = prev_el.rect[1] + prev_el.rect[3] * 0.5;
-    rt.pointer_down(px, py);
-    rt.pointer_up(px, py);
+    rt.wheel_event(rune::WheelEvent::new(0.0, 200.0).at(sx, sy));
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
+    assert!(rt.state.shell.tab_strip.scroll_offset() <= 0.5);
 
+    // Drag tab-0 after tab-1: floating drag ghost and drop indicator appear during drag.
     let t0 = rt
         .elements()
         .into_iter()
@@ -1142,6 +1127,12 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
         occ1.rect[1] + occ1.rect[3] * 0.5,
     );
     rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(scroll::DRAG_GHOST_KEY)),
+        "expected floating drag ghost during shell tab drag"
+    );
     rt.pointer_up(
         occ1.rect[0] + occ1.rect[2] - 4.0,
         occ1.rect[1] + occ1.rect[3] * 0.5,

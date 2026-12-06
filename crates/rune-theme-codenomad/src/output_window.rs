@@ -128,17 +128,23 @@ pub fn view<S: 'static>(
             tx.return_focus(target.clone(), tx.focus_visible());
         }
     });
-    let press = close.clone();
-    let enter = close.clone();
-    let button = window_control::close_button(dark, false)
+    let (cw, ch) = if layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
+    let button = crate::icon_button::IconButton::action(&window_control::CLOSE, close_label)
         .key(close_key.clone())
-        .role("button")
-        .label(close_label)
-        .help(close_label)
-        .hover(t.color("surface-interactive-hover"))
-        .focusable(true)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(enter));
+        .dimensions(cw, ch)
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .activate_on_space(false)
+        .on_press_rc(close.clone())
+        .build_for(dark);
     let toolbar = row()
         .full_width()
         .center_y()

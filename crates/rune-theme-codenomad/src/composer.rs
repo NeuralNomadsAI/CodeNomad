@@ -7,6 +7,7 @@ pub mod model_picker;
 pub mod prompt_picker;
 use crate::{
     Length, Space,
+    icon_button::IconButton,
     layout::{self, Layout},
     tokens,
 };
@@ -331,30 +332,33 @@ pub fn editor_slot_focusable<S: 'static>(
     slot
 }
 
+fn window_icon_dimensions(t: &crate::Tokens) -> (f32, f32) {
+    if layout::touch_controls() {
+        let side = t.length(Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    }
+}
+
 /// Compact close/dismiss icon button matching `windowIcon` on desktop and `--touch-target-size` on touch.
 pub fn close_icon_button<S: 'static>(
     key: impl Into<String>,
     label: &str,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let mut button = crate::window_control::close_button(dark, false);
-    if layout::touch_controls() {
-        let size = t.length(Length::TouchTarget).px();
-        button = button.w(size).h(size);
-    }
-    button
-        .key(key.into())
-        .hover(t.color("surface-interactive-hover"))
-        .role("button")
-        .focusable(true)
-        .label(label)
-        .help(label)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(icon_action_key(action))
+    let t = tokens(layout::dark());
+    let (w, h) = window_icon_dimensions(t);
+    IconButton::action(&crate::window_control::CLOSE, label)
+        .key(key)
+        .dimensions(w, h)
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .on_press_tx(press)
+        .build()
 }
 
 /// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
@@ -364,42 +368,16 @@ pub fn expand_icon_button<S: 'static>(
     help: &str,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let (w, h) = if layout::touch_controls() {
-        let side = t.length(Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
-    row()
-        .key(key.into())
-        .w(w)
-        .h(h)
-        .center()
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .hover(t.color("surface-interactive-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .role("button")
-        .focusable(true)
-        .label(label)
+    let t = tokens(layout::dark());
+    let (w, h) = window_icon_dimensions(t);
+    IconButton::action(&icons::EXPAND, label)
+        .key(key)
         .help(help)
-        .child(
-            rune::icon(&icons::EXPAND, t.number("font-size-xs").px())
-                .color(t.color("attachment-chip-text"))
-                .a11y_hidden(),
-        )
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(icon_action_key(action))
+        .dimensions(w, h)
+        .icon_size(t.number("font-size-xs").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .on_press_tx(press)
+        .build()
 }
 
 /// Vertically centered pair of inline icon actions inside an attachment chip.
@@ -651,24 +629,13 @@ pub fn selector_trigger<S: 'static>(
 
 /// Flush `…` overflow trigger for the composer footer (32×28, transparent, hover overlay).
 pub fn more_trigger(label: &str) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
+    let t = tokens(layout::dark());
     let h = bar_height();
-    el().role("button")
-        .label(label)
-        .focusable(true)
-        .w(h + t.space(Space::Xs).px())
-        .h(h)
-        .center()
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, kit.c.border_focus)
+    IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
+        .dimensions(h + t.space(Space::Xs).px(), h)
+        .icon_size(15.0)
+        .build()
         .motion(rune::Spring::NONE)
-        .child(
-            rune::icon(&icons::MORE_HORIZONTAL, 15.0)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -723,45 +690,61 @@ pub fn voice_button<S: 'static>(
     let disabled = matches!(action, VoiceButtonAction::Disabled);
     let recording = state == VoiceButtonState::Recording;
     let transcribing = state == VoiceButtonState::Transcribing;
-    let (fill, ink) = if recording {
-        (t.color("status-error-bg"), t.color("status-error-fg"))
+    let mut button = if !recording && !transcribing {
+        IconButton::<S>::action(&icons::MIC, label)
+            .key("composer-voice")
+            .help(help)
+            .size(h)
+            .icon_size(15.0)
+            .disabled(disabled)
+            .disabled_opacity(disabled_opacity())
+            .build()
+            .checked(false)
+            .aria_disabled(disabled)
+            .motion(rune::Spring::NONE)
     } else {
-        (rune::Color::TRANSPARENT, t.color("text-secondary"))
-    };
-    let glyph = if transcribing {
-        rune::icon(&icons::LOADER, 15.0)
-            .key("composer-voice-spinner")
-            .color(ink)
-            .a11y_hidden()
-            .looping(rune::LoopSpec::rotation(1.0))
-    } else {
-        rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden()
-    };
-    let mut button = el()
-        .key("composer-voice")
-        .role("button")
-        .label(label)
-        .help(help)
-        .checked(recording)
-        .disabled(disabled)
-        .aria_disabled(disabled)
-        .focusable(!disabled)
-        .w(h)
-        .h(h)
-        .center()
-        .fill(fill)
-        .motion(rune::Spring::NONE)
-        .child(glyph);
-    match action {
-        VoiceButtonAction::Disabled => {
-            button = button.opacity(disabled_opacity());
+        let (fill, ink) = if recording {
+            (t.color("status-error-bg"), t.color("status-error-fg"))
+        } else {
+            (rune::Color::TRANSPARENT, t.color("text-secondary"))
+        };
+        let glyph = if transcribing {
+            rune::icon(&icons::LOADER, 15.0)
+                .key("composer-voice-spinner")
+                .color(ink)
+                .a11y_hidden()
+                .looping(rune::LoopSpec::rotation(1.0))
+        } else {
+            rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden()
+        };
+        let mut custom = el()
+            .key("composer-voice")
+            .role("button")
+            .label(label)
+            .help(help)
+            .checked(recording)
+            .disabled(disabled)
+            .aria_disabled(disabled)
+            .focusable(!disabled)
+            .w(h)
+            .h(h)
+            .center()
+            .fill(fill)
+            .motion(rune::Spring::NONE)
+            .child(glyph)
+            .focus_ring(1.0, -1.0, kit.c.border_focus);
+        if disabled {
+            custom = custom.opacity(disabled_opacity());
+        } else if !recording {
+            custom = custom.hover(t.color("surface-hover-overlay"));
         }
+        custom
+    };
+    match action {
+        VoiceButtonAction::Disabled => {}
         VoiceButtonAction::Press(press) => {
             let click = press.clone();
             let key = press;
-            if !recording {
-                button = button.hover(t.color("surface-hover-overlay"));
-            }
             button = button
                 .on_press_tx(move |s, tx| click(s, tx))
                 .on_key(move |s, event, tx| {
@@ -780,9 +763,6 @@ pub fn voice_button<S: 'static>(
                 });
         }
         VoiceButtonAction::Hold(on_event) => {
-            if !recording {
-                button = button.hover(t.color("surface-hover-overlay"));
-            }
             let on_drag = on_event.clone();
             let on_key = on_event.clone();
             let on_key_up = on_event.clone();
@@ -840,7 +820,7 @@ pub fn voice_button<S: 'static>(
                 });
         }
     }
-    button.focus_ring(1.0, -1.0, kit.c.border_focus)
+    button
 }
 
 /// Compact two-button scroll corner (`⤒` / `⤓`) at the far right of the composer footer,

@@ -333,8 +333,9 @@ pub(super) fn tab_with_help<S: 'static>(
             .size(glyph + padding * 2.0, glyph + padding * 2.0)
             .padding(padding)
             .radius(metric("borderRadius"))
-            .hover_group()
+            .hover_group_pointer()
             .hover(t.color("tab-close-hover-bg"))
+            .press_color(t.color("tab-close-hover-fg"))
             .no_focus_ring()
             .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
@@ -351,7 +352,7 @@ pub(super) fn tab_with_help<S: 'static>(
     if let Some(wiring) = drag {
         slot = slot.drawn_rect_into(&wiring.tab_rect);
         if wiring.dragging {
-            slot = slot.opacity(0.72);
+            slot = slot.opacity(0.32);
         }
         if let Some(on_drag) = wiring.on_drag {
             slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));

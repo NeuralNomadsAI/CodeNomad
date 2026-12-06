@@ -1,11 +1,12 @@
 //! Conversation header "Message content" icon trigger, anchored popover, and filter rows.
 use crate::{
     Length, Space, TextRole,
-    layout::{self, Layout, enter_action},
+    icon_button::{IconButton, ToggleAria},
+    layout::{self, Layout},
     tokens,
 };
 use rune::{Color, El, Icon, Key, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Placement, Select, SelectAppearance};
+use rune_kit::{ControlSize, Placement, Select, SelectAppearance};
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
@@ -97,24 +98,19 @@ pub fn trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let kit = crate::shell::icon_toggle_kit(dark, open);
-    let press = Rc::new(press);
-    let click = press.clone();
-    let mut button = IconButton::new(&LIST_FILTER)
-        .label(label)
-        .variant(IconButtonVariant::GhostMuted)
+    let mut button = IconButton::toggle(&LIST_FILTER, label, open)
+        .toggle_aria(ToggleAria::Expanded)
         .control_size(if touch {
             ControlSize::Large
         } else {
             ControlSize::Regular
         })
-        .expanded(open)
-        .on_press_tx(move |s, tx| click(s, tx));
-    if !open {
-        button = button.help(label);
+        .activate_on_space(false)
+        .on_press_tx(press);
+    if open {
+        button = button.no_help();
     }
-    button.build(&kit).on_key(enter_action(press))
+    button.build()
 }
 
 pub fn empty_controls_placeholder() -> El {
@@ -366,15 +362,19 @@ fn toggle_cell<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let k = crate::kit(dark);
     let active_bg = t.color("border-base").alpha(0.20);
-    let hover_bg = t.color("surface-interactive-hover");
-    let fg = if disabled {
-        t.color("text-muted").alpha(0.35)
+    let (rest_ink, lit_ink) = if disabled {
+        (k.c.icon_muted, k.c.icon_muted)
     } else if active {
-        t.color("text-secondary")
+        (t.color("text-secondary"), k.c.icon_base)
     } else {
-        t.color("text-muted")
+        (k.c.icon_muted, k.c.icon_accent)
     };
+    let mut glyph = glyph.color(rest_ink);
+    if !disabled {
+        glyph = glyph.group_color(lit_ink);
+    }
     let press = Rc::new(press);
     let click = press.clone();
     let cell = row()
@@ -389,7 +389,7 @@ fn toggle_cell<S: 'static>(
         } else {
             Color::TRANSPARENT
         })
-        .child(glyph.color(fg));
+        .child(glyph);
     #[cfg(target_arch = "wasm32")]
     let cell = if disabled {
         cell.description(disabled_tag)
@@ -399,11 +399,11 @@ fn toggle_cell<S: 'static>(
     #[cfg(not(target_arch = "wasm32"))]
     let _ = disabled_tag;
     if disabled {
-        cell.disabled(true)
+        cell.disabled(true).opacity(0.35)
     } else {
-        cell.focusable(true)
-            .hover(hover_bg)
-            .cursor(rune::Cursor::Pointer)
+        k.interactive_with(cell.focusable(true), k.c.hover, k.c.pressed)
+            .hover_group_pointer()
+            .press_color(lit_ink)
             .on_press_tx(move |s, tx| click(s, tx))
             .on_key(move |s, key, tx| {
                 if key.key != Key::Enter || key.mods != rune::Mods::default() {

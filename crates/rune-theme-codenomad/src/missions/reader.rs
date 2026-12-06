@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     Space, TextRole,
+    icon_button::IconButton,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -25,22 +26,12 @@ pub fn reader_column(content: El) -> El {
 
 /// Standalone info icon row rendered below the Mission Reader header band.
 pub fn reader_info_row(tip: &str) -> El {
-    let t = tokens(dark());
     row().full_width().center_y().child(
-        row()
+        IconButton::<()>::action(&crate::timeline::icons::INFO, tip)
             .key("mission-reader-info")
-            .size(20.0, 20.0)
-            .center()
-            .focusable(true)
-            .role("button")
-            .label(tip)
-            .help(tip)
-            .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-            .child(
-                icon(&crate::timeline::icons::INFO, 14.0)
-                    .color(t.color("text-muted"))
-                    .a11y_hidden(),
-            ),
+            .size(20.0)
+            .icon_size(14.0)
+            .build(),
     )
 }
 

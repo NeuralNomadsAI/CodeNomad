@@ -200,32 +200,16 @@ pub fn download_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let ink = t.color("attachment-chip-text");
-    let mut btn = row()
+    crate::icon_button::IconButton::action(&DOWNLOAD, label)
         .key(key)
-        .ml(2.0)
-        .size(16.0, 16.0)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
+        .size(16.0)
+        .icon_size(12.0)
         .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
-        .child(icon(&DOWNLOAD, 12.0).color(ink).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(0.45);
-    } else {
-        let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
-        let on_press = action.clone();
-        btn = btn
-            .cursor(rune::Cursor::Pointer)
-            .hover(t.color("attachment-chip-ring"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    btn
+        .disabled_opacity(0.45)
+        .activate_on_space(false)
+        .on_press_tx(move |s, _| press(s))
+        .build()
+        .ml(2.0)
 }
 
 /// Compact pill attachment chip for message files matching Solid `message-item.tsx` `.attachment-chip`:

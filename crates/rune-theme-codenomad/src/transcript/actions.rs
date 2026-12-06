@@ -4,14 +4,36 @@ use super::icons::{
 use crate::{
     Length, Space, TextRole,
     file_row_actions::icons as file_icons,
-    git_panel, kit,
-    layout::{self, Layout, dark},
+    git_panel,
+    icon_button::{IconButton, IconButtonTemplate},
+    kit,
+    layout::{Layout, dark},
     shell::icons as shell_icons,
     tokens,
 };
 use rune::{El, Icon, Tx, col, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, State};
+use rune_kit::ControlSize;
 use std::rc::Rc;
+
+fn bare_action_with_template<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    description: Option<&str>,
+    template: IconButtonTemplate,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let mut btn = IconButton::with_template(glyph, label, template)
+        .control_size(ControlSize::Small)
+        .help(description.unwrap_or(label))
+        .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(press);
+    if let Some(description) = description {
+        btn = btn.description(description);
+    }
+    btn.build()
+}
 
 fn bare_action<S: 'static>(
     glyph: &'static Icon,
@@ -20,38 +42,14 @@ fn bare_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    k.elevation.button_neutral = Vec::new();
-    k.c.icon_muted = t
-        .color("icon-button-color")
-        .alpha(t.number("icon-button-idle-opacity").px());
-    // Lit on hover like every icon button: the shared hover fill and this full-strength icon.
-    k.c.icon_base = t.color("icon-button-hover-color");
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let mut button = IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .help(description.unwrap_or(label))
-        .disabled(disabled)
-        .state(if disabled {
-            State::Disabled
-        } else {
-            State::Rest
-        })
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k);
-    if let Some(description) = description {
-        button = button.description(description);
-    }
-    if disabled {
-        button
-    } else {
-        button.on_key(layout::enter_action(action))
-    }
+    bare_action_with_template(
+        glyph,
+        label,
+        description,
+        IconButtonTemplate::Action,
+        disabled,
+        press,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -80,7 +78,12 @@ impl QueuedActionIcon {
         disabled: bool,
         press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
-        bare_action(self.glyph(), label, None, disabled, press)
+        let template = if matches!(self, Self::Remove) {
+            IconButtonTemplate::Danger
+        } else {
+            IconButtonTemplate::Action
+        };
+        bare_action_with_template(self.glyph(), label, None, template, disabled, press)
     }
 
     pub fn menu_icon(self) -> El {
@@ -124,12 +127,11 @@ pub fn prune_action<S: 'static>(
 }
 
 pub fn pruning_menu_trigger(label: &str, description: &str) -> El {
-    IconButton::new(&LOADER)
-        .label(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::<()>::action(&LOADER, label)
         .control_size(ControlSize::Small)
-        .build(&kit(dark()))
+        .no_help()
         .description(description)
+        .build()
 }
 
 /// Modal error alert dialog for failed message actions with accessible `alertdialog` role,
@@ -228,50 +230,12 @@ pub fn icon_toggle<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    k.elevation.button_neutral = Vec::new();
-    let active_on = active && !disabled;
-    let active_fill = if active_on {
-        let (pressed, hover) = t.icon_toggle_active_fills();
-        k.c.hover = hover;
-        k.c.pressed = pressed;
-        k.c.icon_muted = t.color("text-primary");
-        k.c.icon_base = t.color("text-primary");
-        Some(pressed)
-    } else {
-        k.c.icon_muted = t
-            .color("icon-button-color")
-            .alpha(t.number("icon-button-idle-opacity").px());
-        k.c.icon_base = t.color("icon-button-hover-color");
-        k.c.hover = t.color("surface-hover");
-        None
-    };
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let mut button = IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::toggle(glyph, label, active)
         .control_size(ControlSize::Small)
-        .label(label)
-        .help(label)
-        .pressed(active)
         .disabled(disabled)
-        .state(if disabled {
-            State::Disabled
-        } else {
-            State::Rest
-        })
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k);
-    if let Some(fill) = active_fill {
-        button = button.fill(fill);
-    }
-    if disabled {
-        button
-    } else {
-        button.on_key(layout::enter_action(action))
-    }
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn wrap_button<S: 'static>(
@@ -340,5 +304,12 @@ pub fn delete_button<S: 'static>(
     } else {
         &crate::launcher::TRASH
     };
-    icon_action(glyph, label, disabled || loading, move |s, _| press(s))
+    bare_action_with_template(
+        glyph,
+        label,
+        None,
+        IconButtonTemplate::Danger,
+        disabled || loading,
+        move |s, _| press(s),
+    )
 }

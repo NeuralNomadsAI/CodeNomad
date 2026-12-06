@@ -42,8 +42,9 @@ pub use plugins::{
     plugin_dialog, plugins_header_row, success_switch,
 };
 pub use sections::{
-    SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_header,
-    status_section_header_with_extra, status_section_item, token_metric_chip, token_metrics_row,
+    SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,
+    status_section_drop_indicator, status_section_header, status_section_header_with_extra,
+    status_section_item, status_section_item_dragging, token_metric_chip, token_metrics_row,
 };
 
 const COMPACT_ICON_BTN: f32 = 24.0;

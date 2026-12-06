@@ -144,10 +144,14 @@ pub fn permissions_toggle<S: 'static>(
     })
 }
 
-/// Semantic drag step reported by [`status_section_header`]'s reorder grip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Semantic drag event reported by [`status_section_header`]'s reorder grip.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SectionDrag {
     Start,
+    Move {
+        insert_before: Option<usize>,
+        ghost_y: f32,
+    },
     Step(i8),
     End,
 }
@@ -344,11 +348,51 @@ pub fn status_section_header_with_extra<S: 'static>(
             -1.0,
             t.color("focus-ring-color"),
         )
-        .cursor(Cursor::Grab)
-        .hover(t.color("message-part-hover"))
+        .cursor(if dragging {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        })
+        .hover(kit(layout::dark()).c.hover)
+        .hover_group_pointer()
+        .press_color(kit(layout::dark()).c.icon_base)
         .on_drag(
             move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
-                rune::Phase::Down => on_drag(s, SectionDrag::Start, tx),
+                rune::Phase::Down => {
+                    on_drag(s, SectionDrag::Start, tx);
+                    let point = drag.window_point();
+                    let key = dragged_key.clone();
+                    let on_drag = on_drag.clone();
+                    tx.read_elements(move |s, elements, tx| {
+                        if let Some(preview) = section_drag::drop_preview(elements, &key, point) {
+                            on_drag(
+                                s,
+                                SectionDrag::Move {
+                                    insert_before: preview.insert_before,
+                                    ghost_y: preview.ghost_y,
+                                },
+                                tx,
+                            );
+                        }
+                    });
+                }
+                rune::Phase::Move => {
+                    let point = drag.window_point();
+                    let key = dragged_key.clone();
+                    let on_drag = on_drag.clone();
+                    tx.read_elements(move |s, elements, tx| {
+                        if let Some(preview) = section_drag::drop_preview(elements, &key, point) {
+                            on_drag(
+                                s,
+                                SectionDrag::Move {
+                                    insert_before: preview.insert_before,
+                                    ghost_y: preview.ghost_y,
+                                },
+                                tx,
+                            );
+                        }
+                    });
+                }
                 rune::Phase::Up if drag.cancelled() => on_drag(s, SectionDrag::End, tx),
                 rune::Phase::Up => {
                     let point = drag.window_point();
@@ -362,7 +406,6 @@ pub fn status_section_header_with_extra<S: 'static>(
                         on_drag(s, SectionDrag::End, tx);
                     });
                 }
-                rune::Phase::Move => {}
             },
         )
         .on_key(move |s, event, tx| {
@@ -383,7 +426,8 @@ pub fn status_section_header_with_extra<S: 'static>(
         })
         .child(
             icon(&GRIP_VERTICAL, 12.0)
-                .color(t.color("text-muted"))
+                .color(kit(layout::dark()).c.icon_muted)
+                .group_color(kit(layout::dark()).c.icon_base)
                 .a11y_hidden(),
         );
 
@@ -411,13 +455,26 @@ pub fn status_section_header_with_extra<S: 'static>(
         bar.items_center()
     };
     if dragging {
-        bar = bar.opacity(0.75);
+        bar = bar
+            .fill(t.color("surface-hover"))
+            .border(1.0, t.color("accent-primary").alpha(0.45))
+            .border_layout();
     }
     bar
 }
 
 /// Accordion item container matching Solid `.right-panel-accordion-item` + `.right-panel-accordion-content`.
 pub fn status_section_item(section_key: &'static str, header: El, body: Option<El>) -> El {
+    status_section_item_dragging(section_key, header, body, false)
+}
+
+/// Accordion item container with visual dim while being dragged to reorder.
+pub fn status_section_item_dragging(
+    section_key: &'static str,
+    header: El,
+    body: Option<El>,
+    dragging: bool,
+) -> El {
     let t = tokens(layout::dark());
     let mut item = col()
         .key(section_key)
@@ -435,7 +492,64 @@ pub fn status_section_item(section_key: &'static str, header: El, body: Option<E
                 .child(body),
         );
     }
+    if dragging {
+        item = item.opacity(0.42);
+    }
     item
+}
+
+/// Horizontal accent insertion line rendered between Status sections during pointer drag.
+pub fn status_section_drop_indicator() -> El {
+    let t = tokens(layout::dark());
+    let accent = t.color("accent-primary");
+    row()
+        .key("status-section-drop-indicator")
+        .w_full()
+        .h(2.0)
+        .items_center()
+        .fill(accent)
+        .inert()
+        .a11y_hidden()
+        .child(el().size(6.0, 6.0).fill(accent).inert().a11y_hidden())
+}
+
+/// Floating lifted section preview following the pointer vertically during Status section drag.
+pub fn status_section_drag_ghost(title: &str, top: f32) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let inset = t.space(Space::Xs).px();
+    let title_font = TextStyle::new(
+        t.number("font-size-xs").px(),
+        t.number("font-weight-semibold").px(),
+    );
+    let card = row()
+        .key("status-section-drag-ghost")
+        .pin(Some(inset), Some(top), Some(inset), None)
+        .h(30.0)
+        .px(t.space(Space::Sm).px())
+        .gap(t.space(Space::Sm).px())
+        .items_center()
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("accent-primary"))
+        .border_layout()
+        .opacity(0.94)
+        .inert()
+        .a11y_hidden()
+        .child(
+            icon(&GRIP_VERTICAL, 12.0)
+                .color(t.color("accent-primary"))
+                .a11y_hidden(),
+        )
+        .child(
+            text(title)
+                .font(title_font)
+                .color(t.color("text-primary"))
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    k.elevate(card, &k.elevation.floating)
 }
 
 /// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).

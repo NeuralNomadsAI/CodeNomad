@@ -327,54 +327,25 @@ pub fn actions_toolbar<S: 'static>(
             mark_btn = mark_btn.opacity(0.5);
         }
 
-        let clear_act = Rc::new(on_clear_all);
-        let clear_press = clear_act.clone();
-        let clear_btn = row()
+        let clear_btn = crate::icon_button::IconButton::danger(&TRASH_2, clear_all_label)
             .key("notification-clear-all")
-            .role("button")
-            .focusable(true)
-            .label(clear_all_label)
-            .help(clear_all_label)
-            .size(btn_h, btn_h)
-            .center()
-            .fill(Color::TRANSPARENT)
-            .hover(mix_srgb(
-                t.color("surface-secondary"),
-                t.color("status-error"),
-                0.10,
-            ))
-            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-            .on_press_tx(move |s, tx| clear_press(s, tx))
-            .on_key(enter_action(clear_act))
-            .child(
-                icon(&TRASH_2, ACTION_ICON_SIZE)
-                    .color(t.color("status-error"))
-                    .a11y_hidden(),
-            );
+            .size(btn_h)
+            .icon_size(ACTION_ICON_SIZE)
+            .activate_on_space(false)
+            .on_press_tx(on_clear_all)
+            .build();
 
         bar = bar.child(mark_btn).child(clear_btn);
     }
 
-    let settings_act = Rc::new(on_settings);
-    let settings_press = settings_act.clone();
-    let settings_btn = row()
-        .key("notification-open-settings")
-        .role("button")
-        .focusable(true)
-        .label(settings_label)
-        .help(settings_label)
-        .size(btn_h, btn_h)
-        .center()
-        .fill(Color::TRANSPARENT)
-        .hover(t.color("surface-interactive-hover"))
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| settings_press(s, tx))
-        .on_key(enter_action(settings_act))
-        .child(
-            icon(&super::super::icons::SETTINGS, ACTION_ICON_SIZE)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        );
+    let settings_btn =
+        crate::icon_button::IconButton::action(&super::super::icons::SETTINGS, settings_label)
+            .key("notification-open-settings")
+            .size(btn_h)
+            .icon_size(ACTION_ICON_SIZE)
+            .activate_on_space(false)
+            .on_press_tx(on_settings)
+            .build();
 
     bar.child(settings_btn)
 }
@@ -628,28 +599,14 @@ pub fn history_item<S: 'static>(
         );
     }
 
-    let delete_act = Rc::new(on_delete);
-    let delete_press = delete_act.clone();
-    let delete_btn = row()
-        .key(format!("notification-dismiss-{}", item.id))
-        .role("button")
-        .focusable(true)
-        .label(item.delete_label)
-        .help(item.delete_label)
-        .size(btn_h, btn_h)
-        .center()
-        .hover_group()
-        .fill(Color::TRANSPARENT)
-        .hover(t.color("status-error").alpha(0.15))
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| delete_press(s, tx))
-        .on_key(enter_action(delete_act))
-        .child(
-            icon(&crate::window_control::CLOSE, ITEM_ACTION_ICON_SIZE)
-                .color(t.color("text-muted"))
-                .group_color(t.color("status-error"))
-                .a11y_hidden(),
-        );
+    let delete_btn =
+        crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, item.delete_label)
+            .key(format!("notification-dismiss-{}", item.id))
+            .size(btn_h)
+            .icon_size(ITEM_ACTION_ICON_SIZE)
+            .activate_on_space(false)
+            .on_press_tx(on_delete)
+            .build();
     let delete_wrap = row()
         .key(format!("notification-dismiss-wrap-{}", item.id))
         .group_opacity(if item.reveal_delete { 1.0 } else { 0.0 }, 1.0)

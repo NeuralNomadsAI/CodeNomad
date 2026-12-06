@@ -105,7 +105,12 @@ pub(super) fn status_section_with_header(
             }
         },
     );
-    status_panel::status_section_item(section_key, header, expanded.then_some(body).flatten())
+    status_panel::status_section_item_dragging(
+        section_key,
+        header,
+        expanded.then_some(body).flatten(),
+        dragging,
+    )
 }
 
 fn available_section_ids(s: &State) -> Vec<&'static str> {
@@ -236,10 +241,11 @@ fn tokens_section(s: &State) -> Option<El> {
             }
         },
     );
-    Some(status_panel::status_section_item(
+    Some(status_panel::status_section_item_dragging(
         "status-tokens",
         header,
         body,
+        dragging,
     ))
 }
 
@@ -259,78 +265,116 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .copied()
             .unwrap_or(RightPanelTab::Status)
     };
-    let base_labels = visible_tabs
+    #[derive(Clone)]
+    enum TabEntry {
+        Core(RightPanelTab),
+        #[cfg(not(target_arch = "wasm32"))]
+        Script(String),
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut raw_entries: Vec<(String, (String, TabEntry))> = visible_tabs
         .iter()
         .copied()
-        .map(|tab| right_panel_customize::tab_label(tab).to_owned());
-    // Panel scripts follow the panel's own tabs; the active one covers them.
+        .map(|tab| {
+            (
+                right_panel_customize::tab_id(tab).to_owned(),
+                (
+                    right_panel_customize::tab_label(tab).to_owned(),
+                    TabEntry::Core(tab),
+                ),
+            )
+        })
+        .collect();
     #[cfg(not(target_arch = "wasm32"))]
-    let (tab_labels, scripts) = {
-        let mut labels: Vec<String> = base_labels.collect();
-        let scripts: Vec<String> = s
-            .panel_scripts
-            .enabled()
-            .map(|package| {
-                labels.push(package.name.clone());
-                package.id.clone()
-            })
-            .collect();
-        (labels, scripts)
-    };
-    #[cfg(target_arch = "wasm32")]
-    let tab_labels: Vec<String> = base_labels.collect();
+    for package in s.panel_scripts.enabled() {
+        raw_entries.push((
+            package.id.clone(),
+            (package.name.clone(), TabEntry::Script(package.id.clone())),
+        ));
+    }
+    let ordered_entries = config.order_tab_entries(raw_entries);
     #[cfg(not(target_arch = "wasm32"))]
     let script_view = crate::panel_scripts::view(s);
     #[cfg(target_arch = "wasm32")]
     let script_view: Option<El> = None;
     #[cfg(not(target_arch = "wasm32"))]
-    let active_script = s
+    let active_script_id = s
         .panel_scripts
         .active
-        .as_ref()
-        .filter(|_| script_view.is_some())
-        .and_then(|id| scripts.iter().position(|script| script == id));
+        .as_deref()
+        .filter(|_| script_view.is_some());
     #[cfg(target_arch = "wasm32")]
-    let active_script: Option<usize> = None;
-    let tab_labels: Vec<&str> = tab_labels.iter().map(String::as_str).collect();
-    let core_tabs = visible_tabs.len();
-    let tabs_for_click = visible_tabs.clone();
+    let active_script_id: Option<&str> = None;
+
+    let tab_ids: Vec<String> = ordered_entries.iter().map(|(id, _)| id.clone()).collect();
+    let tab_id_refs: Vec<&str> = tab_ids.iter().map(String::as_str).collect();
+    let tab_labels: Vec<&str> = ordered_entries
+        .iter()
+        .map(|(_, (label, _))| label.as_str())
+        .collect();
+    let chosen_index = ordered_entries
+        .iter()
+        .position(|(_, (_, entry))| match entry {
+            TabEntry::Core(tab) => active_script_id.is_none() && *tab == active_tab,
+            #[cfg(not(target_arch = "wasm32"))]
+            TabEntry::Script(id) => active_script_id == Some(id.as_str()),
+        })
+        .unwrap_or(0);
+    let entries_for_click: Vec<TabEntry> = ordered_entries
+        .iter()
+        .map(|(_, (_, entry))| entry.clone())
+        .collect();
+    let displayed_ids_for_move = tab_ids.clone();
+    let scope_move = s.input_scope.clone();
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
-    let picker = shell::panel_tabs_in_direction(
+    let picker = shell::panel_tabs_interactive(
         t("instanceShell.rightPanel.tabs.ariaLabel"),
         &tab_labels,
-        active_script.map_or_else(
-            || {
-                visible_tabs
-                    .iter()
-                    .position(|tab| *tab == active_tab)
-                    .unwrap_or(0)
-            },
-            |index| core_tabs + index,
-        ),
+        chosen_index,
         rtl,
+        Some(shell::PanelTabsInteraction {
+            state: &s.status_services.customize.tab_strip,
+            state_mut: |s: &mut State| &mut s.status_services.customize.tab_strip,
+            ids: &tab_id_refs,
+            can_reorder: true,
+            on_move: std::rc::Rc::new(move |s: &mut State, from, target, after, tx: &mut Tx| {
+                if !s.current_scope(&scope_move) {
+                    return;
+                }
+                let displayed: Vec<&str> =
+                    displayed_ids_for_move.iter().map(String::as_str).collect();
+                if right_panel_customize::mutate(|cfg| {
+                    cfg.reorder_tab(&displayed, from, target, after)
+                }) {
+                    tx.instant();
+                }
+            }),
+        }),
         {
             let owner = s.input_scope.clone();
             move |s: &mut State, index, tx: &mut Tx| {
                 if !s.current_scope(&owner) {
                     return;
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let next_script = index
-                        .checked_sub(core_tabs)
-                        .and_then(|at| scripts.get(at).cloned());
-                    if let Some(id) = next_script.as_deref()
-                        && crate::panel_scripts::focus_if_detached(s, id)
-                    {
-                        tx.instant();
-                        return;
+                match entries_for_click.get(index) {
+                    Some(TabEntry::Core(tab)) => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            s.panel_scripts.active = None;
+                        }
+                        s.status_services.close_customization();
+                        workspace::set_right_panel_tab(s, *tab);
                     }
-                    s.panel_scripts.active = next_script;
-                }
-                if let Some(tab) = tabs_for_click.get(index).copied() {
-                    s.status_services.close_customization();
-                    workspace::set_right_panel_tab(s, tab);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Some(TabEntry::Script(id)) => {
+                        if crate::panel_scripts::focus_if_detached(s, id) {
+                            tx.instant();
+                            return;
+                        }
+                        s.panel_scripts.active = Some(id.clone());
+                    }
+                    None => {}
                 }
                 tx.instant();
             }
@@ -370,7 +414,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         right_panel_customize::popover_view(s, width, touch, &available_tabs, &popover_sections);
 
     #[cfg(not(target_arch = "wasm32"))]
-    let detach_btn = active_script.map(|_| {
+    let detach_btn = active_script_id.map(|_| {
         let scope_detach = s.input_scope.clone();
         status_panel::detach_trigger(
             t("panelExtensions.detach"),
@@ -412,6 +456,33 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 (None, RightPanelTab::Status) => {
                     let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
                     let ordered = config.ordered_visible_sections(&available_sections);
+                    let drag_preview = s
+                        .status_services
+                        .customize
+                        .dragging_section
+                        .zip(s.status_services.customize.dragging_section_preview);
+                    let insert_before = drag_preview.and_then(|(_, (slot, _))| slot);
+                    let mut section_els = Vec::with_capacity(ordered.len() + 1);
+                    let mut rendered_count = 0usize;
+                    for wanted in ordered {
+                        let Some(pos) = sections.iter().position(|(id, _)| *id == wanted) else {
+                            continue;
+                        };
+                        if insert_before == Some(rendered_count) {
+                            section_els.push(status_panel::status_section_drop_indicator());
+                        }
+                        section_els.push(sections.swap_remove(pos).1);
+                        rendered_count += 1;
+                    }
+                    if insert_before == Some(rendered_count) {
+                        section_els.push(status_panel::status_section_drop_indicator());
+                    }
+                    let drag_ghost = drag_preview.map(|(dragging_id, (_, ghost_y))| {
+                        status_panel::status_section_drag_ghost(
+                            right_panel_customize::section_label(dragging_id),
+                            ghost_y,
+                        )
+                    });
                     col()
                         .remaining()
                         .scroll(rune::ScrollSpec {
@@ -420,12 +491,12 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .on_scroll_offset(move |at| {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
-                        .child(col().full_width().children(ordered.into_iter().filter_map(
-                            |wanted| {
-                                let pos = sections.iter().position(|(id, _)| *id == wanted)?;
-                                Some(sections.swap_remove(pos).1)
-                            },
-                        )))
+                        .child(
+                            col()
+                                .full_width()
+                                .children(section_els)
+                                .children(drag_ghost),
+                        )
                 }
             })
             .children(popover),

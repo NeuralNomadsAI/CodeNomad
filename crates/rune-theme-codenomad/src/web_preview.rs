@@ -80,44 +80,17 @@ pub fn header_toggle<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let active_on = active && !disabled;
-    let k = crate::shell::icon_toggle_kit(dark, active_on);
-    let action = Rc::new(press);
-    let enter = action.clone();
-    let mut btn = rune_kit::IconButton::new(&GLOBE)
-        .label(label)
-        .help(label)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
+    crate::icon_button::IconButton::toggle(&GLOBE, label, active)
         .control_size(if touch {
             rune_kit::ControlSize::Large
         } else {
             rune_kit::ControlSize::Regular
         })
-        .pressed(active)
-        .disabled(disabled);
-    if !disabled {
-        let click = action.clone();
-        btn = btn.on_press_tx(move |s, tx| click(s, tx));
-    }
-    let mut built = btn.build(&k).key("session-preview-toggle");
-    if active_on {
-        built = built.fill(t.color("icon-toggle-active-bg"));
-    }
-    if disabled {
-        built
-    } else {
-        built.on_key(move |s: &mut S, event, tx| {
-            if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                enter(s, tx);
-            }
-            true
-        })
-    }
+        .disabled(disabled)
+        .activate_on_space(false)
+        .key("session-preview-toggle")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Top navigation toolbar for Web Preview and SideCar views, hosting `close_button` at upper right.
