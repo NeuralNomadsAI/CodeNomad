@@ -92,6 +92,9 @@ pub(crate) struct Host {
     failed_loads: HashMap<String, FailedLoad>,
     #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
+    /// The text fields of the panels in this window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fields: codenomad_panel_script::Fields,
     #[cfg(not(target_arch = "wasm32"))]
     detached: HashMap<String, detached::DetachedWindow>,
     #[cfg(not(target_arch = "wasm32"))]

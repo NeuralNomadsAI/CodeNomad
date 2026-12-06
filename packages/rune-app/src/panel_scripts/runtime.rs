@@ -425,6 +425,7 @@ pub(super) fn build_panel<S: 'static>(
     modules: Vec<(String, String)>,
     session: Rc<RefCell<Option<String>>>,
     wake: &codenomad_client::Wake,
+    fields: fn(&mut S) -> &mut codenomad_panel_script::Fields,
 ) -> (Panel, Rc<Lent>) {
     let permissions: Vec<Permission> = package
         .permissions
@@ -453,7 +454,14 @@ pub(super) fn build_panel<S: 'static>(
         dark: rune_theme_codenomad::layout::dark(),
         ..Context::default()
     };
-    let panel = Panel::new::<S>(&package.id, sources, &permissions, context, lent.clone());
+    let panel = Panel::with_fields::<S>(
+        &package.id,
+        sources,
+        &permissions,
+        context,
+        lent.clone(),
+        fields,
+    );
     panel.script().set_waker(wake.clone());
     (panel, lent)
 }
@@ -504,6 +512,7 @@ impl Host {
             modules.clone(),
             self.session.clone(),
             wake,
+            |s: &mut State| &mut s.panel_scripts.fields,
         );
         self.panels.insert(
             package.id.clone(),
@@ -622,6 +631,7 @@ pub(super) fn poll_panels(
         if running.lent.changed() {
             running.panel.redraw();
         }
+        running.panel.sync_fields(&mut host.fields);
         changed |= running.panel.script().poll(now, tx);
         requests.append(&mut running.lent.shared.requests.lock().unwrap());
     }

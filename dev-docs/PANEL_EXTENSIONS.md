@@ -617,6 +617,8 @@ A manifest must include `session.context` and may request any unique subset of t
 
 Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.
 
+Beside `@rune/ui`, CodeNomad adds themed elements: `ui.button(label, { onPress, disabled })`, `ui.choice({ label, options, selected, onChange })` (0-based), `ui.field({ key, value, label, placeholder, rows, disabled, onChange })`, and with their permissions `ui.image(...)` and `ui.viewport(...)`. A field shows `value` and keeps its own text, caret and undo history in the application's state (`Fields`, under the panel's id and the field's `key`); `onChange({ text })` follows each edit. A new `value` replaces the text unless it is the text already typed, so echoing an edit back keeps the caret.
+
 ### Inspection, installation and `panel.html` migration path
 
 - **Local ZIP inspection (`POST /api/panel-scripts/inspect`)**: `packages/rune-app/src/panel_scripts/import.rs` picks a `.zip` file (`application/zip` on Android), uploads the bytes for in-memory parsing without extracting paths or running code, and displays the manifest, permissions and SHA-256 digest for explicit user review.
