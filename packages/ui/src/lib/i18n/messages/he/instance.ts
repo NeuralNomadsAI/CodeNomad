@@ -258,6 +258,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "פג תוקף",
   "instanceShell.automations.runsShort": "{count}×",
   "instanceShell.automations.doneToggle": "הסתיימו ({count})",
+  "instanceShell.automations.actions.runNow": "הפעל עכשיו",
   "instanceShell.automations.actions.pause": "השהה אוטומציה",
   "instanceShell.automations.actions.resume": "המשך אוטומציה",
   "instanceShell.automations.actions.delete": "מחק אוטומציה",

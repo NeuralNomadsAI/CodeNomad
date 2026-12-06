@@ -125,7 +125,7 @@ Un objetivo pertenece a su conversación: las subsesiones y las bifurcaciones em
 
 1. Crea o gestiona automatizaciones programadas o por eventos en una conversación con `/automation` (o mediante las herramientas de automatización del agente).
 2. Mientras la conversación tiene automatizaciones, **Estado** las muestra encima de **Tokens** (debajo de **Objetivo** si hay uno activo): cada fila muestra su estado (**Activa**, **En pausa** o **Finalizada**), el nombre, la próxima ejecución o regla y el número de ejecuciones. Las finalizadas permanecen plegadas bajo **Finalizadas (N)** hasta que las despliegues.
-3. Pasa el puntero por una fila o dale el foco para ver su disparador, programación y última salida, o haz clic para abrir la ventana de detalles. Usa **Pausar automatización**, **Reanudar automatización** o **Eliminar automatización** en la fila para controlarla directamente.
+3. Pasa el puntero por una fila o dale el foco para ver su disparador, programación y última salida, o haz clic para abrir la ventana de detalles. Usa **Ejecutar ahora** (en automatizaciones programadas activas cuando OpenCode lo admite), **Pausar automatización**, **Reanudar automatización** o **Eliminar automatización** en la fila para controlarla directamente.
 
 Solo se muestran las automatizaciones de la conversación activa. Eliminar una automatización es irreversible y no deshace el trabajo ya realizado. Sin automatizaciones, o con un servicio de OpenCode sin API de automatizaciones, el bloque no aparece.
 

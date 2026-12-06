@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createRuntimeFetch } from "./transport"
-import { rememberRuntime } from "./runtime"
+import { rememberRuntime, runtimeIdentity } from "./runtime"
 import { legacyContractFixture, modernContractFixture } from "./contract-fixture"
 import { UnsupportedOpenCodeError } from "../runtime-support"
 import { newerPatch } from "../runtime-version-fixture"
@@ -80,4 +80,19 @@ test("shared negotiation has independent subscriber cancellation and never retri
   complete(Response.json(modernContractFixture))
   assert.equal((await b).status, 204)
   assert.deepEqual(calls, ["/openapi.json", "/api/session/s"])
+  assert.equal(runtimeIdentity(endpoint)?.contract?.automationRun, false)
+})
+
+test("negotiation records automationRun when POST /api/experimental/automation/{automationID}/run is declared", async () => {
+  const endpoint = { url: "http://127.0.0.1:4321" }
+  rememberRuntime(endpoint, { version: newerPatch(99), pid: 1, discovery: "info" })
+  const withRun = structuredClone(modernContractFixture) as any
+  withRun.paths["/api/experimental/automation/{automationID}/run"] = { post: {} }
+  const transport = createRuntimeFetch(endpoint, async (input) => {
+    const pathname = new URL(String(input)).pathname
+    if (pathname === "/openapi.json") return Response.json(withRun)
+    return new Response(null, { status: 204 })
+  })
+  assert.equal((await transport(`${endpoint.url}/api/location`)).status, 204)
+  assert.equal(runtimeIdentity(endpoint)?.contract?.automationRun, true)
 })

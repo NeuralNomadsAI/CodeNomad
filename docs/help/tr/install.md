@@ -41,7 +41,7 @@ Linux grafik sürücüsü veya FUSE başlatma sorunları için bkz. [Linux grafi
 
 | Gereksinim | Nerede bulunması gerektiği | Mevcut gereksinim |
 | --- | --- | --- |
-| OpenCode CLI | Geçerli olduğu yerde seçilen WSL dağıtımı da dahil olmak üzere seçilen yürütme ana bilgisayarı | Minimum **2.4.2**; **2.4.3** önerilen/uygun hedeftir. Daha yeni veya özel sürümler, test edilmemiş sürüm yasağı yerine sözleşme doğrulamasından geçer. |
+| OpenCode CLI | Geçerli olduğu yerde seçilen WSL dağıtımı da dahil olmak üzere seçilen yürütme ana bilgisayarı | Minimum **2.4.2**; **2.4.5** önerilen/uygun hedeftir. Daha yeni veya özel sürümler, test edilmemiş sürüm yasağı yerine sözleşme doğrulamasından geçer. |
 | Git | CodeNomad arka uç hesabının `PATH` değişkeni | Depo kimliği, Git işlemleri ve çalışma ağaçları için gereklidir. CodeNomad ile birlikte gelmez. |
 | Çalışma alanı klasörü | Arka uçtan erişilebilen disk | Uzak bir tarayıcı veya telefon tarafından çıkarılan yerel cihaz klasörü değil, açıkça açılmış bir fiziksel klasör. |
 | Derleme araç zinciri *(yalnızca kaynak derlemeleri)* | Derleme ana bilgisayarı | Paketleme ve yardım betikleri için Rust `1.99.1`, Git ve `.node-version` dosyasında sabitlenen Node.js; bkz. [Kaynaktan derleyin](support.md#build-from-source). Masaüstü sürümleri ve bağımsız `codenomad-rs` ikili dosyaları Node.js veya npm gerektirmez. |

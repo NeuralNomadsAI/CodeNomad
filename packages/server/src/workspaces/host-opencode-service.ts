@@ -46,6 +46,10 @@ const DAEMON_EXCLUDED_ENVIRONMENT = [
   "CODENOMAD_TAURI_WEBKIT",
   "ELECTRON_RUN_AS_NODE",
   "ELECTRON_NO_ASAR",
+  "APPIMAGE",
+  "APPDIR",
+  "ARGV0",
+  "OWD",
 ]
 
 export function daemonProcessEnvironment(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

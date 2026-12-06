@@ -258,6 +258,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "期限切れ",
   "instanceShell.automations.runsShort": "{count}回",
   "instanceShell.automations.doneToggle": "完了 ({count})",
+  "instanceShell.automations.actions.runNow": "今すぐ実行",
   "instanceShell.automations.actions.pause": "オートメーションを一時停止",
   "instanceShell.automations.actions.resume": "オートメーションを再開",
   "instanceShell.automations.actions.delete": "オートメーションを削除",

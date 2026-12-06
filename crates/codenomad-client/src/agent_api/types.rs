@@ -37,6 +37,7 @@ pub struct Permission {
     pub resources: Vec<String>,
     pub message: String,
     pub supported: bool,
+    pub can_save: bool,
     pub tool: Option<ToolSource>,
     pub diff: Option<PermissionDiff>,
 }

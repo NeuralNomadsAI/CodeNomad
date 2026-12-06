@@ -53,7 +53,7 @@ pub fn automations_block(label: &str, children: impl IntoIterator<Item = El>) ->
         .children(children)
 }
 
-/// Single automation row with status badge, title, schedule/run count, pause/resume, delete.
+/// Single automation row with status badge, title, schedule/run count, optional run now, pause/resume, delete.
 #[allow(clippy::too_many_arguments)]
 pub fn automation_row<S: 'static>(
     id: &str,
@@ -65,6 +65,7 @@ pub fn automation_row<S: 'static>(
     show_divider: bool,
     busy: bool,
     on_detail: impl Fn(&mut S, &mut Tx) + 'static,
+    run_action: Option<(&str, Box<dyn Fn(&mut S, &mut Tx)>)>,
     pause_action: Option<(bool, &str, Box<dyn Fn(&mut S, &mut Tx)>)>,
     delete_label: &str,
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
@@ -140,6 +141,14 @@ pub fn automation_row<S: 'static>(
         .gap(t.space(Space::Xs).px())
         .py(t.space(Space::Xs).px())
         .child(summary_btn);
+
+    if let Some((run_label, on_run)) = run_action {
+        let on_run = Rc::new(on_run);
+        line = line.child(
+            compact_ghost_button(&PLAY, run_label, busy, move |s, tx| on_run(s, tx))
+                .key(format!("automation-run-{id}")),
+        );
+    }
 
     if let Some((paused, toggle_label, on_toggle)) = pause_action {
         let glyph = if paused { &PLAY } else { &PAUSE };

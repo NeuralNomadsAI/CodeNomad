@@ -4,6 +4,7 @@
 //! - `GET /api/workspaces/{workspace}/sessions/{session}/automations`
 //! - `POST /api/workspaces/{workspace}/sessions/{session}/automations/{id}/pause`
 //! - `POST /api/workspaces/{workspace}/sessions/{session}/automations/{id}/resume`
+//! - `POST /api/workspaces/{workspace}/sessions/{session}/automations/{id}/run`
 //! - `DELETE /api/workspaces/{workspace}/sessions/{session}/automations/{id}`
 
 use crate::{
@@ -19,6 +20,8 @@ const MAX_ITEMS: usize = 512;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(not(target_arch = "wasm32"))]
 const MUTATION_TIMEOUT: Duration = Duration::from_secs(12);
+#[cfg(not(target_arch = "wasm32"))]
+const RUN_TIMEOUT: Duration = Duration::from_secs(35);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutomationStatus {
@@ -150,12 +153,16 @@ pub struct SessionAutomation {
 pub enum Action {
     Pause,
     Resume,
+    Run,
     Delete,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListOutcome {
-    Ok(Vec<SessionAutomation>),
+    Ok {
+        items: Vec<SessionAutomation>,
+        can_run_now: bool,
+    },
     Unsupported,
     Unavailable,
 }
@@ -284,6 +291,10 @@ pub async fn mutate(
             "{}api/workspaces/{workspace}/sessions/{session}/automations/{automation_id}/resume",
             backend.base
         )),
+        Action::Run => backend.client.post(format!(
+            "{}api/workspaces/{workspace}/sessions/{session}/automations/{automation_id}/run",
+            backend.base
+        )),
         Action::Delete => backend.client.delete(format!(
             "{}api/workspaces/{workspace}/sessions/{session}/automations/{automation_id}",
             backend.base
@@ -291,7 +302,11 @@ pub async fn mutate(
     }
     .header(reqwest::header::CACHE_CONTROL, "no-store");
     #[cfg(not(target_arch = "wasm32"))]
-    let request = request.timeout(MUTATION_TIMEOUT);
+    let request = request.timeout(if action == Action::Run {
+        RUN_TIMEOUT
+    } else {
+        MUTATION_TIMEOUT
+    });
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
     let Ok(response) = request.send().await else {
@@ -417,7 +432,8 @@ pub fn parse_list_response(value: &Value) -> ListOutcome {
                 .take(MAX_ITEMS)
                 .filter_map(parse_automation)
                 .collect();
-            ListOutcome::Ok(items)
+            let can_run_now = value["canRunNow"].as_bool().unwrap_or(false);
+            ListOutcome::Ok { items, can_run_now }
         }
         Some("unsupported") => ListOutcome::Unsupported,
         _ => ListOutcome::Unavailable,
@@ -637,6 +653,60 @@ mod tests {
             assert!(paths[1].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/done "));
             assert!(paths[2].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d1 "));
             assert!(paths[3].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d2 "));
+        });
+    }
+
+    #[test]
+    fn parses_can_run_now_flag_with_false_default() {
+        assert_eq!(
+            parse_list_response(&json!({ "status": "ok", "automations": [] })),
+            ListOutcome::Ok {
+                items: Vec::new(),
+                can_run_now: false,
+            }
+        );
+        assert_eq!(
+            parse_list_response(&json!({ "status": "ok", "automations": [], "canRunNow": true })),
+            ListOutcome::Ok {
+                items: Vec::new(),
+                can_run_now: true,
+            }
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn run_action_posts_to_run_endpoint() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap();
+                let first = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                let body = r#"{"status":"ok"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+                first
+            });
+            let backend = Backend::connect(&format!("http://{addr}/"), "").await.unwrap();
+            let outcome = mutate(&backend, "ws1", "ses1", "aut_run1", Action::Run).await;
+            assert_eq!(outcome, MutationOutcome::Ok(None));
+            let line = server.await.unwrap();
+            assert!(line.starts_with("POST /api/workspaces/ws1/sessions/ses1/automations/aut_run1/run "));
         });
     }
 }

@@ -206,8 +206,9 @@ pub(super) fn notice(tool: &Tool) -> Option<El> {
     if tool.metadata["truncated"] != true {
         return None;
     }
-    let path: String = tool.metadata["outputPath"]
+    let path: String = tool.metadata["fullOutputPath"]
         .as_str()
+        .or_else(|| tool.metadata["outputPath"].as_str())
         .unwrap_or_default()
         .chars()
         .take(500)

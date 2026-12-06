@@ -41,7 +41,7 @@ Bei Problemen mit Linux-Grafiktreibern oder FUSE-Startproblemen siehe [Linux-Gra
 
 | Anforderung | Wo sie verfügbar sein muss | Aktuelle Anforderung |
 | --- | --- | --- |
-| OpenCode-CLI | Ausgewählter Ausführungshost, gegebenenfalls einschließlich der ausgewählten WSL-Distribution | Mindestens **2.4.2**; **2.4.3** ist das empfohlene/qualifizierte Ziel. Neuere oder angepasste Versionen werden anhand der Schnittstellenverträge geprüft, nicht wegen fehlender Tests ausgeschlossen. |
+| OpenCode-CLI | Ausgewählter Ausführungshost, gegebenenfalls einschließlich der ausgewählten WSL-Distribution | Mindestens **2.4.2**; **2.4.5** ist das empfohlene/qualifizierte Ziel. Neuere oder angepasste Versionen werden anhand der Schnittstellenverträge geprüft, nicht wegen fehlender Tests ausgeschlossen. |
 | Git | Im `PATH` des CodeNomad-Backend-Kontos | Erforderlich für Repository-Identität, Git-Vorgänge und Worktrees. Wird nicht mit CodeNomad mitgeliefert. |
 | Arbeitsbereichsordner | Für das Backend zugänglicher Datenträger | Ein ausdrücklich geöffneter physischer Ordner, kein von einem Remote-Browser oder Smartphone angenommener gerätelokaler Ordner. |
 | Build-Toolchain *(nur für Quellcode-Builds)* | Build-Host | Rust `1.99.1`, Git sowie das in `.node-version` festgelegte Node.js für Bundling- und Hilfeskripte; siehe [Aus Quellcode bauen](support.md#build-from-source). Desktop-Releases und eigenständige `codenomad-rs`-Programmdateien benötigen weder Node.js noch npm. |

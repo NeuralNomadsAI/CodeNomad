@@ -67,11 +67,11 @@ export const sessionAutomationSchema = z.object({
 })
 export type SessionAutomation = z.infer<typeof sessionAutomationSchema>
 
-export type SessionAutomationAction = "pause" | "resume" | "delete"
+export type SessionAutomationAction = "pause" | "resume" | "run" | "delete"
 
 /** `GET /api/workspaces/:id/sessions/:sessionId/automations`: `unsupported` without the API, `unavailable` on any other failure. */
 export type SessionAutomationsResponse =
-  | { status: "ok"; automations: SessionAutomation[] }
+  | { status: "ok"; automations: SessionAutomation[]; canRunNow?: boolean }
   | { status: "unsupported" }
   | { status: "unavailable" }
 

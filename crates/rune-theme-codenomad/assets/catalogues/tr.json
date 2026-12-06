@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "Otomasyonu sil",
   "instanceShell.automations.actions.pause": "Otomasyonu duraklat",
   "instanceShell.automations.actions.resume": "Otomasyonu sürdür",
+  "instanceShell.automations.actions.runNow": "Şimdi çalıştır",
   "instanceShell.automations.delete.message": "\"{name}\" silinsin mi?",
   "instanceShell.automations.delete.title": "Otomasyonu sil",
   "instanceShell.automations.detail.action.code": "Kod",

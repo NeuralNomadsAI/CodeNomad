@@ -59,7 +59,7 @@ if (typeof document !== "undefined") {
   })
 }
 
-/** Pause, resume, or delete one automation owned by the Session; failures show a notice. */
+/** Pause, resume, run now, or delete one automation owned by the Session; failures show a notice. */
 export function runSessionAutomationAction(
   instanceId: string,
   sessionId: string,
@@ -74,7 +74,9 @@ export function runSessionAutomationAction(
         ? await api.pauseSessionAutomation(instanceId, sessionId, automationId)
         : action === "resume"
           ? await api.resumeSessionAutomation(instanceId, sessionId, automationId)
-          : await api.deleteSessionAutomation(instanceId, sessionId, automationId)
+          : action === "run"
+            ? await api.runSessionAutomation(instanceId, sessionId, automationId)
+            : await api.deleteSessionAutomation(instanceId, sessionId, automationId)
       if (result.status !== "ok") {
         const fallback = tGlobal("instanceShell.automations.error")
         showToastNotification({
@@ -88,6 +90,11 @@ export function runSessionAutomationAction(
       ok = true
       if (action === "delete") {
         return items => items.filter(item => item.id !== automationId)
+      }
+      if (action === "run") {
+        return result.automation
+          ? items => items.map(item => (item.id === automationId ? result.automation! : item))
+          : undefined
       }
       const nextStatus = action === "pause" ? "paused" : "active"
       return items => items.map(item => {

@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "מחק אוטומציה",
   "instanceShell.automations.actions.pause": "השהה אוטומציה",
   "instanceShell.automations.actions.resume": "המשך אוטומציה",
+  "instanceShell.automations.actions.runNow": "הפעל עכשיו",
   "instanceShell.automations.delete.message": "למחוק את \"{name}\"?",
   "instanceShell.automations.delete.title": "מחיקת אוטומציה",
   "instanceShell.automations.detail.action.code": "קוד",

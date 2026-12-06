@@ -74,6 +74,7 @@ test("conversation API boundaries strip the prefix, including a real history-win
   await api.fetchSessionAutomations(key, "s")
   await api.pauseSessionAutomation(key, "s", "aut_1")
   await api.resumeSessionAutomation(key, "s", "aut_1")
+  await api.runSessionAutomation(key, "s", "aut_1")
   await api.deleteSessionAutomation(key, "s", "aut_1")
   await api.getPendingRequests(key, ["/repo"], undefined, ["/old"])
   await api.readConversationPermissionMode(key, "s", new AbortController().signal)
@@ -88,6 +89,7 @@ test("conversation API boundaries strip the prefix, including a real history-win
     "/api/workspaces/w%2F1/sessions/s/automations",
     "/api/workspaces/w%2F1/sessions/s/automations/aut_1/pause",
     "/api/workspaces/w%2F1/sessions/s/automations/aut_1/resume",
+    "/api/workspaces/w%2F1/sessions/s/automations/aut_1/run",
     "/api/workspaces/w%2F1/sessions/s/automations/aut_1",
     "/api/workspaces/w%2F1/pending-requests?directories=%2Frepo&optionalDirectories=%2Fold",
     "/api/workspaces/w%2F1/sessions/s/permission-mode", "/api/workspaces/w%2F1/sessions/s/permission-mode",

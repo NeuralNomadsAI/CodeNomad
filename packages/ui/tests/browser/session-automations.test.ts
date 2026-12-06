@@ -89,7 +89,7 @@ async function open(
       const answer = answers[sessionId]
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(answer ?? { status: "ok", automations: [] }) })
     }
-    const actionMatch = pathname.match(/\/api\/workspaces\/automation-fixture\/sessions\/([^/]+)\/automations\/([^/]+)(?:\/(pause|resume))?$/)
+    const actionMatch = pathname.match(/\/api\/workspaces\/automation-fixture\/sessions\/([^/]+)\/automations\/([^/]+)(?:\/(pause|resume|run))?$/)
     if (actionMatch) {
       const entry = {
         sessionId: decodeURIComponent(actionMatch[1]!),
@@ -359,6 +359,50 @@ test("moves keyboard focus to the Done disclosure when a focused live automation
       true,
       "focus moves to Done disclosure instead of stranding on body",
     )
+    assert.deepEqual(errors, [])
+  } finally { await page.close() }
+})
+
+test("renders Run now only for active non-event automations when canRunNow is true and dispatches POST /run", async () => {
+  const eventAuto: SessionAutomation = {
+    ...activeAuto,
+    id: "aut_event",
+    name: "On push event",
+    trigger: { type: "event", server: "git", event: "push" },
+    nextDueAt: undefined,
+  }
+  const list: SessionAutomation[] = [
+    { ...activeAuto, id: "aut_timed", runCount: 2 },
+    { ...failedPausedAuto, id: "aut_paused" },
+    eventAuto,
+  ]
+  const { page, errors, actions } = await open(
+    { ses_auto: { status: "ok", automations: list, canRunNow: true } },
+    {
+      onAction: ({ automationId, action }) => {
+        if (action === "run") {
+          const item = list.find(entry => entry.id === automationId)
+          if (item) item.runCount += 1
+          return { body: { status: "ok", automation: item } }
+        }
+        return { body: { status: "ok" } }
+      },
+    },
+  )
+  try {
+    const group = block(page)
+    await group.waitFor()
+    const timedRow = group.locator('[data-automation-id="aut_timed"]')
+    const pausedRow = group.locator('[data-automation-id="aut_paused"]')
+    const eventRow = group.locator('[data-automation-id="aut_event"]')
+
+    assert.equal(await timedRow.getByRole("button", { name: "Run now" }).count(), 1)
+    assert.equal(await pausedRow.getByRole("button", { name: "Run now" }).count(), 0)
+    assert.equal(await eventRow.getByRole("button", { name: "Run now" }).count(), 0)
+
+    await timedRow.getByRole("button", { name: "Run now" }).click()
+    await waitFor(() => actions.some(a => a.automationId === "aut_timed" && a.action === "run" && a.method === "POST"), "dispatches POST /run")
+    await waitFor(async () => (await timedRow.locator(".session-automation-meta").innerText()).includes("3"), "updates run count after /run")
     assert.deepEqual(errors, [])
   } finally { await page.close() }
 })

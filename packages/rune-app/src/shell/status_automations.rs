@@ -53,6 +53,7 @@ pub(crate) struct AutomationsPanel {
     mutations: Vec<(String, Action, Receiver<MutationOutcome>)>,
     clearing_done: Option<Receiver<DeleteDoneOutcome>>,
     pub(crate) items: Vec<SessionAutomation>,
+    pub(crate) can_run_now: bool,
     pub(crate) show_done: bool,
     pub(crate) detail_id: Option<String>,
     pub(crate) confirm_delete_id: Option<String>,
@@ -80,6 +81,7 @@ impl Default for AutomationsPanel {
             mutations: Vec::new(),
             clearing_done: None,
             items: Vec::new(),
+            can_run_now: false,
             show_done: false,
             detail_id: None,
             confirm_delete_id: None,
@@ -341,9 +343,10 @@ impl AutomationsPanel {
         {
             let flight_shell_sig = self.read.take().and_then(|(_, _, sig)| sig);
             match outcome {
-                ListOutcome::Ok(items) => {
+                ListOutcome::Ok { items, can_run_now } => {
                     let prev_earliest = earliest_active_due(&self.items);
                     self.items = items;
+                    self.can_run_now = can_run_now;
                     self.loaded = true;
                     let next_earliest = earliest_active_due(&self.items);
                     if prev_earliest != next_earliest {
@@ -409,6 +412,14 @@ impl AutomationsPanel {
                                 }
                                 if self.confirm_delete_id.as_deref() == Some(id.as_str()) {
                                     self.confirm_delete_id = None;
+                                }
+                            }
+                            Action::Run => {
+                                if let Some(fresh) = updated
+                                    && let Some(slot) =
+                                        self.items.iter_mut().find(|item| item.id == id)
+                                {
+                                    *slot = fresh;
                                 }
                             }
                             Action::Pause | Action::Resume => {
@@ -750,6 +761,23 @@ fn render_row(
         }
     };
 
+    let run_action = (panel.can_run_now
+        && item.status == AutomationStatus::Active
+        && !item.trigger.is_event())
+    .then(|| {
+        let target_id = id.clone();
+        let scope_run = s.input_scope.clone();
+        let handler: Box<dyn Fn(&mut State, &mut Tx)> = Box::new(move |s: &mut State, _tx| {
+            if s.current_scope(&scope_run) {
+                let wake = s.wake.clone();
+                s.status_services
+                    .automations
+                    .run_action(target_id.clone(), Action::Run, &wake);
+            }
+        });
+        (t("instanceShell.automations.actions.runNow"), handler)
+    });
+
     let pause_action = (item.status != AutomationStatus::Done).then(|| {
         let paused = item.status == AutomationStatus::Paused;
         let toggle_label = t(if paused {
@@ -793,6 +821,7 @@ fn render_row(
         show_divider,
         busy,
         on_detail,
+        run_action,
         pause_action,
         t("instanceShell.automations.actions.delete"),
         on_delete,
@@ -1610,5 +1639,48 @@ mod tests {
             assert_eq!(rt.state.status_services.automations.items.len(), 1);
             assert_eq!(rt.state.status_services.automations.items[0].id, "aut_1");
         });
+    }
+
+    #[test]
+    fn run_now_button_renders_only_for_active_non_event_automations_when_supported() {
+        let mut active_timer = sample_active(None);
+        active_timer.id = "aut_timer".into();
+        let mut paused_timer = sample_active(None);
+        paused_timer.id = "aut_paused".into();
+        paused_timer.status = AutomationStatus::Paused;
+        let mut event_item = sample_active(None);
+        event_item.id = "aut_event".into();
+        event_item.trigger = AutomationTrigger::Event {
+            server: "git".into(),
+            event: "push".into(),
+        };
+
+        let render = |s: &State, cx: &mut rune::Cx<State>| {
+            crate::strings::with_locale("en", || {
+                layout::render(cx, |_| view(s).unwrap_or_else(col))
+            })
+        };
+
+        let mut unsupported = crate::init();
+        unsupported.status_services.automations.can_run_now = false;
+        unsupported.status_services.automations.items = vec![active_timer.clone()];
+        let mut rt = rune::Runtime::new(
+            unsupported,
+            render,
+            (360.0, 420.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("automation-run-aut_timer").is_none());
+
+        let mut supported = crate::init();
+        supported.status_services.automations.can_run_now = true;
+        supported.status_services.automations.items = vec![active_timer, paused_timer, event_item];
+        let mut rt =
+            rune::Runtime::new(supported, render, (360.0, 420.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("automation-run-aut_timer").is_some());
+        assert!(rt.find("automation-run-aut_paused").is_none());
+        assert!(rt.find("automation-run-aut_event").is_none());
     }
 }

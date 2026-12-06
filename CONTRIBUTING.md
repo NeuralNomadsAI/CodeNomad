@@ -10,7 +10,7 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 - **Platform build tools**: `nasm` on x86_64 desktop and Linux; Linux also needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
 - **Node.js** from [`.node-version`](.node-version) and npm for generator scripts, bundling, bundled OpenCode plugin builds, and public help checks.
 - **Git** available in the backend's `PATH`.
-- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.4.3`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
+- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.4.5`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
 
 ## Quick Start
 
@@ -142,7 +142,7 @@ Then open a pull request on GitHub targeting `dev`.
 
 ### OpenCode V2 Boundaries
 
-- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.3`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/server/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.5`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/server/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. CodeNomad owns no private daemon port, database, registration, or PID and leaves the daemon running on backend shutdown.
 - WSL requires Windows localhost forwarding and runs the Linux CLI lifecycle inside the distribution; never inspect or signal Linux PIDs from Windows.

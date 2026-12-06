@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, type Accessor, type JSXElement } from "solid-js"
 import type { PermissionRequest } from "../../types/permission"
-import { getPermissionDisplayTitle, getPermissionKind } from "../../types/permission"
+import { canSavePermissionApproval, getPermissionDisplayTitle, getPermissionKind } from "../../types/permission"
 import { getPermissionSessionId } from "../../types/permission"
 import { useI18n } from "../../lib/i18n"
 import { PERMISSION_REJECT_REASON_MAX_LENGTH } from "./permission-constants"
@@ -119,14 +119,16 @@ export function PermissionToolBlock(props: PermissionToolBlockProps) {
                 >
                   {t("toolCall.permission.actions.allowOnce")}
                 </button>
-                <button
-                  type="button"
-                  class="tool-call-permission-button"
-                  disabled={props.submitting() || approvalBlocked()}
-                  onClick={() => respond("always")}
-                >
-                  {t("toolCall.permission.actions.alwaysAllow")}
-                </button>
+                <Show when={canSavePermissionApproval(permission())}>
+                  <button
+                    type="button"
+                    class="tool-call-permission-button"
+                    disabled={props.submitting() || approvalBlocked()}
+                    onClick={() => respond("always")}
+                  >
+                    {t("toolCall.permission.actions.alwaysAllow")}
+                  </button>
+                </Show>
                 <button type="button" class="tool-call-permission-button" disabled={props.submitting()} onClick={confirmReject}>
                   {t("toolCall.permission.actions.deny")}
                 </button>

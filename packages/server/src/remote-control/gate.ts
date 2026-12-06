@@ -75,7 +75,7 @@ const SERVER_DEVICE_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ["POST", /^\/api\/workspaces\/[^/]+\/worktrees\/[^/]+\/(?:git-stage|git-unstage|git-commit)$/],
   ["POST", /^\/api\/workspaces\/[^/]+\/sessions\/[^/]+\/worktree$/],
   ["GET", /^\/api\/workspaces\/[^/]+\/sessions\/[^/]+\/(?:permission-receipts|goal|automations)$/],
-  ["POST", /^\/api\/workspaces\/[^/]+\/sessions\/[^/]+\/automations\/[^/]+\/(?:pause|resume)$/],
+  ["POST", /^\/api\/workspaces\/[^/]+\/sessions\/[^/]+\/automations\/[^/]+\/(?:pause|resume|run)$/],
   ["DELETE", /^\/api\/workspaces\/[^/]+\/sessions\/[^/]+\/automations\/[^/]+$/],
   ["GET", /^\/api\/workspaces\/[^/]+\/session-media\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/],
   ["GET", /^\/api\/workspaces\/[^/]+\/session-attachment\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/],

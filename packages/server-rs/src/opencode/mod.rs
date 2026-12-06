@@ -51,6 +51,7 @@ type AcquireFlight =
 struct NativeInner {
     client: Client,
     endpoint: RwLock<Option<Arc<Endpoint>>>,
+    capabilities: RwLock<admission::Capabilities>,
     /// `None`: the bench's fixture daemon, never rediscovered.
     lifecycle: RwLock<Option<daemon::Lifecycle>>,
     config_path: RwLock<Option<PathBuf>>,
@@ -94,6 +95,7 @@ impl Native {
                 version: String::new(),
                 pid: 0,
             }))),
+            capabilities: RwLock::new(admission::Capabilities::default()),
             lifecycle: RwLock::new(None),
             config_path: RwLock::new(None),
             pinned_binary: AtomicBool::new(false),
@@ -114,6 +116,11 @@ impl Native {
             Some(Arc::new(Endpoint { url, password: "synthetic".into(), version: String::new(), pid: 0 }));
         *self.inner.validated.lock().unwrap() = Some(Instant::now());
         self.inner.retired.notify_waiters();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_capabilities(&self, capabilities: admission::Capabilities) {
+        *self.inner.capabilities.write().unwrap() = capabilities;
     }
 
     #[cfg(test)]
@@ -155,6 +162,7 @@ impl Native {
         let inner = Arc::new(NativeInner {
             client: client.clone(),
             endpoint: RwLock::new(endpoint),
+            capabilities: RwLock::new(admission::Capabilities::default()),
             lifecycle: RwLock::new(lifecycle),
             config_path: RwLock::new(None),
             pinned_binary: AtomicBool::new(false),
@@ -193,6 +201,10 @@ impl Native {
 
     pub fn can_reload(&self) -> bool {
         self.inner.lifecycle.read().unwrap().is_some()
+    }
+
+    pub fn capabilities(&self) -> admission::Capabilities {
+        *self.inner.capabilities.read().unwrap()
     }
 
     pub fn lifecycle_for(&self, binary: &str) -> Option<daemon::Lifecycle> {
@@ -246,6 +258,7 @@ impl Native {
                 let mut validated = self.inner.validated.lock().unwrap();
                 self.inner.generation.fetch_add(1, Ordering::SeqCst);
                 *endpoint = None;
+                *self.inner.capabilities.write().unwrap() = admission::Capabilities::default();
                 *validated = None;
                 *self.inner.inflight.lock().unwrap() = None;
             }
@@ -522,13 +535,15 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                     continue;
                 }
                 *endpoint = None;
+                *inner.capabilities.write().unwrap() = admission::Capabilities::default();
                 *validated = None;
             }
             inner.retired.notify_waiters();
         }
-        if let Err(err) = admission::admit(&inner.client, &found).await {
-            return if is_active_flight(inner, flight_id) { Err(err) } else { Ok(None) };
-        }
+        let capabilities = match admission::inspect(&inner.client, &found).await {
+            Ok(capabilities) => capabilities,
+            Err(err) => return if is_active_flight(inner, flight_id) { Err(err) } else { Ok(None) },
+        };
         let found = Arc::new(found);
         {
             let mut endpoint = inner.endpoint.write().unwrap();
@@ -540,6 +555,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                 continue;
             }
             *endpoint = Some(found.clone());
+            *inner.capabilities.write().unwrap() = capabilities;
             *validated = Some(Instant::now());
         }
         inner.retired.notify_waiters();

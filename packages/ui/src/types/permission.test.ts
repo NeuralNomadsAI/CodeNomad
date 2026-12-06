@@ -1,7 +1,23 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { mergePermissionRequest, type PermissionRequest } from "./permission.ts"
+import { canSavePermissionApproval, mergePermissionRequest, type PermissionRequest } from "./permission.ts"
+
+describe("canSavePermissionApproval", () => {
+  it("enables persistent approval only when save carries at least one non-empty pattern", () => {
+    const base: PermissionRequest = {
+      id: "permission-1",
+      sessionID: "session-1",
+      action: "bash",
+      resources: ["echo hi"],
+    }
+    assert.equal(canSavePermissionApproval(undefined), false)
+    assert.equal(canSavePermissionApproval(base), false)
+    assert.equal(canSavePermissionApproval({ ...base, save: [] }), false)
+    assert.equal(canSavePermissionApproval({ ...base, save: ["   "] }), false)
+    assert.equal(canSavePermissionApproval({ ...base, save: ["*"] }), true)
+  })
+})
 
 describe("mergePermissionRequest", () => {
   it("preserves native source metadata when duplicate payload omits it", () => {

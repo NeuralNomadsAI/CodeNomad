@@ -357,7 +357,7 @@ export function createSessionAutomationsStore(
           const shown = untrack(snapshots).get(stateKey)
           if (shown?.status === "ok") {
             const next = patch(shown.automations)
-            publish(stateKey, { status: "ok", automations: next })
+            publish(stateKey, { ...shown, automations: next })
             if (entry) {
               entry.overdueChecks = 0
               scheduleDueRefresh(instanceId, sessionId, entry, next)

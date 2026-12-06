@@ -2,6 +2,7 @@
 //! - `GET /api/workspaces/{id}/sessions/{session}/automations`
 //! - `POST /api/workspaces/{id}/sessions/{session}/automations/{automation}/pause`
 //! - `POST /api/workspaces/{id}/sessions/{session}/automations/{automation}/resume`
+//! - `POST /api/workspaces/{id}/sessions/{session}/automations/{automation}/run`
 //! - `DELETE /api/workspaces/{id}/sessions/{session}/automations/{automation}`
 //! Mirrors `packages/server/src/server/routes/session-automations.ts` and
 //! `packages/server/src/opencode/automation-contract.ts`.
@@ -27,6 +28,7 @@ use crate::{
 
 const READ_TIMEOUT: Duration = Duration::from_secs(8);
 const MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 1024;
 const MAX_TEXT_CHARS: usize = 64 * 1024;
@@ -474,7 +476,13 @@ pub(crate) async fn list(
     }
 
     match revalidate_owned_session(&app, &wid, &session_id, &owned, deadline).await {
-        RevalidateOutcome::Ok => no_store(Json(json!({ "status": "ok", "automations": automations })).into_response()),
+        RevalidateOutcome::Ok => {
+            let mut payload = json!({ "status": "ok", "automations": automations });
+            if app.native.capabilities().automation_run {
+                payload["canRunNow"] = json!(true);
+            }
+            no_store(Json(payload).into_response())
+        }
         RevalidateOutcome::Forbidden => {
             no_store(error(Status::FORBIDDEN, "Session does not belong to workspace").into_response())
         }
@@ -486,6 +494,7 @@ pub(crate) async fn list(
 enum Action {
     Pause,
     Resume,
+    Run,
     Delete,
 }
 
@@ -496,7 +505,7 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
                 .into_response(),
         );
     }
-    let deadline = Instant::now() + MUTATION_TIMEOUT;
+    let deadline = Instant::now() + if matches!(action, Action::Run) { RUN_TIMEOUT } else { MUTATION_TIMEOUT };
     let owned = match resolve_owned_session(&app, &wid, &session_id, deadline).await {
         ResolveOutcome::Ok(owned) => owned,
         ResolveOutcome::NotFound => {
@@ -586,6 +595,7 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
     let (method, target_path) = match action {
         Action::Pause => (Method::POST, format!("/api/experimental/automation/{automation_id}/pause")),
         Action::Resume => (Method::POST, format!("/api/experimental/automation/{automation_id}/resume")),
+        Action::Run => (Method::POST, format!("/api/experimental/automation/{automation_id}/run")),
         Action::Delete => (Method::DELETE, format!("/api/experimental/automation/{automation_id}")),
     };
     let Ok((status, body)) =
@@ -645,6 +655,17 @@ pub(crate) async fn resume(
         return no_store(crate::auth::unauthorized().into_response());
     }
     mutate(app, wid, session_id, automation_id, Action::Resume).await
+}
+
+pub(crate) async fn run(
+    State(app): State<Shared>,
+    Path((wid, session_id, automation_id)): Path<(String, String, String)>,
+    Extension(p): Extension<Principal>,
+) -> Response {
+    if p.live().is_err() {
+        return no_store(crate::auth::unauthorized().into_response());
+    }
+    mutate(app, wid, session_id, automation_id, Action::Run).await
 }
 
 pub(crate) async fn delete(
@@ -1207,5 +1228,186 @@ mod tests {
         let mut ids = deleted_ids.lock().unwrap().clone();
         ids.sort();
         assert_eq!(ids, vec!["aut_done_1", "aut_done_2"]);
+    }
+
+    #[tokio::test]
+    async fn list_advertises_can_run_now_and_run_forwards_to_upstream() {
+        use axum::routing::{get, post};
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("automations-run-now")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let wid = uuid::Uuid::new_v4();
+
+        let dir_sess = dir_str.clone();
+        let dir_list = dir_str.clone();
+        let dir_get = dir_str.clone();
+        let dir_run = dir_str.clone();
+        let router = axum::Router::new()
+            .route(
+                "/api/session/ses_a",
+                get(move || {
+                    let d = dir_sess.clone();
+                    async move {
+                        Json(json!({
+                            "data": { "id": "ses_a", "projectID": "proj_1", "location": { "directory": d } }
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/automation",
+                get(move || {
+                    let d = dir_list.clone();
+                    async move {
+                        Json(json!({
+                            "data": [{
+                                "id": "aut_active",
+                                "name": "Periodic",
+                                "projectID": "proj_1",
+                                "directory": d,
+                                "sessionID": "ses_a",
+                                "status": "active",
+                                "trigger": { "type": "every", "every": "5 minutes" },
+                                "tz": "UTC",
+                                "action": { "type": "shell", "command": "echo hi" },
+                                "runCount": 1,
+                                "time": { "created": 1000, "updated": 1000 }
+                            }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/automation/aut_active",
+                get(move || {
+                    let d = dir_get.clone();
+                    async move {
+                        Json(json!({
+                            "data": {
+                                "id": "aut_active",
+                                "name": "Periodic",
+                                "projectID": "proj_1",
+                                "directory": d,
+                                "sessionID": "ses_a",
+                                "status": "active",
+                                "trigger": { "type": "every", "every": "5 minutes" },
+                                "tz": "UTC",
+                                "action": { "type": "shell", "command": "echo hi" },
+                                "runCount": 1,
+                                "time": { "created": 1000, "updated": 1000 }
+                            }
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/automation/aut_active/run",
+                post(move || {
+                    let d = dir_run.clone();
+                    async move {
+                        Json(json!({
+                            "data": {
+                                "id": "aut_active",
+                                "name": "Periodic",
+                                "projectID": "proj_1",
+                                "directory": d,
+                                "sessionID": "ses_a",
+                                "status": "active",
+                                "trigger": { "type": "every", "every": "5 minutes" },
+                                "tz": "UTC",
+                                "action": { "type": "shell", "command": "echo hi" },
+                                "runCount": 2,
+                                "time": { "created": 1000, "updated": 2000 }
+                            }
+                        }))
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(addr),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: std::path::PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": dir_str }),
+            temporary: None,
+        });
+
+        let resp_off = list(
+            State(app.clone()),
+            Path((wid.to_string(), "ses_a".into())),
+            Extension(Principal(tokio_util::sync::CancellationToken::new())),
+        )
+        .await;
+        let body_off: Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_off.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(body_off["status"], "ok");
+        assert!(body_off.get("canRunNow").is_none());
+
+        app.native
+            .set_test_capabilities(crate::opencode::admission::Capabilities { reload: true, automation_run: true });
+        let resp_on = list(
+            State(app.clone()),
+            Path((wid.to_string(), "ses_a".into())),
+            Extension(Principal(tokio_util::sync::CancellationToken::new())),
+        )
+        .await;
+        let body_on: Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_on.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(body_on["canRunNow"], json!(true));
+
+        let resp_run = run(
+            State(app),
+            Path((wid.to_string(), "ses_a".into(), "aut_active".into())),
+            Extension(Principal(tokio_util::sync::CancellationToken::new())),
+        )
+        .await;
+        assert_eq!(resp_run.status(), Status::OK);
+        let body_run: Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_run.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        server.abort();
+        assert_eq!(body_run["status"], "ok");
+        assert_eq!(body_run["automation"]["runCount"], 2);
     }
 }

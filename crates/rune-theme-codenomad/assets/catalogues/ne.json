@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "स्वचालन मेटाउनुहोस्",
   "instanceShell.automations.actions.pause": "स्वचालन रोक्नुहोस्",
   "instanceShell.automations.actions.resume": "स्वचालन पुनः सुरु गर्नुहोस्",
+  "instanceShell.automations.actions.runNow": "अहिले चलाउनुहोस्",
   "instanceShell.automations.delete.message": "\"{name}\" मेटाउने?",
   "instanceShell.automations.delete.title": "स्वचालन मेटाउनुहोस्",
   "instanceShell.automations.detail.action.code": "कोड",
