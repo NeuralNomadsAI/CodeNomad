@@ -1,4 +1,4 @@
-import { DESIGN_AGENT_ID } from "./content"
+const DESIGN_AGENT_ID = "design"
 
 export type DesignAgentStatus =
   | { designAgent: "absent" | "user"; contentVersion: null }

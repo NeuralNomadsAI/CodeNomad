@@ -57,7 +57,7 @@
 | `session.images.prompts` (דורשת `session.images.read`) | קריאת ההנחיה והמודל של כל תמונה שנוצרה בשיחת Design של הפרויקט. |
 | `composer.prefill` | הוספת טקסט לשדה הקלט של השיחה המוצגת. אף פעם אינה שולחת הודעה. |
 | `images.conversation` | פתיחה או התחלה של שיחת Design של פרויקט זה. |
-| `opencode.designAgent` | מוסיפה ל-OpenCode את סוכן Design של CodeNomad ואת מיומנויות התמונה שלו כל עוד הרחבה זו מופעלת. |
+| `opencode.agents` | מוסיפה ל-OpenCode את הסוכנים והמיומנויות שההרחבה כוללת, כמו סוכן Design ומיומנויות התמונה שלו, כל עוד היא מופעלת. |
 | `panel.preferences` | זכירת ההגדרות הייחודיות של לוח זה. |
 | `panel.notes` | שמירת הערה אחת לכל שיחה בפרויקט זה, הצגת ההערות ומחיקתן ופתיחת השיחות שלהן. הסרת ההרחבה מוחקת את ההערות. |
 | `repository.workItems.read` | קריאת שם המאגר של הפרויקט הזה וה-issues וה-pull requests שלו ב-GitHub, ב-GitLab או ב-Gitea/Forgejo (דרך gh, glab או tea המחוברים שלך, או באופן אנונימי במאגרים ציבוריים), ופתיחתם בדפדפן. |
@@ -105,6 +105,6 @@
 
 ### שימוש בסוכן Design בלי CodeNomad {#design-without-codenomad}
 
-סוכן Design והמיומנויות שלו הם קובצי OpenCode רגילים. כדי להשתמש בהם ב-TUI של OpenCode או בלקוח אחר בלי CodeNomad, העתיקו את תוכן [תיקיית התוכן של Design](../../../packages/server/src/opencode/design/opencode/) לתיקייה `.opencode/` של פרויקט או לתיקיית התצורה הגלובלית של OpenCode (`~/.config/opencode/`), יחד עם `NOTICE.md` והרישיון. לאחר מכן בחרו בסוכן **design**; הוא טוען את המיומנויות שלו לפי שמן, וסוכנים אחרים משתמשים בהן רק כשאתם נוקבים בשמן.
+סוכן Design והמיומנויות שלו הם קובצי OpenCode רגילים. כדי להשתמש בהם ב-TUI של OpenCode או בלקוח אחר בלי CodeNomad, העתיקו את תוכן [תיקיית התוכן של Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) לתיקייה `.opencode/` של פרויקט או לתיקיית התצורה הגלובלית של OpenCode (`~/.config/opencode/`), יחד עם `NOTICE.md` והרישיון. לאחר מכן בחרו בסוכן **design**; הוא טוען את המיומנויות שלו לפי שמן, וסוכנים אחרים משתמשים בהן רק כשאתם נוקבים בשמן.
 
 סוכן Design והמיומנויות שלו מעבדים חומר מ-[Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) ומ-[taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT); `NOTICE.md` מפרט כל קובץ שעובד. הרחבת Design עושה שימוש חוזר בקוד מהרחבת MCP Assets (MIT).

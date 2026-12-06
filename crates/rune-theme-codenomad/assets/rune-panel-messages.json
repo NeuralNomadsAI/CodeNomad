@@ -14,7 +14,8 @@
     "panelExtensions.zip.invalid": "Select a valid extension ZIP.",
     "panelExtensions.zip.manifest": "Correct the ZIP’s manifest.json.",
     "panelExtensions.zip.readFailed": "Cannot read the ZIP. Select it again.",
-    "panelExtensions.zip.tooLarge": "ZIP exceeds package limits."
+    "panelExtensions.zip.tooLarge": "ZIP exceeds package limits.",
+    "panelExtensions.api4.opencode.agents": "Adds the OpenCode agents and skills this extension carries, such as the Design agent and its image skills, while it is enabled."
   },
   "fr": {
     "instanceShell.automations.actions.clearDone": "Supprimer les automations terminées",
@@ -31,7 +32,8 @@
     "panelExtensions.zip.invalid": "Sélectionnez un ZIP d’extension valide.",
     "panelExtensions.zip.manifest": "Corrigez le fichier manifest.json du ZIP.",
     "panelExtensions.zip.readFailed": "Impossible de lire le ZIP. Sélectionnez-le à nouveau.",
-    "panelExtensions.zip.tooLarge": "Le ZIP dépasse les limites du paquet."
+    "panelExtensions.zip.tooLarge": "Le ZIP dépasse les limites du paquet.",
+    "panelExtensions.api4.opencode.agents": "Ajoute à OpenCode les agents et compétences que porte cette extension, comme l’agent Design et ses compétences d’image, tant qu’elle est activée."
   },
   "de": {
     "instanceShell.automations.actions.clearDone": "Alle erledigten Automationen löschen",
@@ -48,7 +50,8 @@
     "panelExtensions.zip.invalid": "Eine gültige Erweiterungs-ZIP-Datei auswählen.",
     "panelExtensions.zip.manifest": "Die Datei manifest.json im ZIP korrigieren.",
     "panelExtensions.zip.readFailed": "ZIP nicht lesbar. Datei erneut auswählen.",
-    "panelExtensions.zip.tooLarge": "ZIP überschreitet die Paketlimits."
+    "panelExtensions.zip.tooLarge": "ZIP überschreitet die Paketlimits.",
+    "panelExtensions.api4.opencode.agents": "Fügt OpenCode die Agenten und Skills dieser Erweiterung hinzu, etwa den Design-Agenten und seine Bild-Skills, solange sie aktiviert ist."
   },
   "es": {
     "instanceShell.automations.actions.clearDone": "Eliminar todas las automatizaciones terminadas",
@@ -65,7 +68,8 @@
     "panelExtensions.zip.invalid": "Selecciona un ZIP de extensión válido.",
     "panelExtensions.zip.manifest": "Corrige el archivo manifest.json del ZIP.",
     "panelExtensions.zip.readFailed": "No se puede leer el ZIP. Vuelve a seleccionarlo.",
-    "panelExtensions.zip.tooLarge": "El ZIP supera los límites del paquete."
+    "panelExtensions.zip.tooLarge": "El ZIP supera los límites del paquete.",
+    "panelExtensions.api4.opencode.agents": "Añade a OpenCode los agentes y habilidades que incluye esta extensión, como el agente Design y sus habilidades de imagen, mientras esté activada."
   },
   "he": {
     "instanceShell.automations.actions.clearDone": "מחק את כל האוטומציות שהושלמו",
@@ -82,7 +86,8 @@
     "panelExtensions.zip.invalid": "יש לבחור קובץ ZIP תקין של הרחבה.",
     "panelExtensions.zip.manifest": "יש לתקן את הקובץ manifest.json בתוך ה־ZIP.",
     "panelExtensions.zip.readFailed": "אי אפשר לקרוא את קובץ ה־ZIP. יש לבחור אותו שוב.",
-    "panelExtensions.zip.tooLarge": "קובץ ה־ZIP חורג ממגבלות החבילה."
+    "panelExtensions.zip.tooLarge": "קובץ ה־ZIP חורג ממגבלות החבילה.",
+    "panelExtensions.api4.opencode.agents": "מוסיפה ל-OpenCode את הסוכנים והמיומנויות שההרחבה כוללת, כמו סוכן Design ומיומנויות התמונה שלו, כל עוד היא מופעלת."
   },
   "ja": {
     "instanceShell.automations.actions.clearDone": "完了したオートメーションをすべて削除",
@@ -99,7 +104,8 @@
     "panelExtensions.zip.invalid": "有効な拡張機能の ZIP ファイルを選択してください。",
     "panelExtensions.zip.manifest": "ZIP 内の manifest.json を修正してください。",
     "panelExtensions.zip.readFailed": "ZIP を読み込めません。選び直してください。",
-    "panelExtensions.zip.tooLarge": "ZIP がパッケージの上限を超えています。"
+    "panelExtensions.zip.tooLarge": "ZIP がパッケージの上限を超えています。",
+    "panelExtensions.api4.opencode.agents": "この拡張機能が有効な間、同梱の OpenCode エージェントとスキル（Design エージェントとその画像スキルなど）を OpenCode に追加します。"
   },
   "ne": {
     "instanceShell.automations.actions.clearDone": "सबै समाप्त स्वचालनहरू मेटाउनुहोस्",
@@ -116,7 +122,8 @@
     "panelExtensions.zip.invalid": "मान्य विस्तार ZIP छान्नुहोस्।",
     "panelExtensions.zip.manifest": "ZIP भित्रको manifest.json सच्याउनुहोस्।",
     "panelExtensions.zip.readFailed": "ZIP पढ्न सकिएन। फेरि छान्नुहोस्।",
-    "panelExtensions.zip.tooLarge": "ZIP प्याकेजको सीमाभन्दा ठूलो छ।"
+    "panelExtensions.zip.tooLarge": "ZIP प्याकेजको सीमाभन्दा ठूलो छ।",
+    "panelExtensions.api4.opencode.agents": "यो विस्तार सक्षम रहेसम्म यसले बोकेका OpenCode agent र skill हरू, जस्तै Design agent र यसका छवि skill हरू, OpenCode मा थप्छ।"
   },
   "ru": {
     "instanceShell.automations.actions.clearDone": "Удалить все завершённые автоматизации",
@@ -133,7 +140,8 @@
     "panelExtensions.zip.invalid": "Выберите корректный ZIP расширения.",
     "panelExtensions.zip.manifest": "Исправьте файл manifest.json в ZIP.",
     "panelExtensions.zip.readFailed": "Не удалось прочитать ZIP. Выберите его снова.",
-    "panelExtensions.zip.tooLarge": "ZIP превышает ограничения пакета."
+    "panelExtensions.zip.tooLarge": "ZIP превышает ограничения пакета.",
+    "panelExtensions.api4.opencode.agents": "Добавляет в OpenCode агентов и навыки, которые несёт это расширение, например агент Design и его навыки работы с изображениями, пока оно включено."
   },
   "tr": {
     "instanceShell.automations.actions.clearDone": "Tamamlanan tüm otomasyonları sil",
@@ -150,7 +158,8 @@
     "panelExtensions.zip.invalid": "Geçerli bir eklenti ZIP dosyası seçin.",
     "panelExtensions.zip.manifest": "ZIP içindeki manifest.json dosyasını düzeltin.",
     "panelExtensions.zip.readFailed": "ZIP okunamadı. Dosyayı yeniden seçin.",
-    "panelExtensions.zip.tooLarge": "ZIP, paket sınırlarını aşıyor."
+    "panelExtensions.zip.tooLarge": "ZIP, paket sınırlarını aşıyor.",
+    "panelExtensions.api4.opencode.agents": "Bu uzantı etkinken taşıdığı OpenCode ajanlarını ve becerilerini, örneğin Design ajanını ve görsel becerilerini, OpenCode'a ekler."
   },
   "zh-Hans": {
     "instanceShell.automations.actions.clearDone": "删除所有已完成的自动化",
@@ -167,6 +176,7 @@
     "panelExtensions.zip.invalid": "请选择有效的扩展 ZIP 文件。",
     "panelExtensions.zip.manifest": "请修正 ZIP 中的 manifest.json。",
     "panelExtensions.zip.readFailed": "无法读取 ZIP。请重新选择。",
-    "panelExtensions.zip.tooLarge": "ZIP 超出扩展包大小限制。"
+    "panelExtensions.zip.tooLarge": "ZIP 超出扩展包大小限制。",
+    "panelExtensions.api4.opencode.agents": "在此扩展启用期间，将其附带的 OpenCode 智能体和技能（如 Design 智能体及其图像技能）添加到 OpenCode。"
   }
 }

@@ -1,12 +1,11 @@
 import plugin from "./plugin"
-import { followPresence, observeDesignRequest, PRESENCE_INTERVAL_MS } from "./presence"
+import { followPresence, observeAgentsRequest, PRESENCE_INTERVAL_MS } from "./presence"
 import { Plugin } from "@opencode/plugin/effect"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Context, Effect, Exit, Predicate, Scope } from "effect"
 import { fileURLToPath } from "node:url"
 import { registerPendingSnapshot } from "./pending-snapshot"
-import { loadDesignContent } from "../design/content"
-import { registerDesign } from "../design/register"
+import { registerExtensionAgents } from "../extension-agents"
 import { registerPluginPackageVersions } from "../plugin-package-versions"
 
 // The bundled factory is wrapped by a tiny auto-discovered native entry.
@@ -16,8 +15,8 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]) {
     id: plugin.id,
     effect: (ctx) => Effect.gen(function* () {
       // At load, never from presence: a late registration would bypass the user's
-      // permissions and override their own agent or skills.
-      yield* registerDesign(ctx, observeDesignRequest(presenceDirectory), loadDesignContent,
+      // permissions and override their own agents or skills.
+      yield* registerExtensionAgents(ctx, observeAgentsRequest(presenceDirectory),
         fileURLToPath(import.meta.url), PRESENCE_INTERVAL_MS)
       const context = yield* Effect.context<Scope.Scope>()
       // The published Promise adapter preserves all existing setup/cleanup and RPC semantics.

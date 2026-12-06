@@ -57,7 +57,7 @@ Every replacement revokes activation across all projects, even if the permission
 | `session.images.prompts` (needs `session.images.read`) | Read the prompt and model of each image generated in the project's Design conversation. |
 | `composer.prefill` | Add text to the message box of the displayed conversation. It never sends a message. |
 | `images.conversation` | Open or start this project's Design conversation. |
-| `opencode.designAgent` | Adds CodeNomad's Design agent and its image skills to OpenCode while this extension is enabled. |
+| `opencode.agents` | Adds the OpenCode agents and skills this extension carries, such as the Design agent and its image skills, while it is enabled. |
 | `panel.preferences` | Remember this panel's own settings. |
 | `panel.notes` | Keep one note per conversation of this project, list and delete them, and open their conversations. Removing the extension deletes the notes. |
 | `repository.workItems.read` | Read this project's repository name and its issues and pull requests on GitHub, GitLab or Gitea/Forgejo (through your signed-in gh, glab or tea, or anonymously for public repositories), and open them in your browser. |
@@ -105,6 +105,6 @@ In the Design conversation, **Start from** (a recipe such as an app icon or a lo
 
 ### Use the Design agent without CodeNomad {#design-without-codenomad}
 
-The Design agent and skills are ordinary OpenCode files. To use them in the OpenCode TUI or another client without CodeNomad, copy the contents of the [Design content folder](../../../packages/server/src/opencode/design/opencode/) into a project's `.opencode/` folder or your global OpenCode configuration folder (`~/.config/opencode/`), keeping `NOTICE.md` and the licence beside them. Then select the **design** agent; it loads its skills by name, and other agents use them only when you name them.
+The Design agent and skills are ordinary OpenCode files. To use them in the OpenCode TUI or another client without CodeNomad, copy the contents of the [Design content folder](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) into a project's `.opencode/` folder or your global OpenCode configuration folder (`~/.config/opencode/`), keeping `NOTICE.md` and the licence beside them. Then select the **design** agent; it loads its skills by name, and other agents use them only when you name them.
 
 The Design agent and skills adapt material from [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) and [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT); `NOTICE.md` lists each adapted file. The Design extension reuses code from the MCP Assets extension (MIT).

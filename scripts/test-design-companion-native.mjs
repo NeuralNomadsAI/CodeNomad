@@ -27,7 +27,6 @@ import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 const load = file => tsImport(`../packages/server/src/${file}`, import.meta.url)
 const { DesktopPluginLifecycle, prepareDesktopPluginPresence } = await load("opencode/desktop-plugin-lifecycle.ts")
 const { resolveDesktopPluginPaths } = await load("opencode/desktop-plugin-paths.ts")
-const { designLeaseContent } = await load("opencode/design/activation.ts")
 const { locationRequestOptions } = await load("opencode/compatibility/location.ts")
 const { imagesResultSchema } = await load("opencode/session-pruning/assets-gallery-contract.ts")
 
@@ -220,13 +219,14 @@ try {
   results.models = await models()
   assert(results.models.every(ref => /^(fixture|fiximg)\//.test(ref)), `only fixture models are discovered: ${results.models}`)
   assert.deepEqual(await models("image"), ["fiximg/image"])
-  await lifecycle.setLeaseContent(designLeaseContent(true))
+  // A stand-in Design agent, as an enabled extension's lease carries it: the gallery is under test, not its prompt.
+await lifecycle.setLeaseContent(JSON.stringify({ version: 1, opencode: { "agents/design.md": "---\ndescription: Fixture Design agent\n---\nFixture." } }))
   await prepareDesktopPluginPresence(await resolveDesktopPluginPaths({ client, assertCurrent() {} }, { kind: "host", platform: process.platform, binary: "fixture" }),
     () => {}, { pruning: lifecycle })
   await until("Design agent and gallery RPC", async () => (await client.agent.list({ location })).data.some(agent => agent.id === "design")
     && await rpc("imagesConversation", { mode: "lookup" }).then(answer => answer.status === "absent", () => false))
 
-  const opened = await rpc("imagesConversation", { mode: "open", title: "Images", agent: "design", model: { providerID: "fixture", id: "vision" } })
+  const opened = await rpc("imagesConversation", { mode: "open", title: "Design", agent: "design", model: { providerID: "fixture", id: "vision" } })
   assert.equal(opened.created, true, JSON.stringify(opened))
   const sessionID = opened.sessionID
   const messages = async () => {

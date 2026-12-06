@@ -57,7 +57,7 @@
 | `session.images.prompts`（`session.images.read` が必要） | プロジェクトの「Design」会話で生成された各画像のプロンプトとモデルを読み取ります。 |
 | `composer.prefill` | 表示中の会話の入力欄にテキストを追加します。メッセージを送信することはありません。 |
 | `images.conversation` | このプロジェクトの「Design」会話を開くか開始します。 |
-| `opencode.designAgent` | この拡張機能が有効な間、CodeNomad の Design エージェントとその画像スキルを OpenCode に追加します。 |
+| `opencode.agents` | この拡張機能が有効な間、同梱の OpenCode エージェントとスキル（Design エージェントとその画像スキルなど）を OpenCode に追加します。 |
 | `panel.preferences` | このパネル独自の設定を記憶します。 |
 | `panel.notes` | このプロジェクトの会話ごとにメモを 1 件保存し、一覧表示や削除をして、その会話を開きます。拡張機能を削除するとメモも削除されます。 |
 | `repository.workItems.read` | このプロジェクトのリポジトリ名と、GitHub・GitLab・Gitea/Forgejo 上の issue と pull request を読み取り(サインイン済みの gh・glab・tea 経由、または公開リポジトリでは匿名で)、ブラウザーで開きます。 |
@@ -105,6 +105,6 @@
 
 ### CodeNomad なしで Design エージェントを使う {#design-without-codenomad}
 
-Design エージェントとスキルは通常の OpenCode ファイルです。CodeNomad なしで OpenCode の TUI や他のクライアントから使うには、[Design コンテンツフォルダー](../../../packages/server/src/opencode/design/opencode/) の中身を、プロジェクトの `.opencode/` フォルダーかグローバルな OpenCode 設定フォルダー（`~/.config/opencode/`）にコピーし、`NOTICE.md` とライセンスも一緒に置いてください。その後 **design** エージェントを選びます。このエージェントはスキルを名前で読み込み、他のエージェントは名前を指定したときだけそれらのスキルを使います。
+Design エージェントとスキルは通常の OpenCode ファイルです。CodeNomad なしで OpenCode の TUI や他のクライアントから使うには、[Design コンテンツフォルダー](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) の中身を、プロジェクトの `.opencode/` フォルダーかグローバルな OpenCode 設定フォルダー（`~/.config/opencode/`）にコピーし、`NOTICE.md` とライセンスも一緒に置いてください。その後 **design** エージェントを選びます。このエージェントはスキルを名前で読み込み、他のエージェントは名前を指定したときだけそれらのスキルを使います。
 
 Design エージェントとスキルは [Open Design](https://github.com/nexu-io/open-design)（Apache-2.0）と [taste-skill](https://github.com/Leonxlnx/taste-skill)（MIT）の素材を翻案しています。翻案した各ファイルは `NOTICE.md` に記載されています。Design 拡張機能は MCP Assets 拡張機能のコード（MIT）を再利用しています。

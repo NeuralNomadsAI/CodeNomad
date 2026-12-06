@@ -8,10 +8,11 @@
 //! retained for that root is reused (one backend lease per namespace), a new
 //! root gets its own installation. A failed attempt is retried by the next
 //! connection only; each distinct failure is logged once until a success.
-//! Leases carry this backend's requests (`lease-request.ts`): Design in
-//! session-pruning leases (rewritten on each extension-store change), agent
-//! memory in memory leases; rewritten only when they change and otherwise
-//! renewed every two seconds.
+//! Leases carry this backend's requests: the agents and skills of its enabled
+//! panel scripts in session-pruning leases (`extension-agents.ts`, rewritten on
+//! each panel-script store change), agent memory in memory leases
+//! (`lease-request.ts`); rewritten only when they change and otherwise renewed
+//! every two seconds.
 
 use crate::{App, Shared, extensions::provision, extensions::readiness::Owner};
 use serde_json::{Value, json};
@@ -145,20 +146,20 @@ async fn prepare_inner(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) 
     connection_at(app, Some(endpoint), &features, stop.as_ref()).await;
 }
 
-/// This backend's Design request (`designRequestRefresher`): derived from the
-/// extension store at start and again on every store change, never polled.
-static DESIGN: Mutex<Option<bool>> = Mutex::new(None);
-fn design_requested(app: &App) -> bool {
-    let mut design = DESIGN.lock().unwrap();
-    *design.get_or_insert_with(|| crate::extensions::requests_design(app))
+/// This backend's extension agents lease: derived from the panel-script store at
+/// start and again on every store change, never polled.
+static AGENTS: Mutex<Option<String>> = Mutex::new(None);
+fn agents_lease(app: &App) -> String {
+    let mut agents = AGENTS.lock().unwrap();
+    agents.get_or_insert_with(|| super::scripts::agents_lease(app)).clone()
 }
-/// The extension store changed: derive the request again and write it into every
-/// retained session-pruning lease now (`setLeaseContent`). Serialized, so the
-/// last change's reading wins; an unchanged request leaves the leases alone.
-pub fn refresh_design(app: &App) {
+/// The panel-script store changed: derive the lease again and write it into every
+/// retained session-pruning lease now. Serialized, so the last change's reading
+/// wins; an unchanged lease is left alone.
+pub fn refresh_agents(app: &App) {
     {
-        let mut design = DESIGN.lock().unwrap();
-        *design = Some(crate::extensions::requests_design(app));
+        let mut agents = AGENTS.lock().unwrap();
+        *agents = Some(super::scripts::agents_lease(app));
     }
     SYNC_NOW.notify_one();
 }
@@ -166,8 +167,8 @@ pub fn refresh_design(app: &App) {
 /// `lease-request.ts` content per feature for this backend.
 fn content(app: &App, feature: &str) -> String {
     match feature {
-        // Any installed, enabled panel extension declaring `opencode.designAgent`.
-        "session-pruning" => provision::lease_request("design", design_requested(app)),
+        // The agents and skills of the enabled panel scripts holding `opencode.agents`.
+        "session-pruning" => agents_lease(app),
         // `server.memoryEnabled` (absent means disabled), while the bridge the tool calls is published.
         "memory" => provision::lease_request("memory", crate::memory::lease_requested(app)),
         _ => String::new(),
