@@ -1,11 +1,7 @@
 //! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
 //! Shared by both project tabs and right-panel tabs.
-use crate::{
-    TextRole, kit,
-    layout::{self, DrawnRect},
-    tokens,
-};
-use rune::{El, Icon, Phase, ScrollPos, Tx, WheelEvent};
+use crate::{kit, layout::DrawnRect, tokens};
+use rune::{Anim, Curve, Easing, Phase, ScrollPos, Tx, WheelEvent};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -14,38 +10,59 @@ use std::{
 };
 
 pub const SCROLL_KEY: &str = "project-tabs-scroll";
-pub const DROP_INDICATOR_KEY: &str = "project-tabs-drop-indicator";
-pub const DRAG_GHOST_KEY: &str = "project-tabs-drag-ghost";
+pub const DRAGGED_TAB_OPACITY: f32 = 0.72;
+pub const DRAGGED_TAB_PAINT_ORDER: i16 = 20;
 
 const DRAG_THRESHOLD: f32 = 6.0;
 const SCROLL_EPSILON: f32 = 0.5;
 const EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
 const EDGE_AUTOSCROLL_STEP: f32 = 16.0;
-const DROP_INDICATOR_WIDTH: f32 = 2.0;
+const SIBLING_SLIDE_SECS: f32 = 0.14;
 
+pub(crate) fn sibling_slide_anim() -> Anim {
+    Curve::tween(SIBLING_SLIDE_SECS, Easing::EASE).into()
+}
+
+/// Live horizontal drag-reorder transform matching Solid's sortable tab strips:
+/// the dragged tab translates directly with the pointer (clamped inside the visible strip)
+/// while crossed siblings slide aside by the dragged tab's width to open the target gap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DragPreview {
     pub tab_id: String,
-    /// Insertion boundary in `0..=tab_count`; `None` when pointing at a no-op slot.
-    pub drop_slot: Option<usize>,
-    /// Clamped local X offset inside the tab bar for placing the out-of-flow drop indicator.
-    pub drop_indicator_left: Option<f32>,
-    /// Pointer horizontal position in window coordinates.
-    pub pointer_x: f32,
-    /// Pointer offset from the dragged tab's leading edge captured on pointer down.
-    pub grab_offset_x: f32,
-    /// Width of the dragged tab captured on pointer down.
+    pub from_index: usize,
+    /// Destination index in `0..tab_count` when hovering a reorder slot; `None` when no-op / outside.
+    pub target_index: Option<usize>,
+    /// Horizontal offset applied directly to the dragged tab.
+    pub dragged_dx: f32,
+    /// Width of the dragged tab captured on pointer down (displacement for crossed siblings).
     pub tab_width: f32,
-    /// Tab strip container `[left, width]` in window coordinates.
-    pub bar_left: f32,
-    pub bar_width: f32,
+    pub rtl: bool,
 }
 
 impl DragPreview {
-    /// Clamped local X offset inside the tab strip container for placing the floating drag ghost.
-    pub fn ghost_left(&self) -> f32 {
-        let max_left = (self.bar_width - self.tab_width).max(0.0);
-        (self.pointer_x - self.grab_offset_x - self.bar_left).clamp(0.0, max_left)
+    /// Horizontal offset (physical window X) for tab `id` at logical index `index`.
+    pub fn offset_for(&self, id: &str, index: usize) -> f32 {
+        if id == self.tab_id {
+            return self.dragged_dx;
+        }
+        let Some(target) = self.target_index else {
+            return 0.0;
+        };
+        if target > self.from_index && index > self.from_index && index <= target {
+            if self.rtl {
+                self.tab_width
+            } else {
+                -self.tab_width
+            }
+        } else if target < self.from_index && index >= target && index < self.from_index {
+            if self.rtl {
+                -self.tab_width
+            } else {
+                self.tab_width
+            }
+        } else {
+            0.0
+        }
     }
 }
 
@@ -54,7 +71,6 @@ struct ActiveDrag {
     tab_id: String,
     activated: bool,
     drop_slot: Option<usize>,
-    drop_indicator_left: Option<f32>,
     grab_offset_x: f32,
     pointer: [f32; 2],
     tab_width: f32,
@@ -177,23 +193,46 @@ impl TabStripState {
             .retain(|key, _| ids.contains(&key.as_str()));
     }
 
-    pub fn drag_preview(&self) -> Option<DragPreview> {
-        let active = self.drag.as_ref()?;
-        let bar = self.bar_rect.get();
-        active.activated.then(|| DragPreview {
-            tab_id: active.tab_id.clone(),
-            drop_slot: active.drop_slot,
-            drop_indicator_left: active.drop_indicator_left,
-            pointer_x: active.pointer[0],
-            grab_offset_x: active.grab_offset_x,
-            tab_width: active.tab_width,
-            bar_left: bar[0],
-            bar_width: bar[2],
-        })
+    /// Computes each tab's un-offset `[left, width]` in window coordinates from `content_rect`
+    /// plus measured widths, keeping hit-testing and drag offsets immune to in-flight sibling
+    /// animations and synced with mid-drag scrolling in both LTR and RTL.
+    fn base_tab_spans(&self, tab_ids: &[String], rtl: bool) -> Vec<(usize, f32, f32)> {
+        let rects = self.tab_rects.borrow();
+        let widths: Vec<(usize, f32)> = tab_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, id)| {
+                let w = rects.get(id).map(DrawnRect::get)?[2];
+                (w > 0.0).then_some((idx, w))
+            })
+            .collect();
+        if widths.is_empty() {
+            return Vec::new();
+        }
+        let ct = self.content_rect.get();
+        let origin_x = if ct[2] > 0.0 {
+            ct[0]
+        } else {
+            widths
+                .iter()
+                .filter_map(|&(idx, _)| rects.get(&tab_ids[idx]).map(|r| r.get()[0]))
+                .reduce(f32::min)
+                .unwrap_or(0.0)
+        };
+        let total_w: f32 = widths.iter().map(|(_, w)| *w).sum();
+        let mut cursor = 0.0;
+        let mut out = Vec::with_capacity(widths.len());
+        for (idx, w) in widths {
+            let local_x = if rtl { total_w - cursor - w } else { cursor };
+            out.push((idx, origin_x + local_x, w));
+            cursor += w;
+        }
+        out
     }
 
-    /// Re-evaluates the drag preview against the latest laid-out tab rects (including after any
-    /// edge auto-scroll) using the exact same hit-test geometry that `Phase::Up` commits.
+    /// Re-evaluates the drag preview against the latest base tab layout (including after any
+    /// edge auto-scroll or wheel scroll) using the exact same hit-test geometry that `Phase::Up`
+    /// commits.
     pub fn drag_preview_for(&self, tab_ids: &[String], rtl: bool) -> Option<DragPreview> {
         // Any trailing synchronous click from the previous pointer-up has already fired before the
         // next render; clear stale suppression so later keyboard activations are never swallowed.
@@ -202,19 +241,38 @@ impl TabStripState {
         if !active.activated {
             return None;
         }
-        let bar = self.bar_rect.get();
+        let from_index = tab_ids.iter().position(|id| id == &active.tab_id)?;
+        let spans = self.base_tab_spans(tab_ids, rtl);
+        let base_left = spans
+            .iter()
+            .find(|(idx, _, _)| *idx == from_index)
+            .map(|(_, x, _)| *x)?;
         let drop_slot = self.resolve_drop_slot(&active.tab_id, active.pointer, tab_ids, rtl);
-        let drop_indicator_left =
-            drop_slot.and_then(|slot| self.compute_drop_indicator_left(slot, tab_ids, rtl));
+        let target_index = drop_slot.map(|slot| if slot > from_index { slot - 1 } else { slot });
+        let ct = self.content_rect.get();
+        let vp = self.viewport_rect.get();
+        let (strip_min, strip_max) = if ct[2] > 0.0 && vp[2] > 0.0 {
+            let left = ct[0].max(vp[0]);
+            let right = (ct[0] + ct[2]).min(vp[0] + vp[2]);
+            (left, (right - active.tab_width).max(left))
+        } else if ct[2] > 0.0 {
+            (ct[0], (ct[0] + ct[2] - active.tab_width).max(ct[0]))
+        } else if vp[2] > 0.0 {
+            (vp[0], (vp[0] + vp[2] - active.tab_width).max(vp[0]))
+        } else {
+            (
+                active.pointer[0] - active.grab_offset_x,
+                active.pointer[0] - active.grab_offset_x,
+            )
+        };
+        let clamped_left = (active.pointer[0] - active.grab_offset_x).clamp(strip_min, strip_max);
         Some(DragPreview {
             tab_id: active.tab_id.clone(),
-            drop_slot,
-            drop_indicator_left,
-            pointer_x: active.pointer[0],
-            grab_offset_x: active.grab_offset_x,
+            from_index,
+            target_index,
+            dragged_dx: clamped_left - base_left,
             tab_width: active.tab_width,
-            bar_left: bar[0],
-            bar_width: bar[2],
+            rtl,
         })
     }
 
@@ -278,9 +336,8 @@ impl TabStripState {
         let changed = self.sync_scroll(Some(tx));
         if self.drag.as_ref().is_some_and(|d| d.activated) {
             // Continue edge auto-scrolling while the pointer stays near an overflow edge, and
-            // re-run view so drag_preview_for recomputes against fresh post-scroll tab rects.
+            // re-run view so drag_preview_for recomputes against fresh post-scroll base positions.
             let _ = self.step_edge_autoscroll(rtl, tx);
-            tx.instant();
             return true;
         }
         changed
@@ -330,7 +387,6 @@ impl TabStripState {
         }
         self.live_scroll.set(pos);
         self.known_offset = next;
-        tx.instant();
         tx.wake_after(std::time::Duration::from_millis(16));
         true
     }
@@ -382,7 +438,6 @@ impl TabStripState {
             self.live_scroll.set(pos);
             self.known_offset = next;
             if self.drag.as_ref().is_some_and(|d| d.activated) {
-                tx.instant();
                 tx.wake_after(std::time::Duration::ZERO);
             }
         }
@@ -429,7 +484,6 @@ impl TabStripState {
                     tab_id: tab_id.to_owned(),
                     activated: false,
                     drop_slot: None,
-                    drop_indicator_left: None,
                     grab_offset_x,
                     pointer: point,
                     tab_width,
@@ -461,24 +515,15 @@ impl TabStripState {
                 }
 
                 let prev_slot = active.drop_slot;
-                let prev_indicator = active.drop_indicator_left;
                 let prev_pointer = active.pointer;
                 active.pointer = point;
                 active.drop_slot = self.resolve_drop_slot(&active.tab_id, point, tab_ids, rtl);
-                active.drop_indicator_left = active
-                    .drop_slot
-                    .and_then(|slot| self.compute_drop_indicator_left(slot, tab_ids, rtl));
                 let moved = (active.pointer[0] - prev_pointer[0]).abs() > 0.5
                     || (active.pointer[1] - prev_pointer[1]).abs() > 0.5;
-                let changed = !was_active
-                    || active.drop_slot != prev_slot
-                    || active.drop_indicator_left != prev_indicator
-                    || moved;
+                let changed = !was_active || active.drop_slot != prev_slot || moved;
                 self.drag = Some(active);
                 let auto_scrolled = self.step_edge_autoscroll(rtl, tx);
-                if changed || auto_scrolled {
-                    tx.instant();
-                } else {
+                if !(changed || auto_scrolled) {
                     tx.live_only();
                 }
                 TabDragOutcome::None
@@ -489,9 +534,7 @@ impl TabStripState {
                     return TabDragOutcome::None;
                 };
                 if drag.cancelled() {
-                    if active.activated {
-                        tx.instant();
-                    } else {
+                    if !active.activated {
                         tx.live_only();
                     }
                     return TabDragOutcome::None;
@@ -517,11 +560,8 @@ impl TabStripState {
                     tx.live_only();
                     return TabDragOutcome::None;
                 }
-                tx.instant();
-                if origin_hit {
-                    // Rune fires the trailing click handler when drag-up lands on the origin.
-                    *self.suppress_press.borrow_mut() = Some(active.tab_id.clone());
-                }
+                // Releasing an active drag must never also trigger a trailing tab-selection click.
+                *self.suppress_press.borrow_mut() = Some(active.tab_id.clone());
                 let Some(from_idx) = tab_ids.iter().position(|id| id == &active.tab_id) else {
                     return TabDragOutcome::None;
                 };
@@ -539,6 +579,8 @@ impl TabStripState {
                 let Some(target) = tab_ids.get(target_idx).cloned() else {
                     return TabDragOutcome::None;
                 };
+                // Snap the committed reorder so tabs land cleanly in their already-slid slots.
+                tx.instant();
                 TabDragOutcome::Reorder {
                     from: active.tab_id,
                     target,
@@ -569,20 +611,13 @@ impl TabStripState {
         tab_ids: &[String],
         rtl: bool,
     ) -> Option<usize> {
-        let rects = self.tab_rects.borrow();
-        let mut measured = Vec::with_capacity(tab_ids.len());
-        for (idx, id) in tab_ids.iter().enumerate() {
-            if let Some(rect) = rects.get(id).map(DrawnRect::get)
-                && rect[2] > 0.0
-            {
-                measured.push((idx, rect[0] + rect[2] * 0.5));
-            }
-        }
-        if measured.len() < 2 {
+        let spans = self.base_tab_spans(tab_ids, rtl);
+        if spans.len() < 2 {
             return None;
         }
-        let mut slot = measured[0].0;
-        for &(idx, cx) in &measured {
+        let mut slot = spans[0].0;
+        for &(idx, left, width) in &spans {
+            let cx = left + width * 0.5;
             let passed = if rtl { px < cx } else { px > cx };
             if passed {
                 slot = idx + 1;
@@ -606,46 +641,6 @@ impl TabStripState {
             && py >= rect[1]
             && py < rect[1] + rect[3]
     }
-
-    fn compute_drop_indicator_left(
-        &self,
-        slot: usize,
-        tab_ids: &[String],
-        rtl: bool,
-    ) -> Option<f32> {
-        let rects = self.tab_rects.borrow();
-        let boundary = if slot < tab_ids.len() {
-            if let Some(r) = rects
-                .get(&tab_ids[slot])
-                .map(DrawnRect::get)
-                .filter(|r| r[2] > 0.0)
-            {
-                if rtl { r[0] + r[2] } else { r[0] }
-            } else if slot > 0 {
-                let prev = rects
-                    .get(&tab_ids[slot - 1])
-                    .map(DrawnRect::get)
-                    .filter(|r| r[2] > 0.0)?;
-                if rtl { prev[0] } else { prev[0] + prev[2] }
-            } else {
-                return None;
-            }
-        } else {
-            let last = rects
-                .get(tab_ids.last()?)
-                .map(DrawnRect::get)
-                .filter(|r| r[2] > 0.0)?;
-            if rtl { last[0] } else { last[0] + last[2] }
-        };
-        let bar = self.bar_rect.get();
-        let vp = self.viewport_rect.get();
-        let host = if bar[2] > 0.0 { bar } else { vp };
-        let clip = if vp[2] > 0.0 { vp } else { host };
-        let min_x = clip[0];
-        let max_x = (clip[0] + clip[2] - DROP_INDICATOR_WIDTH).max(min_x);
-        let win_x = (boundary - DROP_INDICATOR_WIDTH * 0.5).clamp(min_x, max_x);
-        Some(win_x - host[0])
-    }
 }
 
 pub(crate) fn observe_scroll(
@@ -657,80 +652,22 @@ pub(crate) fn observe_scroll(
     }
 }
 
-/// Shared transparent overlay horizontal scrollbar drawn over overflowing tab strips without
-/// adding vertical height or capturing clicks outside the thumb.
-pub(crate) fn overlay_scrollbar_style(dark: bool) -> rune_kit::ScrollBarStyle {
+/// Dedicated top lane height for horizontal tab-strip overlay scrollbars (`--scrollbar-size`, 8 pt).
+pub(crate) fn scrollbar_lane(dark: bool) -> f32 {
+    tokens(dark).length(crate::Length::Scrollbar).px()
+}
+
+/// Shared transparent overlay horizontal scrollbar placed in the top lane directly above a tab
+/// strip of height `tab_height`, capturing drags only on the thumb itself.
+pub(crate) fn overlay_scrollbar_style(dark: bool, tab_height: f32) -> rune_kit::ScrollBarStyle {
     let k = kit(dark);
+    let lane = scrollbar_lane(dark);
     rune_kit::ScrollBarStyle::scroll_view(&k)
         .horizontal()
+        .webkit_parts(lane, 2.0, 4.0)
+        .track_offset(0.0, tab_height)
         .thumb(k.c.border_strong.alpha(0.55))
         .thumb_hover(k.c.border_strong.alpha(0.9))
-}
-
-pub(crate) fn drop_indicator(key: &'static str, height: f32, left: f32) -> El {
-    let t = tokens(layout::dark());
-    rune::el()
-        .key(key)
-        .pin(Some(left), None, None, Some(0.0))
-        .unmirrored()
-        .w(DROP_INDICATOR_WIDTH)
-        .h(height)
-        .fill(t.color("accent-primary"))
-        .inert()
-        .a11y_hidden()
-}
-
-/// Floating lifted tab preview following the pointer during horizontal tab drag.
-pub(crate) fn drag_ghost(
-    key: &'static str,
-    title: &str,
-    glyph: Option<&'static Icon>,
-    height: f32,
-    width: f32,
-    left: f32,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let font = t.text(TextRole::Body);
-    let ink = t.color("text-primary");
-    let mut content = rune::row()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .gap(t.metric("tabActive", "columnGap").px());
-    if let Some(glyph) = glyph {
-        content = content.child(
-            rune::icon(glyph, t.metric("tabGlyph", "width").px())
-                .color(ink)
-                .a11y_hidden(),
-        );
-    }
-    content = content.child(
-        rune::text(title)
-            .font(font)
-            .color(ink)
-            .truncate()
-            .shrink()
-            .min_w(0.0)
-            .dir(rune::Direction::Auto),
-    );
-    let card = rune::row()
-        .key(key)
-        .pin(Some(left), None, None, Some(0.0))
-        .unmirrored()
-        .w(width.max(48.0))
-        .h(height)
-        .px(t.metric("tabActive", "paddingLeft").px())
-        .items_center()
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("accent-primary"))
-        .border_layout()
-        .opacity(0.94)
-        .inert()
-        .a11y_hidden()
-        .child(content);
-    k.elevate(card, &k.elevation.floating)
 }
 
 fn contains([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {

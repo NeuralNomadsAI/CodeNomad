@@ -134,25 +134,75 @@ fn tap(rt: &mut Runtime<StripApp>, point: (f32, f32)) {
 }
 
 #[test]
-fn overflow_uses_overlay_scrollbar_without_arrows_or_top_margin() {
-    // 2 tabs fit comfortably in 800px: no overflow and no arrow buttons.
-    let fit = runtime(StripApp::new("en", false, 2), 800.0);
-    assert!(!fit.state.strip.has_overflow());
-    assert!(!has_key(&fit, "project-tabs-scroll-prev"));
-    assert!(!has_key(&fit, "project-tabs-scroll-next"));
-    let bar = rect(&fit, "project-tabs");
-    let tab = rect(&fit, "occurrence-tab-0");
-    assert!(
-        tab[1] <= 1.0,
-        "desktop project tabs must sit flush at top without reserved scrollbar lane (bar={bar:?}, tab={tab:?})"
-    );
+fn overflow_places_top_overlay_scrollbar_in_lane_with_matching_start_margin() {
+    let lane = crate::tokens(false).length(crate::Length::Scrollbar).px();
+    // 2 tabs fit comfortably in 800px: no overflow, no arrow buttons, and matching top + start lane.
+    for locale in ["en", "he"] {
+        let fit = runtime(StripApp::new(locale, false, 2), 800.0);
+        assert!(!fit.state.strip.has_overflow());
+        assert!(!has_key(&fit, "project-tabs-scroll-prev"));
+        assert!(!has_key(&fit, "project-tabs-scroll-next"));
+        let bar = rect(&fit, "project-tabs");
+        let tab = rect(&fit, "occurrence-tab-0");
+        assert_eq!(
+            tab[1] - bar[1],
+            lane,
+            "{locale}: desktop project tabs must reserve {lane}px top scrollbar lane (bar={bar:?}, tab={tab:?})"
+        );
+        if locale == "he" {
+            assert_eq!(
+                (bar[0] + bar[2]) - (tab[0] + tab[2]),
+                lane,
+                "RTL project tabs must reserve matching {lane}px inline-start margin (bar={bar:?}, tab={tab:?})"
+            );
+        } else {
+            assert_eq!(
+                tab[0] - bar[0],
+                lane,
+                "LTR project tabs must reserve matching {lane}px left margin (bar={bar:?}, tab={tab:?})"
+            );
+        }
+    }
 
-    // 8 tabs overflow 420px: scrollable horizontally without mounting chevron buttons.
-    let rt = runtime(StripApp::new("en", true, 8), 420.0);
+    // 8 tabs overflow 420px: overlay scrollbar sits in the top lane strictly above the tabs and
+    // dragging its thumb scrolls the strip horizontally.
+    let mut rt = runtime(StripApp::new("en", true, 8), 420.0);
     assert!(!has_key(&rt, "project-tabs-scroll-prev"));
     assert!(!has_key(&rt, "project-tabs-scroll-next"));
     assert!(rt.state.strip.has_overflow());
     assert!(rt.state.strip.scroll_max() > 50.0);
+    let bar = rect(&rt, "project-tabs");
+    let tab = rect(&rt, "occurrence-tab-0");
+    // Reveal the overlay scrollbar by hovering the strip and letting the fade settle.
+    rt.pointer_move(tab[0] + 10.0, tab[1] + 10.0);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    let track = rect(&rt, "scroll-bar");
+    let thumb = rect(&rt, "thumb");
+    assert!(
+        track[1] >= bar[1] && track[1] + track[3] <= tab[1] + 0.01,
+        "horizontal scrollbar track {track:?} must sit in the top lane above tab {tab:?}"
+    );
+    assert!(
+        thumb[3] > 0.0 && thumb[1] >= bar[1] && thumb[1] + thumb[3] <= tab[1] + 0.01,
+        "horizontal scrollbar thumb {thumb:?} must sit strictly above tab {tab:?}"
+    );
+    let tx = thumb[0] + thumb[2] * 0.5;
+    let ty = thumb[1] + thumb[3] * 0.5;
+    rt.pointer_move(tx, ty);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(tx, ty);
+    rt.pointer_move(tx + 80.0, ty);
+    rt.pointer_up(tx + 80.0, ty);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.strip.scroll_offset() > 40.0,
+        "dragging top horizontal scrollbar thumb must scroll project tabs: {}",
+        rt.state.strip.scroll_offset()
+    );
 }
 
 #[test]
@@ -192,8 +242,7 @@ fn drag_reorder_moves_left_to_right_and_right_to_left_without_breaking_click_or_
     rt.pointer_down(b.0, b.1);
     rt.pointer_move(b.0 + 3.0, b.1);
     rt.frame(1.0 / 60.0);
-    assert!(!has_key(&rt, scroll::DROP_INDICATOR_KEY));
-    assert!(!has_key(&rt, scroll::DRAG_GHOST_KEY));
+    assert!(!rt.state.strip.is_dragging());
     rt.pointer_up(b.0 + 3.0, b.1);
     rt.frame(1.0 / 60.0);
     assert_eq!(
@@ -202,34 +251,35 @@ fn drag_reorder_moves_left_to_right_and_right_to_left_without_breaking_click_or_
     );
     assert_eq!(rt.state.order(), ["tab-0", "tab-1", "tab-2"]);
 
-    // 2. Drag inactive tab-0 right past tab-2: both drop indicator and floating drag ghost mount,
-    //    order becomes [tab-1, tab-2, tab-0], and active tab stays tab-1.
-    let a = center(&rt, "t-tab-0");
+    // 2. Drag inactive tab-0 right past tab-2: the real tab-0 translates with the pointer,
+    //    siblings tab-1 and tab-2 slide left to open the target gap, order becomes
+    //    [tab-1, tab-2, tab-0], and active tab stays tab-1.
+    let r0_before = rect(&rt, "occurrence-tab-0");
+    let r1_before = rect(&rt, "occurrence-tab-1");
     let c_rect = rect(&rt, "occurrence-tab-2");
+    let a = center(&rt, "t-tab-0");
     let drop_after_c = (c_rect[0] + c_rect[2] - 4.0, a.1);
     rt.pointer_down(a.0, a.1);
     rt.pointer_move(drop_after_c.0, drop_after_c.1);
-    rt.frame(1.0 / 60.0);
-    let indicator_idx = rt
-        .elements()
-        .iter()
-        .position(|e| e.key.as_deref() == Some(scroll::DROP_INDICATOR_KEY))
-        .expect("drop indicator must mount while dragging over a valid slot");
-    let ghost_idx = rt
-        .elements()
-        .iter()
-        .position(|e| e.key.as_deref() == Some(scroll::DRAG_GHOST_KEY))
-        .expect("floating drag ghost must follow the pointer during drag");
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.strip.is_dragging());
+    let r0_drag = rect(&rt, "occurrence-tab-0");
+    let r1_drag = rect(&rt, "occurrence-tab-1");
     assert!(
-        indicator_idx > ghost_idx,
-        "drop indicator must paint above drag ghost (indicator={indicator_idx}, ghost={ghost_idx})"
+        r0_drag[0] > r0_before[0] + 60.0,
+        "dragged tab-0 must translate right with pointer (before={r0_before:?}, drag={r0_drag:?})"
+    );
+    assert!(
+        r1_drag[0] < r1_before[0] - 40.0,
+        "crossed sibling tab-1 must slide left to open target gap (before={r1_before:?}, drag={r1_drag:?})"
     );
     rt.pointer_up(drop_after_c.0, drop_after_c.1);
     for _ in 0..3 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(!has_key(&rt, scroll::DROP_INDICATOR_KEY));
-    assert!(!has_key(&rt, scroll::DRAG_GHOST_KEY));
+    assert!(!rt.state.strip.is_dragging());
     assert_eq!(rt.state.order(), ["tab-1", "tab-2", "tab-0"]);
     assert_eq!(
         rt.state.active, "tab-1",
@@ -242,25 +292,35 @@ fn drag_reorder_moves_left_to_right_and_right_to_left_without_breaking_click_or_
     let drop_before_b = (b_rect[0] + 4.0, a2.1);
     rt.pointer_down(a2.0, a2.1);
     rt.pointer_move(drop_before_b.0, drop_before_b.1);
-    rt.frame(1.0 / 60.0);
-    assert!(has_key(&rt, scroll::DROP_INDICATOR_KEY));
-    assert!(has_key(&rt, scroll::DRAG_GHOST_KEY));
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.strip.is_dragging());
+    assert!(
+        rect(&rt, "occurrence-tab-1")[0] > b_rect[0] + 40.0,
+        "dragging tab-0 left must slide tab-1 right to open slot 0"
+    );
     rt.pointer_up(drop_before_b.0, drop_before_b.1);
     for _ in 0..3 {
         rt.frame(1.0 / 60.0);
     }
     assert_eq!(rt.state.order(), ["tab-0", "tab-1", "tab-2"]);
 
-    // 4. Dragging over the trailing New Project button clears the indicator and does not reorder.
+    // 4. Dragging over the trailing New Project button clears the target slot and does not reorder.
     let before_new_drop: Vec<String> = rt.state.order().into_iter().map(str::to_owned).collect();
     let new_pt = center(&rt, "project-tabs-new");
     let first_pt = center(&rt, "t-tab-0");
     rt.pointer_down(first_pt.0, first_pt.1);
     rt.pointer_move(new_pt.0, new_pt.1);
     rt.frame(1.0 / 60.0);
-    assert!(
-        !has_key(&rt, scroll::DROP_INDICATOR_KEY),
-        "drop indicator must clear when pointer moves onto the New Project button"
+    let ids: Vec<String> = rt.state.tabs.iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(
+        rt.state
+            .strip
+            .drag_preview_for(&ids, false)
+            .and_then(|p| p.target_index),
+        None,
+        "target slot must clear when pointer moves onto the New Project button"
     );
     rt.pointer_up(new_pt.0, new_pt.1);
     for _ in 0..3 {
@@ -296,26 +356,32 @@ fn rtl_overflow_scroll_and_drag_reorder_work_in_dark_and_light() {
         // Drag-reorder in RTL: tab-0 is rightmost, tab-2 is leftmost; dragging tab-0 leftward past tab-2 moves it to end.
         let mut rtl_drag = runtime(StripApp::new("he", dark, 3), 800.0);
         let r0 = rect(&rtl_drag, "occurrence-tab-0");
+        let r1 = rect(&rtl_drag, "occurrence-tab-1");
         let r2 = rect(&rtl_drag, "occurrence-tab-2");
         assert!(r0[0] > r2[0], "RTL tab-0 must sit to the right of tab-2");
         let start = center(&rtl_drag, "t-tab-0");
         let end = (r2[0] + 4.0, start.1);
         rtl_drag.pointer_down(start.0, start.1);
         rtl_drag.pointer_move(end.0, end.1);
-        rtl_drag.frame(1.0 / 60.0);
-        assert!(has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY));
-        assert!(has_key(&rtl_drag, scroll::DRAG_GHOST_KEY));
-        let ghost_left_rect = rect(&rtl_drag, scroll::DRAG_GHOST_KEY);
-        // Move back toward the right edge and verify the RTL ghost tracks the pointer physically (not mirrored).
+        for _ in 0..12 {
+            rtl_drag.frame(1.0 / 60.0);
+        }
+        assert!(rtl_drag.state.strip.is_dragging());
+        let dragged_left_rect = rect(&rtl_drag, "occurrence-tab-0");
+        assert!(
+            rect(&rtl_drag, "occurrence-tab-1")[0] > r1[0] + 40.0,
+            "RTL crossed sibling tab-1 must slide right to fill tab-0's origin slot"
+        );
+        // Move back toward the right edge and verify the RTL dragged tab tracks the pointer physically (not mirrored).
         let right_x = r0[0] + r0[2] - 8.0;
         rtl_drag.pointer_move(right_x, start.1);
         rtl_drag.frame(1.0 / 60.0);
-        let ghost_right_rect = rect(&rtl_drag, scroll::DRAG_GHOST_KEY);
+        let dragged_right_rect = rect(&rtl_drag, "occurrence-tab-0");
         assert!(
-            ghost_right_rect[0] > ghost_left_rect[0] + 40.0,
-            "RTL drag ghost must move right when pointer moves right (left={:?}, right={:?})",
-            ghost_left_rect,
-            ghost_right_rect
+            dragged_right_rect[0] > dragged_left_rect[0] + 40.0,
+            "RTL dragged tab must move right when pointer moves right (left={:?}, right={:?})",
+            dragged_left_rect,
+            dragged_right_rect
         );
         // Return to the left drop slot and release to commit reorder.
         rtl_drag.pointer_move(end.0, end.1);
@@ -326,7 +392,7 @@ fn rtl_overflow_scroll_and_drag_reorder_work_in_dark_and_light() {
         }
         assert_eq!(rtl_drag.state.order(), ["tab-1", "tab-2", "tab-0"]);
 
-        // Dragging past a valid slot then releasing outside the tab bar clears the indicator and does not reorder.
+        // Dragging past a valid slot then releasing outside the tab bar clears the target slot and does not reorder.
         let before_abort: Vec<String> = rtl_drag
             .state
             .order()
@@ -338,13 +404,31 @@ fn rtl_overflow_scroll_and_drag_reorder_work_in_dark_and_light() {
         rtl_drag.pointer_down(a_pt.0, a_pt.1);
         rtl_drag.pointer_move(c_rect[0] + 4.0, a_pt.1);
         rtl_drag.frame(1.0 / 60.0);
-        assert!(has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY));
+        let ids: Vec<String> = rtl_drag
+            .state
+            .tabs
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert!(
+            rtl_drag
+                .state
+                .strip
+                .drag_preview_for(&ids, true)
+                .and_then(|p| p.target_index)
+                .is_some()
+        );
         // Move pointer below the tab bar into the body area.
         rtl_drag.pointer_move(c_rect[0] + 4.0, a_pt.1 + 60.0);
         rtl_drag.frame(1.0 / 60.0);
-        assert!(
-            !has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY),
-            "drop indicator must clear when pointer leaves the tab bar"
+        assert_eq!(
+            rtl_drag
+                .state
+                .strip
+                .drag_preview_for(&ids, true)
+                .and_then(|p| p.target_index),
+            None,
+            "target slot must clear when pointer leaves the tab bar"
         );
         rtl_drag.pointer_up(c_rect[0] + 4.0, a_pt.1 + 60.0);
         for _ in 0..3 {
@@ -388,25 +472,31 @@ fn keyboard_alt_shift_arrows_reorder_tabs_in_ltr_and_rtl() {
 }
 
 #[test]
-fn wheel_scroll_mid_drag_refreshes_drop_indicator_in_ltr_and_rtl() {
+fn wheel_scroll_mid_drag_refreshes_drop_target_in_ltr_and_rtl() {
     for (locale, nudge_dx) in [("en", 8.0_f32), ("he", -8.0_f32)] {
+        let rtl = locale == "he";
         let mut rt = runtime(StripApp::new(locale, true, 12), 420.0);
         assert!(
             rt.state.strip.has_overflow(),
             "{locale} strip must overflow"
         );
+        let ids: Vec<String> = rt.state.tabs.iter().map(|(id, _)| id.clone()).collect();
         let start = center(&rt, "t-tab-0");
         let hold = (start.0 + nudge_dx, start.1);
         rt.pointer_down(start.0, start.1);
         rt.pointer_move(hold.0, hold.1);
         rt.frame(1.0 / 60.0);
         assert!(
-            has_key(&rt, scroll::DRAG_GHOST_KEY),
+            rt.state.strip.is_dragging(),
             "{locale}: drag must be active after crossing threshold"
         );
-        assert!(
-            !has_key(&rt, scroll::DROP_INDICATOR_KEY),
-            "{locale}: over origin tab before wheel, drop indicator must be absent"
+        assert_eq!(
+            rt.state
+                .strip
+                .drag_preview_for(&ids, rtl)
+                .and_then(|p| p.target_index),
+            None,
+            "{locale}: over origin tab before wheel, target slot must be absent"
         );
         // Wheel-scroll the overflowing strip without moving the pointer.
         rt.wheel_event(WheelEvent::new(0.0, -240.0).at(hold.0, hold.1));
@@ -418,8 +508,12 @@ fn wheel_scroll_mid_drag_refreshes_drop_indicator_in_ltr_and_rtl() {
             "{locale}: wheel must scroll strip during drag"
         );
         assert!(
-            has_key(&rt, scroll::DROP_INDICATOR_KEY),
-            "{locale}: wheel scroll mid-drag must mount the drop indicator without pointer_move"
+            rt.state
+                .strip
+                .drag_preview_for(&ids, rtl)
+                .and_then(|p| p.target_index)
+                .is_some(),
+            "{locale}: wheel scroll mid-drag must update target slot without pointer_move"
         );
         rt.pointer_up(hold.0, hold.1);
         for _ in 0..3 {
@@ -428,7 +522,7 @@ fn wheel_scroll_mid_drag_refreshes_drop_indicator_in_ltr_and_rtl() {
         assert_ne!(
             rt.state.order()[0],
             "tab-0",
-            "{locale}: releasing after mid-drag wheel must commit the announced reorder"
+            "{locale}: releasing after mid-drag wheel must commit the reorder"
         );
     }
 }
@@ -442,6 +536,7 @@ fn holding_pointer_near_overflow_edge_keeps_autoscrolling_in_ltr_and_rtl() {
             rt.state.strip.has_overflow(),
             "{locale} strip must overflow"
         );
+        let ids: Vec<String> = rt.state.tabs.iter().map(|(id, _)| id.clone()).collect();
         let vp = rect(&rt, scroll::SCROLL_KEY);
         let start = center(&rt, "t-tab-0");
         let edge_x = if rtl {
@@ -460,9 +555,18 @@ fn holding_pointer_near_overflow_edge_keeps_autoscrolling_in_ltr_and_rtl() {
             "{locale}: holding pointer stationary at edge must keep auto-scrolling past 16pt (got {})",
             rt.state.strip.scroll_offset()
         );
+        let dragged = rect(&rt, "occurrence-tab-0");
         assert!(
-            has_key(&rt, scroll::DROP_INDICATOR_KEY),
-            "{locale}: drop indicator must remain visible after continuous edge auto-scroll"
+            dragged[0] >= vp[0] - 1.0 && dragged[0] + dragged[2] <= vp[0] + vp[2] + 1.0,
+            "{locale}: dragged tab {dragged:?} must stay pinned inside visible viewport {vp:?} during auto-scroll"
+        );
+        assert!(
+            rt.state
+                .strip
+                .drag_preview_for(&ids, rtl)
+                .and_then(|p| p.target_index)
+                .is_some(),
+            "{locale}: target slot must remain valid after continuous edge auto-scroll"
         );
         rt.pointer_up(edge_x, start.1);
         for _ in 0..3 {
