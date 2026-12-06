@@ -70,7 +70,7 @@ Dans un sous-agent, **Permissions** affiche et modifie le mode de la conversatio
 
 Une conversation bifurquée copie les règles de sa source et a son propre mode. Si CodeNomad ne peut pas vérifier quelles règles retirer, la conversation bifurquée les conserve et vous pouvez toujours envoyer des messages.
 
-Si le mode n’est pas confirmé, choisissez **Recharger les permissions**. Pour régler le mode initial, voir [Permissions des nouvelles conversations](settings.md#new-conversation-permissions).
+Si le mode n’est pas confirmé, choisissez **Recharger les permissions**. Pour régler le mode initial, voir [Permissions autonomes des nouvelles conversations](settings.md#new-conversation-permissions).
 
 ## Récupérer les demandes manquantes ou périmées {#request-recovery}
 

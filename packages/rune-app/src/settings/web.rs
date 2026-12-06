@@ -987,12 +987,13 @@ pub(super) fn view(
                     },
                     None,
                 ))
-                .child(panel.behavior.view(
-                    &s.settings.shared,
-                    false,
-                    &mut layers,
-                    |s: &mut State| &mut s.settings.web.behavior,
-                ))
+                .child(
+                    panel
+                        .behavior
+                        .view(&s.settings.shared, false, |s: &mut State| {
+                            &mut s.settings.web.behavior
+                        }),
+                )
         }
         Section::Providers => {
             let available =

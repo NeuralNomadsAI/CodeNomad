@@ -361,22 +361,18 @@ fn mobile_stacks_picker_rows_full_width_while_keeping_checkboxes_horizontal_and_
         ]
     }
 
-    // Mobile 411x914 (French): pickers stack below their labels at full width; checkboxes stay horizontal.
+    // Mobile 411x914 (French): checkboxes stay horizontal beside their labels; language picker stays horizontal.
     let mobile = fixture_runtime_locale((411.0, 914.0), true, "fr");
     let mobile_tree = mobile.accessibility_json();
     let perm_label = bounds_by_role_name(
         &mobile_tree,
         "label",
-        "Permissions des nouvelles conversations",
+        "Permissions autonomes des nouvelles conversations",
     );
-    let perm_picker = bounds_by_key(&mobile_tree, "new-conversation-permissions-trigger");
+    let perm_box = bounds_by_key(&mobile_tree, "behavior-newConversationPermissions");
     assert!(
-        perm_picker[1] >= perm_label[1] + perm_label[3] - 0.5,
-        "mobile permissions picker must stack below its label: label={perm_label:?} picker={perm_picker:?}"
-    );
-    assert!(
-        perm_picker[2] >= 350.0,
-        "mobile permissions picker must span full card width: {perm_picker:?}"
+        perm_box[0] > perm_label[0] + perm_label[2] - 1.0,
+        "mobile autonomous-permissions checkbox must remain beside its label on the right: label={perm_label:?} box={perm_box:?}"
     );
 
     let locale_label = bounds_by_role_name(&mobile_tree, "label", "Langue");
@@ -397,17 +393,17 @@ fn mobile_stacks_picker_rows_full_width_while_keeping_checkboxes_horizontal_and_
         "mobile checkbox must remain beside its label on the right: label={timeline_label:?} box={timeline_box:?}"
     );
 
-    // Desktop 1100x760 (French): pickers remain side-by-side on the same row.
+    // Desktop 1100x760 (French): checkboxes stay beside their labels on the same row.
     let desktop = fixture_runtime_locale((1100.0, 760.0), true, "fr");
     let desktop_tree = desktop.accessibility_json();
     let d_perm_label = bounds_by_role_name(
         &desktop_tree,
         "label",
-        "Permissions des nouvelles conversations",
+        "Permissions autonomes des nouvelles conversations",
     );
-    let d_perm_picker = bounds_by_key(&desktop_tree, "new-conversation-permissions-trigger");
+    let d_perm_box = bounds_by_key(&desktop_tree, "behavior-newConversationPermissions");
     assert!(
-        d_perm_picker[0] > d_perm_label[0] + d_perm_label[2],
-        "desktop permissions picker must sit to the right of its label: label={d_perm_label:?} picker={d_perm_picker:?}"
+        d_perm_box[0] > d_perm_label[0] + d_perm_label[2],
+        "desktop autonomous-permissions checkbox must sit to the right of its label: label={d_perm_label:?} box={d_perm_box:?}"
     );
 }
