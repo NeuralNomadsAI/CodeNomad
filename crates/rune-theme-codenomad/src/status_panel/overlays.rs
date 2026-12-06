@@ -354,15 +354,15 @@ pub fn info_tip<S: 'static>(
         20.0
     };
     let glyph = icon(&INFO_ICON, 12.0).key(&key).a11y_hidden();
-    let button = crate::icon_button::IconButton::toggle(&INFO_ICON, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    let button = crate::icon_button::IconButton::action(&INFO_ICON, label)
         .custom_glyph(glyph)
         .no_help()
         .description(&description)
         .size(side)
         .activate_on_space(false)
         .on_press_rc(activate.clone())
-        .build();
+        .build()
+        .expanded(open);
     let enter = layout::enter_action(activate);
     match hints {
         Some(hints) => {
