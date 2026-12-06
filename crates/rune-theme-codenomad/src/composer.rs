@@ -707,39 +707,43 @@ pub fn voice_button<S: 'static>(
     let disabled = matches!(action, VoiceButtonAction::Disabled);
     let recording = state == VoiceButtonState::Recording;
     let transcribing = state == VoiceButtonState::Transcribing;
-    let mut button = if !recording && !transcribing {
-        IconButton::<S>::action(&icons::MIC, label)
-            .key("composer-voice")
-            .help(help)
-            .size(h)
-            .icon_size(15.0)
-            .disabled(disabled)
-            .disabled_opacity(disabled_opacity())
+    let mut button = if !recording {
+        let mut builder = IconButton::<S>::action(
+            if transcribing {
+                &icons::LOADER
+            } else {
+                &icons::MIC
+            },
+            label,
+        )
+        .key("composer-voice")
+        .help(help)
+        .size(h)
+        .icon_size(15.0)
+        .disabled(disabled)
+        .disabled_opacity(disabled_opacity());
+        if transcribing {
+            builder = builder.custom_glyph(
+                rune::icon(&icons::LOADER, 15.0)
+                    .key("composer-voice-spinner")
+                    .a11y_hidden()
+                    .looping(rune::LoopSpec::rotation(1.0)),
+            );
+        }
+        builder
             .build()
             .checked(false)
             .aria_disabled(disabled)
             .motion(rune::Spring::NONE)
     } else {
-        let (fill, ink) = if recording {
-            (t.color("status-error-bg"), t.color("status-error-fg"))
-        } else {
-            (rune::Color::TRANSPARENT, t.color("text-secondary"))
-        };
-        let glyph = if transcribing {
-            rune::icon(&icons::LOADER, 15.0)
-                .key("composer-voice-spinner")
-                .color(ink)
-                .a11y_hidden()
-                .looping(rune::LoopSpec::rotation(1.0))
-        } else {
-            rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden()
-        };
+        let (fill, ink) = (t.color("status-error-bg"), t.color("status-error-fg"));
+        let glyph = rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden();
         let mut custom = el()
             .key("composer-voice")
             .role("button")
             .label(label)
             .help(help)
-            .checked(recording)
+            .checked(true)
             .disabled(disabled)
             .aria_disabled(disabled)
             .focusable(!disabled)
@@ -752,8 +756,6 @@ pub fn voice_button<S: 'static>(
             .focus_ring(1.0, -1.0, kit.c.border_focus);
         if disabled {
             custom = custom.opacity(disabled_opacity());
-        } else if !recording {
-            custom = custom.hover(t.color("surface-hover-overlay"));
         }
         custom
     };
