@@ -16,12 +16,6 @@ pub const STAR_OUTLINE: Icon = Icon {
     body: r#"<polygon fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#,
 };
 
-pub const STAR_FILLED: Icon = Icon {
-    name: "picker-star-filled",
-    view: 24.0,
-    body: r#"<polygon fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#,
-};
-
 pub const PLUG_ZAP: Icon = crate::icons::lucide_24("picker-plug-zap", crate::icons::svg::PLUG_ZAP);
 
 #[allow(clippy::too_many_arguments)]

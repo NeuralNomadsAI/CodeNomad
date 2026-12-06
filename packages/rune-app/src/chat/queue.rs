@@ -266,15 +266,8 @@ pub(super) fn available(s: &State) -> bool {
         && s.transcript_display.queue.backend.is_some()
 }
 
-fn empty_draft(s: &State) -> bool {
-    s.draft.text.is_empty()
-        && s.composer.draft.active_count(&s.draft) == 0
-        && !s.composer.attachments_missing
-        && !s.composer.device.busy()
-}
-
 pub(super) fn can_edit(s: &State) -> bool {
-    empty_draft(s) && !s.transcript_display.queue.has_saved_edit()
+    !s.composer.device.busy() && !s.transcript_display.queue.has_saved_edit()
 }
 
 pub(super) fn pending_row<'a>(s: &'a State, id: &str) -> Option<&'a QueuedPrompt> {
@@ -407,6 +400,9 @@ fn start(s: &mut State, intent: Intent) {
 }
 
 fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
+    s.composer.exit_shell_mode();
+    s.composer.draft = Default::default();
+    s.composer.attachments_missing = false;
     s.draft.replace_text(text);
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);
@@ -608,7 +604,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .reading_mut()
                         .note_queue_layout_change(replay_replacement);
                     s.revision += 1;
-                    if !job_suspended && !s.screen.is_launcher() && empty_draft(s) {
+                    if !job_suspended && !s.screen.is_launcher() && !s.composer.device.busy() {
                         s.transcript_display.queue.saved_edit = None;
                         restore_draft(s, &text, tx);
                     } else {
@@ -754,9 +750,9 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
             .child(
                 layout::button_tx(
                     t("promptQueue.actions.edit"),
-                    !empty_draft(s),
+                    s.composer.device.busy(),
                     screen::action_tx(&s.input_scope, |s, tx| {
-                        if !empty_draft(s) {
+                        if s.composer.device.busy() {
                             return;
                         }
                         if let Some(text) = s.transcript_display.queue.saved_edit.take() {

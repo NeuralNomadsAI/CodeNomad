@@ -131,7 +131,7 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 
 ## Fork, undo and recover a failed run {#fork-errors}
 
-Undo fills an empty composer with the original text. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
 1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
 2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** and **Redo Last Message** for the staged undo. Undo is disabled without an undoable user message; Redo is disabled without a staged undo.

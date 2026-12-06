@@ -98,7 +98,7 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
             }
         })
         .collect();
-    let actions = crate::settings::entries(touch, skip_tab)
+    let actions = crate::settings::entries(s, touch, skip_tab)
         .into_iter()
         .chain(std::iter::once(crate::shell::notifications::history_entry(
             s, touch, skip_tab,

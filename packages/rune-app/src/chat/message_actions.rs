@@ -82,6 +82,9 @@ struct Job {
     return_focus: Option<ReturnFocus>,
     /// The navigation ticket at dispatch: a fork opens only if nothing navigated since.
     navigation: u64,
+    /// The composer draft when a revert was clicked: the reverted prompt replaces it, but not
+    /// text typed while the revert was in flight.
+    draft_at_start: (String, usize),
 }
 
 enum Intent {
@@ -279,6 +282,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
+            draft_at_start: Default::default(),
         });
     }
 
@@ -348,6 +352,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
+            draft_at_start: Default::default(),
         });
     }
 
@@ -364,6 +369,10 @@ pub(in crate::chat) fn has_backend(s: &State) -> bool {
 
 pub(in crate::chat) fn can_delete_parts(s: &State) -> bool {
     has_backend(s) && available(s)
+}
+
+pub(in crate::chat) fn show_delete_parts(s: &State) -> bool {
+    has_backend(s) && s.phase == Phase::Ready
 }
 
 pub(in crate::chat) fn tool_target(message_id: &str, tool_id: &str) -> PartTarget {
@@ -474,11 +483,16 @@ fn available(s: &State) -> bool {
 }
 
 /// Forking copies completed messages, which OpenCode allows while the session runs (as Tauri
-/// does); reverting and pruning wait for it to finish, since the native claim refuses them.
+/// does); reverting interrupts a busy session before staging, while pruning waits for it to
+/// finish since the native claim-fence refuses SQLite writes during an active turn.
 pub(in crate::chat) fn can_fork(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && settled(s)
         && crate::launcher::can_change_session(s)
+}
+
+pub(in crate::chat) fn can_revert(s: &State) -> bool {
+    matches!(s.phase, Phase::Ready | Phase::Streaming) && settled(s) && !s.composer.device.busy()
 }
 
 fn settled(s: &State) -> bool {
@@ -506,20 +520,17 @@ pub(crate) fn refresh_after_session_prune(s: &mut State) {
     s.revision += 1;
 }
 
-fn empty_draft(s: &State) -> bool {
-    s.draft.text.is_empty()
-        && s.composer.draft.active_count(&s.draft) == 0
-        && !s.composer.attachments_missing
-        && !s.composer.device.busy()
+fn draft_snapshot(draft: &rune::TextEdit, composer: &crate::composer::Owner) -> (String, usize) {
+    (draft.text.to_string(), composer.draft.active_count(draft))
 }
 
 fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
-    let allowed = if matches!(&intent, Intent::Fork(_)) {
-        can_fork(s)
-    } else {
-        available(s)
+    let allowed = match &intent {
+        Intent::Fork(_) => can_fork(s),
+        Intent::Edit { .. } => can_revert(s),
+        _ => available(s),
     };
-    if !allowed || matches!(&intent, Intent::Edit { .. }) && !empty_draft(s) {
+    if !allowed {
         return;
     }
     if s.transcript_display.messages.backend.is_none() {
@@ -596,6 +607,8 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     };
     let (cancel, cancelled) = bounded(1);
     let (done, returned) = bounded(1);
+    let draft_at_start = draft_snapshot(&s.draft, &s.composer);
+    let owner = &mut s.transcript_display.messages;
     owner.job = Some(Job {
         scope: Rc::downgrade(&s.input_scope),
         cancel,
@@ -607,6 +620,7 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
         pruning_parts,
         return_focus,
         navigation,
+        draft_at_start,
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
@@ -665,6 +679,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let reread = job.reread;
             let return_focus = job.return_focus.clone();
             let navigation = job.navigation;
+            let draft_unchanged = job.draft_at_start == draft_snapshot(&s.draft, &s.composer);
             owner.job = None;
             if reread {
                 owner.invalidate_boundary();
@@ -678,8 +693,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     Ok(Outcome::Edit { id, text }) => {
                         s.transcript_display.messages.boundary = Some(id);
                         s.revision += 1;
-                        if empty_draft(s) {
+                        if draft_unchanged && !s.composer.device.busy() {
                             s.composer.exit_shell_mode();
+                            s.composer.draft = Default::default();
+                            s.composer.attachments_missing = false;
                             s.draft.replace_text(&text);
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);

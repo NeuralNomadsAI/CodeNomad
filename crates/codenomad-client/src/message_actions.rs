@@ -169,17 +169,84 @@ impl Backend {
         }
     }
 
+    fn action_experimental_session(&self) -> Result<String> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
+            return Err("invalid session action scope".into());
+        }
+        Ok(format!(
+            "{}workspaces/{}/instance/api/experimental/session/{}",
+            self.base, self.workspace, self.session
+        ))
+    }
+
+    async fn post_stage_message_revert(
+        &self,
+        url: &str,
+        message: &str,
+        timeout: Duration,
+    ) -> Result<reqwest::Response> {
+        Ok(self
+            .client
+            .post(url)
+            .timeout(timeout)
+            .json(&json!({"messageID": message}))
+            .send()
+            .await?)
+    }
+
     pub async fn stage_message_revert(&self, message: &str) -> Result<()> {
         if !valid_id(message) {
             return Err("invalid message action target".into());
         }
+        let session_url = self.action_session()?;
+        let stage_url = format!("{session_url}/revert/stage");
+        let deadline = crate::runtime::Instant::now() + DEADLINE;
+        let remaining = || -> Result<Duration> {
+            let left = deadline.saturating_duration_since(crate::runtime::Instant::now());
+            if left.is_zero() {
+                Err("message revert timed out".into())
+            } else {
+                Ok(left)
+            }
+        };
         let response = self
-            .client
-            .post(format!("{}/revert/stage", self.action_session()?))
-            .timeout(DEADLINE)
-            .json(&json!({"messageID": message}))
-            .send()
+            .post_stage_message_revert(&stage_url, message, remaining()?)
             .await?;
+        let response = if response.status() == reqwest::StatusCode::CONFLICT {
+            let status = response.status();
+            let err_url = response.url().clone();
+            let body = read_json_limited(response, RECORD_LIMIT).await.ok();
+            let is_session_busy = body.as_ref().is_some_and(|value| {
+                value.get("_tag").and_then(Value::as_str) == Some("SessionBusyError")
+                    || value
+                        .get("error")
+                        .and_then(|e| e.get("_tag"))
+                        .and_then(Value::as_str)
+                        == Some("SessionBusyError")
+            });
+            if !is_session_busy {
+                return Err(format!("HTTP {status} for {err_url}").into());
+            }
+            // Match Solid `stageSessionRevert`: only interrupt when the server reports
+            // `SessionBusyError`, wait for execution cleanup to settle, then retry once.
+            self.client
+                .post(format!("{session_url}/interrupt"))
+                .timeout(remaining()?)
+                .json(&json!({"resume": false}))
+                .send()
+                .await?
+                .error_for_status()?;
+            self.client
+                .post(format!("{}/wait", self.action_experimental_session()?))
+                .timeout(remaining()?)
+                .send()
+                .await?
+                .error_for_status()?;
+            self.post_stage_message_revert(&stage_url, message, remaining()?)
+                .await?
+        } else {
+            response
+        };
         let record = read_json_limited(response.error_for_status()?, RECORD_LIMIT).await?;
         if record["data"]["messageID"] != message {
             return Err("unexpected staged revert receipt".into());

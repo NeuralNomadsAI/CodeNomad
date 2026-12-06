@@ -340,26 +340,28 @@ pub(super) fn view_chunk<'a>(
         let members = group.members.to_vec();
         let delete_key = format!("delete-group-{}", group.key);
         group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
-        let focus_key = delete_key.clone();
-        group_actions.push(
-            transcript::delete_button(
-                t(if group_deleting {
-                    "messagePart.actions.deleting"
-                } else {
-                    "messagePart.actions.delete"
-                }),
-                !message_actions::can_delete_parts(s),
-                group_deleting,
-                screen::action(&s.input_scope, move |s| {
-                    message_actions::delete_parts_with_focus(
-                        s,
-                        Some(focus_key.clone()),
-                        members.clone(),
-                    );
-                }),
-            )
-            .key(delete_key),
-        );
+        if message_actions::show_delete_parts(s) || group_deleting {
+            let focus_key = delete_key.clone();
+            group_actions.push(
+                transcript::delete_button(
+                    t(if group_deleting {
+                        "messagePart.actions.deleting"
+                    } else {
+                        "messagePart.actions.delete"
+                    }),
+                    !message_actions::can_delete_parts(s),
+                    group_deleting,
+                    screen::action(&s.input_scope, move |s| {
+                        message_actions::delete_parts_with_focus(
+                            s,
+                            Some(focus_key.clone()),
+                            members.clone(),
+                        );
+                    }),
+                )
+                .key(delete_key),
+            );
+        }
     }
     let reveal_group_actions = group.touch || group_header_focused(s, group.key) || group_deleting;
     let header = transcript::group_header_with_actions(
@@ -538,8 +540,11 @@ fn reasoning_card(
             display.search_revealed(fragment),
             search_hit,
             message_actions::has_backend(s),
-            message_actions::can_delete_parts(s),
-            deleting,
+            (
+                message_actions::show_delete_parts(s),
+                message_actions::can_delete_parts(s),
+                deleting,
+            ),
             std::rc::Rc::as_ptr(&s.input_scope) as usize,
             locale(),
         ),
@@ -621,7 +626,9 @@ fn reasoning_card(
                 .key(format!("copy-{fragment}")),
             );
         }
-        if let Some(target) = delete_target {
+        if let Some(target) = delete_target
+            && (message_actions::show_delete_parts(s) || deleting)
+        {
             let delete_key = format!("delete-{fragment}");
             let focus_key = delete_key.clone();
             card_actions.push(

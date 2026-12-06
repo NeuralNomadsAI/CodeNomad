@@ -3,10 +3,10 @@
 //! Every icon-only button shares two core rollover templates plus Danger:
 //! - [`IconButtonTemplate::Action`]: muted icon at rest; subtle hover fill + bright `text-primary`
 //!   icon on hover and while pressed.
-//! - [`IconButtonTemplate::Toggle`]: inactive shows subtle hover fill + vivid contrast-safe accent
+//! - [`IconButtonTemplate::Toggle`]: inactive shows subtle hover fill + real `accent-primary`
 //!   icon (`icon_accent`) on hover and press; active rests on the shared accent-tinted fill
 //!   (`icon_toggle_active_fills`) with a bright `text-primary` icon.
-//! - [`IconButtonTemplate::Danger`]: muted icon at rest; danger hover/press fill + vivid
+//! - [`IconButtonTemplate::Danger`]: muted icon at rest; subtle neutral hover/press fill + vivid
 //!   `status-error-fg` icon on hover and press.
 //!
 //! Geometry, surface fill, border, RTL mirroring, disabled state, keyboard activation, and
@@ -359,8 +359,8 @@ impl<S: 'static> IconButton<S> {
                 ),
                 IconButtonTemplate::Danger => (
                     rest_fill,
-                    k.c.danger.bg,
-                    k.c.danger.bg,
+                    k.c.hover,
+                    k.c.pressed,
                     k.c.icon_muted,
                     k.c.danger.fg,
                 ),
@@ -598,14 +598,27 @@ mod tests {
         rt.pointer_up(tx, ty);
         rt.frame(0.3);
 
-        // Danger hover + press -> danger.fg
+        // Danger hover + press -> danger.fg icon with neutral hover/press fill (never danger.bg)
         let (dx, dy) = center(&rt, "btn-danger");
         rt.pointer_move(dx, dy);
         rt.frame(0.3);
         assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger hover");
+        // The neutral hover/press overlay draws over an unchanged transparent fill.
+        let danger = |rt: &Runtime<()>| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("btn-danger"))
+                .unwrap()
+        };
+        let hovered = danger(&rt);
+        assert!(hovered.hover > 0.0, "danger hover overlay applies");
+        assert_color_eq(hovered.fill, Color::TRANSPARENT, "danger hover fill");
         rt.pointer_down(dx, dy);
         rt.frame(0.3);
         assert_color_eq(icon_color(&rt, "btn-danger"), k.c.danger.fg, "danger press");
+        let pressed = danger(&rt);
+        assert!(pressed.press > 0.0, "danger press overlay applies");
+        assert_color_eq(pressed.fill, Color::TRANSPARENT, "danger press fill");
         rt.pointer_up(dx, dy);
         rt.frame(0.3);
 

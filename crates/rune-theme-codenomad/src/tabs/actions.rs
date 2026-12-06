@@ -23,13 +23,8 @@ impl BarAction {
         }
     }
 
-    pub fn button<S: 'static>(
-        self,
-        touch: bool,
-        label: &'static str,
-        invoke: impl Fn(&mut S) + 'static,
-    ) -> El {
-        let help = if matches!(self, Self::Settings) {
+    fn resolved_help(&self, label: &'static str) -> &'static str {
+        if matches!(self, Self::Settings) {
             let locale = catalogue::render_locale(|| "en");
             if catalogue::message(locale, "settings.title") == Some(label) {
                 catalogue::message(locale, "settings.open.title").unwrap_or(label)
@@ -38,13 +33,45 @@ impl BarAction {
             }
         } else {
             label
-        };
+        }
+    }
+
+    pub fn button<S: 'static>(
+        self,
+        touch: bool,
+        label: &'static str,
+        invoke: impl Fn(&mut S) + 'static,
+    ) -> El {
+        let help = self.resolved_help(label);
         let side = if touch {
             TOUCH_BAR_TARGET
         } else {
             tokens(layout::dark()).length(Length::TouchCompact).px()
         };
         bar_button(self.icon(), label, help, side, move |s, _| invoke(s))
+    }
+
+    pub fn toggle<S: 'static>(
+        self,
+        touch: bool,
+        label: &'static str,
+        active: bool,
+        invoke: impl Fn(&mut S) + 'static,
+    ) -> El {
+        let help = self.resolved_help(label);
+        let side = if touch {
+            TOUCH_BAR_TARGET
+        } else {
+            tokens(layout::dark()).length(Length::TouchCompact).px()
+        };
+        bar_button_state(
+            self.icon(),
+            label,
+            help,
+            side,
+            IconButtonTemplate::Toggle(active),
+            move |s, _| invoke(s),
+        )
     }
 
     pub fn button_tx<S: 'static>(

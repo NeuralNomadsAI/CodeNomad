@@ -63,6 +63,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
             message_completed,
             reveal_actions,
             message_actions::has_backend(s),
+            message_actions::show_delete_parts(s),
             message_actions::can_delete_parts(s),
             deleting,
             display.search_revealed(&key),

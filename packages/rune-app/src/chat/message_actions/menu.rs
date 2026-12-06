@@ -1,6 +1,6 @@
 use super::{
-    Actions, ErrorMessage, Intent, PruneConfirmation, ReturnFocus, available, can_fork,
-    empty_draft, start,
+    Actions, ErrorMessage, Intent, PruneConfirmation, ReturnFocus, available, can_fork, can_revert,
+    show_delete_parts, start,
 };
 use crate::chat::queue;
 use crate::{
@@ -302,7 +302,7 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             inline_key: format!("revert-message-{scope_id}"),
             label: t("messageItem.actions.revertTitle"),
             description: None,
-            disabled: !available(s) || !empty_draft(s),
+            disabled: !can_revert(s),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
                 if let Some(row) = lookup(s, &id_owned).filter(|row| row.role == "user") {
                     start(
@@ -317,7 +317,11 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             })),
         });
     }
-    if eligible && !user && has_turn_technical_parts(s, message) {
+    if eligible
+        && !user
+        && (show_delete_parts(s) || owner.pruning(id))
+        && has_turn_technical_parts(s, message)
+    {
         let id_owned = id.clone();
         let return_focus = focus("prune");
         let loading = owner.pruning(id);
@@ -429,29 +433,29 @@ fn queued_entries(s: &State, item: &QueuedPrompt) -> Vec<ActionEntry> {
             false,
         ));
     }
-    entries.extend([
-        (
-            "delivery",
-            glyph,
-            label,
-            queue::Action::Delivery(delivery),
-            unavailable,
-        ),
-        (
+    entries.push((
+        "delivery",
+        glyph,
+        label,
+        queue::Action::Delivery(delivery),
+        unavailable,
+    ));
+    if item.editable {
+        entries.push((
             "edit",
             QueuedActionIcon::Edit,
             "promptQueue.actions.edit",
             queue::Action::Edit,
-            unavailable || !item.editable || !queue::can_edit(s),
-        ),
-        (
-            "remove",
-            QueuedActionIcon::Remove,
-            "promptQueue.actions.remove",
-            queue::Action::Remove,
-            unavailable,
-        ),
-    ]);
+            unavailable || !queue::can_edit(s),
+        ));
+    }
+    entries.push((
+        "remove",
+        QueuedActionIcon::Remove,
+        "promptQueue.actions.remove",
+        queue::Action::Remove,
+        unavailable,
+    ));
     entries
         .into_iter()
         .map(|(key, glyph, label, action, disabled)| {

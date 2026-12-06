@@ -157,7 +157,7 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
 }
 
 #[test]
-fn while_the_session_runs_only_fork_stays_enabled() {
+fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
     platform::block_on(async {
         let http = Http::new().await;
         let mut s = state(&http.backend);
@@ -180,11 +180,12 @@ fn while_the_session_runs_only_fork_stays_enabled() {
                 .unwrap_or_else(|| panic!("missing {key}"))
                 .focusable
         };
-        // OpenCode forks completed messages of a running session; its claim refuses the rest.
+        // Forking and reverting stay available while running (revert interrupts busy turns);
+        // pruning hides until idle since OpenCode's claim-fence refuses writes mid-turn.
         assert!(enabled(&rt, "fork-message-prompt"));
         assert!(enabled(&rt, "fork-message-answer"));
-        assert!(!enabled(&rt, "revert-message-prompt"));
-        assert!(!enabled(&rt, "prune-message-answer"));
+        assert!(enabled(&rt, "revert-message-prompt"));
+        assert!(rt.find("prune-message-answer").is_none());
         assert!(rt.find("fork-message-live").is_none());
         assert!(rt.find("fork-message-sent").is_none());
         let before = rt.state.notifications.navigation_ticket();
@@ -223,6 +224,112 @@ fn while_the_session_runs_only_fork_stays_enabled() {
                 .messages
                 .error_dialog_open(&rt.state.input_scope)
         );
+        // Revert during streaming with a non-empty composer draft interrupts a SessionBusyError,
+        // waits for idle, retries staging, and replaces the composer text.
+        rt.update(|s, _| s.draft.replace_text("Existing unsent draft"));
+        settle(&mut rt);
+        activate_inline(&mut rt, "revert-message-prompt");
+        received(&mut rt, "busy revert dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        let first_stage = http.accept().await;
+        assert!(
+            first_stage
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/revert/stage ")
+        );
+        assert_eq!(first_stage.body, json!({"messageID":"prompt"}));
+        first_stage
+            .reply(
+                409,
+                json!({"_tag":"SessionBusyError","sessionID":"session","message":"busy"}),
+            )
+            .await;
+        let interrupt = http.accept().await;
+        assert!(
+            interrupt
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/interrupt ")
+        );
+        assert_eq!(interrupt.body, json!({"resume":false}));
+        interrupt.reply(204, json!(null)).await;
+        let wait = http.accept().await;
+        assert!(
+            wait.header.starts_with(
+                "POST /workspaces/owned/instance/api/experimental/session/session/wait "
+            )
+        );
+        wait.reply(204, json!(null)).await;
+        let retry_stage = http.accept().await;
+        assert!(
+            retry_stage
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/revert/stage ")
+        );
+        assert_eq!(retry_stage.body, json!({"messageID":"prompt"}));
+        retry_stage
+            .reply(200, json!({"data":{"messageID":"prompt"}}))
+            .await;
+        received(&mut rt, "busy revert replaces draft", |s| {
+            !s.transcript_display.messages.pending() && s.draft.text == "Original **prompt**"
+        })
+        .await;
+        let revert_read = http.accept().await;
+        assert!(
+            revert_read
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session ")
+        );
+        revert_read
+            .reply(
+                200,
+                json!({"data":{"id":"session","revert":{"messageID":"prompt"}}}),
+            )
+            .await;
+        received(&mut rt, "busy revert confirmed", |s| {
+            s.transcript_display.messages.can_restore()
+        })
+        .await;
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn non_busy_conflict_on_revert_does_not_interrupt_session() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = runtime(state(&http.backend));
+        activate_inline(&mut rt, "revert-message-prompt");
+        received(&mut rt, "revert dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        let stage = http.accept().await;
+        assert!(
+            stage
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/revert/stage ")
+        );
+        stage
+            .reply(409, json!({"_tag":"ConflictError","message":"stale state"}))
+            .await;
+        received(&mut rt, "conflict error dialog", |s| {
+            s.transcript_display
+                .messages
+                .error_dialog_open(&s.input_scope)
+        })
+        .await;
+        let revert_read = http.accept().await;
+        assert!(
+            revert_read
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session ")
+        );
+        revert_read
+            .reply(200, json!({"data":{"id":"session","revert":null}}))
+            .await;
+        http.quiet().await;
     });
 }
 
