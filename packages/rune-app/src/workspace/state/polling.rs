@@ -2,8 +2,8 @@
 #[cfg(target_arch = "wasm32")]
 use super::platform;
 use super::{
-    State, Tx, blank_cleanup, catalogue, idle_markers, observation::poll_cached, panel_state,
-    resume,
+    State, Tx, background_restore, blank_cleanup, catalogue, idle_markers,
+    observation::poll_cached, panel_state, resume,
 };
 
 pub(in crate::workspace) fn settle_prompt_receipts_for_finish(s: &mut State) {
@@ -86,6 +86,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= cached_changed;
     changed |= super::drafts::poll_outgoing_prompts(s, &mut ui);
     changed |= blank_cleanup::poll(s, &mut ui, tx);
+    changed |= background_restore::poll(s, &mut ui, tx);
     changed |= idle_markers::poll(s, &mut ui, now, tx);
     changed |= crate::timeline::sync_outline_mutation(s);
     let (missions_changed, mission_auth_expired) = panel_state::poll_missions(&mut ui, s, tx);

@@ -1025,11 +1025,25 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
-            let Some(cache) = entry.cache.as_mut() else {
-                continue;
-            };
-            for event in events {
-                delivered |= cache.deliver_detached_event(event);
+            if let Some(cache) = entry.cache.as_mut() {
+                for event in events {
+                    delivered |= cache.deliver_detached_event(event);
+                }
+            } else if entry.background_only {
+                let stopped_here = events.iter().any(|event| {
+                    matches!(
+                        event,
+                        WorkspaceEvent::Stopped { workspace_id, .. }
+                            if entry.project.as_ref().is_some_and(|p| p.id == *workspace_id)
+                    )
+                });
+                if stopped_here {
+                    entry.project = None;
+                    entry.binding = None;
+                    entry.background_only = false;
+                    entry.idle_markers.clear();
+                    delivered = true;
+                }
             }
         }
     }
@@ -1145,6 +1159,18 @@ pub(crate) fn stop_unlisted_detached(
             }
             if let Some(cache) = entry.cache.as_mut() {
                 changed |= cache.stop_unlisted_detached(live);
+            } else if entry.background_only
+                && entry
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| !live.contains(project.id.as_str()))
+            {
+                entry.project = None;
+                entry.binding = None;
+                entry.background_only = false;
+                entry.background_restore_attempted = None;
+                entry.idle_markers.clear();
+                changed = true;
             }
         }
     }

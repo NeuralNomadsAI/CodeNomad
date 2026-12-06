@@ -337,4 +337,101 @@ impl Tracker {
         }
         changed
     }
+
+    pub(in crate::workspace::state) fn apply_pending_snapshot(
+        &mut self,
+        snapshot: &crate::agent_api::FormsSnapshot,
+        started_at: u64,
+        now: f64,
+        keep_unseen: bool,
+    ) -> bool {
+        let mut changed = false;
+        let item_dirs: HashMap<&str, &str> = snapshot
+            .external_item_directories
+            .iter()
+            .map(|(id, dir)| (id.as_str(), dir.as_str()))
+            .collect();
+        let mut expected_perms: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for p in &snapshot.external_permissions {
+            let sid = p.session_id.as_str();
+            if sid.is_empty() {
+                continue;
+            }
+            if let Some(dir) = item_dirs.get(p.id.as_str()) {
+                self.record_request_dir(false, &p.id, dir);
+            }
+            expected_perms.entry(sid).or_default().insert(p.id.as_str());
+            if !self.settled_requests.contains(false, &p.id)
+                && !self
+                    .sessions
+                    .get(sid)
+                    .is_some_and(|m| m.pending_permissions.contains_key(p.id.as_str()))
+            {
+                self.observe_permission_asked(sid, p.id.clone(), None, now, keep_unseen);
+                changed = true;
+            }
+        }
+        let mut expected_forms: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for f in &snapshot.forms {
+            let crate::agent_api::FormOwner::OtherSession(sid) = &f.owner else {
+                continue;
+            };
+            if sid.is_empty() {
+                continue;
+            }
+            if let Some(dir) = item_dirs.get(f.id.as_str()) {
+                self.record_request_dir(true, &f.id, dir);
+            }
+            expected_forms
+                .entry(sid.as_str())
+                .or_default()
+                .insert(f.id.as_str());
+            if !self.settled_requests.contains(true, &f.id)
+                && !self
+                    .sessions
+                    .get(sid.as_str())
+                    .is_some_and(|m| m.pending_forms.contains_key(f.id.as_str()))
+            {
+                self.observe_form_created(sid, f.id.clone(), None, now, keep_unseen);
+                changed = true;
+            }
+        }
+        if snapshot.external_permissions_complete {
+            for (sid, marker) in &mut self.sessions {
+                let expected = expected_perms.get(sid.as_str());
+                let before = marker.pending_permissions.len();
+                marker.pending_permissions.retain(|id, observed| {
+                    *observed > started_at || expected.is_some_and(|set| set.contains(id.as_str()))
+                });
+                if marker.pending_permissions.len() != before {
+                    changed = true;
+                }
+            }
+        }
+        if snapshot.global_complete {
+            for (sid, marker) in &mut self.sessions {
+                let expected = expected_forms.get(sid.as_str());
+                let before = marker.pending_forms.len();
+                marker.pending_forms.retain(|id, observed| {
+                    *observed > started_at || expected.is_some_and(|set| set.contains(id.as_str()))
+                });
+                if marker.pending_forms.len() != before {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let sessions = &self.sessions;
+            self.request_dirs.retain(|(is_form, id), _| {
+                sessions.values().any(|m| {
+                    if *is_form {
+                        m.pending_forms.contains_key(id.as_str())
+                    } else {
+                        m.pending_permissions.contains_key(id.as_str())
+                    }
+                })
+            });
+        }
+        changed
+    }
 }
