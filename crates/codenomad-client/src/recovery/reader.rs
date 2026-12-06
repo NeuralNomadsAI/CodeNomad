@@ -674,14 +674,13 @@ impl Reader {
                         self.terminal = false;
                     }
                     let event = if reading.is_some() {
-                        let guard = is_quiescent
-                            .then(|| {
-                                initial_window
-                                    .as_ref()
-                                    .filter(|_| reused)
-                                    .map(|window| window.fence.clone())
-                                    .or(cold_fence)
-                            })
+                        // Only a prefetched initial_window (which started before the live SSE
+                        // subscription attached) requires a GuardedReaderSync window-watch check
+                        // on UI admission. A cold_latest() snapshot ran after the live stream
+                        // opened, so any subsequent streaming deltas are already ordered behind
+                        // this ReaderSync in the session lane.
+                        let guard = (is_quiescent && reused)
+                            .then(|| initial_window.as_ref().map(|window| window.fence.clone()))
                             .flatten();
                         if guard.is_none()
                             && !publish(
