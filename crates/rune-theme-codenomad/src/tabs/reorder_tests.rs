@@ -386,3 +386,49 @@ fn keyboard_alt_shift_arrows_reorder_tabs_in_ltr_and_rtl() {
     rtl.frame(1.0 / 60.0);
     assert_eq!(rtl.state.order(), ["tab-1", "tab-0", "tab-2"]);
 }
+
+#[test]
+fn wheel_scroll_mid_drag_refreshes_drop_indicator_in_ltr_and_rtl() {
+    for (locale, nudge_dx) in [("en", 8.0_f32), ("he", -8.0_f32)] {
+        let mut rt = runtime(StripApp::new(locale, true, 12), 420.0);
+        assert!(
+            rt.state.strip.has_overflow(),
+            "{locale} strip must overflow"
+        );
+        let start = center(&rt, "t-tab-0");
+        let hold = (start.0 + nudge_dx, start.1);
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(hold.0, hold.1);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            has_key(&rt, scroll::DRAG_GHOST_KEY),
+            "{locale}: drag must be active after crossing threshold"
+        );
+        assert!(
+            !has_key(&rt, scroll::DROP_INDICATOR_KEY),
+            "{locale}: over origin tab before wheel, drop indicator must be absent"
+        );
+        // Wheel-scroll the overflowing strip without moving the pointer.
+        rt.wheel_event(WheelEvent::new(0.0, -240.0).at(hold.0, hold.1));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.state.strip.scroll_offset() > 100.0,
+            "{locale}: wheel must scroll strip during drag"
+        );
+        assert!(
+            has_key(&rt, scroll::DROP_INDICATOR_KEY),
+            "{locale}: wheel scroll mid-drag must mount the drop indicator without pointer_move"
+        );
+        rt.pointer_up(hold.0, hold.1);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_ne!(
+            rt.state.order()[0],
+            "tab-0",
+            "{locale}: releasing after mid-drag wheel must commit the announced reorder"
+        );
+    }
+}

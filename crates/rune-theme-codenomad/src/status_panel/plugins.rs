@@ -84,6 +84,20 @@ pub(super) fn compact_ghost_button<S: 'static>(
         .build()
 }
 
+pub(super) fn compact_ghost_danger_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::danger(glyph, label)
+        .size(compact_button_side())
+        .icon_size(14.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+}
+
 /// Semantic color variant for compact plugin/integration activation switches, matching Solid
 /// `PluginActivationSwitch` (`integration ? "primary" : "success"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -36,12 +36,12 @@ pub use goal::{
     GoalLine, goal_collapsed_summary, goal_line, goal_line_with_prefix, goal_section_row,
 };
 pub use overlays::{Hints, collect_overlays, info_tip};
-use plugins::compact_ghost_button;
 pub use plugins::{
     PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_ghost_icon_button,
     compact_icon_button, plugin_action, plugin_actions, plugin_confirmation, plugin_control_row,
     plugin_dialog, plugins_header_row, success_switch,
 };
+use plugins::{compact_ghost_button, compact_ghost_danger_button};
 pub use section_drag::section_drag_preview;
 pub use sections::{
     SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,

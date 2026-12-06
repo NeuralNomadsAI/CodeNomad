@@ -275,7 +275,14 @@ impl TabStripState {
 
     pub(crate) fn note_content_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
         self.content_layout_w = rect[2];
-        self.sync_scroll(Some(tx))
+        let changed = self.sync_scroll(Some(tx));
+        if self.drag.as_ref().is_some_and(|d| d.activated) {
+            // Re-run view after a scroll move so drag_preview_for recomputes against fresh rects.
+            tx.instant();
+            tx.wake_after(std::time::Duration::ZERO);
+            return true;
+        }
+        changed
     }
 
     fn sync_scroll(&mut self, tx: Option<&mut Tx>) -> bool {
@@ -324,6 +331,10 @@ impl TabStripState {
             }
             self.live_scroll.set(pos);
             self.known_offset = next;
+            if self.drag.as_ref().is_some_and(|d| d.activated) {
+                tx.instant();
+                tx.wake_after(std::time::Duration::ZERO);
+            }
         }
         true
     }

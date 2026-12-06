@@ -640,7 +640,7 @@ pub(super) fn popover_view(
             )
         }
     };
-    let make_tab_move = |id: String| -> Option<status_panel::Move<State>> {
+    let make_tab_move = |id: String, scroll_key: String| -> Option<status_panel::Move<State>> {
         if displayed_tab_ids.len() <= 1 {
             return None;
         }
@@ -650,6 +650,7 @@ pub(super) fn popover_view(
             if s.current_scope(&scope_move) {
                 let refs: Vec<&str> = all_ids.iter().map(String::as_str).collect();
                 if mutate(|cfg| cfg.move_tab(&refs, &id, step)) {
+                    tx.scroll_into_view_in("right-panel-customization-popover", scroll_key.clone());
                     tx.instant();
                 }
             }
@@ -669,7 +670,7 @@ pub(super) fn popover_view(
                                 !s.status_services.customize.status_group_expanded;
                         }
                     },
-                    make_tab_move(entry_id),
+                    make_tab_move(entry_id, "right-panel-customize-status-group".to_owned()),
                 ));
                 if state.status_group_expanded {
                     let displayed: Vec<&'static str> = ordered_sections.clone();
@@ -681,9 +682,16 @@ pub(super) fn popover_view(
                         let choice = Visibility::Section(section_id);
                         let scope_move = s.input_scope.clone();
                         let moved = displayed.clone();
-                        let on_move: status_panel::Move<State> = Rc::new(move |s, step, _tx| {
-                            if s.current_scope(&scope_move) {
-                                mutate(|cfg| cfg.move_status_section(&moved, section_id, step));
+                        let section_row_key = format!("customize-section-{section_id}");
+                        let on_move: status_panel::Move<State> = Rc::new(move |s, step, tx| {
+                            if s.current_scope(&scope_move)
+                                && mutate(|cfg| cfg.move_status_section(&moved, section_id, step))
+                            {
+                                tx.scroll_into_view_in(
+                                    "right-panel-customization-popover",
+                                    section_row_key.clone(),
+                                );
+                                tx.instant();
                             }
                         });
 
@@ -736,7 +744,7 @@ pub(super) fn popover_view(
                             toggle(s, vec![choice], !visible, tx);
                         }
                     },
-                    make_tab_move(entry_id),
+                    make_tab_move(entry_id, format!("customize-tab-{id}")),
                 );
                 rows.push(decorate(
                     button,
@@ -838,14 +846,14 @@ pub(super) fn popover_view(
                     s.panel_scripts.set_enabled(&package, !enabled, wake)
                 });
                 rows.push(status_panel::customization_item_row(
-                    key,
+                    key.clone(),
                     &name,
                     enabled,
                     false,
                     !host.can_review(),
                     false,
                     move |s: &mut State, tx| toggle(s, tx),
-                    make_tab_move(entry_id),
+                    make_tab_move(entry_id, key),
                 ));
             }
         }

@@ -336,27 +336,17 @@ pub fn status_section_header_with_extra<S: 'static>(
     } else {
         (20.0, 24.0)
     };
-    let grip = row()
+    let grip = crate::icon_button::IconButton::<S>::action(&GRIP_VERTICAL, grip_label)
         .key(grip_key)
-        .size(grip_w, grip_h)
-        .center()
-        .role("button")
-        .label(grip_label)
-        .help(grip_label)
-        .focusable(true)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("focus-ring-color"),
-        )
+        .dimensions(grip_w, grip_h)
+        .icon_size(12.0)
+        .activate_on_space(false)
+        .build()
         .cursor(if dragging {
             Cursor::Grabbing
         } else {
             Cursor::Grab
         })
-        .hover(kit(layout::dark()).c.hover)
-        .hover_group_pointer()
-        .press_color(kit(layout::dark()).c.icon_base)
         .on_drag(
             move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
                 rune::Phase::Down => {
@@ -426,13 +416,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                 }
                 _ => false,
             }
-        })
-        .child(
-            icon(&GRIP_VERTICAL, 12.0)
-                .color(kit(layout::dark()).c.icon_muted)
-                .group_color(kit(layout::dark()).c.icon_base)
-                .a11y_hidden(),
-        );
+        });
 
     let trailing = row()
         .min_h(26.0)
