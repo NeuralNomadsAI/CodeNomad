@@ -1505,7 +1505,11 @@ fn bind_at(
                     reader.cached_context_avail = snapshot.avail_tokens;
                 }
             } else if !snapshot.messages.is_empty()
-                && reader.mark_cached_preview(cold.fence.clone())
+                && if snapshot.hydrated {
+                    reader.mark_cached_preview(cold.fence.clone())
+                } else {
+                    reader.mark_unhydrated_cached_preview(cold.fence.clone())
+                }
             {
                 let hydrated = snapshot.hydrated;
                 let bookmark = snapshot.bookmark;
@@ -1529,7 +1533,8 @@ fn bind_at(
             if let (Some(stamp), Some(window)) = (cold.stamp, cold.window) {
                 reader_mut.prefetch(stamp, window.display, window.fence);
             }
-            if s.messages.is_empty()
+            let upgrading_unhydrated = reader_mut.has_unhydrated_preview();
+            if (s.messages.is_empty() || upgrading_unhydrated)
                 && !reader_mut.has_empty_preview()
                 && let Some(fast_tail) = cold.fast_tail
             {
@@ -1550,6 +1555,38 @@ fn bind_at(
                         .reading_mut()
                         .note_content_layout_change();
                 }
+            }
+            let upgrading_preview =
+                reader_mut.has_fast_tail_preview() || reader_mut.has_unhydrated_preview();
+            if (s.messages.is_empty() || upgrading_preview)
+                && !reader_mut.has_empty_preview()
+                && let Some(page) = reader_mut.take_prefetched()
+            {
+                let (rows, can_older) = if upgrading_preview {
+                    (page.rows, page.older.is_some())
+                } else {
+                    let first_rows = crate::chat::reader::FIRST_DRAW_ROWS;
+                    let mut rows = page.rows;
+                    if reader_mut.awaiting_first_draw().is_some() && rows.len() > first_rows {
+                        let start = crate::chat::transcript::tail_start_for_visible_rows(
+                            s, &rows, first_rows,
+                        );
+                        if start > 0 {
+                            rows = rows.split_off(start);
+                            (rows, true)
+                        } else {
+                            (rows, page.older.is_some())
+                        }
+                    } else {
+                        (rows, page.older.is_some())
+                    }
+                };
+                s.messages = rows;
+                s.can_older = can_older;
+                s.transcript_display.note_session_candidates_changed();
+                s.transcript_display
+                    .reading_mut()
+                    .note_content_layout_change();
             }
         }
         s.reader = reader;

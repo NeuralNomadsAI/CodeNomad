@@ -53,7 +53,6 @@ import { SessionCleanupFence } from "./server/session-cleanup-fence"
 import { NativeParent } from "./native-parent"
 import { PruningLifecycle } from "./opencode/pruning-lifecycle"
 import { DesktopPluginLifecycle, prepareDesktopPluginPresence } from "./opencode/desktop-plugin-lifecycle"
-import { designRequestRefresher } from "./opencode/design/demand"
 import { followMemoryPreference } from "./opencode/memory/preference"
 import { resolveDesktopPluginPaths } from "./opencode/desktop-plugin-paths"
 import { provisionDesktopPlugins } from "./opencode/desktop-plugin-provisioning"
@@ -550,11 +549,7 @@ async function main() {
   const servers: Array<ReturnType<typeof createHttpServer>> = []
   const panelExtensions = new PanelExtensionStore(path.join(configDir, "panel-extensions"), () => {
     eventBus.publish({ type: "storage.stateChanged", owner: "panelExtensions", value: {} })
-    void refreshDesignRequest()
   }, id => eventBus.publish({ type: "panelExtensions.notesChanged", id }))
-  // This backend's Design request, carried by each of its session-pruning leases.
-  const refreshDesignRequest = designRequestRefresher(panelExtensions, pruningLifecycle)
-  void refreshDesignRequest()
   // Every listener admits the same worktrees: one fence (and its mission holds),
   // so a deletion through HTTPS drains a mission admitted through the bridge.
   const worktreeDeletionFence = new WorktreeDeletionFence()

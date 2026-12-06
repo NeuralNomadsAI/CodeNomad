@@ -9,7 +9,6 @@ import { fixtureArchive, fixtureManifest } from "./archive-fixture"
 import { createPanelExtensionCatalog, PANEL_EXTENSION_CATALOG_URL } from "./catalog"
 import { readPanelExtensionArchive } from "./archive"
 import { PanelExtensionStore } from "./store"
-import { extensionsRequestDesign } from "../opencode/design/demand"
 
 const api4 = (permissions: unknown, extra = {}) => readPanelExtensionArchive(fixtureArchive("<p>x</p>", { apiVersion: 4, permissions, ...extra }))
 const design = ["session.context", ...PANEL_EXTENSION_API4_PERMISSIONS]
@@ -62,22 +61,6 @@ test("the catalogue marks API 4 entries compatible only with known permissions; 
   // Manual installation reads only the manifest before refusing.
   await assert.rejects(api4(["session.context", "session.images.write"]), { code: "invalid" })
   await assert.rejects(readPanelExtensionArchive(fixtureArchive("<script>throw 1</script>", { apiVersion: 5, permissions: design })), { code: "invalid" })
-})
-
-test("an installed, enabled API 4 extension declaring opencode.designAgent requests Design; disabled or another one does not", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "codenomad-api4-design-"))
-  try {
-    const store = new PanelExtensionStore(directory)
-    const pkg = await api4(["session.context", "opencode.designAgent"])
-    await store.install(pkg)
-    assert.equal(extensionsRequestDesign(await store.list()), false)
-    await store.activate(pkg.manifest.id, pkg.digest, true)
-    assert.equal(extensionsRequestDesign(await store.list()), true)
-    const other = await api4(["session.context", "panel.preferences"])
-    await store.install(other, pkg.digest)
-    await store.activate(other.manifest.id, other.digest, true)
-    assert.equal(extensionsRequestDesign(await store.list()), false)
-  } finally { await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 }) }
 })
 
 test("preferences: {} by default, 4 KiB whole objects, per extension, kept on disable, reset on replace and remove, durable", async () => {

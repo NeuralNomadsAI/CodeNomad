@@ -1,6 +1,7 @@
 //! Panel scripts: right-panel extensions written in JavaScript/TypeScript (PsychoScript) for
 //! the Rune application. A package is a ZIP of `manifest.json` and its script modules (`init.js`,
-//! `init.ts`, `init.jsx`, or `init.tsx` plus helper `.js`/`.ts`/`.jsx`/`.tsx`/`.json` files); the
+//! `init.ts`, `init.jsx`, or `init.tsx` plus helper `.js`/`.ts`/`.jsx`/`.tsx`/`.json` files, and with
+//! `opencode.agents` the OpenCode agents and skills it adds under `opencode/`); the
 //! application runs the modules and reaches this backend through `call`, which answers only the
 //! methods of the package's own permissions. Their store is apart from the HTML panel extensions'.
 
@@ -47,7 +48,7 @@ const PERMISSIONS: [&str; 9] = [
     "session.images.prompts",
     "composer.prefill",
     "images.conversation",
-    "opencode.designAgent",
+    AGENTS,
     "panel.preferences",
     "panel.notes",
     "integration.viewport",
@@ -55,6 +56,17 @@ const PERMISSIONS: [&str; 9] = [
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 pub(super) static MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
+/// While enabled, the package's OpenCode agents and skills are added to OpenCode.
+const AGENTS: &str = "opencode.agents";
+/// What a package holding `AGENTS` carries for OpenCode: agents, skills and their notices.
+static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^opencode/(?:agents/[a-z][a-z0-9-]{0,39}\.md|skills/[a-z][a-z0-9-]{0,63}/SKILL\.md|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:md|txt))$",
+    )
+    .unwrap()
+});
+/// The lease `extension-agents.ts` reads at most this much of.
+const AGENTS_LEASE_LIMIT: usize = 1024 * 1024;
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -158,7 +170,7 @@ fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
         let entry = zip.by_index(index).map_err(|_| INVALID)?;
         let name = String::from_utf8(entry.name_raw().to_vec()).map_err(|_| INVALID)?;
         let limit = if name == "manifest.json" { 4096 } else { ZIP_LIMIT - total };
-        if (name != "manifest.json" && !MODULE.is_match(&name))
+        if (name != "manifest.json" && !MODULE.is_match(&name) && !OPENCODE.is_match(&name))
             || entry.encrypted()
             || !entry.is_file()
             || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -191,7 +203,7 @@ fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
     if !valid_manifest(&manifest) {
         return Err(MANIFEST);
     }
-    if !has_entry(&files) {
+    if !valid_files(&manifest, &files) {
         return Err(INVALID);
     }
     Ok(Record {
@@ -247,8 +259,21 @@ fn stored(app: &App) -> Result<Vec<Value>, Failure> {
 /// hidden and kept, so that it never takes the other packages down with it.
 fn known(raw: &Value) -> Option<Record> {
     let row: Record = serde_json::from_value(raw.clone()).ok()?;
-    let files = has_entry(&row.files) && row.files.keys().all(|name| MODULE.is_match(name));
-    (valid_manifest(&row.manifest) && digest(&row.digest) && files).then_some(row)
+    (valid_manifest(&row.manifest) && digest(&row.digest) && valid_files(&row.manifest, &row.files)).then_some(row)
+}
+
+/// One entry module among script modules, and OpenCode files exactly when `AGENTS` is held:
+/// then at least one agent or skill.
+fn valid_files(manifest: &Manifest, files: &BTreeMap<String, String>) -> bool {
+    let agents = manifest.permissions.iter().any(|p| p == AGENTS);
+    has_entry(files)
+        && files.keys().all(|name| MODULE.is_match(name) || agents && OPENCODE.is_match(name))
+        && (!agents || files.keys().any(|name| agent_path(name).is_some()))
+}
+
+/// An agent or skill file's path under `opencode/`, as the lease names it.
+fn agent_path(name: &str) -> Option<&str> {
+    name.strip_prefix("opencode/").filter(|path| path.starts_with("agents/") || path.starts_with("skills/"))
 }
 
 fn read(app: &App) -> Result<Vec<Record>, Failure> {
@@ -292,7 +317,7 @@ pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
 fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
-    super::lifecycle::refresh_design(app);
+    super::lifecycle::refresh_agents(app);
     Ok(())
 }
 
@@ -449,7 +474,10 @@ async fn sources(
 ) -> Response {
     response((|| {
         let Query(p) = query.map_err(|_| INVALID)?;
-        Ok(json!({"files": granted(&app, &id, &p.digest)?.files}))
+        // The script's own modules: OpenCode files are OpenCode's, never the panel's.
+        let files: BTreeMap<_, _> =
+            granted(&app, &id, &p.digest)?.files.into_iter().filter(|(name, _)| MODULE.is_match(name)).collect();
+        Ok(json!({"files": files}))
     })())
 }
 
@@ -861,11 +889,27 @@ async fn catalog_install(
     )
 }
 
-/// An enabled script package declaring `opencode.designAgent`. Unreadable: none.
-pub fn requests_design(app: &App) -> bool {
-    read(app).is_ok_and(|rows| {
-        rows.iter().any(|row| row.enabled && row.manifest.permissions.iter().any(|p| p == "opencode.designAgent"))
-    })
+/// The session-pruning lease content carrying the agent and skill files of every enabled package
+/// holding `AGENTS` (`extension-agents.ts`), in store order: the first file of a path wins, and a
+/// package that would overflow the lease is left out. No such package, or an unreadable store: empty.
+pub(super) fn agents_lease(app: &App) -> String {
+    let lease = |files: &serde_json::Map<String, Value>| json!({"version":1,"opencode":files}).to_string();
+    let mut files = serde_json::Map::new();
+    for row in read(app).unwrap_or_default() {
+        if !row.enabled || !row.manifest.permissions.iter().any(|p| p == AGENTS) {
+            continue;
+        }
+        let mut next = files.clone();
+        for (name, text) in &row.files {
+            if let Some(path) = agent_path(name) {
+                next.entry(path.to_owned()).or_insert_with(|| Value::String(text.clone()));
+            }
+        }
+        if lease(&next).len() <= AGENTS_LEASE_LIMIT {
+            files = next;
+        }
+    }
+    if files.is_empty() { String::new() } else { lease(&files) }
 }
 
 #[cfg(test)]
@@ -965,6 +1009,28 @@ mod tests {
         assert!(!admitted(r#"["session.context","process.run"]"#));
         assert!(!admitted(r#"["session.context","session.context"]"#));
         assert!(!admitted(r#"["session.context","session.images.prompts"]"#), "prompts extend the images permission");
+    }
+
+    #[test]
+    fn opencode_files_come_with_opencode_agents_and_an_agent_or_skill() {
+        let admitted = |permissions: &str, extra: &[(&str, &str)]| {
+            let base = manifest(permissions);
+            let mut files = vec![("manifest.json", base.as_str()), ("init.js", "module.exports = {};")];
+            files.extend_from_slice(extra);
+            archive(zip(&files)).is_ok()
+        };
+        let agent = ("opencode/agents/design.md", "---\ndescription: D\n---\nS");
+        let skill = ("opencode/skills/design-core/SKILL.md", "---\nname: c\ndescription: C\n---\nC");
+        let notice = ("opencode/NOTICE.md", "N");
+        let agents = r#"["session.context","opencode.agents"]"#;
+        assert!(admitted(agents, &[agent, skill, notice]));
+        assert!(admitted(agents, &[skill]));
+        assert!(!admitted(agents, &[notice]), "a notice alone adds nothing");
+        assert!(!admitted(agents, &[]));
+        assert!(!admitted(r#"["session.context"]"#, &[agent]), "OpenCode files need the permission");
+        assert!(!admitted(agents, &[agent, ("opencode/agents/sub/x.md", "")]));
+        assert!(!admitted(agents, &[agent, ("opencode/skills/x/other.md", "")]));
+        assert!(!admitted(agents, &[agent, ("opencode/../init.js", "")]));
     }
 
     #[test]

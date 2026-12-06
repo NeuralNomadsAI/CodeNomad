@@ -8,7 +8,12 @@ use super::{
 };
 #[cfg(target_arch = "wasm32")]
 use super::{linked, reopen};
-use crate::{Phase, State, backend::Backend, catalog::Session, history::Result};
+use crate::{
+    Phase, State,
+    backend::Backend,
+    catalog::{Project, Session, Sessions},
+    history::Result,
+};
 use rune::{Tx, edit::TextEdit};
 use std::collections::{HashMap, HashSet};
 
@@ -117,114 +122,31 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 tx.instant();
                 return true;
             }
-            l.folder = TextEdit::new(&project.path);
-            l.removed_recents
-                .retain(|path| !codenomad_client::same_server_path(path, &project.path));
-            set_project(l, Some(project.clone()));
-            l.linked = Default::default();
-            l.creation_uncertain = false;
-            l.creation_uncertain_linked = None;
-            l.rebind_after_send = None;
-            l.failed_detached_workspaces.remove(&project.id);
-            let stopped_meta = stopped_during_pending.get(&project.id).copied();
-            let stopped_in_flight = stopped_meta.is_some();
-            let current_stream_generation = l.workspace_stream_generation;
-            let needs_reconcile = !stopped_in_flight
-                && (stopped_during_pending_overflow
-                    || (current_stream_generation % 2 == 1
-                        && pending_stream_generation != current_stream_generation));
-            if !stopped_in_flight {
-                if !stopped_during_pending_overflow
-                    && let Some((reconcile_generation, opened_after, _)) = &mut l.detached_reconcile
-                    && pending_stream_generation == *reconcile_generation
-                {
-                    opened_after.insert(project.id.clone());
-                } else if !l.authentication_required
-                    && let Some((reconcile_generation, mut opened_after, _)) =
-                        l.detached_reconcile.take()
-                {
-                    opened_after.remove(&project.id);
-                    spawn_detached_reconcile_with(l, reconcile_generation, opened_after);
-                }
-            }
-            connection::watch_catalogue(l);
-            l.apply_listing(rows, false, None);
-            l.search = TextEdit::new("");
-            let auth_required = l.authentication_required;
-            crate::workspace::opened(s, &project);
-            match restored {
-                Restored::Bound(backend, title, slug, proof)
-                    if !auth_required && !stopped_in_flight =>
-                {
-                    if stale_connection {
-                        choose_destination(s, backend.session, None, tx);
-                    } else {
-                        sessions::bind_restored(s, backend, title, &slug, proof, tx);
-                    }
-                }
-                Restored::Bound(..) if stopped_in_flight => {
-                    crate::git::project_opened(s);
-                    crate::workspace::restore_files_mode(s);
-                }
-                Restored::Bound(..) => {}
-                Restored::Missing(id, is_deleted) => {
-                    retire_session(s, &id, is_deleted);
-                    crate::git::project_opened(s);
-                    crate::workspace::restore_files_mode(s);
-                }
-                Restored::Empty => {
-                    crate::git::project_opened(s);
-                    crate::workspace::restore_files_mode(s);
-                }
-            }
-            if !auth_required
-                && stopped_meta.is_none()
-                && let Some((backend, listed)) = s
-                    .screen
-                    .launcher()
-                    .and_then(|l| Some((l.connection.clone()?, l.listed_sessions.clone())))
-            {
-                let empty = HashSet::new();
-                let verified_listed = if stale_connection { &empty } else { &listed };
-                crate::workspace::check_restored_draft_sessions(
-                    s,
-                    &backend,
-                    &project,
-                    verified_listed,
-                );
-            }
-            disconnected::clear_for_workspace(s, &project.id);
-            if let Some((deleted, temporary_retained)) = stopped_meta {
-                let _ = crate::workspace::detach_stopped_temporary(
-                    s,
-                    &project.id,
-                    deleted,
-                    temporary_retained,
-                    tx,
-                );
-                crate::workspace::deliver_detached_events(
-                    s,
-                    &[codenomad_client::transport::WorkspaceEvent::Stopped {
-                        workspace_id: project.id,
-                        deleted,
-                        temporary_retained,
-                    }],
-                );
-            } else if needs_reconcile
-                && !auth_required
-                && current_stream_generation % 2 == 1
-                && crate::workspace::has_detached_panels(s)
-                && s.screen
-                    .launcher()
-                    .is_some_and(|l| l.detached_reconcile.is_none())
-            {
-                let _ = crate::workspace::set_detached_online(s, false);
-                if let Some(l) = s.screen.launcher_mut() {
-                    spawn_detached_reconcile(l, current_stream_generation);
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            linked::load(s);
+            finish_opened(
+                s,
+                project,
+                rows,
+                restored,
+                stale_connection,
+                pending_stream_generation,
+                &stopped_during_pending,
+                stopped_during_pending_overflow,
+                tx,
+            );
+        }
+        Ok(Reply::RestoredProject(project, rows, restored)) => {
+            l.folders = Default::default();
+            finish_opened(
+                s,
+                project,
+                rows,
+                restored,
+                stale_connection,
+                pending_stream_generation,
+                &stopped_during_pending,
+                stopped_during_pending_overflow,
+                tx,
+            );
         }
         Ok(Reply::Listed(workspace_id, rows, cursor)) => {
             let matches_current = l.project.as_ref().is_some_and(|p| p.id == workspace_id);
@@ -628,6 +550,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     l.projects_stale = true;
                 }
                 l.error = Some(key);
+                if key == "rune.restore_error" {
+                    crate::workspace::clear_failed_background_restore(s);
+                }
                 if matches!(key, "rune.restore_error" | "rune.open_error") {
                     use crate::shell::notifications::{Category, emit_outcome};
                     emit_outcome(s, Category::Projects, None, crate::strings::t(key), true);
@@ -656,4 +581,121 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
     }
     false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_opened(
+    s: &mut State,
+    project: Project,
+    rows: Sessions,
+    restored: Restored,
+    stale_connection: bool,
+    pending_stream_generation: u64,
+    stopped_during_pending: &HashMap<String, (bool, bool)>,
+    stopped_during_pending_overflow: bool,
+    tx: &mut Tx,
+) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    l.folder = TextEdit::new(&project.path);
+    l.removed_recents
+        .retain(|path| !codenomad_client::same_server_path(path, &project.path));
+    set_project(l, Some(project.clone()));
+    l.linked = Default::default();
+    l.creation_uncertain = false;
+    l.creation_uncertain_linked = None;
+    l.rebind_after_send = None;
+    l.failed_detached_workspaces.remove(&project.id);
+    let stopped_meta = stopped_during_pending.get(&project.id).copied();
+    let stopped_in_flight = stopped_meta.is_some();
+    let current_stream_generation = l.workspace_stream_generation;
+    let needs_reconcile = !stopped_in_flight
+        && (stopped_during_pending_overflow
+            || (current_stream_generation % 2 == 1
+                && pending_stream_generation != current_stream_generation));
+    if !stopped_in_flight {
+        if !stopped_during_pending_overflow
+            && let Some((reconcile_generation, opened_after, _)) = &mut l.detached_reconcile
+            && pending_stream_generation == *reconcile_generation
+        {
+            opened_after.insert(project.id.clone());
+        } else if !l.authentication_required
+            && let Some((reconcile_generation, mut opened_after, _)) = l.detached_reconcile.take()
+        {
+            opened_after.remove(&project.id);
+            spawn_detached_reconcile_with(l, reconcile_generation, opened_after);
+        }
+    }
+    connection::watch_catalogue(l);
+    l.apply_listing(rows, false, None);
+    l.search = TextEdit::new("");
+    let auth_required = l.authentication_required;
+    crate::workspace::opened(s, &project);
+    match restored {
+        Restored::Bound(backend, title, slug, proof) if !auth_required && !stopped_in_flight => {
+            if stale_connection {
+                choose_destination(s, backend.session, None, tx);
+            } else {
+                sessions::bind_restored(s, backend, title, &slug, proof, tx);
+            }
+        }
+        Restored::Bound(..) if stopped_in_flight => {
+            crate::git::project_opened(s);
+            crate::workspace::restore_files_mode(s);
+        }
+        Restored::Bound(..) => {}
+        Restored::Missing(id, is_deleted) => {
+            retire_session(s, &id, is_deleted);
+            crate::git::project_opened(s);
+            crate::workspace::restore_files_mode(s);
+        }
+        Restored::Empty => {
+            crate::git::project_opened(s);
+            crate::workspace::restore_files_mode(s);
+        }
+    }
+    if !auth_required
+        && stopped_meta.is_none()
+        && let Some((backend, listed)) = s
+            .screen
+            .launcher()
+            .and_then(|l| Some((l.connection.clone()?, l.listed_sessions.clone())))
+    {
+        let empty = HashSet::new();
+        let verified_listed = if stale_connection { &empty } else { &listed };
+        crate::workspace::check_restored_draft_sessions(s, &backend, &project, verified_listed);
+    }
+    disconnected::clear_for_workspace(s, &project.id);
+    if let Some((deleted, temporary_retained)) = stopped_meta {
+        let _ = crate::workspace::detach_stopped_temporary(
+            s,
+            &project.id,
+            deleted,
+            temporary_retained,
+            tx,
+        );
+        crate::workspace::deliver_detached_events(
+            s,
+            &[codenomad_client::transport::WorkspaceEvent::Stopped {
+                workspace_id: project.id,
+                deleted,
+                temporary_retained,
+            }],
+        );
+    } else if needs_reconcile
+        && !auth_required
+        && current_stream_generation % 2 == 1
+        && crate::workspace::has_detached_panels(s)
+        && s.screen
+            .launcher()
+            .is_some_and(|l| l.detached_reconcile.is_none())
+    {
+        let _ = crate::workspace::set_detached_online(s, false);
+        if let Some(l) = s.screen.launcher_mut() {
+            spawn_detached_reconcile(l, current_stream_generation);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    linked::load(s);
 }

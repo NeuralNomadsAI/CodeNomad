@@ -950,3 +950,35 @@ fn detach_entry_evicts_workspace_warm_snapshots_only_when_last_tab_closes() {
         "evicting last ws-a tab must drop ws-a snapshots ({both_bytes} -> {after_bytes}) while keeping ws-b"
     );
 }
+
+#[test]
+fn evict_warm_under_pressure_except_preserves_protected_session() {
+    let mut s = crate::init();
+    let large_row = |id: &str| -> crate::history::Row {
+        crate::history::decode_message(&serde_json::json!({
+            "id": id,
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "content": [
+                { "type": "reasoning", "text": "x".repeat(64 * 1024) },
+                { "type": "text", "text": format!("summary-{id}") }
+            ]
+        }))
+        .unwrap()
+        .into()
+    };
+    s.session_snapshots
+        .fixture_save_warm("ws-a", "ses-pending", &[large_row("m-1")]);
+    s.session_snapshots
+        .fixture_save_warm("ws-a", "ses-other", &[large_row("m-2")]);
+    let before = s.session_snapshots.retained_bytes();
+    let freed = s
+        .session_snapshots
+        .evict_warm_under_pressure_except(usize::MAX, Some("ses-pending"));
+    assert!(freed > 0, "unprotected session must still be evicted");
+    assert!(
+        s.session_snapshots.retained_bytes() > 64 * 1024
+            && s.session_snapshots.retained_bytes() < before,
+        "protected pending session must keep its warm snapshot while other sessions evict"
+    );
+}

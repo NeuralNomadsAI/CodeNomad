@@ -184,13 +184,18 @@ impl Drop for Reservation {
 pub(crate) struct Coordinator {
     ledger: Arc<BudgetLedger>,
     measured: [Reservation; Pool::COUNT],
+    last_poll_enforce: Option<(f64, usize, usize, usize)>,
 }
 
 impl Coordinator {
     pub(crate) fn new() -> Self {
         let ledger = BudgetLedger::new();
         let measured = Pool::ALL.map(|pool| ledger.reserve(pool, 0));
-        Self { ledger, measured }
+        Self {
+            ledger,
+            measured,
+            last_poll_enforce: None,
+        }
     }
 
     pub(crate) fn sync(&mut self, usage: PoolUsage) {
@@ -336,6 +341,39 @@ pub(crate) fn enforce(s: &mut State) {
     let _ = enforce_with_recall(s, Limits::DEFAULT, None);
 }
 
+const POLL_ENFORCE_INTERVAL_SECS: f64 = 0.5;
+const POLL_ENFORCE_ROW_DELTA: usize = 8;
+
+/// Routine poll-tick enforcement: runs immediately on tab switches, unclocked tests, significant
+/// row growth, or near-limit usage, while skipping full-state scans on rapid streaming ticks.
+pub(crate) fn enforce_for_poll(s: &mut State, now: Option<f64>) {
+    let Some(clock) = now.filter(|t| t.is_finite()) else {
+        enforce(s);
+        return;
+    };
+    let msgs = s.messages.len();
+    if let Some(ui) = &mut s.workspace {
+        let tabs = ui.entries_slice().len();
+        let active = ui.active_tab_index();
+        let head_room = Limits::DEFAULT.global_bytes / 8;
+        let near_limit = ui.memory_budget_mut().total_bytes()
+            >= Limits::DEFAULT.global_bytes.saturating_sub(head_room);
+        if !near_limit
+            && let Some((last_clock, last_msgs, last_tabs, last_active)) =
+                ui.memory_budget_mut().last_poll_enforce
+            && clock >= last_clock
+            && (clock - last_clock) < POLL_ENFORCE_INTERVAL_SECS
+            && msgs.abs_diff(last_msgs) < POLL_ENFORCE_ROW_DELTA
+            && tabs == last_tabs
+            && active == last_active
+        {
+            return;
+        }
+        ui.memory_budget_mut().last_poll_enforce = Some((clock, msgs, tabs, active));
+    }
+    enforce(s);
+}
+
 #[cfg(test)]
 pub(crate) fn enforce_with(s: &mut State, limits: Limits) -> PoolUsage {
     enforce_with_recall(s, limits, None)
@@ -398,9 +436,11 @@ pub(crate) fn enforce_with_recall(
         remaining = sync_and_total(s, measure(s));
     }
     if remaining > limits.global_bytes {
-        let freed = s
-            .session_snapshots
-            .evict_warm_under_pressure(remaining.saturating_sub(limits.global_bytes));
+        let protected_session = crate::launcher::pending_selection(s).map(|(id, _)| id.to_owned());
+        let freed = s.session_snapshots.evict_warm_under_pressure_except(
+            remaining.saturating_sub(limits.global_bytes),
+            protected_session.as_deref(),
+        );
         if freed > 0 {
             remaining = sync_and_total(s, measure(s));
         }

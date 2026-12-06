@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { inspect } from "node:util"
 import { assertPrivateOpenCodeExecutable, assertPrivateProfile, outsideUserHome, sanitizeBenchEnvPath } from "./private-profile.mjs"
 
-const MODES = ["http", "files", "contract", "history-bytes", "history-search", "attachment-history", "workspace-claims", "agent-controls", "remote-session-controls", "static-assets", "depth", "worktree-gone", "links", "search", "memory", "design", "automation", "missions", "missions-family", "missions-calendar", "missions-wayfinder", "mission-permissions", "host", "sidecars", "usage", "providers", "previews", "remote-previews", "solid"]
+const MODES = ["http", "files", "contract", "history-bytes", "history-search", "attachment-history", "workspace-claims", "agent-controls", "remote-session-controls", "static-assets", "depth", "worktree-gone", "links", "search", "memory", "automation", "missions", "missions-family", "missions-calendar", "missions-wayfinder", "mission-permissions", "host", "sidecars", "usage", "providers", "previews", "remote-previews", "solid"]
 const [mode, rawExe] = process.argv.slice(2)
 MODES.push("provider-logins", "receipt-worktree", "receipt-reconnect", "meta-update", "mutation-fence")
 if (["prompt-admission", "command-admission"].includes(mode)) {
@@ -119,7 +119,7 @@ async function start(label, fixture, folder, password, trustedCA) {
   if (label === "ts") Object.assign(env, { CODENOMAD_REMOTE_CONTROL: "disabled", CNRS_FIXTURE_TRUSTED_CA: trustedCA })
   else Object.assign(env, { CNRS_HTTPS_BIND: "127.0.0.1:0", CNRS_HTTPS_NAME: "127.0.0.1", CNRS_FIXTURE_INGRESS: "1",
     CNRS_FIXTURE_MISSIONS_READ: "1", CNRS_FIXTURE_MISSIONS_RUN: "1",
-    ...(mode === "memory" ? provisionEnv(root, "memory") : mode === "design" || mode === "host" ? provisionEnv(root) : {}) })
+    ...(mode === "memory" ? provisionEnv(root, "memory") : mode === "host" ? provisionEnv(root) : {}) })
   // `host`: both servers as the desktop hosts start them, over the whole filesystem, on equal settings.
   if (mode === "host") Object.assign(env, { CLI_UNRESTRICTED_ROOT: "true", CODENOMAD_REMOTE_CONTROL: "disabled" })
   Object.assign(env, bench?.environment?.(root) ?? {})

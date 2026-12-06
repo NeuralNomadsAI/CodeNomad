@@ -1,7 +1,7 @@
 use super::super::{Entry, State, Tab, Ui};
 use super::{
     ActiveHydration, ActiveHydrationReply, MAX_RETRY_REMAINING_SECS, ParentLookup,
-    ParentLookupOutcome,
+    ParentLookupOutcome, PendingHydration,
 };
 use crate::{Phase, backend::Backend, catalog::Project};
 use codenomad_client::{
@@ -60,6 +60,46 @@ pub(super) fn spawn_active_hydration(
         }
     });
     ActiveHydration {
+        workspace_id,
+        generation,
+        started_at,
+        reply,
+        _cancel: cancel,
+    }
+}
+
+pub(super) fn spawn_pending_hydration(
+    s: &State,
+    backend: Backend,
+    project: Project,
+    generation: u64,
+    started_at: u64,
+) -> PendingHydration {
+    let (out, reply) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let workspace_id = project.id.clone();
+    let scoped = Backend {
+        workspace: workspace_id.clone(),
+        session: String::new(),
+        session_directory: None,
+        ..backend
+    };
+    crate::platform::spawn(async move {
+        let work = async {
+            let _permit = reads.background(&cancelled).await?;
+            Some(scoped.global_forms_only_snapshot().await)
+        };
+        let result = codenomad_client::runtime::until_closed(&out, work)
+            .await
+            .flatten();
+        if let Some(snapshot) = result {
+            let _ = out.try_send(snapshot);
+            wake();
+        }
+    });
+    PendingHydration {
         workspace_id,
         generation,
         started_at,

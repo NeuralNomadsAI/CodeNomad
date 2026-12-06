@@ -209,7 +209,6 @@ fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     storage::write(&app.data.join("panel-extensions.json"), &value).map_err(|_| UNAVAILABLE)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelExtensions","value":{}}));
     // The store's change callback refreshes this backend's Design request.
-    crate::extensions::lifecycle::refresh_design(app);
     Ok(())
 }
 fn response(result: Result<serde_json::Value, Failure>) -> Response {
@@ -387,14 +386,6 @@ pub async fn panel(
         }
         Ok(json!({"html":record.html}))
     })())
-}
-
-/// Reference `extensionsRequestDesign`: an installed, enabled extension declaring
-/// `opencode.designAgent`. Unreadable: none.
-pub fn requests_design(app: &App) -> bool {
-    read(app).is_ok_and(|rows| {
-        rows.iter().any(|r| r.global && r.manifest.permissions.iter().any(|p| p == "opencode.designAgent"))
-    }) || scripts::requests_design(app)
 }
 
 #[cfg(test)]

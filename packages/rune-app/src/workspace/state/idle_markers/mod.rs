@@ -14,6 +14,7 @@ mod tracker;
 pub(crate) use api::fixture_session_marker;
 pub(crate) use api::{
     clear_session_badge, session_badge_state, session_children_ids, session_parent_id,
+    session_parent_version,
 };
 pub(super) use poll::poll;
 
@@ -117,6 +118,14 @@ struct ActiveHydration {
     _cancel: Sender<()>,
 }
 
+struct PendingHydration {
+    workspace_id: String,
+    generation: u64,
+    started_at: u64,
+    reply: Receiver<crate::agent_api::FormsSnapshot>,
+    _cancel: Sender<()>,
+}
+
 struct ActiveContinuation {
     started_at: u64,
     ids: HashSet<String>,
@@ -132,6 +141,8 @@ const MAX_ACTIVE_CONTINUATION_RETRIES: u8 = 4;
 #[derive(Default)]
 pub(crate) struct Tracker {
     sessions: HashMap<String, SessionMarker>,
+    children_by_parent: HashMap<String, Vec<String>>,
+    parent_version: u64,
     seen_interrupted: HashMap<String, u64>,
     /// Monotonic observation stamp per session (including untracked Idle and Deleted events)
     /// so an in-flight `/api/session/active` snapshot started earlier cannot resurrect them.
@@ -147,6 +158,11 @@ pub(crate) struct Tracker {
     active_hydration_needed: bool,
     active_retry_after: Option<f64>,
     active_retry_backoff: f64,
+    pending_hydration: Option<PendingHydration>,
+    pending_hydration_workspace: Option<String>,
+    pending_hydration_needed: bool,
+    pending_retry_after: Option<f64>,
+    pending_retry_backoff: f64,
     bound_working: Option<(String, bool)>,
     last_visible: bool,
     watch_generation: u64,

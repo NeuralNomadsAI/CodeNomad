@@ -1,7 +1,7 @@
-import { open, readdir, stat, writeFile } from "node:fs/promises"
+import { open, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { performance } from "node:perf_hooks"
 import path from "node:path"
-import { leaseRequestsDesign } from "./design/activation"
+import { AGENTS_LEASE_MAX_BYTES, leaseAgentFiles, type AgentFiles } from "./extension-agents"
 import { LEASE_REQUEST_MAX_BYTES } from "./lease-request"
 import { leaseRequestsMemory } from "./memory/activation"
 import { registeredReadiness } from "./desktop-plugin-readiness"
@@ -91,14 +91,13 @@ export async function hasPresence(directory: string, now = Date.now()): Promise<
   return (await activeLeases(directory, now)).length > 0
 }
 
-// Feature requests carried in lease content (Design, agent memory) have their own
+// Feature requests carried in lease content (agent memory) have their own
 // shared observations, so the presence snapshot above, and its readiness
 // acknowledgement, stay shared with older bundle copies. Each request keeps its
 // own versioned key and snapshot shape for the same reason.
 type RequestSnapshot = { users: number; checkedAt: number; requested: boolean; pending?: Promise<boolean> }
 type RequestKind = { key: symbol; matches: (content: string) => boolean }
 const requestScope = globalThis as typeof globalThis & { [key: symbol]: Map<string, RequestSnapshot> | undefined }
-const DESIGN: RequestKind = { key: Symbol.for("codenomad.desktop-plugin-presence.design.v1"), matches: leaseRequestsDesign }
 const MEMORY: RequestKind = { key: Symbol.for("codenomad.desktop-plugin-presence.memory.v1"), matches: leaseRequestsMemory }
 
 function acquireRequestSnapshot(kind: RequestKind, directory: string) {
@@ -168,13 +167,78 @@ function observeRequest(kind: RequestKind, directory: string | readonly string[]
 }
 
 /**
- * Whether any live lease of these directories requests the Design agent, from the
+ * Whether any live lease of these memory presence directories requests agent memory, from the
  * shared per-process observation. `read` reuses a scan younger than one interval.
  */
-export const observeDesignRequest = (directory: string | readonly string[]) => observeRequest(DESIGN, directory)
-
-/** Whether any live lease of these memory presence directories requests agent memory, as `observeDesignRequest`. */
 export const observeMemoryRequest = (directory: string | readonly string[]) => observeRequest(MEMORY, directory)
+
+// The extension agents the live leases carry, with their own shared observation like requests.
+type AgentsSnapshot = { users: number; checkedAt: number; files: AgentFiles; pending?: Promise<AgentFiles> }
+const AGENTS = Symbol.for("codenomad.desktop-plugin-presence.agents.v1")
+const agentsScope = globalThis as typeof globalThis & { [AGENTS]?: Map<string, AgentsSnapshot> }
+
+function acquireAgentsSnapshot(directory: string) {
+  const snapshots = agentsScope[AGENTS] ??= new Map<string, AgentsSnapshot>()
+  let snapshot = snapshots.get(directory)
+  if (!snapshot) {
+    snapshot = { users: 0, checkedAt: Number.NEGATIVE_INFINITY, files: {} }
+    snapshots.set(directory, snapshot)
+  }
+  const entry = snapshot
+  entry.users++
+  return {
+    read(): Promise<AgentFiles> {
+      if (entry.pending) return entry.pending
+      const checkedAt = performance.now()
+      if (checkedAt - entry.checkedAt < PRESENCE_INTERVAL_MS) return Promise.resolve(entry.files)
+      entry.pending = leasesAgentFiles(directory).then(files => {
+        entry.checkedAt = checkedAt
+        entry.files = files
+        return files
+      }).finally(() => { entry.pending = undefined })
+      return entry.pending
+    },
+    release() {
+      if (--entry.users === 0 && snapshots.get(directory) === entry) snapshots.delete(directory)
+    },
+  }
+}
+
+// Live leases in name order; the first file of a path wins. An unreadable, oversized or
+// unknown lease carries nothing.
+async function leasesAgentFiles(directory: string, now = Date.now()): Promise<AgentFiles> {
+  const names = (await readdir(directory).catch(() => [])).filter(name => LEASE.test(name)).sort()
+  const leases = await Promise.all(names.map(async name => {
+    const file = path.join(directory, name)
+    const entry = await stat(file).catch(() => undefined)
+    if (!entry?.isFile() || now - entry.mtimeMs >= PRESENCE_EXPIRY_MS || !entry.size || entry.size > AGENTS_LEASE_MAX_BYTES) return {}
+    const content = await readFile(file, "utf8").catch(() => "")
+    return Buffer.byteLength(content) <= AGENTS_LEASE_MAX_BYTES ? leaseAgentFiles(content) : {}
+  }))
+  const files: Record<string, string> = {}
+  for (const lease of leases) for (const [file, text] of Object.entries(lease)) files[file] ??= text
+  return files
+}
+
+/** The agent and skill files every live lease of these directories carries, merged in order. */
+export function observeAgentsRequest(directory: string | readonly string[]) {
+  const readers = [...new Set(typeof directory === "string" ? [directory] : directory)].map(acquireAgentsSnapshot)
+  let released = false
+  return {
+    read: async (): Promise<AgentFiles> => {
+      const files: Record<string, string> = {}
+      for (const observed of await Promise.all(readers.map(reader => reader.read()))) {
+        for (const [file, text] of Object.entries(observed)) files[file] ??= text
+      }
+      return files
+    },
+    release() {
+      if (released) return
+      released = true
+      readers.forEach(reader => reader.release())
+    },
+  }
+}
 
 // Serial reconciliation prevents overlapping setup/dispose and resurrection on unload.
 // `registerWithoutPresence` is read on every pass and must stay cheap; the returned

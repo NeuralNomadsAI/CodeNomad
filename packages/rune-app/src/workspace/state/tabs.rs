@@ -82,6 +82,9 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     ui.selection_clock += 1;
     let item = &mut ui.entries[ui.active];
     item.last_selected = ui.selection_clock;
+    if let Some(in_flight) = item.background_restore.take() {
+        ui.openings.revoke_intent(in_flight.intent());
+    }
     if sidecar_changed {
         ui.sidecar_activation = match &item.saved {
             Tab::SideCar(_) => Some((item.key.clone(), false)),
@@ -92,7 +95,10 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
         server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
-        crate::launcher::set_project(l, item.project.clone());
+        let restored_project = (!item.background_only)
+            .then(|| item.project.clone())
+            .flatten();
+        crate::launcher::set_project(l, restored_project);
         l.sessions = std::mem::take(&mut item.sessions);
         l.listed_sessions = std::mem::take(&mut item.listed_sessions);
         l.next = item.next.take();
@@ -180,9 +186,26 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             Tab::Workspace(w) => Some(w.clone()),
             _ => None,
         };
+        let reuse_project = item
+            .background_only
+            .then(|| {
+                let project = item.project.clone()?;
+                let binding = item.binding.as_ref()?;
+                let same_conn = s
+                    .screen
+                    .launcher()
+                    .and_then(|l| l.connection.as_ref())
+                    .is_some_and(|conn| binding.client.same_connection(&conn.client));
+                same_conn.then_some(project)
+            })
+            .flatten();
         s.show_launcher();
         if let Some(saved) = restore {
-            crate::launcher::restore(s, saved);
+            if let Some(project) = reuse_project {
+                crate::launcher::restore_opened(s, project, saved);
+            } else {
+                crate::launcher::restore(s, saved);
+            }
         }
     }
     crate::settings::tab_activated(s);
@@ -1008,6 +1031,9 @@ fn detach_entry(
         return;
     };
     let mut removed = ui.entries.remove(index);
+    if let Some(in_flight) = removed.background_restore.take() {
+        ui.openings.revoke_intent(in_flight.intent());
+    }
     if let Some(cache) = &mut removed.cache {
         cache.retain_confirmed_shell_on_close(&mut s.command_receipts);
     }

@@ -553,6 +553,7 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
         .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
         .child(
             row()
+                .key("session-header-actions")
                 .w_full()
                 .min_w(0.0)
                 .h(line)
@@ -610,6 +611,7 @@ pub fn header_two_row(
         .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
         .children(title_row.map(|heading| {
             row()
+                .key("session-header-title-row")
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(title_h)
                 .px(pad_x)
@@ -619,6 +621,7 @@ pub fn header_two_row(
         }))
         .child(
             row()
+                .key("session-header-actions")
                 .w_full()
                 .min_w(0.0)
                 .h(action_h)
