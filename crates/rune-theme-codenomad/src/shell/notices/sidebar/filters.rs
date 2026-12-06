@@ -1,7 +1,7 @@
 use super::{INLINE_ACTION_TARGET, MENU_ITEM_GLYPH};
 use crate::{
     Length, Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     shell::icons,
     tokens,
 };
@@ -102,42 +102,22 @@ pub fn select_all_button<S: 'static>(
         SelectAllState::Partial => &icons::MINUS_SQUARE,
         SelectAllState::All => &icons::CHECK_SQUARE,
     };
-    let ink = t.color(if disabled {
-        "text-muted"
-    } else if state == SelectAllState::None {
-        "text-secondary"
-    } else {
-        "text-primary"
-    });
     let side = t.length(Length::ControlSmall).px();
-    let action = Rc::new(on_press);
-    let press = action.clone();
-    let mut btn = row()
+    crate::icon_button::IconButton::action(glyph, label)
         .key(key)
-        .role("button")
-        .focusable(!disabled)
-        .disabled(disabled)
-        .label(label)
         .help(tooltip)
-        .size(side, side)
-        .center()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .opacity(if disabled { 0.45 } else { 1.0 })
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(rune::icon(glyph, MENU_ITEM_GLYPH).color(ink).a11y_hidden());
-    if !disabled {
-        btn = btn
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(enter_action(action));
-    }
-    btn
+        .size(side)
+        .icon_size(MENU_ITEM_GLYPH)
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
+        .disabled(disabled)
+        .disabled_opacity(0.45)
+        .focus_ring_role("accent-primary")
+        .activate_on_space(false)
+        .on_press_tx(on_press)
+        .build()
 }
 
 /// Header magnifying-glass toggle for sidebar search & filters using the shared `.icon-toggle`
@@ -149,13 +129,16 @@ pub fn search_toggle<S: 'static>(
     touch: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let k = crate::shell::icon_toggle_kit(dark, open);
-    crate::shell::control(&crate::shell::icons::SEARCH, label, touch)
+    crate::icon_button::IconButton::toggle(&crate::shell::icons::SEARCH, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
         .help(help)
-        .expanded(open)
-        .on_press(on_press)
-        .build(&k)
+        .control_size(if touch {
+            rune_kit::ControlSize::Large
+        } else {
+            rune_kit::ControlSize::Regular
+        })
+        .on_press_tx(move |s, _| on_press(s))
+        .build()
 }
 
 /// Sidebar search input with an embedded magnifying-glass icon inside the `--surface-field` box,
@@ -384,14 +367,13 @@ pub fn filter_favorites_toggle<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let (fill, hover_bg, border, ink, glyph) = if active {
+    let (fill, hover_bg, border, ink) = if active {
         let (active_bg, active_hover) = t.icon_toggle_active_fills();
         (
             active_bg,
             active_hover,
             t.color("border-base"),
             t.color("text-primary"),
-            &icons::STAR_FILLED,
         )
     } else {
         (
@@ -399,7 +381,6 @@ pub fn filter_favorites_toggle<S: 'static>(
             t.color("surface-hover"),
             t.color("border-base"),
             t.color("text-secondary"),
-            &icons::STAR,
         )
     };
     let toggle = Rc::new(on_toggle);
@@ -423,7 +404,11 @@ pub fn filter_favorites_toggle<S: 'static>(
             -1.0,
             t.color("accent-primary"),
         )
-        .child(rune::icon(glyph, MENU_ITEM_GLYPH).color(ink).a11y_hidden())
+        .child(
+            rune::icon(&icons::STAR, MENU_ITEM_GLYPH)
+                .color(ink)
+                .a11y_hidden(),
+        )
         .child(
             text(label)
                 .text_role(TextRole::Small)

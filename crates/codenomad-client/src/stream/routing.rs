@@ -311,6 +311,12 @@ fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
     {
         return Some(WorkspaceEvent::PanelScriptsChanged);
     }
+    if value["type"] == "storage.stateChanged"
+        && value["owner"] == "panelScriptNotes"
+        && let Some(id) = value["value"]["id"].as_str()
+    {
+        return Some(WorkspaceEvent::PanelNotesChanged { id: id.to_owned() });
+    }
     integration_catalog_event(value)
 }
 
@@ -401,6 +407,18 @@ mod tests {
                 Some(WorkspaceEvent::PanelScriptsChanged)
             );
         }
+    }
+
+    #[test]
+    fn a_note_write_names_its_package() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let event = json!({"type": "storage.stateChanged", "owner": "panelScriptNotes", "value": {"id": "neuralnomads.notes"}});
+        assert_eq!(
+            workspace_event(&backend, &event),
+            Some(WorkspaceEvent::PanelNotesChanged {
+                id: "neuralnomads.notes".into()
+            })
+        );
     }
 
     #[test]

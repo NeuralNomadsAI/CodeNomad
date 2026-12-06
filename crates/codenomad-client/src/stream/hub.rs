@@ -17,9 +17,89 @@ use std::{
     },
 };
 
-const MAX_SUBSCRIBER_FRAMES: usize = 256;
+const MAX_SUBSCRIBER_FRAMES: usize = 4096;
 const MAX_SUBSCRIBER_BYTES: usize = 2 * FRAME_LIMIT;
 const MAX_REPLAY_STATUSES: usize = 256;
+
+#[derive(Clone, Default)]
+enum SubscriberScope {
+    #[default]
+    All,
+    Workspace(String),
+    Conversation {
+        workspace: String,
+        session: String,
+    },
+    Catalogue,
+    Preferences,
+}
+
+struct InstanceEventRoute<'a> {
+    workspace: Option<std::borrow::Cow<'a, str>>,
+    session: Option<std::borrow::Cow<'a, str>>,
+    is_streaming_delta: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct NativeEventData<'a> {
+    #[serde(default, borrow, rename = "sessionID")]
+    session_id: Option<std::borrow::Cow<'a, str>>,
+}
+
+#[derive(serde::Deserialize)]
+struct NativeEventType<'a> {
+    #[serde(default, borrow, rename = "type")]
+    kind: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    data: Option<NativeEventData<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct InstanceEventHeader<'a> {
+    #[serde(default, borrow, rename = "type")]
+    kind: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow, rename = "instanceId")]
+    workspace: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    event: Option<NativeEventType<'a>>,
+}
+
+fn route_instance_event<'a>(kind: &str, data: &'a str) -> Option<InstanceEventRoute<'a>> {
+    if !(kind.is_empty() || kind == "message") || data.is_empty() {
+        return None;
+    }
+    if !data.contains("\"instance.event\"") && !data.contains("\\u") {
+        return None;
+    }
+    let header = serde_json::from_str::<InstanceEventHeader<'a>>(data.trim()).ok()?;
+    if header.kind.as_deref() != Some("instance.event") {
+        return None;
+    }
+    let is_streaming_delta = header
+        .event
+        .as_ref()
+        .and_then(|event| event.kind.as_deref())
+        .is_some_and(|native_kind| {
+            matches!(
+                native_kind,
+                "session.text.delta"
+                    | "session.text.started"
+                    | "session.text.ended"
+                    | "session.reasoning.delta"
+                    | "session.reasoning.started"
+                    | "session.reasoning.ended"
+            )
+        });
+    let session = header
+        .event
+        .and_then(|event| event.data)
+        .and_then(|data| data.session_id);
+    Some(InstanceEventRoute {
+        workspace: header.workspace,
+        session,
+        is_streaming_delta,
+    })
+}
 
 #[derive(Debug)]
 pub(crate) struct AuthenticationExpired;
@@ -93,6 +173,7 @@ struct Subscriber {
     quota: Option<crate::provider_usage::Ingress>,
     guard_hook: Option<GuardHook>,
     signals: SubscriberSignals,
+    scope: SubscriberScope,
 }
 
 impl Subscriber {
@@ -105,11 +186,22 @@ impl Subscriber {
         Self::with_signals(id, quota, guard_hook, SubscriberSignals::default())
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn with_signals(
         id: u64,
         quota: Option<crate::provider_usage::Ingress>,
         guard_hook: Option<GuardHook>,
         signals: SubscriberSignals,
+    ) -> Arc<Self> {
+        Self::with_scope(id, quota, guard_hook, signals, SubscriberScope::All)
+    }
+
+    fn with_scope(
+        id: u64,
+        quota: Option<crate::provider_usage::Ingress>,
+        guard_hook: Option<GuardHook>,
+        signals: SubscriberSignals,
+        scope: SubscriberScope,
     ) -> Arc<Self> {
         let (wake_tx, wake_rx) = bounded(1);
         Arc::new(Self {
@@ -120,7 +212,37 @@ impl Subscriber {
             quota,
             guard_hook,
             signals,
+            scope,
         })
+    }
+
+    fn skips_frame(&self, route: Option<&InstanceEventRoute<'_>>) -> bool {
+        let Some(route) = route else {
+            return false;
+        };
+        match &self.scope {
+            SubscriberScope::All => false,
+            SubscriberScope::Preferences => true,
+            SubscriberScope::Catalogue => route.is_streaming_delta,
+            SubscriberScope::Workspace(ws) => route
+                .workspace
+                .as_deref()
+                .is_some_and(|event_ws| event_ws != ws.as_str()),
+            SubscriberScope::Conversation { workspace, session } => {
+                if route
+                    .workspace
+                    .as_deref()
+                    .is_some_and(|event_ws| event_ws != workspace.as_str())
+                {
+                    return true;
+                }
+                route.is_streaming_delta
+                    && route
+                        .session
+                        .as_deref()
+                        .is_some_and(|event_ses| event_ses != session.as_str())
+            }
+        }
     }
 
     fn matches_conversation(&self, workspace: &str, session: &str) -> bool {
@@ -510,6 +632,7 @@ impl SharedStream {
     pub(super) fn broadcast_frame(&self, hub: &Hub, kind: String, data: String) {
         let frame = Arc::new((kind, data));
         let class = classify_frame(&frame.0, &frame.1);
+        let route = route_instance_event(&frame.0, &frame.1);
         let notify_quota = frame.0.is_empty() || frame.0 == "message";
         let mut wakes = Vec::new();
         let mut deleted_hooks = Vec::new();
@@ -556,6 +679,9 @@ impl SharedStream {
                 FrameClass::None => {}
             }
             inner.subscribers.retain(|sub| {
+                if sub.skips_frame(route.as_ref()) {
+                    return true;
+                }
                 let session_moved = matches!(
                     &class,
                     FrameClass::SessionMoved {
@@ -1150,9 +1276,10 @@ impl Hub {
         quota: Option<crate::provider_usage::Ingress>,
         guard_hook: Option<GuardHook>,
         signals: SubscriberSignals,
+        scope: SubscriberScope,
     ) -> Subscription {
         let id = self.next_id.fetch_add(1, SeqCst) + 1;
-        let sub = Subscriber::with_signals(id, quota, guard_hook, signals);
+        let sub = Subscriber::with_scope(id, quota, guard_hook, signals, scope);
         loop {
             let wait_done = {
                 let mut streams = self.streams.lock().unwrap();
@@ -1361,12 +1488,31 @@ pub(super) async fn read_shared(
         Ready(Subscription),
         Cancelled,
     }
+    let scope = if state.catalogue.is_some() {
+        SubscriberScope::Catalogue
+    } else if !backend.workspace.is_empty() && !backend.session.is_empty() {
+        SubscriberScope::Conversation {
+            workspace: backend.workspace.clone(),
+            session: backend.session.clone(),
+        }
+    } else if !backend.workspace.is_empty() {
+        SubscriberScope::Workspace(backend.workspace.clone())
+    } else if state.preferences.is_some() {
+        SubscriberScope::Preferences
+    } else {
+        SubscriberScope::All
+    };
     let sub = match futures_lite::future::or(
         async {
             state.wait_cancelled(out).await;
             SubscribeStep::Cancelled
         },
-        async { SubscribeStep::Ready(hub.subscribe(backend, quota, guard_hook, signals).await) },
+        async {
+            SubscribeStep::Ready(
+                hub.subscribe(backend, quota, guard_hook, signals, scope)
+                    .await,
+            )
+        },
     )
     .await
     {

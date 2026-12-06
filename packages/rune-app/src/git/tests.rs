@@ -1246,7 +1246,7 @@ fn closing_git_preview_restores_scrolled_up_reading_position() {
             }
             CloseMode::Worktree => {
                 if rt.find("git-worktree-trigger").is_none() {
-                    if let Some((rx, ry)) = rt.find("right-panel-tab-1") {
+                    if let Some((rx, ry)) = rt.find("right-panel-tab-files") {
                         rt.pointer_down(rx, ry);
                         rt.pointer_up(rx, ry);
                     } else {
@@ -1256,7 +1256,7 @@ fn closing_git_preview_restores_scrolled_up_reading_position() {
                         for _ in 0..20 {
                             rt.frame(0.02);
                         }
-                        if let Some((tx, ty)) = rt.find("right-panel-tab-1") {
+                        if let Some((tx, ty)) = rt.find("right-panel-tab-files") {
                             rt.pointer_down(tx, ty);
                             rt.pointer_up(tx, ty);
                         }

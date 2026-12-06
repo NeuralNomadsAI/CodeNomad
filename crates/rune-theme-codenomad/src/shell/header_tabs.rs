@@ -1,7 +1,20 @@
 //! Conversation header chrome (context meter, connection indicator) and bordered right-panel tabs.
 use super::ServiceDot;
-use crate::{Length, Space, TextRole, layout, tokens};
+use crate::{Length, Space, TextRole, layout, tabs::scroll, tokens};
 use rune::{El, Icon, Tx, el, icon, row, text};
+use rune_kit::ScrollBar;
+use std::rc::Rc;
+
+pub const RIGHT_PANEL_TABS_SCROLL_KEY: &str = "right-panel-tabs-scroll";
+
+/// Interactive scroll and drag-to-reorder wiring for right-panel tabs.
+pub struct PanelTabsInteraction<'a, S> {
+    pub state: &'a scroll::TabStripState,
+    pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
+    pub ids: &'a [&'a str],
+    pub can_reorder: bool,
+    pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
+}
 
 const DIAL_SIZE: f32 = 22.0;
 const DIAL_DIAMETER: f32 = 18.0;
@@ -226,7 +239,19 @@ pub fn panel_tabs_in_direction<S: 'static>(
     rtl: bool,
     activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    panel_tabs_interactive(title, labels, chosen, rtl, None, activate)
+}
+
+pub fn panel_tabs_interactive<S: 'static>(
+    title: &str,
+    labels: &[&str],
+    chosen: usize,
+    rtl: bool,
+    interaction: Option<PanelTabsInteraction<'_, S>>,
+    activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
     let height = t.metric("tabActive", "height").px();
     let top_w = t.metric("tabActive", "borderTopWidth").px();
     let bottom_w = t.metric("tabActive", "borderBottomWidth").px();
@@ -235,116 +260,286 @@ pub fn panel_tabs_in_direction<S: 'static>(
     let pad_x = t.space(Space::Lg).px();
     let edge = t.color("tab-border");
     let hover = t.color("surface-hover-overlay");
-    let ring_offset = t.metric("tabFocus", "ringOffset").px();
     let ring_width = t.metric("tabFocus", "ringWidth").px();
     let ring_color = t.color("accent-primary");
-    let ring_offset_color = t.color("surface-secondary");
     let label_font = t.text(TextRole::Body);
     let tab_count = labels.len();
-    row()
+    let scroll_key = interaction
+        .as_ref()
+        .map_or(RIGHT_PANEL_TABS_SCROLL_KEY, |ix| ix.state.scroll_key());
+
+    let owned_ids: Vec<String> = interaction
+        .as_ref()
+        .filter(|ix| ix.ids.len() == tab_count)
+        .map(|ix| ix.ids.iter().map(|id| (*id).to_owned()).collect())
+        .unwrap_or_else(|| (0..tab_count).map(|i| i.to_string()).collect());
+    if let Some(ref ix) = interaction {
+        let id_refs: Vec<&str> = owned_ids.iter().map(String::as_str).collect();
+        ix.state.retain_tabs(&id_refs);
+    }
+
+    let drag_preview = interaction
+        .as_ref()
+        .and_then(|ix| ix.state.drag_preview_for(&owned_ids, rtl));
+    let mut items = Vec::with_capacity(tab_count);
+
+    for (index, &label) in labels.iter().enumerate() {
+        let active = index == chosen;
+        let start_w = if index == 0 { start_edge } else { 0.0 };
+        let background = t.color(if active {
+            "surface-secondary"
+        } else {
+            "surface-shade-light"
+        });
+        let ink = t.color(if active {
+            "tab-active-text"
+        } else {
+            "tab-inactive-text"
+        });
+        let activate_click = activate.clone();
+        let activate_key = activate.clone();
+        let tab_id = owned_ids[index].clone();
+        let key = format!("right-panel-tab-{tab_id}");
+        let press_key = key.clone();
+        let click_tab_id = tab_id.clone();
+        let key_reorder = interaction
+            .as_ref()
+            .filter(|_| tab_count > 1)
+            .map(|ix| (ix.state_mut, ix.on_move.clone()));
+        let nav_ids = owned_ids.clone();
+        let state_mut_click = interaction.as_ref().map(|ix| ix.state_mut);
+        let state_mut_esc = interaction.as_ref().map(|ix| ix.state_mut);
+        // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
+        let mut tab = row()
+            .key(key)
+            .role("tab")
+            .label(label)
+            .focusable(true)
+            .focus_selected(active)
+            .position_in_set(index + 1, tab_count)
+            .h(height)
+            .px(pad_x)
+            .center()
+            .radius(0.0)
+            .fill(background)
+            .hover(hover)
+            .border_sides(
+                [
+                    top_w,
+                    end_edge,
+                    if active { 0.0 } else { bottom_w },
+                    start_w,
+                ],
+                edge,
+            )
+            .border_layout()
+            .focus_ring(ring_width, -ring_width, ring_color)
+            .on_press_tx(move |s, tx| {
+                if let Some(state_mut) = state_mut_click
+                    && (state_mut)(s).take_suppressed_press(&click_tab_id)
+                {
+                    return;
+                }
+                activate_click(s, index, tx);
+                tx.focus(press_key.clone(), false);
+                tx.scroll_into_view_in(scroll_key, press_key.clone());
+            })
+            .on_key(move |s, event, tx| {
+                if event.mods.alt
+                    && event.mods.shift
+                    && !event.mods.ctrl
+                    && !event.mods.cmd
+                    && matches!(event.key, rune::Key::Left | rune::Key::Right)
+                    && let Some((state_mut, on_move)) = &key_reorder
+                {
+                    (state_mut)(s).cancel_drag();
+                    let move_forward = if rtl {
+                        event.key == rune::Key::Left
+                    } else {
+                        event.key == rune::Key::Right
+                    };
+                    let moved = if move_forward && index + 1 < tab_count {
+                        let from = &nav_ids[index];
+                        let target = &nav_ids[index + 1];
+                        on_move(s, from, target, true, tx);
+                        Some(from.clone())
+                    } else if !move_forward && index > 0 {
+                        let from = &nav_ids[index];
+                        let target = &nav_ids[index - 1];
+                        on_move(s, from, target, false, tx);
+                        Some(from.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(moved_id) = moved {
+                        let target_key = format!("right-panel-tab-{moved_id}");
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                    }
+                    return true;
+                }
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                if event.key == rune::Key::Escape
+                    && let Some(state_mut) = state_mut_esc
+                    && (state_mut)(s).cancel_drag()
+                {
+                    tx.instant();
+                    return true;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        activate_key(s, index, tx);
+                        true
+                    }
+                    rune::Key::Text(ref value) if value == " " => {
+                        activate_key(s, index, tx);
+                        true
+                    }
+                    rune::Key::Left if tab_count > 1 => {
+                        let target = if rtl {
+                            (index + 1) % tab_count
+                        } else {
+                            (index + tab_count - 1) % tab_count
+                        };
+                        activate_key(s, target, tx);
+                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                        true
+                    }
+                    rune::Key::Right if tab_count > 1 => {
+                        let target = if rtl {
+                            (index + tab_count - 1) % tab_count
+                        } else {
+                            (index + 1) % tab_count
+                        };
+                        activate_key(s, target, tx);
+                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                        true
+                    }
+                    rune::Key::Home if tab_count > 0 => {
+                        activate_key(s, 0, tx);
+                        let target_key = format!("right-panel-tab-{}", nav_ids[0]);
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                        true
+                    }
+                    rune::Key::End if tab_count > 0 => {
+                        let last = tab_count - 1;
+                        activate_key(s, last, tx);
+                        let target_key = format!("right-panel-tab-{}", nav_ids[last]);
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .child(text(label).font(label_font).color(ink).a11y_hidden());
+
+        if let Some(ref ix) = interaction {
+            let tab_rect = ix.state.tab_rect(&tab_id);
+            tab = tab.drawn_rect_into(&tab_rect);
+            let dragging = drag_preview.as_ref().is_some_and(|p| p.tab_id == tab_id);
+            let offset_x = drag_preview
+                .as_ref()
+                .map_or(0.0, |p| p.offset_for(&tab_id, index));
+            tab = tab.offset(offset_x, 0.0).offset_motion(if dragging {
+                rune::Anim::INSTANT
+            } else {
+                scroll::sibling_slide_anim()
+            });
+            if dragging {
+                tab = tab
+                    .opacity(scroll::DRAGGED_TAB_OPACITY)
+                    .paint_order(scroll::DRAGGED_TAB_PAINT_ORDER);
+            }
+            if ix.can_reorder && tab_count > 1 {
+                let state_mut = ix.state_mut;
+                let on_move = ix.on_move.clone();
+                let activate_drag = activate.clone();
+                let drag_focus_key = format!("right-panel-tab-{tab_id}");
+                let drag_id = tab_id;
+                let all_ids = owned_ids.clone();
+                tab = tab.on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+                    match (state_mut)(s).handle_tab_drag(&drag_id, &all_ids, rtl, drag, tx) {
+                        scroll::TabDragOutcome::None => {}
+                        scroll::TabDragOutcome::Activate(_) => {
+                            activate_drag(s, index, tx);
+                            tx.focus(drag_focus_key.clone(), false);
+                            tx.scroll_into_view_in(scroll_key, drag_focus_key.clone());
+                        }
+                        scroll::TabDragOutcome::Reorder {
+                            from,
+                            target,
+                            after,
+                        } => {
+                            on_move(s, &from, &target, after, tx);
+                        }
+                    }
+                });
+            }
+        }
+        items.push(tab);
+    }
+
+    let mut list = row().focus_group().items_end().children(items);
+    let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
+    let scroller_height = height + scroll::scrollbar_lane(dark);
+    let scroller = if let Some(ix) = interaction {
+        let state_mut = ix.state_mut;
+        list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
+            move |s: &mut S, rect, tx| {
+                if !(state_mut)(s).note_content_layout(rect, rtl, tx) {
+                    tx.live_only();
+                }
+            },
+        );
+        row()
+            .key(scroll_key)
+            .shrink()
+            .min_w(0.0)
+            .h(scroller_height)
+            .items_end()
+            .scroll_x()
+            .drawn_rect_into(ix.state.viewport_rect())
+            .on_scroll_offset(scroll::observe_scroll(ix.state.live_scroll_handle(), None))
+            .on_layout_tx(move |s: &mut S, rect, tx| {
+                if !(state_mut)(s).note_viewport_layout(rect, tx) {
+                    tx.live_only();
+                }
+            })
+            .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
+    } else {
+        row()
+            .key(scroll_key)
+            .shrink()
+            .min_w(0.0)
+            .h(scroller_height)
+            .items_end()
+            .scroll_x()
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
+    };
+
+    let mut host = row()
         .role("tablist")
         .label(title)
-        .focus_group()
+        .shrink()
+        .min_w(0.0)
+        .h(scroller_height)
         .items_end()
-        .children(labels.iter().copied().enumerate().map(|(index, label)| {
-            let active = index == chosen;
-            let start_w = if index == 0 { start_edge } else { 0.0 };
-            let background = t.color(if active {
-                "surface-secondary"
-            } else {
-                "surface-shade-light"
-            });
-            let ink = t.color(if active {
-                "tab-active-text"
-            } else {
-                "tab-inactive-text"
-            });
-            let activate_click = activate.clone();
-            let activate_key = activate.clone();
-            let key = format!("right-panel-tab-{index}");
-            let press_key = key.clone();
-            // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
-            let tab = row()
-                .key(key.clone())
-                .role("tab")
-                .label(label)
-                .focusable(true)
-                .focus_selected(active)
-                .position_in_set(index + 1, tab_count)
-                .h(height)
-                .px(pad_x)
-                .center()
-                .radius(0.0)
-                .fill(background)
-                .hover(hover)
-                .border_sides(
-                    [
-                        top_w,
-                        end_edge,
-                        if active { 0.0 } else { bottom_w },
-                        start_w,
-                    ],
-                    edge,
-                )
-                .border_layout()
-                .no_focus_ring()
-                .focus_ring_for(key.clone(), ring_width, ring_offset, ring_color)
-                .on_press_tx(move |s, tx| {
-                    activate_click(s, index, tx);
-                    tx.focus(press_key.clone(), false);
-                })
-                .on_key(move |s, event, tx| {
-                    if event.mods != rune::Mods::default() {
-                        return false;
-                    }
-                    match event.key {
-                        rune::Key::Enter => {
-                            activate_key(s, index, tx);
-                            true
-                        }
-                        rune::Key::Text(ref value) if value == " " => {
-                            activate_key(s, index, tx);
-                            true
-                        }
-                        rune::Key::Left if tab_count > 1 => {
-                            let target = if rtl {
-                                (index + 1) % tab_count
-                            } else {
-                                (index + tab_count - 1) % tab_count
-                            };
-                            activate_key(s, target, tx);
-                            tx.focus(format!("right-panel-tab-{target}"), true);
-                            true
-                        }
-                        rune::Key::Right if tab_count > 1 => {
-                            let target = if rtl {
-                                (index + tab_count - 1) % tab_count
-                            } else {
-                                (index + 1) % tab_count
-                            };
-                            activate_key(s, target, tx);
-                            tx.focus(format!("right-panel-tab-{target}"), true);
-                            true
-                        }
-                        rune::Key::Home if tab_count > 0 => {
-                            activate_key(s, 0, tx);
-                            tx.focus("right-panel-tab-0", true);
-                            true
-                        }
-                        rune::Key::End if tab_count > 0 => {
-                            let last = tab_count - 1;
-                            activate_key(s, last, tx);
-                            tx.focus(format!("right-panel-tab-{last}"), true);
-                            true
-                        }
-                        _ => false,
-                    }
-                })
-                .child(text(label).font(label_font).color(ink).a11y_hidden());
-            row()
-                .focus_ring_for(key, ring_offset, 0.0, ring_offset_color)
-                .child(tab)
-        }))
+        .child(scroller);
+    if let Some(rect) = bar_rect {
+        host = host.drawn_rect_into(&rect);
+    }
+    host
 }
 
 pub fn right_panel_header(left: bool, right: bool, touch: bool, tabs: El) -> El {
@@ -671,5 +866,265 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn panel_tabs_drag_reorder_and_overlay_scroll_work() {
+        struct TabApp {
+            order: Vec<(&'static str, &'static str)>,
+            chosen: usize,
+            strip: scroll::TabStripState,
+        }
+
+        fn view(app: &TabApp, _: &mut rune::Cx<TabApp>) -> El {
+            layout::with_appearance(true, || {
+                let ids: Vec<&str> = app.order.iter().map(|(id, _)| *id).collect();
+                let labels: Vec<&str> = app.order.iter().map(|(_, label)| *label).collect();
+                let tabs = panel_tabs_interactive(
+                    "Right panel",
+                    &labels,
+                    app.chosen,
+                    false,
+                    Some(PanelTabsInteraction {
+                        state: &app.strip,
+                        state_mut: |s: &mut TabApp| &mut s.strip,
+                        ids: &ids,
+                        can_reorder: true,
+                        on_move: Rc::new(|s: &mut TabApp, from, target, after, tx| {
+                            let Some(from_idx) = s.order.iter().position(|(id, _)| *id == from)
+                            else {
+                                return;
+                            };
+                            let item = s.order.remove(from_idx);
+                            let Some(target_idx) = s.order.iter().position(|(id, _)| *id == target)
+                            else {
+                                s.order.insert(from_idx, item);
+                                return;
+                            };
+                            let insert_at = if after { target_idx + 1 } else { target_idx };
+                            s.order.insert(insert_at, item);
+                            tx.instant();
+                        }),
+                    }),
+                    |s: &mut TabApp, i, _| s.chosen = i,
+                );
+                right_panel_header(false, true, false, tabs)
+            })
+        }
+
+        // 1. Drag-and-drop reorder shows floating ghost + drop indicator and commits new order.
+        let mut rt = rune::Runtime::new(
+            TabApp {
+                order: vec![
+                    ("status", "Status"),
+                    ("files", "Files"),
+                    ("missions", "Missions"),
+                ],
+                chosen: 0,
+                strip: scroll::TabStripState::with_scroll_key(RIGHT_PANEL_TABS_SCROLL_KEY),
+            },
+            view,
+            (380.0, 60.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        let t0 = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
+            .unwrap()
+            .rect;
+        let t2 = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-missions"))
+            .unwrap()
+            .rect;
+        let t1_before = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
+            .unwrap()
+            .rect;
+        let start = (t0[0] + t0[2] * 0.5, t0[1] + t0[3] * 0.5);
+        let end = (t2[0] + t2[2] - 4.0, start.1);
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(end.0, end.1);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.state.strip.is_dragging(),
+            "right-panel tab drag must activate"
+        );
+        let t0_drag = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
+            .unwrap()
+            .rect;
+        let t1_drag = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
+            .unwrap()
+            .rect;
+        assert!(
+            t0_drag[0] > t0[0] + 40.0,
+            "dragged right-panel tab must follow pointer horizontally (before={t0:?}, drag={t0_drag:?})"
+        );
+        assert!(
+            t1_drag[0] < t1_before[0] - 20.0,
+            "crossed right-panel sibling must slide left to open target gap (before={t1_before:?}, drag={t1_drag:?})"
+        );
+        rt.pointer_up(end.0, end.1);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let ids: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["files", "missions", "status"]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
+            "focus must stay on the moved tab identity rather than position 0"
+        );
+        // Keyboard Alt+Shift+Left reorders the focused right-panel tab without a mouse.
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: rune::Mods {
+                alt: true,
+                shift: true,
+                ..rune::Mods::default()
+            },
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let ids_after_key: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids_after_key, ["files", "status", "missions"]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
+            "focus must remain on the keyboard-reordered right-panel tab"
+        );
+        // A slightly jittered click (5 pt, above Rune's 4 pt click slop but below DRAG_THRESHOLD)
+        // must still activate the clicked tab rather than doing nothing.
+        let missions_rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-missions"))
+            .unwrap()
+            .rect;
+        let mx = missions_rect[0] + missions_rect[2] * 0.5;
+        let my = missions_rect[1] + missions_rect[3] * 0.5;
+        rt.pointer_down(mx, my);
+        rt.pointer_move(mx + 5.0, my);
+        rt.pointer_up(mx + 5.0, my);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.chosen, 2,
+            "5pt-jittered click must still activate the target right-panel tab"
+        );
+        assert!(!rt.state.strip.is_dragging());
+
+        // 2. Narrow right panel overflows horizontally without arrows, places the overlay
+        // scrollbar above the tabs inside the existing header space, and scrolls via wheel + thumb.
+        let mut narrow = rune::Runtime::new(
+            TabApp {
+                order: vec![
+                    ("status", "Status"),
+                    ("files", "Files"),
+                    ("missions", "Missions"),
+                    ("ext-1", "Extension Alpha"),
+                    ("ext-2", "Extension Beta"),
+                ],
+                chosen: 0,
+                strip: scroll::TabStripState::with_scroll_key(RIGHT_PANEL_TABS_SCROLL_KEY),
+            },
+            view,
+            (220.0, 60.0),
+            rune::Env::new(true, 1.0),
+        );
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(narrow.state.strip.has_overflow());
+        let header = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-header"))
+            .unwrap()
+            .rect;
+        let first_tab = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
+            .unwrap()
+            .rect;
+        assert_eq!(header[3], tokens(true).length(Length::PanelHeader).px());
+        let vp = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(RIGHT_PANEL_TABS_SCROLL_KEY))
+            .unwrap()
+            .rect;
+        narrow.pointer_move(first_tab[0] + 10.0, first_tab[1] + 10.0);
+        for _ in 0..20 {
+            narrow.frame(1.0 / 60.0);
+        }
+        let track = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("scroll-bar"))
+            .unwrap()
+            .rect;
+        let thumb = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("thumb"))
+            .unwrap()
+            .rect;
+        assert!(
+            track[1] >= header[1] && track[1] + track[3] <= first_tab[1] + 0.01,
+            "right-panel scrollbar track {track:?} must sit above tab {first_tab:?} inside header {header:?}"
+        );
+        assert!(
+            thumb[3] > 0.0 && thumb[1] >= header[1] && thumb[1] + thumb[3] <= first_tab[1] + 0.01,
+            "right-panel scrollbar thumb {thumb:?} must sit strictly above tab {first_tab:?}"
+        );
+        let tx = thumb[0] + thumb[2] * 0.5;
+        let ty = thumb[1] + thumb[3] * 0.5;
+        narrow.pointer_move(tx, ty);
+        narrow.frame(1.0 / 60.0);
+        narrow.pointer_down(tx, ty);
+        narrow.pointer_move(tx + 50.0, ty);
+        narrow.pointer_up(tx + 50.0, ty);
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(
+            narrow.state.strip.scroll_offset() > 30.0,
+            "dragging right-panel top scrollbar thumb must scroll tabs: {}",
+            narrow.state.strip.scroll_offset()
+        );
+        narrow.wheel_event(
+            rune::WheelEvent::new(0.0, 200.0).at(vp[0] + vp[2] * 0.5, vp[1] + vp[3] * 0.5),
+        );
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(narrow.state.strip.scroll_offset() <= 0.5);
+        narrow.wheel_event(
+            rune::WheelEvent::new(0.0, -120.0).at(vp[0] + vp[2] * 0.5, vp[1] + vp[3] * 0.5),
+        );
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(narrow.state.strip.scroll_offset() > 40.0);
     }
 }

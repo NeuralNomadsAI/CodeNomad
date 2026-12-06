@@ -32,8 +32,12 @@ impl Reader {
         }));
     }
 
-    pub(in crate::chat) fn has_fast_tail_preview(&self) -> bool {
+    pub(crate) fn has_fast_tail_preview(&self) -> bool {
         self.fast_tail_preview
+    }
+
+    pub(crate) fn has_unhydrated_preview(&self) -> bool {
+        self.unhydrated_preview
     }
 
     pub(crate) fn take_fast_tail(
@@ -70,6 +74,7 @@ impl Reader {
         // prune, move or disconnect.
         self.provisional_window = None;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         self.provisional_empty = false;
         self.fast_tail_preview = true;
         Some((rows, has_older))
@@ -102,12 +107,12 @@ impl Reader {
         }
     }
 
-    pub(in crate::chat) fn take_prefetched(&mut self) -> Option<crate::history::Page> {
+    pub(crate) fn take_prefetched(&mut self) -> Option<crate::history::Page> {
         if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
             self.prefetched = None;
         }
         let pending = self.prefetched.as_ref()?;
-        if !pending.fence.preview_current() {
+        if !pending.fence.boundary().is_current() {
             self.prefetched = None;
             return None;
         }
@@ -121,8 +126,12 @@ impl Reader {
                 self.fast_tail = None;
                 self.fast_tail_preview = false;
                 self.provisional = Some(pending.fence.boundary());
-                self.provisional_window = Some(Box::new(pending.fence.clone()));
+                // Keep the prefetched preview visible across normal live SSE updates until the
+                // live reader installs the authoritative window; HistoryFence still expires it on
+                // revert, prune, move or disconnect.
+                self.provisional_window = None;
                 self.cached_preview = false;
+                self.unhydrated_preview = false;
                 self.provisional_empty = page.rows.is_empty();
                 Some(page)
             }
@@ -162,6 +171,7 @@ impl Reader {
         // A live preview supersedes any prefetched or cached one: its watch must not expire it.
         self.provisional_window = None;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         self.provisional_empty = page.rows.is_empty();
         self.pending_scroll = !self.provisional_empty;
         true
@@ -189,6 +199,7 @@ impl Reader {
         self.provisional = Some(fence);
         self.provisional_window = None;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         self.provisional_empty = false;
         self.pending_scroll = true;
         true
@@ -211,6 +222,7 @@ impl Reader {
         self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         self.cached_context_avail = None;
         self.tail_fallback = None;
         self.provisional.take().is_some()
@@ -240,6 +252,16 @@ impl Reader {
         boundary: codenomad_client::backend::HistoryFence,
     ) -> bool {
         self.cached_preview = self.mark_initial_preview(boundary);
+        self.unhydrated_preview = false;
+        self.cached_preview
+    }
+
+    pub(crate) fn mark_unhydrated_cached_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        self.cached_preview = self.mark_initial_preview(boundary);
+        self.unhydrated_preview = self.cached_preview;
         self.cached_preview
     }
 
@@ -280,6 +302,7 @@ impl Reader {
         // `mark_cached_preview` sets `cached_preview` again for a cached snapshot.
         self.provisional_window = None;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         true
     }
 }

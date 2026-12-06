@@ -22,6 +22,7 @@ mod generated_catalogues;
 mod generated_layout;
 pub mod git_diff;
 pub mod git_panel;
+pub mod icon_button;
 pub mod icons;
 pub mod interruption;
 mod kit;

@@ -70,7 +70,7 @@
 
 分支对话复制源对话的规则，并拥有自己的模式。如果 CodeNomad 无法核实要移除的规则，分支对话会保留这些规则，你仍可发送消息。
 
-如果模式未确认，请选择**重新加载权限**。如需设置初始模式，请参阅[新对话的权限](settings.md#new-conversation-permissions)。
+如果模式未确认，请选择**重新加载权限**。如需设置初始模式，请参阅[新对话的自主权限](settings.md#new-conversation-permissions)。
 
 ## 恢复缺失或过时请求 {#request-recovery}
 

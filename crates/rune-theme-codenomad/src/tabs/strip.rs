@@ -11,6 +11,7 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Tx};
+use rune_kit::ScrollBar;
 use std::{rc::Rc, sync::Arc};
 
 const COMPACT_BAR_WIDTH: f32 = 640.0;
@@ -172,7 +173,7 @@ pub(super) fn strip_inner<S: 'static>(
             inner(s, id, tx);
         })
     } else {
-        raw_select
+        raw_select.clone()
     };
     let close = Rc::new(on_close);
     let close_label = word("instanceTab.actions.close.ariaLabel");
@@ -184,42 +185,55 @@ pub(super) fn strip_inner<S: 'static>(
     if let Some(ref ix) = interaction {
         ix.state.retain_tabs(&id_refs);
     }
-    let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
-    let drop_slot = drag_preview.as_ref().and_then(|p| p.drop_slot);
-    let mut items = Vec::with_capacity(tabs.len() + usize::from(drop_slot.is_some()));
+    let drag_preview = interaction
+        .as_ref()
+        .and_then(|ix| ix.state.drag_preview_for(&ids, rtl));
+    let mut items = Vec::with_capacity(tabs.len());
     for (i, descriptor) in tabs.iter().enumerate() {
-        if drop_slot == Some(i) {
-            items.push(scroll::drop_indicator(height));
-        }
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
-        let drag_wiring = interaction.as_ref().map(|ix| {
-            let tab_rect = ix.state.tab_rect(descriptor.id);
-            let close_rect = ix.state.close_rect(descriptor.id);
-            let dragging = drag_preview
-                .as_ref()
-                .is_some_and(|p| p.tab_id == descriptor.id);
-            let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
-                (ix.can_reorder && tabs.len() > 1).then(|| {
-                    let state_mut = ix.state_mut;
-                    let on_move = ix.on_move.clone();
-                    let tab_id = descriptor.id.to_owned();
-                    let tab_ids = ids.clone();
-                    Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                        if let Some((from, target, after)) =
-                            (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx)
-                        {
-                            on_move(s, &from, &target, after, tx);
-                        }
-                    }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
-                });
-            TabDragWiring {
-                tab_rect,
-                close_rect,
-                dragging,
-                on_drag,
-            }
-        });
+        let drag_wiring =
+            interaction.as_ref().map(|ix| {
+                let tab_rect = ix.state.tab_rect(descriptor.id);
+                let close_rect = ix.state.close_rect(descriptor.id);
+                let dragging = drag_preview
+                    .as_ref()
+                    .is_some_and(|p| p.tab_id == descriptor.id);
+                let offset_x = drag_preview
+                    .as_ref()
+                    .map_or(0.0, |p| p.offset_for(descriptor.id, i));
+                let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
+                    (ix.can_reorder && tabs.len() > 1).then(|| {
+                        let state_mut = ix.state_mut;
+                        let on_move = ix.on_move.clone();
+                        let on_activate = raw_select.clone();
+                        let tab_id = descriptor.id.to_owned();
+                        let tab_ids = ids.clone();
+                        Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+                            match (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx) {
+                                scroll::TabDragOutcome::None => {}
+                                scroll::TabDragOutcome::Activate(id) => {
+                                    on_activate(s, &id, tx);
+                                    tx.scroll_into_view_in(scroll::SCROLL_KEY, format!("t-{id}"));
+                                }
+                                scroll::TabDragOutcome::Reorder {
+                                    from,
+                                    target,
+                                    after,
+                                } => {
+                                    on_move(s, &from, &target, after, tx);
+                                }
+                            }
+                        }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
+                    });
+                TabDragWiring {
+                    tab_rect,
+                    close_rect,
+                    dragging,
+                    offset_x,
+                    on_drag,
+                }
+            });
         items.push(tab_with_help(
             locale,
             descriptor,
@@ -239,9 +253,6 @@ pub(super) fn strip_inner<S: 'static>(
             move |s, id, tx| select(s, id, tx),
             move |s, id, tx| close(s, id, tx),
         ));
-    }
-    if drop_slot == Some(tabs.len()) {
-        items.push(scroll::drop_indicator(height));
     }
     let active_index = tabs
         .iter()
@@ -352,84 +363,53 @@ pub(super) fn strip_inner<S: 'static>(
                     .children(actions),
             )
     };
-    let scroll_btn_width = scroll::scroll_button_width(touch);
-    let (prev_btn, next_btn, scroller) = if let Some(ix) = interaction {
+    let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
+    let lane = scroll::scrollbar_lane(dark);
+    let scroller_height = strip_height + lane;
+    let scroller = if let Some(ix) = interaction {
         let state_mut = ix.state_mut;
-        let (can_start, can_end) = ix.state.scroll_visibility();
-        ix.state.note_rendered_scroll((can_start, can_end));
-        let active_owned = active.map(str::to_owned);
         list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
             move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_content_layout(rect, scroll_btn_width, tx) {
+                if !(state_mut)(s).note_content_layout(rect, rtl, tx) {
                     tx.live_only();
                 }
             },
         );
-        let scroller = rune::row()
+        rune::row()
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(strip_height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
             .drawn_rect_into(ix.state.viewport_rect())
             .on_scroll_offset(scroll::observe_scroll(
                 ix.state.live_scroll_handle(),
-                (can_start, can_end),
                 ix.wake,
             ))
             .on_layout_tx(move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_viewport_layout(rect, scroll_btn_width, tx) {
+                if !(state_mut)(s).note_viewport_layout(rect, tx) {
                     tx.live_only();
                 }
             })
-            .on_wheel(move |s: &mut S, ev, tx| {
-                (state_mut)(s).handle_wheel(scroll_btn_width, ev, tx)
-            })
-            .child(list);
-        let active_prev = active_owned.clone();
-        let prev_btn = can_start.then(|| {
-            scroll::scroll_button(
-                false,
-                rtl,
-                touch,
-                height,
-                locale,
-                skip_tab,
-                move |s: &mut S, tx: &mut Tx| {
-                    (state_mut)(s).step_scroll(false, scroll_btn_width, active_prev.as_deref(), tx);
-                },
-            )
-        });
-        let next_btn = can_end.then(|| {
-            scroll::scroll_button(
-                true,
-                rtl,
-                touch,
-                height,
-                locale,
-                skip_tab,
-                move |s: &mut S, tx: &mut Tx| {
-                    (state_mut)(s).step_scroll(true, scroll_btn_width, active_owned.as_deref(), tx);
-                },
-            )
-        });
-        (prev_btn, next_btn, scroller)
+            .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
     } else {
-        let scroller = rune::row()
+        rune::row()
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(strip_height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
-            .child(list);
-        (None, None, scroller)
+            .child(list)
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
     };
-    // Solid reserves the top scrollbar lane plus the strip's baseline.
-    let bar_height = (t.length(Length::Chrome).px()
-        + t.space(crate::Space::Xs).px()
-        + t.length(Length::Scrollbar).px()
-        + baseline)
-        .max(height + if compact { baseline } else { 0.0 });
+    // Reserve only the thin scrollbar lane above the tabs (and matching inline-start margin).
+    let bar_height = (t.length(Length::Chrome).px() + baseline + lane)
+        .max(height + if compact { baseline } else { 0.0 })
+        .max(scroller_height);
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
@@ -447,13 +427,16 @@ pub(super) fn strip_inner<S: 'static>(
                 .inert()
                 .a11y_hidden(),
         );
+    if let Some(rect) = bar_rect {
+        bar = bar.drawn_rect_into(&rect);
+    }
     if compact {
         bar = bar.px(t.space(crate::Space::Xs).px());
+    } else {
+        bar = bar.pl(lane);
     }
     let touch_margin = (bar_height - new_size + baseline) / 2.0;
-    bar.children(prev_btn)
-        .child(scroller)
-        .children(next_btn)
+    bar.child(scroller)
         .child(new.mb(if compact {
             touch_margin
         } else {
@@ -462,10 +445,8 @@ pub(super) fn strip_inner<S: 'static>(
         .child(rune::el().grow(1.0).shrink().min_w(0.0))
         .child(if compact {
             actions_row.mb(touch_margin)
-        } else if touch {
-            actions_row
         } else {
-            actions_row.self_center()
+            actions_row
         })
         .locale_direction(locale)
 }

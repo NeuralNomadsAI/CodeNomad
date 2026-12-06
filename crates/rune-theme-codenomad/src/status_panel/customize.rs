@@ -1,11 +1,12 @@
 use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
+    icon_button::{IconButton, ToggleAria},
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::ControlSize;
 use std::rc::Rc;
 
 /// Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
@@ -15,23 +16,16 @@ pub fn customize_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), open);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&SETTINGS_2)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::toggle(&SETTINGS_2, label, open)
+        .toggle_aria(ToggleAria::Expanded)
         .control_size(if touch {
             ControlSize::Large
         } else {
             ControlSize::Regular
         })
-        .expanded(open)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("right-panel-customize-toggle")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Detach active right-panel extension to a floating secondary window.
@@ -40,38 +34,24 @@ pub fn detach_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&DETACH_WINDOW)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::action(&DETACH_WINDOW, label)
         .control_size(if touch {
             ControlSize::Large
         } else {
             ControlSize::Regular
         })
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("right-panel-detach-toggle")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Reattach a floating extension window back to the main window's right panel.
 pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    let k = crate::shell::icon_toggle_kit(layout::dark(), false);
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    IconButton::new(&DOCK_BACK)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
+    IconButton::action(&DOCK_BACK, label)
         .control_size(ControlSize::Regular)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
         .key("detached-panel-reattach")
+        .on_press_tx(press)
+        .build()
 }
 
 /// Shell chrome for a detached floating right-panel extension window.
@@ -347,19 +327,78 @@ pub fn customization_popover<S: 'static>(
         .child(popover)
 }
 
+fn touch_reorder_controls<S: 'static>(
+    key_prefix: &str,
+    label: &str,
+    is_section: bool,
+    on_move: &Move<S>,
+) -> El {
+    let locale = crate::catalogue::render_locale(|| "en");
+    let up_key = if is_section {
+        "instanceShell.rightPanel.customize.moveStatusSectionUp"
+    } else {
+        "instanceShell.rightPanel.customize.moveTabUp"
+    };
+    let down_key = if is_section {
+        "instanceShell.rightPanel.customize.moveStatusSectionDown"
+    } else {
+        "instanceShell.rightPanel.customize.moveTabDown"
+    };
+    let up_label = crate::catalogue::format(locale, up_key, &[("label", label)]);
+    let down_label = crate::catalogue::format(locale, down_key, &[("label", label)]);
+    let side = tokens(layout::dark()).length(Length::TouchTarget).px();
+    let move_up = on_move.clone();
+    let move_down = on_move.clone();
+    row()
+        .key(format!("{key_prefix}-reorder"))
+        .items_center()
+        .gap(tokens(layout::dark()).space(Space::Xxs).px())
+        .child(
+            IconButton::action(&super::ARROW_UP, up_label)
+                .key(format!("{key_prefix}-move-up"))
+                .size(side)
+                .icon_size(14.0)
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| move_up(s, -1, tx))
+                .build(),
+        )
+        .child(
+            IconButton::action(&super::ARROW_DOWN, down_label)
+                .key(format!("{key_prefix}-move-down"))
+                .size(side)
+                .icon_size(14.0)
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| move_down(s, 1, tx))
+                .build(),
+        )
+}
+
 /// Parent "Status" row in customization popover with expand chevron.
 pub fn customization_status_parent_row<S: 'static>(
     label: &str,
     expanded: bool,
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    customization_status_parent_row_movable(label, expanded, toggle, None)
+}
+
+/// Parent "Status" row in customization popover with optional keyboard (`ArrowUp`/`ArrowDown`) and
+/// touch reorder controls.
+pub fn customization_status_parent_row_movable<S: 'static>(
+    label: &str,
+    expanded: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_move: Option<Move<S>>,
+) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-muted"));
     let action = Rc::new(toggle);
     let on_press = action.clone();
-    row()
+    let move_key = on_move.clone();
+    let mut trigger = row()
         .key("right-panel-customize-status-group")
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .items_center()
         .gap(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
@@ -369,14 +408,50 @@ pub fn customization_status_parent_row<S: 'static>(
         .focusable(true)
         .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(enter_action(action))
+        .on_key(move |s: &mut S, event, tx| {
+            if event.mods == rune::Mods::default() {
+                let step = match event.key {
+                    rune::Key::Up => -1,
+                    rune::Key::Down => 1,
+                    _ => 0,
+                };
+                if step != 0 {
+                    if let Some(on_move) = &move_key {
+                        on_move(s, step, tx);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            enter_action(action.clone())(s, event, tx)
+        })
         .child(chev)
-        .child(customize_text(label))
+        .child(customize_text(label));
+    if on_move.is_some() {
+        trigger = trigger.shortcut_hint("ArrowUp ArrowDown");
+    }
+    if let Some(on_move) = on_move
+        && layout::touch_controls()
+    {
+        return row()
+            .key("right-panel-customize-status-group-row")
+            .w_full()
+            .items_center()
+            .gap(t.space(Space::Xs).px())
+            .child(trigger)
+            .child(touch_reorder_controls(
+                "customize-tab-status",
+                label,
+                false,
+                &on_move,
+            ));
+    }
+    trigger.w_full()
 }
 
 /// Checkbox row in customization popover, for a tab or an indented Status section.
 /// `locked` keeps the box checked while the row stays focusable; `on_move` reorders the row with
-/// the Up and Down keys, as Solid's popover does.
+/// the Up and Down keys (and inline Up/Down buttons in touch mode).
 #[allow(clippy::too_many_arguments)]
 pub fn customization_item_row<S: 'static>(
     key: String,
@@ -389,6 +464,7 @@ pub fn customization_item_row<S: 'static>(
     on_move: Option<Move<S>>,
 ) -> El {
     let t = tokens(layout::dark());
+    let key_for_touch = key.clone();
     let item = row()
         .key(key)
         .w_full()
@@ -411,9 +487,11 @@ pub fn customization_item_row<S: 'static>(
     if on_move.is_some() {
         item = item.shortcut_hint("ArrowUp ArrowDown");
     }
+    let touch_move = on_move.clone();
     let toggle = Rc::new(on_toggle);
     let press = toggle.clone();
-    item.focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+    let trigger = item
+        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| {
             if !locked {
                 press(s, tx);
@@ -444,7 +522,24 @@ pub fn customization_item_row<S: 'static>(
                 toggle(s, tx);
             }
             true
-        })
+        });
+    if let Some(on_move) = touch_move
+        && layout::touch_controls()
+    {
+        return row()
+            .key(format!("{key_for_touch}-row"))
+            .w_full()
+            .items_center()
+            .gap(t.space(Space::Xs).px())
+            .child(trigger.grow(1.0).min_w(0.0))
+            .child(touch_reorder_controls(
+                &key_for_touch,
+                label,
+                indented,
+                &on_move,
+            ));
+    }
+    trigger
 }
 
 /// Solid's `.panel-extension-divider` between Reset and the Extensions section.

@@ -1,4 +1,4 @@
-use super::{PAUSE, PLAY, TRASH_2, compact_ghost_button, overlays};
+use super::{PAUSE, PLAY, TRASH_2, compact_ghost_button, compact_ghost_danger_button, overlays};
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout, enter_action},
@@ -160,7 +160,7 @@ pub fn automation_row<S: 'static>(
     }
 
     line = line.child(
-        compact_ghost_button(&TRASH_2, delete_label, busy, on_delete)
+        compact_ghost_danger_button(&TRASH_2, delete_label, busy, on_delete)
             .key(format!("automation-delete-{id}")),
     );
 
@@ -239,7 +239,7 @@ pub fn automations_done_toggle_with_clear<S: 'static>(
     if let Some((clear_label, busy, on_clear)) = clear_done {
         let on_clear = Rc::new(on_clear);
         bar = bar.child(
-            compact_ghost_button(&TRASH_2, clear_label, busy, move |s, tx| on_clear(s, tx))
+            compact_ghost_danger_button(&TRASH_2, clear_label, busy, move |s, tx| on_clear(s, tx))
                 .key("status-automations-clear-done"),
         );
     }

@@ -266,6 +266,60 @@ async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alo
 }
 
 #[tokio::test]
+async fn a_full_note_fits_through_the_call_endpoint_even_with_json_escapes() {
+    let profile = Profile::new();
+    let app = profile.app();
+    let request = |method: &str, size: usize| {
+        let body = json!({
+            "instanceId": "test", "digest": "a".repeat(64), "method": method,
+            "sessionID": "ses_test", "input": {"text": "\u{0}".repeat(size), "revision": 0}
+        });
+        Request::builder()
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    };
+    let status = |method, size| {
+        call(
+            State(app.clone()),
+            Extension(Principal(CancellationToken::new())),
+            Path("missing".into()),
+            request(method, size),
+        )
+    };
+    // Let the request reach the package lookup rather than rejecting a valid note at the door.
+    assert_eq!(status("notes.set", 32 * 1024).await.status(), Status::NOT_FOUND);
+    assert_eq!(status("notes.get", 32 * 1024).await.status(), Status::PAYLOAD_TOO_LARGE);
+    assert_eq!(status("notes.set", 64 * 1024).await.status(), Status::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn disabling_a_package_keeps_its_notes_and_removing_it_deletes_them() {
+    let profile = Profile::new();
+    let app = profile.app();
+    let server = TestServer::start(vetted(routes(), app.clone())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","panel.notes"]"#)),
+        ("init.js", "module.exports = {};"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    let install =
+        json!({"archiveBase64": STANDARD.encode(&bytes), "digest": exact, "installed": null, "acknowledged": true});
+    reply(client.post(&url).json(&install), Status::OK).await;
+    let folder = crate::extensions::script_notes::folder(&app, "neuralnomads.design");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("{}.json", "a".repeat(64))), "{}").unwrap();
+    let change = |body: Value| client.request(Method::PATCH, format!("{url}/neuralnomads.design")).json(&body);
+    reply(change(json!({"digest": exact, "enabled": true})), Status::OK).await;
+    reply(change(json!({"digest": exact, "enabled": false})), Status::OK).await;
+    assert!(folder.exists(), "disabling keeps the notes");
+    reply(client.delete(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact})), Status::OK).await;
+    assert!(!folder.exists(), "removing deletes them");
+}
+
+#[tokio::test]
 async fn legacy_luau_store_entries_are_ignored_without_blocking_install() {
     let profile = Profile::new();
     let legacy_digest = "a".repeat(64);

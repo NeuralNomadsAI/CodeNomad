@@ -141,6 +141,7 @@ impl Ui {
         self.instance_id =
             NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.descendant_sessions.clear();
+        self.descendants_stamp = None;
         self.selected.clear();
         self.selected_explicit = false;
         self.dock_collapsed = false;

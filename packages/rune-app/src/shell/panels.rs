@@ -933,10 +933,10 @@ fn header(
         if project || active_conversation {
             top_actions.push(context_meter(s, meter_density));
         }
-        top_actions.push(shell::spacer());
+        top_actions.push(shell::spacer().key("session-header-spacer-left"));
         if let Some(pill) = header_status_pill(s) {
             top_actions.push(pill);
-            top_actions.push(shell::spacer());
+            top_actions.push(shell::spacer().key("session-header-spacer-right"));
         }
         top_actions.push(header_menu::trigger(s, touch));
         top_actions.push(shell::connection_indicator(
@@ -990,10 +990,10 @@ fn header(
     if let Some(meter) = meter {
         actions.push(meter);
     }
-    actions.push(shell::spacer());
+    actions.push(shell::spacer().key("session-header-spacer-left"));
     if let Some(pill) = status_pill {
         actions.push(pill);
-        actions.push(shell::spacer());
+        actions.push(shell::spacer().key("session-header-spacer-right"));
     }
     if collapsed_actions {
         actions.push(header_menu::trigger(s, touch));

@@ -6,12 +6,7 @@ mod output_dialog;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-use crate::{
-    State,
-    backend::Backend,
-    platform, screen,
-    strings::{locale, t},
-};
+use crate::{State, backend::Backend, platform, screen, strings::t};
 use codenomad_client::{
     Receiver, Sender,
     background_shells::{BackgroundShellsListOutcome, ShellInfo},
@@ -483,43 +478,6 @@ fn status_key(state: ShellRowState) -> &'static str {
     }
 }
 
-fn format_tooltip(shell: &ShellInfo, status_label: &str, loc: &str) -> String {
-    let mut lines = vec![shell.command.clone(), status_label.to_owned()];
-    if !shell.cwd.is_empty() {
-        lines.push(format!(
-            "{} {}",
-            t("instanceShell.backgroundProcesses.details.cwd"),
-            shell.cwd
-        ));
-    }
-    if !shell.shell.is_empty() {
-        lines.push(format!(
-            "{} {}",
-            t("instanceShell.backgroundProcesses.details.shell"),
-            shell.shell
-        ));
-    }
-    if let Some(pid) = shell.pid {
-        lines.push(t("instanceShell.backgroundProcesses.pid").replace("{pid}", &pid.to_string()));
-    }
-    if let Some(code) = shell.exit_code {
-        lines.push(
-            t("instanceShell.backgroundProcesses.exitCode").replace("{code}", &code.to_string()),
-        );
-    }
-    if let Some(started) = shell.started_at
-        && let Some(date) = super::status_usage::date::short_local(started as f64, loc)
-    {
-        lines.push(t("instanceShell.backgroundProcesses.details.started").replace("{date}", &date));
-    }
-    if let Some(ended) = shell.completed_at
-        && let Some(date) = super::status_usage::date::short_local(ended as f64, loc)
-    {
-        lines.push(t("instanceShell.backgroundProcesses.details.ended").replace("{date}", &date));
-    }
-    lines.join("\n")
-}
-
 fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
     let running = shell.status == "running";
     let title = t(if running {
@@ -677,7 +635,6 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
 
         if !panel.items.is_empty() {
-            let loc = locale();
             let mut list = col()
                 .key("background-shells-list")
                 .full_width()
@@ -685,7 +642,6 @@ pub(super) fn view(s: &State) -> Option<El> {
             for shell in &panel.items {
                 let state = row_state(shell);
                 let status_label = t(status_key(state));
-                let tooltip = format_tooltip(shell, status_label, loc);
                 let parsed = label::shell_command_label(&shell.command);
                 let remove_label = t(if state == ShellRowState::Running {
                     "instanceShell.backgroundProcesses.actions.stopRemove"
@@ -704,7 +660,6 @@ pub(super) fn view(s: &State) -> Option<El> {
                     &shell.command,
                     status_label,
                     state,
-                    &tooltip,
                     remove_label,
                     removing,
                     move |s: &mut State, _tx| {

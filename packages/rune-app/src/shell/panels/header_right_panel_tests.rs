@@ -334,11 +334,11 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
 
         let tab0 = elements
             .iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-tab-0"))
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
             .expect("Status tab mounted");
         let tab1 = elements
             .iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-tab-1"))
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
             .expect("Files tab mounted");
         assert_eq!(tab0.role, "tab");
         assert_eq!(tab1.role, "tab");
@@ -375,7 +375,7 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
         );
 
         // Keyboard Space on focused Files tab activates it.
-        rt.update(|_, tx| tx.focus("right-panel-tab-1", true));
+        rt.update(|_, tx| tx.focus("right-panel-tab-files", true));
         settle(&mut rt);
         rt.key(KeyEvent {
             key: Key::Text(" ".into()),
@@ -399,7 +399,7 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
         );
         assert_eq!(
             rt.presented_focus_key(),
-            Some("right-panel-tab-0"),
+            Some("right-panel-tab-status"),
             "SH38: ArrowLeft must move keyboard focus to Status tab"
         );
         rt.key(KeyEvent {
@@ -413,7 +413,7 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
         );
         assert_eq!(
             rt.presented_focus_key(),
-            Some("right-panel-tab-1"),
+            Some("right-panel-tab-files"),
             "SH38: ArrowRight must move keyboard focus to Files tab"
         );
         rt.key(KeyEvent {
@@ -423,7 +423,7 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
         settle(&mut rt);
         assert_eq!(
             rt.presented_focus_key(),
-            Some("right-panel-tab-0"),
+            Some("right-panel-tab-status"),
             "SH38: Home must focus and activate first right-panel tab"
         );
         rt.key(KeyEvent {
@@ -433,7 +433,7 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
         settle(&mut rt);
         assert_eq!(
             rt.presented_focus_key(),
-            Some("right-panel-tab-1"),
+            Some("right-panel-tab-files"),
             "SH38: End must focus and activate last right-panel tab"
         );
 
@@ -466,11 +466,11 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
     let rtl_elements = rtl_rt.elements();
     let rtl_tab0 = rtl_elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("right-panel-tab-0"))
+        .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
         .expect("RTL tab 0 mounted");
     let rtl_tab1 = rtl_elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("right-panel-tab-1"))
+        .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
         .expect("RTL tab 1 mounted");
     assert!(
         rtl_tab1.rect[0] + rtl_tab1.rect[2] <= rtl_tab0.rect[0] + 0.5,

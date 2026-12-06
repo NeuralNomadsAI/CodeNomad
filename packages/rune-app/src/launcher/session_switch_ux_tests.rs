@@ -328,9 +328,14 @@ async fn ux_fixture(
                         .find_map(|pair| pair.strip_prefix("limit="))
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(12);
-                    let value = if id == "ses-cold" {
-                        let tail: Vec<_> = cold_rows.iter().rev().take(limit).cloned().collect();
-                        let has_older = cold_rows.len() > tail.len();
+                    let source = match id {
+                        "ses-cold" => Some(&*cold_rows),
+                        "ses-warm" => Some(&*warm_rows),
+                        _ => None,
+                    };
+                    let value = if let Some(rows) = source {
+                        let tail: Vec<_> = rows.iter().rev().take(limit).cloned().collect();
+                        let has_older = rows.len() > tail.len();
                         json!({
                             "data": tail,
                             "cursor": if has_older { json!({"next": "cur-older"}) } else { json!({}) }
@@ -1503,5 +1508,121 @@ fn cold_hot_streaming_session_keeps_fast_tail_preview_and_settles_without_livelo
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    });
+}
+
+#[test]
+fn unhydrated_disk_preview_upgrades_via_fast_tail_and_survives_live_sse_without_blank_flash() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        let pump = |rt: &mut Runtime<State>| {
+            rt.update_if(|s, tx| crate::poll(s, start.elapsed().as_secs_f64(), tx));
+            rt.frame(1.0 / 60.0);
+        };
+
+        // Visit ses-warm (24 rows) then ses-a so ses-warm has both warm and disk snapshots.
+        for id in ["ses-warm", "ses-a"] {
+            rt.update(|s, tx| super::choose(s, id.into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while crate::workspace::active_session(&rt.state) != Some(id)
+                || rt
+                    .state
+                    .reader
+                    .as_ref()
+                    .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+            {
+                pump(&mut rt);
+                assert!(Instant::now() < deadline, "could not settle {id}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        // Evict warm snapshots under memory pressure, leaving only the unhydrated disk stub
+        // (`parts: Vec::new()`, `hydrated: false`) for ses-warm.
+        let freed = rt
+            .state
+            .session_snapshots
+            .evict_warm_under_pressure(usize::MAX);
+        assert!(
+            freed > 0,
+            "expected warm snapshot eviction to leave disk stub"
+        );
+
+        // Gate /session-history/window while switching back to ses-warm.
+        let (release_window, window_gate) = bounded(1);
+        *gates.window.lock().unwrap() = Some(window_gate);
+        rt.update(|s, tx| super::choose(s, "ses-warm".into(), tx));
+
+        // Stage-1 fast_tail must upgrade the unhydrated disk stub to rich rows (with parts!)
+        // even while /session-history/window is gated.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while crate::workspace::active_session(&rt.state) != Some("ses-warm")
+            || !rt
+                .state
+                .messages
+                .iter()
+                .any(|row| row.role == "assistant" && !row.parts.is_empty())
+        {
+            pump(&mut rt);
+            assert!(
+                Instant::now() < deadline,
+                "fast_tail must upgrade unhydrated disk stub with hydrated assistant parts"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !rt.state.reader.as_ref().unwrap().has_unhydrated_preview(),
+            "fast_tail upgrade must clear unhydrated_preview"
+        );
+
+        // Emit live SSE deltas and release /session-history/window: messages must never drop to 0
+        // (black flash) and must settle with all 24 full rows.
+        drop(release_window);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut tick = 0usize;
+        while rt.state.messages.len() != 24
+            || rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| reader.provisional() || !reader.has_visible_window())
+        {
+            if tick < 4 {
+                let _ = frames
+                    .send(json!({
+                        "type": "instance.event",
+                        "instanceId": "owned",
+                        "event": {
+                            "type": "session.text.delta",
+                            "data": {
+                                "sessionID": "ses-warm",
+                                "messageID": "warm-23",
+                                "delta": "."
+                            }
+                        }
+                    }))
+                    .await;
+            }
+            tick += 1;
+            pump(&mut rt);
+            assert!(
+                !rt.state.messages.is_empty(),
+                "live SSE deltas during prefetch/reconciliation must never wipe transcript to empty"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "ses-warm must settle with full 24-row authoritative window"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(rt.state.messages.first().unwrap().id, "warm-00");
+        assert_eq!(rt.state.messages.last().unwrap().id, "warm-23");
     });
 }

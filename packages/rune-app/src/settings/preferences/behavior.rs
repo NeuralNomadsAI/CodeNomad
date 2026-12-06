@@ -2,11 +2,6 @@ use super::{Choice, Owner, Preferences};
 use crate::settings::advanced::Toggle;
 use serde_json::{Value, json};
 
-pub(in crate::settings) const PERMISSION_MODES: [(&str, &str); 2] = [
-    ("autonomous", "permissions.mode.autonomous"),
-    ("supervised", "permissions.mode.supervised"),
-];
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::settings) enum GeneralToggle {
     MessageTimeline,
@@ -209,10 +204,11 @@ impl Preferences {
             && !self.new_conversation_permissions_pending()
             && (value != self.new_conversation_permissions()
                 || self.new_conversation_permissions_failed())
-            && PERMISSION_MODES.iter().any(|(mode, _)| *mode == value)
+            && matches!(value, "autonomous" | "supervised")
         {
             self.config.stage(CHOICE, value);
-            if let Some(wake) = &self.main_wake {
+            self.revision += 1;
+            for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
                 wake();
             }
         }

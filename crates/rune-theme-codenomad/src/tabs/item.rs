@@ -67,6 +67,7 @@ pub(super) struct TabDragWiring<S> {
     pub(super) tab_rect: layout::DrawnRect,
     pub(super) close_rect: layout::DrawnRect,
     pub(super) dragging: bool,
+    pub(super) offset_x: f32,
     pub(super) on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>>,
 }
 
@@ -317,26 +318,18 @@ pub(super) fn tab_with_help<S: 'static>(
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
-        let mut close_button = Button::new(label)
-            .variant(ButtonVariant::Ghost)
-            .label_with(move |_, _| {
-                rune::icon(&crate::window_control::CLOSE, glyph)
-                    .color(ink)
-                    .group_color(t.color("tab-close-hover-fg"))
-                    .a11y_hidden()
-            })
-            .on_press_tx(move |s, tx| close(s, &id, tx))
-            .build(&theme)
-            .key(close_key.clone())
-            .label(label)
-            .help(close_help)
-            .size(glyph + padding * 2.0, glyph + padding * 2.0)
-            .padding(padding)
-            .radius(metric("borderRadius"))
-            .hover_group()
-            .hover(t.color("tab-close-hover-bg"))
-            .no_focus_ring()
-            .tab_index(if skip_tab { -1 } else { 0 });
+        let mut close_button =
+            crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, label)
+                .key(close_key.clone())
+                .help(close_help)
+                .size(glyph + padding * 2.0)
+                .icon_size(glyph)
+                .radius(metric("borderRadius"))
+                .no_focus_ring()
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| close(s, &id, tx))
+                .build()
+                .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
             close_button = close_button.drawn_rect_into(&wiring.close_rect);
         }
@@ -348,16 +341,28 @@ pub(super) fn tab_with_help<S: 'static>(
             on_context(s, &id, (point.x, point.y), tx);
         });
     }
+    let mut drag_transform = None;
     if let Some(wiring) = drag {
         slot = slot.drawn_rect_into(&wiring.tab_rect);
-        if wiring.dragging {
-            slot = slot.opacity(0.72);
-        }
+        drag_transform = Some((wiring.dragging, wiring.offset_x));
         if let Some(on_drag) = wiring.on_drag {
             slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
         }
     }
-    focus_layers(slot.locale_direction(locale), &key, "tabFocus")
+    let mut wrapped = focus_layers(slot.locale_direction(locale), &key, "tabFocus")
         .key(format!("tab-slot-{}", tab.id))
-        .locale_direction(locale)
+        .locale_direction(locale);
+    if let Some((dragging, offset_x)) = drag_transform {
+        wrapped = wrapped.offset(offset_x, 0.0).offset_motion(if dragging {
+            rune::Anim::INSTANT
+        } else {
+            super::scroll::sibling_slide_anim()
+        });
+        if dragging {
+            wrapped = wrapped
+                .opacity(super::scroll::DRAGGED_TAB_OPACITY)
+                .paint_order(super::scroll::DRAGGED_TAB_PAINT_ORDER);
+        }
+    }
+    wrapped
 }

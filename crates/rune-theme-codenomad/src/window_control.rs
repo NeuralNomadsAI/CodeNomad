@@ -1,7 +1,7 @@
 //! Shared dismissal geometry resolved from the actual Solid window primitive.
 pub use crate::icons::X_MARK as CLOSE;
 use crate::tokens;
-use rune::{El, icon, row};
+use rune::{El, row};
 
 pub fn close_button(dark: bool, hovered: bool) -> El {
     let t = tokens(dark);
@@ -14,29 +14,19 @@ pub fn close_button(dark: bool, hovered: bool) -> El {
             t.metric("windowIcon", "height").px(),
         )
     };
-    row()
-        .w(w)
-        .h(h)
+    crate::icon_button::IconButton::<()>::action(&CLOSE, "")
+        .no_help()
+        .dimensions(w, h)
         .radius(t.metric("windowIcon", "borderRadius").px())
-        .center()
-        .fill(if hovered {
-            t.color("surface-interactive-hover")
-        } else {
-            rune::Color::TRANSPARENT
-        })
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .force_hovered(hovered)
+        .no_focus_ring()
+        .activate_on_space(false)
+        .build_for(dark)
         .focus_ring(
             t.metric("windowIconFocus", "outlineWidth").px(),
             t.metric("windowIconFocus", "outlineOffset").px(),
             t.color("focus-ring-color"),
-        )
-        .child(
-            icon(&CLOSE, t.metric("windowIconGlyph", "width").px())
-                .color(t.color(if hovered {
-                    "text-primary"
-                } else {
-                    "text-muted"
-                }))
-                .a11y_hidden(),
         )
 }
 

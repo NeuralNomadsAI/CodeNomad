@@ -290,6 +290,18 @@ impl Ingress {
     }
 
     fn parse_hint(&self, data: &str) -> Option<Hint> {
+        // Skip JSON parsing for the 99%+ of SSE frames (streaming text/reasoning/tool deltas,
+        // usage ticks, etc.) that cannot affect provider-usage authority.
+        if !data.contains("\"instance.eventStatus\"")
+            && !data.contains("\"credential.")
+            && !data.contains("\"integration.updated\"")
+            && !data.contains("\"config.updated\"")
+            && !data.contains("\"server.connected\"")
+            && !data.contains("\"session.model.selected\"")
+            && !data.contains("\\u")
+        {
+            return None;
+        }
         // Ignore native payloads in the authority observer; the router decodes them separately.
         let frame = serde_json::from_str::<Envelope<'_>>(data).ok()?;
         if frame.workspace != Some(self.workspace.as_str()) {

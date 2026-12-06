@@ -20,6 +20,28 @@ pub fn choice<S: 'static>(
         .build(&kit(layout::dark()))
 }
 
+/// A script's text field (`ui.field`): the shared text area, `rows` lines high and growing up
+/// to twelve. `bind` reaches its `TextEdit` in the application's state; `changed` runs after
+/// each edit of the text.
+pub fn field<S: 'static>(
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    rows: usize,
+    disabled: bool,
+    bind: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
+    changed: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    layout::textarea(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .auto_grow(rows, rows.max(12))
+        .read_only(disabled)
+        .on_edit(bind)
+        .on_change(changed)
+        .build(&crate::field_kit(layout::dark()))
+}
+
 /// A script's colour role (`fill = "surface"`, `color = "muted"`) in the active palette.
 pub fn color(role: &str, dark: bool) -> Option<Color> {
     let token = match role {

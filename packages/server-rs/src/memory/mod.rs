@@ -4,7 +4,7 @@
 //! the `codenomad.memory` session instruction entry.
 
 mod git;
-mod identity;
+pub(crate) mod identity;
 mod lock;
 mod model;
 mod routes;

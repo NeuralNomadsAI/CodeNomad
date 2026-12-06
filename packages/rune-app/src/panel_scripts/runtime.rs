@@ -24,6 +24,16 @@ pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 pub(super) enum Request {
     Prefill(String, Completer),
     Show(String),
+    OpenWorkItem(String, Completer),
+}
+
+pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
+    let status = if tx.open_url(url).is_ok() {
+        "opened"
+    } else {
+        "unavailable"
+    };
+    done.complete(status);
 }
 
 pub(super) struct Lent {
@@ -68,9 +78,16 @@ fn name(method: Method) -> &'static str {
         Method::ConversationStartNew => "conversation.startNew",
         Method::PreferencesGet => "preferences.get",
         Method::PreferencesSet => "preferences.set",
+        Method::WorkItemsList => "workItems.list",
+        Method::WorkItemsOpen => "workItems.open",
         Method::ViewportState => "viewport.state",
         Method::ViewportFrame => "viewport.frame",
         Method::ViewportInput => "viewport.input",
+        Method::NotesGet => "notes.get",
+        Method::NotesSet => "notes.set",
+        Method::NotesList => "notes.list",
+        Method::NotesDelete => "notes.delete",
+        Method::NotesOpen => "notes.open",
     }
 }
 
@@ -238,7 +255,7 @@ impl Services for Lent {
         }
         let shows = matches!(
             method,
-            Method::ConversationOpen | Method::ConversationStartNew
+            Method::ConversationOpen | Method::ConversationStartNew | Method::NotesOpen
         );
         let is_viewport_state = method == Method::ViewportState;
         let integration_key = if is_viewport_state {
@@ -278,6 +295,21 @@ impl Services for Lent {
                     .lock()
                     .unwrap()
                     .push(Request::Show(session.to_owned()));
+            }
+            if method == Method::WorkItemsOpen
+                && let Some(url) = answer
+                    .as_ref()
+                    .filter(|answer| answer["status"] == "ok")
+                    .and_then(|answer| answer["url"].as_str())
+                    .filter(|url| url.starts_with("https://"))
+            {
+                shared
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .push(Request::OpenWorkItem(url.into(), done));
+                wake();
+                return;
             }
             done.complete(answer.as_ref().map_or(Data::Nil, data));
             wake();
@@ -415,7 +447,7 @@ pub(super) struct Running {
     pub(super) digest: String,
     package: Package,
     modules: Vec<(String, String)>,
-    panel: Panel,
+    pub(super) panel: Panel,
     lent: Rc<Lent>,
 }
 
@@ -425,6 +457,7 @@ pub(super) fn build_panel<S: 'static>(
     modules: Vec<(String, String)>,
     session: Rc<RefCell<Option<String>>>,
     wake: &codenomad_client::Wake,
+    fields: fn(&mut S) -> &mut codenomad_panel_script::Fields,
 ) -> (Panel, Rc<Lent>) {
     let permissions: Vec<Permission> = package
         .permissions
@@ -453,7 +486,14 @@ pub(super) fn build_panel<S: 'static>(
         dark: rune_theme_codenomad::layout::dark(),
         ..Context::default()
     };
-    let panel = Panel::new::<S>(&package.id, sources, &permissions, context, lent.clone());
+    let panel = Panel::with_fields::<S>(
+        &package.id,
+        sources,
+        &permissions,
+        context,
+        lent.clone(),
+        fields,
+    );
     panel.script().set_waker(wake.clone());
     (panel, lent)
 }
@@ -504,6 +544,7 @@ impl Host {
             modules.clone(),
             self.session.clone(),
             wake,
+            |s: &mut State| &mut s.panel_scripts.fields,
         );
         self.panels.insert(
             package.id.clone(),
@@ -622,6 +663,7 @@ pub(super) fn poll_panels(
         if running.lent.changed() {
             running.panel.redraw();
         }
+        running.panel.sync_fields(&mut host.fields);
         changed |= running.panel.script().poll(now, tx);
         requests.append(&mut running.lent.shared.requests.lock().unwrap());
     }
@@ -634,6 +676,7 @@ pub(super) fn poll_panels(
             Request::Show(session) => {
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
+            Request::OpenWorkItem(url, done) => open_work_item(&url, done, tx),
         }
         changed = true;
     }

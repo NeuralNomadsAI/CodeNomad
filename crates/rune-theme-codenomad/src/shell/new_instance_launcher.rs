@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover, scrim_tx};
 use std::rc::Rc;
 
@@ -27,36 +27,18 @@ pub fn temporary_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let glyph = t.length(Length::Icon).px();
-    let mut btn = el()
+    crate::icon_button::IconButton::action(&super::icons::HOURGLASS, label)
         .key(key)
-        .size(HEADER_ACTION_SIZE, HEADER_ACTION_SIZE)
-        .center()
-        .radius(0.0)
-        .fill(Color::TRANSPARENT)
-        .border(1.0, t.color("border-base"))
-        .role("button")
-        .label(label)
-        .help(label)
+        .size(HEADER_ACTION_SIZE)
+        .icon_size(t.length(Length::Icon).px())
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-overlay",
+            border_width: 1.0,
+        })
         .disabled(disabled)
-        .child(
-            icon(&super::icons::HOURGLASS, glyph)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-secondary")
-                })
-                .a11y_hidden(),
-        );
-    if !disabled {
-        let action = Rc::new(on_press);
-        let press = action.clone();
-        btn = btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    btn
+        .activate_on_space(false)
+        .on_press_tx(on_press)
+        .build_for(dark)
 }
 
 /// Anchored popover directly under `+`: header (`Recent tabs` + optional hourglass),

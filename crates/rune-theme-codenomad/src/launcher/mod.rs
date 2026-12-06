@@ -14,7 +14,9 @@ pub use stacked::{
 pub type SourceIcon = rune::Icon;
 
 use crate::{
-    Length, Space, TextRole, field_kit, kit,
+    Length, Space, TextRole, field_kit,
+    icon_button::{IconButton, IconButtonSurface},
+    kit,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -334,14 +336,38 @@ pub fn link_button<S: 'static>(
     compact_caption: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let Some(caption) = label_text else {
+        return IconButton::action(glyph, a11y_label)
+            .key(key)
+            .help(tooltip)
+            .surface(IconButtonSurface::Bordered {
+                fill_role: "surface-control",
+                border_width: 1.0,
+            })
+            .size(LINK_BUTTON_HEIGHT)
+            .icon_size(LINK_ICON_SIZE)
+            .on_press_tx(press)
+            .build();
+    };
     let t = tokens(dark());
     let action = Rc::new(press);
     let on_press = action.clone();
+    let size = t
+        .number(if compact_caption {
+            "font-size-sm"
+        } else {
+            "font-size-base"
+        })
+        .px();
+    let weight = t.number("font-weight-medium").px();
+    let line_height = size * t.number("line-height-normal").px();
+    let caption_style = TextStyle::new(size, weight).lh(line_height);
     let mut btn = row()
         .h(LINK_BUTTON_HEIGHT)
         .min_w(LINK_BUTTON_HEIGHT)
         .center()
         .gap(LINK_CAPTION_GAP)
+        .px(t.space(Space::Md).px())
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .hover(t.color("surface-hover"))
@@ -354,31 +380,16 @@ pub fn link_button<S: 'static>(
             icon(glyph, LINK_ICON_SIZE)
                 .color(t.color("text-primary"))
                 .a11y_hidden(),
+        )
+        .child(
+            text(caption)
+                .font(caption_style)
+                .color(t.color("text-primary")),
         );
-    match label_text {
-        Some(caption) => {
-            let size = t
-                .number(if compact_caption {
-                    "font-size-sm"
-                } else {
-                    "font-size-base"
-                })
-                .px();
-            let weight = t.number("font-weight-medium").px();
-            let line_height = size * t.number("line-height-normal").px();
-            let caption_style = TextStyle::new(size, weight).lh(line_height);
-            btn = btn.px(t.space(Space::Md).px()).child(
-                text(caption)
-                    .font(caption_style)
-                    .color(t.color("text-primary")),
-            );
-            if caption != a11y_label {
-                btn = btn.label(a11y_label).description(caption);
-            }
-            btn
-        }
-        None => btn.label(a11y_label),
+    if caption != a11y_label {
+        btn = btn.label(a11y_label).description(caption);
     }
+    btn
 }
 
 pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: El) -> El {
@@ -527,38 +538,16 @@ pub fn server_add_field<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let btn_size = t.length(Length::Control).px();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-    let mut submit_btn = row()
-        .key(submit_key.to_owned())
-        .role("button")
-        .label(submit_label)
-        .help(submit_label)
+    let mut submit_btn = IconButton::action(&PLUS, submit_label)
+        .key(submit_key)
+        .size(btn_size)
+        .icon_size(LINK_ICON_SIZE)
         .disabled(submit_disabled)
-        .focusable(!submit_disabled)
-        .size(btn_size, btn_size)
-        .center()
-        .radius(0.0)
-        .fill(Color::TRANSPARENT)
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .child(
-            icon(&PLUS, LINK_ICON_SIZE)
-                .color(t.color(if submit_disabled {
-                    "text-muted"
-                } else {
-                    "text-secondary"
-                }))
-                .a11y_hidden(),
-        );
-    if !submit_disabled {
-        let action = Rc::new(on_submit);
-        let on_press = action.clone();
-        submit_btn = submit_btn
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-        if let Some(on_hold) = on_submit_hold {
-            submit_btn = submit_btn
+        .on_press_tx(on_submit)
+        .build();
+    if !submit_disabled && let Some(on_hold) = on_submit_hold {
+        submit_btn =
+            submit_btn
                 .touch_drag_axis(true)
                 .on_drag(move |s: &mut S, drag, tx| match drag.phase {
                     rune::Phase::Down => {
@@ -568,7 +557,6 @@ pub fn server_add_field<S: 'static>(
                     rune::Phase::Move => tx.live_only(),
                     rune::Phase::Up => on_hold(s, false, tx),
                 });
-        }
     }
     let mut field_row = row()
         .key("launcher-server-add-row")
@@ -998,39 +986,17 @@ pub fn connect_address_row<S: 'static>(
     };
     let t = tokens(dark());
     let btn_size = t.length(Length::Control).px();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-    let mut btn = row()
-        .key(action.key.to_owned())
-        .role("button")
-        .label(action.label)
-        .help(action.label)
+    let btn = IconButton::action(action.glyph, action.label)
+        .key(action.key)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
+        .size(btn_size)
+        .icon_size(LINK_ICON_SIZE)
         .disabled(action.disabled)
-        .focusable(!action.disabled)
-        .size(btn_size, btn_size)
-        .center()
-        .radius(0.0)
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .child(
-            icon(action.glyph, LINK_ICON_SIZE)
-                .color(t.color(if action.disabled {
-                    "text-muted"
-                } else {
-                    "text-primary"
-                }))
-                .a11y_hidden(),
-        );
-    if !action.disabled {
-        let press = Rc::new(action.on_press);
-        let on_press = press.clone();
-        btn = btn
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(press));
-    }
+        .on_press_tx(move |s, tx| (action.on_press)(s, tx))
+        .build();
     row()
         .full_width()
         .center_y()

@@ -729,7 +729,7 @@ pub fn view(
             };
             let captured = item.clone();
             let remove_label = t("sessionView.attachments.removeAriaLabel");
-            let remove = theme_composer::close_icon_button(
+            let remove = theme_composer::remove_icon_button(
                 format!("remove-{index}"),
                 remove_label,
                 screen::action_tx(&scope, move |s, tx| {

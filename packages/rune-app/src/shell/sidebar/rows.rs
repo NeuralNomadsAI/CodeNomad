@@ -10,7 +10,7 @@ use rune_theme_codenomad::{
     action_menu, catalogue,
     layout::{self, Layout},
     shell::{
-        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, STAR_FILLED, TRASH},
+        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, TRASH},
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},
     },
 };
@@ -30,6 +30,15 @@ pub(super) fn session_list_items(
     menu_viewport: f32,
 ) -> El {
     let count = rows.len();
+    let row_keys_version = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        count.hash(&mut hasher);
+        for row in rows.iter() {
+            row.id.hash(&mut hasher);
+        }
+        (count, hasher.finish())
+    };
     let any_has_children = rows.iter().any(|r| r.has_children);
     let for_key = rows.clone();
     let nav_rows = rows.clone();
@@ -257,18 +266,14 @@ pub(super) fn session_list_items(
                 let actions = vec![
                     theme::row_action(
                         &format!("session-favorite-{id}"),
-                        if favorite { &STAR_FILLED } else { &STAR },
+                        &STAR,
                         if favorite {
                             row_labels.favorite_remove
                         } else {
                             row_labels.favorite_add
                         },
                         fav_disabled,
-                        if favorite {
-                            RowActionTone::Favorite
-                        } else {
-                            RowActionTone::Default
-                        },
+                        RowActionTone::Toggle(favorite),
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             session_actions::toggle_favorite(s, fav_id.clone(), tx)
                         }),
@@ -406,6 +411,7 @@ pub(super) fn session_list_items(
             .content_direction()
         },
     )
+    .virtual_rows_version(row_keys_version)
     .role("list")
     .label(title)
     .focus_group()

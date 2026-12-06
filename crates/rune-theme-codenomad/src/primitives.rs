@@ -1,6 +1,9 @@
 //! Internal shared UI primitives reused across theme modules.
-use crate::{layout, tokens};
-use rune::{Color, El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
+use crate::{
+    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
+    layout, tokens,
+};
+use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
 use std::rc::Rc;
 
 pub(crate) type TxAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -90,56 +93,23 @@ fn bordered_icon_button_with_mirror<S: 'static>(
     mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(spec.dark);
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
-    let pressed = spec.active == Some(true) && !spec.disabled;
-    let (fill, hover) = if pressed {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color(spec.idle_fill_role), t.color("surface-hover"))
-    };
-    let ink = t.color(if let Some(role) = spec.ink_role {
-        role
-    } else if pressed {
-        "text-primary"
-    } else {
-        "icon-button-color"
-    });
-    let label = label.into();
-    let mut glyph_el = icon(glyph, spec.glyph_size).color(ink).a11y_hidden();
-    if mirror_in_rtl {
-        glyph_el = glyph_el.mirror_in_rtl();
+    let mut btn =
+        IconButton::with_template(glyph, label, IconButtonTemplate::from_active(spec.active))
+            .size(spec.side)
+            .icon_size(spec.glyph_size)
+            .surface(IconButtonSurface::Bordered {
+                fill_role: spec.idle_fill_role,
+                border_width: spec.border_width,
+            })
+            .disabled(spec.disabled)
+            .disabled_opacity(0.55)
+            .mirror_in_rtl(mirror_in_rtl)
+            .activate_on_space(false)
+            .on_press_tx(press);
+    if let Some(ink_role) = spec.ink_role {
+        btn = btn.rest_ink(tokens(spec.dark).color(ink_role));
     }
-    let mut button = row()
-        .size(spec.side, spec.side)
-        .center()
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(!spec.disabled)
-        .disabled(spec.disabled)
-        .fill(fill)
-        .border(spec.border_width, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            focus_width,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(glyph_el);
-    if let Some(checked) = spec.active {
-        button = button.checked(checked);
-    }
-    if spec.disabled {
-        button.opacity(0.55)
-    } else {
-        let action: TxAction<S> = Rc::new(press);
-        let click = action.clone();
-        button
-            .hover(hover)
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(action))
-    }
+    btn.build_for(spec.dark)
 }
 
 /// Square control-surface icon button used in settings toolbars and server rows.
@@ -197,72 +167,19 @@ fn control_icon_button_with_mirror<S: 'static>(
     mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let mut glyph_el = icon(glyph, 16.0)
-        .color(t.color(if disabled {
-            "text-muted"
-        } else {
-            "text-primary"
-        }))
-        .a11y_hidden();
-    if mirror_in_rtl {
-        glyph_el = glyph_el.mirror_in_rtl();
-    }
-    let mut btn = el()
-        .role("button")
-        .label(label)
-        .help(label)
+    IconButton::action(glyph, label)
+        .size(side)
+        .icon_size(16.0)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
         .disabled(disabled)
-        .focusable(!disabled)
-        .size(side, side)
-        .center()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .motion(Spring::NONE)
-        .child(glyph_el);
-    if disabled {
-        btn = btn.opacity(disabled_opacity);
-    } else {
-        let action: TxAction<S> = Rc::new(press);
-        let click = action.clone();
-        btn = btn
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| click(s, tx));
-        btn = if activate_on_space {
-            btn.on_key(enter_or_space_action(action))
-        } else {
-            btn.on_key(layout::enter_action(action))
-        };
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
-}
-
-/// Shared accessible info-button container used by Settings and Status info tips.
-pub(crate) fn info_button_base<S: 'static>(
-    label: &str,
-    description: &str,
-    focus_ring_color: Color,
-    content: El,
-    action: TxAction<S>,
-) -> El {
-    let side = if layout::touch_controls() {
-        tokens(layout::dark())
-            .length(crate::Length::TouchTarget)
-            .px()
-    } else {
-        20.0
-    };
-    el().role("button")
-        .label(label)
-        .description(description)
-        .focusable(true)
-        .size(side, side)
-        .center()
-        .focus_ring(2.0, 1.0, focus_ring_color)
-        .child(content)
-        .on_press_tx(move |s, tx| action(s, tx))
+        .disabled_opacity(disabled_opacity)
+        .mirror_in_rtl(mirror_in_rtl)
+        .activate_on_space(activate_on_space)
+        .on_press_tx(press)
+        .build()
 }
 
 #[derive(Clone, Copy)]
@@ -285,7 +202,6 @@ pub(crate) fn scroll_corner<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let h = crate::composer::bar_height();
     let disabled_opacity = t.metric("actionMenuDisabled", "opacity").px();
     let total_width = match corner_layout {
@@ -300,68 +216,32 @@ pub(crate) fn scroll_corner<S: 'static>(
                          disabled: bool,
                          is_first: bool,
                          action: TxAction<S>| {
-        let click = action.clone();
-        let ink = if reached {
-            t.color("text-muted")
-        } else {
-            t.color("accent-primary")
-        };
-        let glyph_el = icon(glyph, 9.0)
-            .color(ink)
-            .motion(Spring::NONE)
-            .a11y_hidden();
-        let mut button = match corner_layout {
+        let mut button = crate::icon_button::IconButton::action(glyph, label)
+            .key(key)
+            .dimensions(half, h)
+            .custom_glyph(icon(glyph, 9.0).motion(Spring::NONE).a11y_hidden())
+            .disabled(disabled)
+            .disabled_opacity(disabled_opacity)
+            .on_press_rc(action)
+            .build()
+            .motion(Spring::NONE);
+        button = match corner_layout {
             ScrollCornerLayout::Centered { .. } => {
                 let (pad_left, pad_right) = if is_first { (0.0, 2.0) } else { (2.0, 0.0) };
-                el().key(key)
-                    .role("button")
-                    .label(label)
-                    .help(label)
-                    .disabled(disabled)
-                    .focusable(!disabled)
-                    .w(half)
-                    .h(h)
-                    .center()
-                    .pl(pad_left)
-                    .pr(pad_right)
-                    .fill(Color::TRANSPARENT)
-                    .motion(Spring::NONE)
-                    .child(glyph_el)
+                button.pl(pad_left).pr(pad_right)
             }
             ScrollCornerLayout::SplitTowardCenter { .. } => {
-                let base = row()
-                    .key(key)
-                    .role("button")
-                    .label(label)
-                    .help(label)
-                    .disabled(disabled)
-                    .focusable(!disabled)
-                    .w(half)
-                    .h(h)
-                    .items_center()
-                    .fill(Color::TRANSPARENT)
-                    .motion(Spring::NONE)
-                    .child(glyph_el);
                 if is_first {
-                    base.justify_end().pr(2.0)
+                    button.justify_end().pr(2.0)
                 } else {
-                    base.justify_start().pl(2.0)
+                    button.justify_start().pl(2.0)
                 }
             }
         };
         if reached {
             button = button.opacity(0.25);
-        } else if disabled {
-            button = button.opacity(disabled_opacity);
-        } else {
-            button = button.hover(t.color("surface-hover-overlay"));
         }
-        if !disabled {
-            button = button
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(enter_or_space_action(action));
-        }
-        button.focus_ring(1.0, -1.0, kit.c.border_focus)
+        button
     };
     row()
         .key("composer-scroll-corner")

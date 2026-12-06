@@ -1,5 +1,5 @@
 use super::{
-    Offer, TRASH_2, compact_ghost_icon_button,
+    Offer, TRASH_2, compact_ghost_button, compact_ghost_danger_button,
     customize::{
         DISCLOSURE_CLOSED, FILE_ARCHIVE, customize_action, customize_check, customize_font,
         customize_paragraph, customize_text,
@@ -32,21 +32,18 @@ pub fn extension_toolbar<S: 'static>(
         .mb(t.space(Space::Sm).px())
         .child(search.grow(1.0).shrink().min_w(0.0))
         .child(
-            compact_ghost_icon_button(
+            compact_ghost_button(
                 &crate::workspace_tree::icons::REFRESH_CW,
                 refresh_label,
                 refreshing,
-                false,
                 on_refresh,
             )
             .key("panel-extension-refresh"),
         );
     if let Some((label, disabled, press)) = install {
         bar = bar.child(
-            compact_ghost_icon_button(&FILE_ARCHIVE, label, disabled, false, move |s, tx| {
-                press(s, tx)
-            })
-            .key("panel-extension-zip"),
+            compact_ghost_button(&FILE_ARCHIVE, label, disabled, move |s, tx| press(s, tx))
+                .key("panel-extension-zip"),
         );
     }
     bar
@@ -67,11 +64,10 @@ pub fn extension_row<S: 'static>(
     let mut actions = row().items_center().gap(t.space(Space::Sm).px());
     if let Some((label, disabled, press)) = install {
         actions = actions.child(
-            compact_ghost_icon_button(
+            compact_ghost_button(
                 &crate::attachment::DOWNLOAD,
                 label,
                 disabled,
-                false,
                 move |s, tx| press(s, tx),
             )
             .key("install"),
@@ -79,7 +75,7 @@ pub fn extension_row<S: 'static>(
     }
     if let Some((label, disabled, press)) = remove {
         actions = actions.child(
-            compact_ghost_icon_button(&TRASH_2, label, disabled, false, move |s, tx| press(s, tx))
+            compact_ghost_danger_button(&TRASH_2, label, disabled, move |s, tx| press(s, tx))
                 .key("remove"),
         );
     }

@@ -72,20 +72,16 @@ pub(super) fn header_icon_button<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = std::rc::Rc::new(press);
-    let click = action.clone();
-    let mut button = rune_kit::IconButton::new(glyph)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
+    let mut button = crate::icon_button::IconButton::action(glyph, label)
+        .help(help)
         .control_size(if touch {
             rune_kit::ControlSize::Regular
         } else {
             rune_kit::ControlSize::Small
         })
-        .label(label)
-        .help(help)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .build(&crate::kit(layout::dark()))
-        .on_key(layout::enter_action(action));
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build();
     if touch {
         button = button.min_w(44.0).min_h(44.0);
     }

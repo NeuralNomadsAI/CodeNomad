@@ -5,6 +5,33 @@ use crate::{
 };
 
 impl Ui {
+    pub(crate) fn descendants_stamp_matches(
+        &self,
+        active: &str,
+        project: Option<&str>,
+        children_ver: u64,
+        idle_parent_ver: u64,
+    ) -> bool {
+        self.descendants_stamp.as_ref().is_some_and(
+            |(prev_active, prev_project, prev_children, prev_idle)| {
+                prev_active == active
+                    && prev_project.as_deref() == project
+                    && *prev_children == children_ver
+                    && *prev_idle == idle_parent_ver
+            },
+        )
+    }
+
+    pub(crate) fn record_descendants_stamp(
+        &mut self,
+        active: String,
+        project: Option<String>,
+        children_ver: u64,
+        idle_parent_ver: u64,
+    ) {
+        self.descendants_stamp = Some((active, project, children_ver, idle_parent_ver));
+    }
+
     pub(crate) fn sync_descendants(
         &mut self,
         descendants: std::collections::HashSet<String>,

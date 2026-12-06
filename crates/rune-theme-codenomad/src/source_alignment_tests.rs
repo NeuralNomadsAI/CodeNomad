@@ -772,8 +772,8 @@ fn dropdown_pickers_share_bordered_field_chrome() {
 fn chrome_controls_and_geometry_match_solid() {
     for dark in [false, true] {
         let t = tokens(dark);
+        let k = kit(dark);
         let active_bg = t.color("icon-toggle-active-bg");
-        let idle_opacity = t.number("icon-button-idle-opacity").px();
         let mut clicks = 0usize;
 
         let mut rt = Runtime::new(
@@ -1207,7 +1207,7 @@ fn chrome_controls_and_geometry_match_solid() {
             );
         }
 
-        // Status info icon uses 12 px glyph with idle opacity at rest and full opacity + secondary ink on hover.
+        // Status info icon uses the shared Toggle icon-button template with a 12 px anchored glyph.
         rt.pointer_move(0.0, 0.0);
         now += 1.0;
         rt.frame(now);
@@ -1221,10 +1221,10 @@ fn chrome_controls_and_geometry_match_solid() {
             "status info icon must be 12x12, got {:?}",
             info_rest.rect
         );
-        assert!(
-            (info_rest.opacity - idle_opacity).abs() <= 0.02,
-            "status info icon rest opacity must match icon-button-idle-opacity ({idle_opacity}), got {}",
-            info_rest.opacity
+        assert_eq!(
+            info_rest.text_color,
+            Some(k.c.icon_muted),
+            "status info icon at rest must use icon_muted"
         );
         let (ix, iy) = rt.find("status-info-btn").expect("status info button");
         rt.pointer_move(ix, iy);
@@ -1235,50 +1235,35 @@ fn chrome_controls_and_geometry_match_solid() {
             .into_iter()
             .find(|n| n.key.as_deref() == Some("status-hint-Tokens"))
             .expect("status info icon on hover");
+        let hover_color = info_hover.text_color.expect("status info icon hover color");
         assert!(
-            (info_hover.opacity - 1.0).abs() <= 0.02,
-            "status info icon hover opacity must rise to 1.0, got {}",
-            info_hover.opacity
+            (hover_color.r - k.c.icon_accent.r).abs() <= 1e-3
+                && (hover_color.g - k.c.icon_accent.g).abs() <= 1e-3
+                && (hover_color.b - k.c.icon_accent.b).abs() <= 1e-3
+                && (hover_color.a - k.c.icon_accent.a).abs() <= 1e-3,
+            "status info icon on hover must use icon_accent (got {hover_color:?}, expected {:?})",
+            k.c.icon_accent
         );
-        assert_eq!(
-            info_hover.text_color,
-            Some(t.color("text-secondary")),
-            "status info icon hover color must switch to text-secondary"
-        );
-        // Keyboard focus raises idle opacity to 1.0, and an open info tip stays at full opacity at rest.
         rt.pointer_move(0.0, 0.0);
-        rt.update(|_, tx| tx.focus("status-info-btn", true));
         now += 1.0;
         rt.frame(now);
-        let info_focused = rt
-            .elements()
-            .into_iter()
-            .find(|n| n.key.as_deref() == Some("status-hint-Tokens"))
-            .expect("status info icon on keyboard focus");
-        assert!(
-            (info_focused.opacity - 1.0).abs() <= 0.02,
-            "status info icon keyboard focus opacity must rise to 1.0, got {}",
-            info_focused.opacity
-        );
+        let open_elements = rt.elements();
+        let info_open_btn = open_elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("status-info-open"))
+            .expect("open status info button");
         assert_eq!(
-            info_focused.text_color,
-            Some(t.color("text-secondary")),
-            "status info icon keyboard focus color must switch to text-secondary"
+            info_open_btn.fill, active_bg,
+            "open status info button must use active toggle fill"
         );
-        let info_open_rest = rt
-            .elements()
-            .into_iter()
+        let info_open_rest = open_elements
+            .iter()
             .find(|n| n.key.as_deref() == Some("status-hint-Usage"))
             .expect("open status info icon");
-        assert!(
-            (info_open_rest.opacity - 1.0).abs() <= 0.02,
-            "open status info icon must stay at full opacity 1.0 at rest, got {}",
-            info_open_rest.opacity
-        );
         assert_eq!(
             info_open_rest.text_color,
-            Some(t.color("text-secondary")),
-            "open status info icon must use text-secondary at rest"
+            Some(k.c.icon_base),
+            "open status info icon must use icon_base at rest"
         );
 
         // Right-panel customize trigger sits on the 27 px action line, clearing the 44 px popover.

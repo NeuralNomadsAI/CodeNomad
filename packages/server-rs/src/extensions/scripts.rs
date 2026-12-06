@@ -27,8 +27,8 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use super::{
-    CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
-    valid_fields,
+    CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload,
+    payload_bytes, response, valid_fields,
 };
 use crate::{App, Shared, Workspace, auth::Principal, opencode, opencode_settings, storage, unavailable};
 
@@ -42,7 +42,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
-const PERMISSIONS: [&str; 8] = [
+const PERMISSIONS: [&str; 10] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -50,6 +50,8 @@ const PERMISSIONS: [&str; 8] = [
     "images.conversation",
     AGENTS,
     "panel.preferences",
+    "repository.workItems.read",
+    "panel.notes",
     "integration.viewport",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
@@ -301,7 +303,7 @@ fn persist(app: &App, records: &[Record]) -> Result<(), Failure> {
 }
 
 // Keep the comparison and atomic write together even when backends share a profile.
-fn lock_store(app: &App) -> Result<File, Failure> {
+pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -438,6 +440,10 @@ async fn change(
                 None => _ = data.remove(position),
             }
             save(&app, &data)?;
+            if removal {
+                // Its notes go with it, best effort once the store no longer lists it.
+                let _ = std::fs::remove_dir_all(super::script_notes::folder(&app, &id));
+            }
             Ok(json!({"changed":true}))
         }
         .await,
@@ -478,14 +484,14 @@ async fn sources(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Call {
+pub(super) struct Call {
     instance_id: String,
-    digest: String,
-    method: String,
+    pub(super) digest: String,
+    pub(super) method: String,
     #[serde(rename = "sessionID")]
-    session_id: Option<String>,
+    pub(super) session_id: Option<String>,
     #[serde(default)]
-    input: Value,
+    pub(super) input: Value,
 }
 
 /// Each method's permission.
@@ -495,6 +501,8 @@ fn permission(method: &str) -> Option<&'static str> {
         "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
         "composer.references" => "composer.prefill",
         "preferences.get" | "preferences.set" => "panel.preferences",
+        "workItems.list" | "workItems.open" => "repository.workItems.read",
+        "notes.get" | "notes.set" | "notes.list" | "notes.delete" | "notes.open" => "panel.notes",
         "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
         _ => return None,
     })
@@ -514,7 +522,12 @@ async fn call(
     req: Request,
 ) -> Response {
     let work = async {
-        let p: Call = payload(req, 16 * 1024).await?;
+        let bytes = payload_bytes(req, super::script_notes::SET_REQUEST_BYTES).await?;
+        let p: Call =
+            serde_json::from_slice(&bytes).map_err(|_| if bytes.len() > 16 * 1024 { LIMIT } else { INVALID })?;
+        if bytes.len() > 16 * 1024 && p.method != "notes.set" {
+            return Err(LIMIT);
+        }
         let record = granted(&app, &id, &p.digest)?;
         let needed = permission(&p.method).ok_or(INVALID)?;
         if !record.manifest.permissions.iter().any(|held| held == needed) {
@@ -572,6 +585,12 @@ async fn call(
                     .await
                     .map_err(|_| UNAVAILABLE)??
             }
+            "workItems.list" | "workItems.open" => tokio::time::timeout_at(
+                deadline,
+                work_items(&app, &workspace, &endpoint, session, p.method == "workItems.open", p.input),
+            )
+            .await
+            .map_err(|_| UNAVAILABLE)??,
             // The paths a prefill cites its images by: each target is checked again by the
             // plugin, and one it refuses leaves `null`.
             "composer.references" => {
@@ -599,6 +618,11 @@ async fn call(
                     "displayedIsImages": session.is_some() && found["sessionID"].as_str() == session,
                     "gitExclusion": null,
                 })
+            }
+            method if method.starts_with("notes.") => {
+                tokio::time::timeout_at(deadline, super::script_notes::call(&app, &endpoint, &workspace, &id, &p))
+                    .await
+                    .map_err(|_| UNAVAILABLE)??
             }
             "viewport.state" | "viewport.frame" | "viewport.input" => {
                 let Some(sid) = session else {
@@ -646,6 +670,47 @@ async fn call(
         _ = principal.0.cancelled() => crate::auth::unauthorized().into_response(),
         result = work => response(result),
     }
+}
+
+async fn work_items(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<opencode::Endpoint>,
+    session: Option<&str>,
+    open: bool,
+    input: Value,
+) -> Result<Value, Failure> {
+    use crate::worktrees::{fence, ownership};
+    const FOREIGN: Failure = (Status::FORBIDDEN, "forbidden");
+    let directory = || async {
+        match session {
+            Some(id) => opencode::session_location_at(app, endpoint, id).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN),
+            None => Ok(workspace.path.to_string_lossy().into_owned()),
+        }
+    };
+    opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
+    let location = directory().await?;
+    let owned =
+        ownership::resolve_checked(app, workspace, &location, true).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN)?;
+    let id = fence::identity(&owned.checkout);
+    let _hold = fence::enter(std::slice::from_ref(&id)).ok_or(CONFLICT)?;
+    let path = std::path::Path::new(&owned.directory);
+    let answer = if open {
+        crate::git::work_items::open(path, input).await
+    } else {
+        crate::git::work_items::list(path, input).await
+    }
+    .ok_or(INVALID)?;
+    if directory().await? != location
+        || !ownership::resolve_checked(app, workspace, &location, true)
+            .await
+            .map_err(|_| UNAVAILABLE)?
+            .is_some_and(|latest| latest.directory == owned.directory && fence::identity(&latest.checkout) == id)
+    {
+        return Err(CONFLICT);
+    }
+    opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
+    Ok(answer)
 }
 
 async fn images_status(
@@ -1028,6 +1093,8 @@ mod tests {
     fn a_method_needs_its_own_permission() {
         assert_eq!(permission("images.read"), Some("session.images.read"));
         assert_eq!(permission("preferences.set"), Some("panel.preferences"));
+        assert_eq!(permission("notes.set"), Some("panel.notes"));
+        assert_eq!(permission("notes.open"), Some("panel.notes"));
         assert_eq!(permission("conversation.open"), Some("images.conversation"));
         assert_eq!(permission("viewport.state"), Some("integration.viewport"));
         assert_eq!(permission("viewport.frame"), Some("integration.viewport"));

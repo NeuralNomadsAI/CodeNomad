@@ -257,13 +257,28 @@ impl Cache {
 
     /// Evicts oldest in-memory warm snapshots until at least `target_free` bytes are reclaimed
     /// (retaining any compact prose-only disk stub if present, or removing the entry otherwise).
+    #[cfg(test)]
     pub(crate) fn evict_warm_under_pressure(&mut self, target_free: usize) -> usize {
+        self.evict_warm_under_pressure_except(target_free, None)
+    }
+
+    /// Evicts oldest in-memory warm snapshots until at least `target_free` bytes are reclaimed,
+    /// preserving `protected_session` (for example an in-flight Frame-0 warm session switch).
+    pub(crate) fn evict_warm_under_pressure_except(
+        &mut self,
+        target_free: usize,
+        protected_session: Option<&str>,
+    ) -> usize {
         if target_free == 0 {
             return 0;
         }
         let mut freed = 0usize;
         let mut index = 0usize;
         while index < self.entries.len() && freed < target_free {
+            if protected_session == Some(self.entries[index].scope.session.as_str()) {
+                index += 1;
+                continue;
+            }
             if self.entries[index].warm.is_some() {
                 if self.entries[index].disk.is_none() {
                     if let Some(removed) = self.entries.remove(index) {

@@ -40,12 +40,59 @@ impl Tracker {
     }
 
     pub(in crate::workspace::state) fn children_of(&self, parent_id: &str) -> Vec<String> {
-        self.sessions
-            .iter()
-            .filter_map(|(id, marker)| {
-                (marker.parent_id.as_deref() == Some(parent_id)).then(|| id.clone())
-            })
-            .collect()
+        self.children_by_parent
+            .get(parent_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(in crate::workspace::state) fn parent_version(&self) -> u64 {
+        self.parent_version
+    }
+
+    pub(super) fn set_known_parent(&mut self, session_id: &str, parent: Option<String>) {
+        let prev = self
+            .sessions
+            .get(session_id)
+            .and_then(|marker| marker.parent_id.clone());
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        entry.parent_known = true;
+        if prev == parent {
+            return;
+        }
+        if let Some(old_parent) = prev.as_deref()
+            && let Some(children) = self.children_by_parent.get_mut(old_parent)
+        {
+            children.retain(|id| id != session_id);
+            if children.is_empty() {
+                self.children_by_parent.remove(old_parent);
+            }
+        }
+        if let Some(new_parent) = parent.as_deref() {
+            let children = self
+                .children_by_parent
+                .entry(new_parent.to_owned())
+                .or_default();
+            if !children.iter().any(|id| id == session_id) {
+                children.push(session_id.to_owned());
+            }
+        }
+        entry.parent_id = parent;
+        self.parent_version = self.parent_version.wrapping_add(1);
+    }
+
+    pub(super) fn remove_session_marker(&mut self, session_id: &str) {
+        if let Some(removed) = self.sessions.remove(session_id)
+            && let Some(old_parent) = removed.parent_id.as_deref()
+        {
+            if let Some(children) = self.children_by_parent.get_mut(old_parent) {
+                children.retain(|id| id != session_id);
+                if children.is_empty() {
+                    self.children_by_parent.remove(old_parent);
+                }
+            }
+            self.parent_version = self.parent_version.wrapping_add(1);
+        }
     }
 
     pub(in crate::workspace::state) fn hydrate_seen_interrupted(
@@ -93,6 +140,10 @@ impl Tracker {
 
     pub(in crate::workspace::state) fn clear(&mut self) {
         self.sessions.clear();
+        if !self.children_by_parent.is_empty() {
+            self.children_by_parent.clear();
+            self.parent_version = self.parent_version.wrapping_add(1);
+        }
         self.seen_interrupted.clear();
         self.recent_activity.clear();
         self.request_dirs.clear();
@@ -121,7 +172,7 @@ impl Tracker {
 
     pub(in crate::workspace::state) fn remove(&mut self, session_id: &str) {
         self.record_recent_activity(session_id, codenomad_client::stream::pending_observation());
-        self.sessions.remove(session_id);
+        self.remove_session_marker(session_id);
         self.seen_interrupted.remove(session_id);
         self.pending_parents.retain(|id| id != session_id);
         if self
@@ -174,11 +225,10 @@ impl Tracker {
         if let Some(obs) = observed {
             self.record_recent_activity(session_id, obs);
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(obs) = observed {
             entry.activity_observed = obs;
         }
@@ -203,11 +253,10 @@ impl Tracker {
         if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
             return;
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         entry.working = true;
         entry.compacting = false;
         entry.interrupted = false;
@@ -232,11 +281,10 @@ impl Tracker {
         if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
             return;
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         entry.working = true;
         entry.compacting = true;
         entry.interrupted = false;
@@ -261,11 +309,10 @@ impl Tracker {
         if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
             return;
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         entry.working = false;
         entry.compacting = false;
         entry.interrupted = true;
@@ -292,11 +339,10 @@ impl Tracker {
         if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
             return;
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         entry.working = true;
         entry.compacting = false;
         entry.interrupted = false;
@@ -356,11 +402,10 @@ impl Tracker {
         if !self.ensure_capacity(session_id, now, keep_unseen) {
             return;
         }
-        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
+            self.set_known_parent(session_id, parent.map(str::to_owned));
         }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
         let pending = if form {
             &mut entry.pending_forms
         } else {
@@ -444,14 +489,16 @@ impl Tracker {
     ) {
         let obs = codenomad_client::stream::pending_observation();
         self.record_recent_activity(session_id, obs);
-        let Some(entry) = self.sessions.get_mut(session_id) else {
+        if !self.sessions.contains_key(session_id) {
             // Sessions that start idle never receive an unseen idle marker.
             return;
-        };
-        if let Some(parent) = known_parent {
-            entry.parent_id = parent.map(str::to_owned);
-            entry.parent_known = true;
         }
+        if let Some(parent) = known_parent {
+            self.set_known_parent(session_id, parent.map(str::to_owned));
+        }
+        let Some(entry) = self.sessions.get_mut(session_id) else {
+            return;
+        };
         entry.retry = None;
         entry.activity_observed = obs;
         if entry.working {
@@ -556,8 +603,48 @@ impl Tracker {
             }
         }
         for id in prune {
-            self.sessions.remove(&id);
+            self.remove_session_marker(&id);
         }
         (changed, earliest)
+    }
+}
+
+#[cfg(test)]
+mod parent_index_tests {
+    use super::*;
+
+    #[test]
+    fn children_index_tracks_add_reparent_remove_and_clear() {
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.parent_version(), 0);
+        tracker.observe_working("child-1", Some(Some("root-a")), 1.0, true);
+        tracker.observe_working("child-2", Some(Some("root-a")), 1.0, true);
+        let v1 = tracker.parent_version();
+        assert!(v1 >= 2);
+        let mut kids = tracker.children_of("root-a");
+        kids.sort();
+        assert_eq!(kids, vec!["child-1", "child-2"]);
+
+        // No-op repeat keeps version unchanged.
+        tracker.observe_working("child-1", Some(Some("root-a")), 2.0, true);
+        assert_eq!(tracker.parent_version(), v1);
+
+        // Reparenting updates both old and new parent lists and bumps version.
+        tracker.observe_working("child-2", Some(Some("root-b")), 3.0, true);
+        assert!(tracker.parent_version() > v1);
+        assert_eq!(tracker.children_of("root-a"), vec!["child-1"]);
+        assert_eq!(tracker.children_of("root-b"), vec!["child-2"]);
+
+        // Removing a child removes it from the index and bumps version.
+        let v2 = tracker.parent_version();
+        tracker.remove("child-1");
+        assert!(tracker.parent_version() > v2);
+        assert!(tracker.children_of("root-a").is_empty());
+
+        // Clear drops remaining edges and bumps version.
+        let v3 = tracker.parent_version();
+        tracker.clear();
+        assert!(tracker.parent_version() > v3);
+        assert!(tracker.children_of("root-b").is_empty());
     }
 }
