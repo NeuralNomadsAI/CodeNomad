@@ -4,6 +4,7 @@ pub mod artifact;
 pub mod lifecycle;
 pub mod provision;
 pub mod readiness;
+mod script_notes;
 pub mod scripts;
 mod scripts_integration;
 
