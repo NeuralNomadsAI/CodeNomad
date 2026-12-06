@@ -219,11 +219,15 @@ fn response(result: Result<serde_json::Value, Failure>) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(data)).into_response()
 }
 async fn payload<T: serde::de::DeserializeOwned>(req: Request, max: usize) -> Result<T, Failure> {
+    let bytes = payload_bytes(req, max).await?;
+    serde_json::from_slice(&bytes).map_err(|_| INVALID)
+}
+
+async fn payload_bytes(req: Request, max: usize) -> Result<axum::body::Bytes, Failure> {
     if !req.headers().get(header::CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"application/json")) {
         return Err(INVALID);
     }
-    let bytes = to_bytes(req.into_body(), max).await.map_err(|_| LIMIT)?;
-    serde_json::from_slice(&bytes).map_err(|_| INVALID)
+    to_bytes(req.into_body(), max).await.map_err(|_| LIMIT)
 }
 async fn parse_archive(app: &App, input: String) -> Result<Record, Failure> {
     let permit = app.extension_jobs.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;

@@ -27,8 +27,8 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use super::{
-    CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
-    valid_fields,
+    CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload,
+    payload_bytes, response, valid_fields,
 };
 use crate::{App, Shared, Workspace, auth::Principal, opencode, opencode_settings, storage, unavailable};
 
@@ -483,14 +483,14 @@ async fn sources(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Call {
+pub(super) struct Call {
     instance_id: String,
-    digest: String,
-    method: String,
+    pub(super) digest: String,
+    pub(super) method: String,
     #[serde(rename = "sessionID")]
-    session_id: Option<String>,
+    pub(super) session_id: Option<String>,
     #[serde(default)]
-    input: Value,
+    pub(super) input: Value,
 }
 
 /// Each method's permission.
@@ -520,7 +520,12 @@ async fn call(
     req: Request,
 ) -> Response {
     let work = async {
-        let p: Call = payload(req, 16 * 1024).await?;
+        let bytes = payload_bytes(req, super::script_notes::SET_REQUEST_BYTES).await?;
+        let p: Call =
+            serde_json::from_slice(&bytes).map_err(|_| if bytes.len() > 16 * 1024 { LIMIT } else { INVALID })?;
+        if bytes.len() > 16 * 1024 && p.method != "notes.set" {
+            return Err(LIMIT);
+        }
         let record = granted(&app, &id, &p.digest)?;
         let needed = permission(&p.method).ok_or(INVALID)?;
         if !record.manifest.permissions.iter().any(|held| held == needed) {
@@ -607,7 +612,9 @@ async fn call(
                 })
             }
             method if method.starts_with("notes.") => {
-                super::script_notes::call(&app, &endpoint, &workspace, &id, method, session, &p.input).await?
+                tokio::time::timeout_at(deadline, super::script_notes::call(&app, &endpoint, &workspace, &id, &p))
+                    .await
+                    .map_err(|_| UNAVAILABLE)??
             }
             "viewport.state" | "viewport.frame" | "viewport.input" => {
                 let Some(sid) = session else {

@@ -266,6 +266,34 @@ async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alo
 }
 
 #[tokio::test]
+async fn a_full_note_fits_through_the_call_endpoint_even_with_json_escapes() {
+    let profile = Profile::new();
+    let app = profile.app();
+    let request = |method: &str, size: usize| {
+        let body = json!({
+            "instanceId": "test", "digest": "a".repeat(64), "method": method,
+            "sessionID": "ses_test", "input": {"text": "\u{0}".repeat(size), "revision": 0}
+        });
+        Request::builder()
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    };
+    let status = |method, size| {
+        call(
+            State(app.clone()),
+            Extension(Principal(CancellationToken::new())),
+            Path("missing".into()),
+            request(method, size),
+        )
+    };
+    // Let the request reach the package lookup rather than rejecting a valid note at the door.
+    assert_eq!(status("notes.set", 32 * 1024).await.status(), Status::NOT_FOUND);
+    assert_eq!(status("notes.get", 32 * 1024).await.status(), Status::PAYLOAD_TOO_LARGE);
+    assert_eq!(status("notes.set", 64 * 1024).await.status(), Status::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn disabling_a_package_keeps_its_notes_and_removing_it_deletes_them() {
     let profile = Profile::new();
     let app = profile.app();

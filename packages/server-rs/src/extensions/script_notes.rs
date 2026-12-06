@@ -7,11 +7,17 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Failure, INVALID, UNAVAILABLE, scripts::lock_store};
+use super::{
+    Failure, INVALID, UNAVAILABLE,
+    scripts::{Call, granted, lock_store},
+};
 use crate::{App, Workspace, opencode, storage};
 
 const NOTE_BYTES: usize = 32 * 1024;
+// JSON can use six bytes to represent a single control character.
+pub(super) const SET_REQUEST_BYTES: usize = NOTE_BYTES * 6 + 4096;
 const NOTES: usize = 256;
+const STORE_BYTES: usize = NOTES * (NOTE_BYTES + 4096);
 const PAGE: usize = 50;
 const TITLE: usize = 256;
 
@@ -47,12 +53,9 @@ fn file(app: &App, id: &str, project: &str) -> PathBuf {
 /// An inconsistent file (a conversation twice, a revision above the mark) fails closed, like a
 /// corrupt one, and is kept.
 fn load(app: &App, id: &str, project: &str) -> Result<Notes, Failure> {
-    let value = storage::read_bounded(
-        &file(app, id, project),
-        json!({"version": 1, "revision": 0, "notes": []}),
-        NOTES * (NOTE_BYTES + 4096),
-    )
-    .map_err(|_| UNAVAILABLE)?;
+    let value =
+        storage::read_bounded(&file(app, id, project), json!({"version": 1, "revision": 0, "notes": []}), STORE_BYTES)
+            .map_err(|_| UNAVAILABLE)?;
     let notes: Notes = serde_json::from_value(value).map_err(|_| UNAVAILABLE)?;
     let mut sessions = HashSet::new();
     let sound = notes.version == 1
@@ -61,9 +64,9 @@ fn load(app: &App, id: &str, project: &str) -> Result<Notes, Failure> {
     if sound { Ok(notes) } else { Err(UNAVAILABLE) }
 }
 
-fn save(app: &App, id: &str, project: &str, notes: &Notes) -> Result<(), Failure> {
+fn save(app: &App, id: &str, project: &str, notes: &Value) -> Result<(), Failure> {
     std::fs::create_dir_all(folder(app, id)).map_err(|_| UNAVAILABLE)?;
-    storage::write(&file(app, id, project), &json!(notes)).map_err(|_| UNAVAILABLE)?;
+    storage::write(&file(app, id, project), notes).map_err(|_| UNAVAILABLE)?;
     app.emit(json!({"type": "storage.stateChanged", "owner": "panelScriptNotes", "value": {"id": id}}));
     Ok(())
 }
@@ -121,10 +124,10 @@ pub(super) async fn call(
     endpoint: &Arc<opencode::Endpoint>,
     workspace: &Workspace,
     id: &str,
-    method: &str,
-    session: Option<&str>,
-    input: &Value,
+    request: &Call,
 ) -> Result<Value, Failure> {
+    let session = request.session_id.as_deref();
+    let input = &request.input;
     let record = match session {
         Some(session) => Some(opencode::session_record_at(app, endpoint, session).await.map_err(|_| UNAVAILABLE)?),
         None => None,
@@ -135,8 +138,13 @@ pub(super) async fn call(
             .as_str()
             .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned),
     };
-    let project = crate::memory::identity::resolve(&directory).await.map_err(|_| UNAVAILABLE)?;
-    match method {
+    let location = crate::worktrees::ownership::resolve_checked(app, workspace, &directory, true)
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or((axum::http::StatusCode::FORBIDDEN, "forbidden"))?;
+    let project = crate::memory::identity::resolve(&location.directory).await.map_err(|_| UNAVAILABLE)?;
+    crate::opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
+    match request.method.as_str() {
         // Wrapped, so that a missing answer (a failure) never reads as "no note" and lets a draft
         // overwrite one.
         "notes.get" => {
@@ -146,16 +154,41 @@ pub(super) async fn call(
             Ok(json!({"note": note.map(|note| json!({"text": note.text, "revision": note.revision}))}))
         }
         "notes.set" => {
-            let (Some(session), Some(record)) = (session, &record) else {
-                return Ok(json!({"status": "no-session"}));
+            // Debounced drafts may finish after the panel follows another conversation.
+            let target = match input.get("sessionID") {
+                Some(value) => value.as_str().ok_or(INVALID)?,
+                None => match session {
+                    Some(session) => session,
+                    None => return Ok(json!({"status": "no-session"})),
+                },
+            };
+            let target_record = if Some(target) == session {
+                record.ok_or(UNAVAILABLE)?
+            } else {
+                let target = opencode::session_record_at(app, endpoint, target).await.map_err(|_| UNAVAILABLE)?;
+                let directory = target["location"]["directory"].as_str().ok_or(UNAVAILABLE)?;
+                let owned = crate::worktrees::ownership::resolve_checked(app, workspace, directory, true)
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .ok_or((axum::http::StatusCode::FORBIDDEN, "forbidden"))?;
+                if crate::memory::identity::resolve(&owned.directory).await.as_deref() != Ok(project.as_str()) {
+                    return Err((axum::http::StatusCode::FORBIDDEN, "forbidden"));
+                }
+                target
             };
             let text = input["text"].as_str().ok_or(INVALID)?;
             let revision = input["revision"].as_u64().ok_or(INVALID)?;
+            crate::opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
             let _locked = lock_store(app)?;
+            granted(app, id, &request.digest)?;
             let mut notes = load(app, id, &project)?;
-            let (answer, changed) = notes.set(session, title(record), text, revision, now());
+            let (answer, changed) = notes.set(target, title(&target_record), text, revision, now());
             if changed {
-                save(app, id, &project, &notes)?;
+                let document = json!(notes);
+                if document.to_string().len() > STORE_BYTES {
+                    return Ok(json!({"status": "full"}));
+                }
+                save(app, id, &project, &document)?;
             }
             Ok(answer)
         }
@@ -181,11 +214,12 @@ pub(super) async fn call(
             let session = input["sessionID"].as_str().ok_or(INVALID)?;
             let revision = input["revision"].as_u64().ok_or(INVALID)?;
             let _locked = lock_store(app)?;
+            granted(app, id, &request.digest)?;
             let mut notes = load(app, id, &project)?;
             if !notes.delete(session, revision) {
                 return Ok(json!({"status": "conflict"}));
             }
-            save(app, id, &project, &notes)?;
+            save(app, id, &project, &json!(notes))?;
             Ok(json!({"status": "deleted"}))
         }
         "notes.open" => {
@@ -194,7 +228,14 @@ pub(super) async fn call(
             let noted = load(app, id, &project)?.notes.iter().any(|note| note.session_id == session);
             let here = match opencode::session_record_at(app, endpoint, session).await {
                 Ok(record) if noted => match record["location"]["directory"].as_str() {
-                    Some(directory) => crate::memory::identity::resolve(directory).await.is_ok_and(|at| at == project),
+                    Some(directory) => {
+                        match crate::worktrees::ownership::resolve_checked(app, workspace, directory, true).await {
+                            Ok(Some(target)) => {
+                                crate::memory::identity::resolve(&target.directory).await.is_ok_and(|at| at == project)
+                            }
+                            _ => false,
+                        }
+                    }
                     None => false,
                 },
                 _ => false,
