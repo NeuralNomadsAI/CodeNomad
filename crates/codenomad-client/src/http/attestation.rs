@@ -187,34 +187,44 @@ impl Http {
     }
     pub(crate) fn record_transport_drop(&self, client_id: &str, was_open: bool) {
         let mut drops = self.5.lock().unwrap();
+        let physical_outage = self.6.open_streams.load(Ordering::SeqCst) == 0;
         if let Some((_, count, _, in_outage, reconnect_noted)) =
             drops.iter_mut().find(|(id, _, _, _, _)| id == client_id)
         {
             if was_open || !*in_outage {
-                self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                if physical_outage {
+                    self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                }
                 *count += 1;
                 *in_outage = true;
                 *reconnect_noted = false;
             }
         } else {
-            self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+            if physical_outage {
+                self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+            }
             Self::evict_inactive(&mut drops);
             drops.push((client_id.to_owned(), 1, 0, true, false));
         }
     }
     pub(crate) fn note_reconnect_attempt(&self, client_id: &str) {
         let mut drops = self.5.lock().unwrap();
+        let physical_outage = self.6.open_streams.load(Ordering::SeqCst) == 0;
         if let Some((_, _, _, _, reconnect_noted)) =
             drops.iter_mut().find(|(id, _, _, _, _)| id == client_id)
         {
             if !*reconnect_noted {
                 *reconnect_noted = true;
-                self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                if physical_outage {
+                    self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                }
             }
         } else {
             Self::evict_inactive(&mut drops);
             drops.push((client_id.to_owned(), 0, 0, false, true));
-            self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+            if physical_outage {
+                self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
     pub(crate) fn observed_capability_stamp(&self) -> (u64, u64) {
