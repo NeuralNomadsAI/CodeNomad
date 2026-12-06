@@ -106,61 +106,6 @@ pub(crate) fn build(dark: bool) -> Kit {
     )
 }
 
-/// Surfaces an icon button rests on, each under the hover fill.
-const HOVERED_SURFACES: [&str; 5] = [
-    "surface-canvas",
-    "surface-secondary",
-    "surface-overlay",
-    "surface-shade-light",
-    "surface-shade-strong",
-];
-
-/// Each surface an icon button rests on under either hover fill: the Kit's overlay, or the
-/// `surface-hover` fill the transcript's message actions use.
-fn hovered_backgrounds(c: &impl Fn(&str) -> Color) -> Vec<Color> {
-    let fills = [c("surface-hover-overlay"), c("surface-hover")];
-    HOVERED_SURFACES
-        .iter()
-        .flat_map(|name| fills.map(|fill| over(fill, c(name))))
-        .collect()
-}
-
-/// The accent a toggle's icon takes under the hover fill: `accent-primary`, moved toward
-/// `text-primary` until it keeps 3:1 on every hovered background, since an accent as light as its
-/// surface (Parchment) would vanish.
-fn hover_accent(c: &impl Fn(&str) -> Color) -> Color {
-    let surfaces = hovered_backgrounds(c);
-    let (accent, text) = (c("accent-primary"), c("text-primary"));
-    (0..=10)
-        .map(|step| mix(accent, text, step as f32 / 10.0))
-        .find(|&ink| {
-            surfaces
-                .iter()
-                .all(|&bg| crate::layout::contrast_ratio(ink, bg) >= 3.0)
-        })
-        .unwrap_or(text)
-}
-
-fn over(fg: Color, bg: Color) -> Color {
-    let blend = |f: f32, b: f32| f * fg.a + b * (1.0 - fg.a);
-    Color {
-        r: blend(fg.r, bg.r),
-        g: blend(fg.g, bg.g),
-        b: blend(fg.b, bg.b),
-        a: 1.0,
-    }
-}
-
-fn mix(from: Color, to: Color, amount: f32) -> Color {
-    let blend = |a: f32, b: f32| a + (b - a) * amount;
-    Color {
-        r: blend(from.r, to.r),
-        g: blend(from.g, to.g),
-        b: blend(from.b, to.b),
-        a: blend(from.a, to.a),
-    }
-}
-
 pub(crate) fn build_from(
     dark: bool,
     color_of: impl Fn(&str) -> Color,
@@ -203,7 +148,7 @@ pub(crate) fn build_from(
         icon_faint: c("text-muted"),
         icon_inverse: c("text-inverted"),
         icon_contrast: c("text-on-accent"),
-        icon_accent: hover_accent(&color_of),
+        icon_accent: c("accent-primary"),
         border_muted: c("border-muted"),
         border_base: c("border-base"),
         border_strong: c("border-strong"),
@@ -434,17 +379,14 @@ mod tests {
     use rune_kit::{Button, Checkbox, ControlSize, Switch, TextInput};
 
     #[test]
-    fn a_hovered_toggle_icon_keeps_3_to_1_in_every_palette() {
+    fn toggle_hover_icon_uses_palette_accent_primary_in_every_palette() {
         let check = |id: &str, dark: bool| {
             let t = tokens(dark);
-            let ink = kit(dark).c.icon_accent;
-            for fill in ["surface-hover-overlay", "surface-hover"] {
-                for name in HOVERED_SURFACES {
-                    let bg = over(t.color(fill), t.color(name));
-                    let ratio = crate::layout::contrast_ratio(ink, bg);
-                    assert!(ratio >= 3.0, "{id} {fill} on {name}: {ratio:.2}");
-                }
-            }
+            assert_eq!(
+                kit(dark).c.icon_accent,
+                t.color("accent-primary"),
+                "{id} icon_accent must match accent-primary"
+            );
         };
         for palette in crate::palettes::built_in() {
             crate::palettes::with_palette(Some(palette), || check(palette.id, palette.dark));

@@ -561,11 +561,20 @@ fn document_visible() -> bool {
     }
 }
 
-pub(super) fn entry(touch: bool, skip_tab: bool) -> El {
+pub(super) fn entry(s: &State, touch: bool, skip_tab: bool) -> El {
     rune_theme_codenomad::tabs::BarAction::Settings
-        .button(touch, t("settings.title"), open)
+        .toggle(touch, t("settings.title"), s.settings.web.shown(), toggle)
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")
+}
+
+fn toggle(s: &mut State) {
+    if s.settings.web.shown() {
+        let mut prefs = s.settings.shared.borrow_mut();
+        request_close_panel(&mut s.settings.web, &mut prefs);
+    } else {
+        open_panel(s);
+    }
 }
 
 pub(super) fn open(s: &mut State) {

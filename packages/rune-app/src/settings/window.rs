@@ -12,19 +12,27 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) fn entries(touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+pub(crate) fn is_open(s: &State) -> bool {
+    s.settings
+        .window
+        .as_ref()
+        .is_some_and(|(_, token, _)| Rc::strong_count(token) > 1)
+}
+
+pub(crate) fn entries(s: &State, touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     return [rune_theme_codenomad::tabs::BarAction::Settings
-        .button(touch, strings::t("settings.title"), open)
+        .toggle(touch, strings::t("settings.title"), is_open(s), open)
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")];
     #[cfg(any(target_arch = "wasm32", mobile))]
-    return [web::entry(touch, skip_tab)];
+    return [web::entry(s, touch, skip_tab)];
 }
 
 pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
     if s.workspace.is_none() && s.settings.shared.borrow().backend.is_some() {
-        rune_theme_codenomad::layout::action_row().children(entries(touch, skip_tab))
+        rune_theme_codenomad::layout::action_row().children(entries(s, touch, skip_tab))
     } else {
         rune::el()
     }

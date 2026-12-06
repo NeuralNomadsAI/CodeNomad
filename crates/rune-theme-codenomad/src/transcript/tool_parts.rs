@@ -81,7 +81,6 @@ pub fn tool_header<S: 'static>(
         .role("button")
         .expanded(expanded)
         .focusable(true)
-        .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
@@ -185,7 +184,6 @@ pub fn reasoning_header<S: 'static>(
         .expanded(expanded)
         .disabled(disabled)
         .focusable(!disabled)
-        .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"));
     if !disabled {
         toggle = toggle.child(chevron(expanded));

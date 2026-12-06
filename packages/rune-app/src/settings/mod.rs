@@ -559,6 +559,8 @@ pub(crate) struct Host {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    last_window_open: bool,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
     opener: Option<rune::WindowHandle>,
     #[cfg(any(target_arch = "wasm32", mobile, test))]
     web: web::Panel,
@@ -1134,7 +1136,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             | (s.settings.web.shown() && preferences_changed)
     };
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    let changed = contrast_changed;
+    let changed = contrast_changed | {
+        let open = window::is_open(s);
+        std::mem::replace(&mut s.settings.last_window_open, open) != open
+    };
     let revision_changed =
         shared.revision != std::mem::replace(&mut s.settings.last_revision, shared.revision);
     let (reconnected, missions) = shared.mission_changes();

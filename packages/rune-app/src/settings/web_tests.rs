@@ -29,7 +29,7 @@ fn inline_runtime(size: (f32, f32)) -> Runtime<State> {
             let more = cx.system_increased_contrast();
             let include_preview = s.settings.web.shown() && !pairing_required(s);
             crate::settings::appearance::render_with(cx, &prefs, more, include_preview, |cx| {
-                let body = layout::action_row().child(entry(cx.touch_controls(), false));
+                let body = layout::action_row().child(entry(s, cx.touch_controls(), false));
                 #[cfg(not(target_arch = "wasm32"))]
                 let overlays: Vec<_> = crate::chat::authentication::dialog(s).into_iter().collect();
                 #[cfg(target_arch = "wasm32")]

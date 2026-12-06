@@ -244,25 +244,27 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         let delete_key = format!("delete-{key}");
         let focus_key = delete_key.clone();
         deleting = s.transcript_display.messages.pruning_target(&target);
-        header_actions.push(
-            transcript::delete_button(
-                t(if deleting {
-                    "messagePart.actions.deleting"
-                } else {
-                    "messagePart.actions.delete"
-                }),
-                !message_actions::can_delete_parts(s),
-                deleting,
-                screen::action(&s.input_scope, move |s| {
-                    message_actions::delete_parts_with_focus(
-                        s,
-                        Some(focus_key.clone()),
-                        vec![target.clone()],
-                    );
-                }),
-            )
-            .key(delete_key),
-        );
+        if message_actions::show_delete_parts(s) || deleting {
+            header_actions.push(
+                transcript::delete_button(
+                    t(if deleting {
+                        "messagePart.actions.deleting"
+                    } else {
+                        "messagePart.actions.delete"
+                    }),
+                    !message_actions::can_delete_parts(s),
+                    deleting,
+                    screen::action(&s.input_scope, move |s| {
+                        message_actions::delete_parts_with_focus(
+                            s,
+                            Some(focus_key.clone()),
+                            vec![target.clone()],
+                        );
+                    }),
+                )
+                .key(delete_key),
+            );
+        }
     }
     let reveal_actions = reveal_header_actions(s, key, touch) || deleting;
     let toggle = key.to_owned();

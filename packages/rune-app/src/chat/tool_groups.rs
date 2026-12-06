@@ -547,25 +547,27 @@ impl Chunk {
                 let delete_key = format!("delete-{key}");
                 let focus_key = delete_key.clone();
                 group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
-                header_actions.push(
-                    transcript::delete_button(
-                        t(if group_deleting {
-                            "messagePart.actions.deleting"
-                        } else {
-                            "messagePart.actions.delete"
-                        }),
-                        !message_actions::can_delete_parts(s),
-                        group_deleting,
-                        screen::action(&s.input_scope, move |s| {
-                            message_actions::delete_parts_with_focus(
-                                s,
-                                Some(focus_key.clone()),
-                                members.clone(),
-                            );
-                        }),
-                    )
-                    .key(delete_key),
-                );
+                if message_actions::show_delete_parts(s) || group_deleting {
+                    header_actions.push(
+                        transcript::delete_button(
+                            t(if group_deleting {
+                                "messagePart.actions.deleting"
+                            } else {
+                                "messagePart.actions.delete"
+                            }),
+                            !message_actions::can_delete_parts(s),
+                            group_deleting,
+                            screen::action(&s.input_scope, move |s| {
+                                message_actions::delete_parts_with_focus(
+                                    s,
+                                    Some(focus_key.clone()),
+                                    members.clone(),
+                                );
+                            }),
+                        )
+                        .key(delete_key),
+                    );
+                }
             }
             let focused_header = s.transcript_display.focused_key().is_some_and(|focused| {
                 focused

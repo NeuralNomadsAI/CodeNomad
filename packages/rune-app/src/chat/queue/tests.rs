@@ -332,14 +332,8 @@ fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft
                 && e.text.as_deref() == Some("This server doesn’t support this action.")
         }));
 
-        // Edit is disabled when draft is non-empty, then restores text into empty draft on 204.
+        // Edit works even when composer already has a draft and replaces it on 204.
         rt.update(|s, _| s.draft.replace_text("Existing typing"));
-        settle(&mut rt);
-        click(&mut rt, "queued-edit-q1");
-        http.quiet().await;
-        assert!(!rt.state.transcript_display.queue.pending());
-
-        rt.update(|s, _| s.draft.clear());
         settle(&mut rt);
         click(&mut rt, "queued-edit-q1");
         wait_queue(&mut rt, "edit dispatch", |s| {
@@ -655,22 +649,12 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
             "second Edit must be disabled while recovery slot holds a saved prompt"
         );
 
-        // Typing into draft keeps Restore disabled so current draft cannot be overwritten.
+        // Restore works even when draft has text, moving the saved prompt into the composer.
         rt.update(|s, _| s.draft.replace_text("new draft"));
         settle(&mut rt);
         assert!(rt.find("queued-edit-recovery").is_some());
         assert!(rt.find("queued-edit-copy").is_some());
         assert!(rt.find("queued-edit-discard").is_some());
-        click(&mut rt, "queued-edit-restore");
-        assert_eq!(rt.state.draft.text, "new draft");
-        assert_eq!(
-            rt.state.transcript_display.queue.saved_edit(),
-            Some("Preserve me")
-        );
-
-        // Clearing the draft enables Restore, which moves the saved prompt into the composer.
-        rt.update(|s, _| s.draft.replace_text(""));
-        settle(&mut rt);
         click(&mut rt, "queued-edit-restore");
         assert_eq!(rt.state.draft.text, "Preserve me");
         assert_eq!(rt.state.transcript_display.queue.saved_edit(), None);
@@ -728,11 +712,10 @@ fn non_editable_attachment_prompt_disables_edit_and_omits_download_and_committed
         // Committed row m1 takes precedence: no QUEUED badge or queue buttons for m1.
         assert!(rt.find("queued-badge-m1").is_none());
         assert!(rt.find("queued-delivery-m1").is_none());
-        // Non-editable attachment prompt disables Edit and omits dead download button.
-        click(&mut rt, "queued-edit-q-att");
+        // Non-editable attachment prompt omits Edit and omits dead download button.
         assert!(
-            !rt.state.transcript_display.queue.pending(),
-            "non-editable prompt must not dispatch Edit"
+            rt.find("queued-edit-q-att").is_none(),
+            "non-editable prompt must omit the Edit button instead of rendering it disabled"
         );
         assert!(
             rt.find("download-f1").is_none(),

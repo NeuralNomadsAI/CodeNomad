@@ -200,7 +200,6 @@ pub fn group_header_with_actions<S: 'static>(
         .expanded(expanded)
         .disabled(disabled)
         .focusable(!disabled)
-        .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .child(chevron(expanded))
         .children(running.then(|| {

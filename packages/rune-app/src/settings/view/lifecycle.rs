@@ -444,10 +444,10 @@ pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
             request.preferences_guard.borrow_mut().take();
             if let Some(exit) = request.close_main_after.take() {
                 request.close_main_now.set(Some(exit));
-                if let Some(wake) = &s.shared.borrow().main_wake {
-                    wake();
-                }
             }
+        }
+        if let Some(wake) = &s.shared.borrow().main_wake {
+            wake();
         }
     }
 }
