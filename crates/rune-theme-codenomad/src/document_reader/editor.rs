@@ -149,51 +149,24 @@ pub fn save<S: 'static>(
     let t = tokens(dark);
     let side = t.length(Length::IconButton).px();
     let border = t.metric("gitContext", "borderBottomWidth").px();
-    let outline = t.metric("windowIconFocus", "outlineWidth").px();
     let help = if shortcut.is_empty() {
         label.to_owned()
     } else {
         format!("{label} ({shortcut})")
     };
-    let button = rune::row()
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(label)
+    crate::icon_button::IconButton::action(&SAVE, label)
         .help(help)
-        .focusable(!disabled)
+        .size(side)
+        .icon_size(t.length(Length::Icon).px())
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-canvas",
+            border_width: border,
+        })
         .disabled(disabled)
-        .fill(t.color("surface-canvas"))
-        .border(border, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            outline,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(
-            rune::icon(&SAVE, t.length(Length::Icon).px())
-                .color(t.color("icon-button-color"))
-                .a11y_hidden(),
-        );
-    if disabled {
-        button.opacity(0.55)
-    } else {
-        let press = std::rc::Rc::new(press);
-        let enter = press.clone();
-        button
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(move |s: &mut S, key, tx| {
-                if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    enter(s, tx);
-                }
-                true
-            })
-    }
+        .disabled_opacity(0.55)
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build_for(dark)
 }
 
 pub fn confirmation<S: 'static>(

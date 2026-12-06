@@ -317,26 +317,18 @@ pub(super) fn tab_with_help<S: 'static>(
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
-        let mut close_button = Button::new(label)
-            .variant(ButtonVariant::Ghost)
-            .label_with(move |_, _| {
-                rune::icon(&crate::window_control::CLOSE, glyph)
-                    .color(ink)
-                    .group_color(t.color("tab-close-hover-fg"))
-                    .a11y_hidden()
-            })
-            .on_press_tx(move |s, tx| close(s, &id, tx))
-            .build(&theme)
-            .key(close_key.clone())
-            .label(label)
-            .help(close_help)
-            .size(glyph + padding * 2.0, glyph + padding * 2.0)
-            .padding(padding)
-            .radius(metric("borderRadius"))
-            .hover_group()
-            .hover(t.color("tab-close-hover-bg"))
-            .no_focus_ring()
-            .tab_index(if skip_tab { -1 } else { 0 });
+        let mut close_button =
+            crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, label)
+                .key(close_key.clone())
+                .help(close_help)
+                .size(glyph + padding * 2.0)
+                .icon_size(glyph)
+                .radius(metric("borderRadius"))
+                .no_focus_ring()
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| close(s, &id, tx))
+                .build()
+                .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
             close_button = close_button.drawn_rect_into(&wiring.close_rect);
         }
@@ -351,7 +343,7 @@ pub(super) fn tab_with_help<S: 'static>(
     if let Some(wiring) = drag {
         slot = slot.drawn_rect_into(&wiring.tab_rect);
         if wiring.dragging {
-            slot = slot.opacity(0.72);
+            slot = slot.opacity(0.32);
         }
         if let Some(on_drag) = wiring.on_drag {
             slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));

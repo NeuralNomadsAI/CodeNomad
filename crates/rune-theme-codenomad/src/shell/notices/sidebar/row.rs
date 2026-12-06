@@ -38,30 +38,23 @@ pub fn row_expander<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let color = activity
-        .map(|kind| kind.colors(t).0)
-        .unwrap_or_else(|| t.color("text-muted"));
-    let toggle = Rc::new(toggle);
-    let press = toggle.clone();
-    row()
-        .key(key)
-        .role("button")
-        .focusable(true)
-        .expanded(expanded)
-        .label(label)
-        .help(title)
-        .size(EXPANDER_SIZE, EXPANDER_SIZE)
-        .center()
-        .fill(Color::TRANSPARENT)
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(enter_action(toggle))
-        .child(crate::disclosure::chevron(expanded, EXPANDER_GLYPH).color(color))
+    let mut btn = crate::icon_button::IconButton::toggle(
+        &crate::workspace_tree::icons::CHEVRON_RIGHT,
+        label,
+        expanded,
+    )
+    .custom_glyph(crate::disclosure::chevron(expanded, EXPANDER_GLYPH))
+    .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    .key(key)
+    .help(title)
+    .size(EXPANDER_SIZE)
+    .focus_ring_role("accent-primary")
+    .activate_on_space(false)
+    .on_press_tx(toggle);
+    if let Some(kind) = activity {
+        btn = btn.rest_ink(kind.colors(t).0);
+    }
+    btn.build()
 }
 
 /// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.
@@ -125,50 +118,22 @@ pub fn row_action<S: 'static>(
     tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let activate = Rc::new(activate);
-    let press = activate.clone();
-    let (ink, hover_bg, base_opacity) = match tone {
-        RowActionTone::Default => (t.color("text-primary"), t.color("surface-hover"), 0.65),
-        RowActionTone::Favorite => (t.color("accent-primary"), t.color("surface-hover"), 1.0),
-        RowActionTone::Danger => (
-            t.color("text-primary"),
-            t.color("status-error").alpha(0.12),
-            0.65,
-        ),
+    let template = match tone {
+        RowActionTone::Default => crate::icon_button::IconButtonTemplate::Action,
+        RowActionTone::Toggle(active) => crate::icon_button::IconButtonTemplate::Toggle(active),
+        RowActionTone::Danger => crate::icon_button::IconButtonTemplate::Danger,
     };
-    let mut btn = row()
+    crate::icon_button::IconButton::with_template(icon, label, template)
         .key(key)
-        .role("button")
-        .focusable(true)
+        .size(INLINE_ACTION_TARGET)
+        .icon_size(INLINE_ACTION_GLYPH)
         .disabled(disabled)
-        .label(label)
-        .help(label)
-        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
-        .center()
-        .fill(Color::TRANSPARENT)
-        .hover(if disabled {
-            Color::TRANSPARENT
-        } else {
-            hover_bg
-        })
-        .opacity(if disabled { 0.3 } else { base_opacity })
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(
-            rune::icon(icon, INLINE_ACTION_GLYPH)
-                .color(ink)
-                .a11y_hidden(),
-        );
-    if !disabled {
-        btn = btn
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(enter_action(activate));
-    }
-    btn
+        .disabled_opacity(0.3)
+        .focusable_when_disabled(true)
+        .focus_ring_role("accent-primary")
+        .activate_on_space(false)
+        .on_press_tx(activate)
+        .build()
 }
 
 /// Visible `…` trigger for the session row overflow action menu on phone / floating drawers
@@ -183,25 +148,11 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
     } else {
         (INLINE_ACTION_TARGET, MENU_ITEM_GLYPH)
     };
-    row()
-        .role("button")
-        .focusable(true)
-        .label(label)
-        .help(label)
-        .size(side, side)
-        .center()
-        .fill(Color::TRANSPARENT)
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(
-            rune::icon(&icons::MORE_HORIZONTAL, glyph)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
+    crate::icon_button::IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
+        .size(side)
+        .icon_size(glyph)
+        .focus_ring_role("accent-primary")
+        .build()
 }
 
 #[derive(Default)]

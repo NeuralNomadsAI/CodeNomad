@@ -22,22 +22,13 @@ pub fn shortcut_row<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let clear_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| on_clear(s));
-    let clear_click = clear_rc.clone();
-    let clear_btn = rune_kit::IconButton::new(&crate::window_control::CLOSE)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
-        .control_size(rune_kit::ControlSize::Small)
-        .label(clear_label)
-        .help(clear_label)
-        .disabled(clear_disabled)
-        .on_press_tx(move |s, tx| clear_click(s, tx))
-        .build(kit);
-    let clear_btn = if clear_disabled {
-        clear_btn
-    } else {
-        clear_btn.on_key(layout::enter_action(clear_rc))
-    };
+    let clear_btn =
+        crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, clear_label)
+            .control_size(rune_kit::ControlSize::Small)
+            .disabled(clear_disabled)
+            .activate_on_space(false)
+            .on_press_tx(move |s, _| on_clear(s))
+            .build();
     let binding_text = if binding.is_empty() {
         text(empty_label)
             .text_role(TextRole::Small)

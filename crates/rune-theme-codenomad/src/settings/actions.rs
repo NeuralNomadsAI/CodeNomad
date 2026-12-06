@@ -50,19 +50,27 @@ fn discreet_info_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let action: crate::primitives::TxAction<S> = std::rc::Rc::new(press);
-    let glyph = text("ⓘ")
-        .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
-        .a11y_hidden();
-    let mut btn =
-        crate::primitives::info_button_base(label, help, kit.c.border_focus, glyph, action.clone())
-            .help(help)
-            .hover(t.color("surface-hover-overlay"))
-            .on_key(layout::enter_action(action));
+    let side = if layout::touch_controls() {
+        t.length(crate::Length::TouchTarget).px()
+    } else {
+        20.0
+    };
+    let glyph = text("ⓘ").text_role(TextRole::Small).a11y_hidden();
+    let mut btn = crate::icon_button::IconButton::with_template(
+        &crate::icons::INFO,
+        label,
+        crate::icon_button::IconButtonTemplate::from_active(open),
+    )
+    .custom_glyph(glyph)
+    .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    .help(help)
+    .description(help)
+    .size(side)
+    .activate_on_space(false)
+    .on_press_tx(press)
+    .build();
     if let Some(open) = open {
-        btn = btn.help_open(open).expanded(open);
+        btn = btn.help_open(open);
     }
     btn
 }

@@ -3,7 +3,9 @@ use super::{
     TOOLBAR_ICON_SIZE, TRASH,
 };
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole,
+    icon_button::{IconButton, IconButtonTemplate},
+    kit,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -61,7 +63,7 @@ pub fn header_band(
 
 /// Compact square icon button for the Missions panel and selection toolbars
 /// (mirrors `.mission-control-icon-button` in `mission-control.css` / `mission-action-bar.tsx`):
-/// neutral `--text-secondary` at rest (including Delete), accent or danger on hover.
+/// Action (`active: None`), Toggle (`active: Some(on)`), or Danger (`ActionTone::Danger`).
 pub fn toolbar_icon_button<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -71,48 +73,20 @@ pub fn toolbar_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
-    let active_on = !disabled && active == Some(true);
-    let fg = if disabled {
-        t.color("text-muted")
-    } else if active_on {
-        t.color("text-primary")
-    } else {
-        t.color("text-secondary")
-    };
-    let hover_fg = match tone {
-        ActionTone::Danger => t.color("status-error-fg"),
-        ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => t.color("accent-primary"),
-    };
-    let mut glyph_el = icon(glyph, TOOLBAR_ICON_SIZE).color(fg).a11y_hidden();
-    if !disabled && !active_on {
-        glyph_el = glyph_el.group_color(hover_fg);
-    }
-    let mut btn = row()
-        .w(TOOLBAR_BUTTON_SIZE)
-        .h(TOOLBAR_BUTTON_SIZE)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
-        .child(glyph_el);
-    if active_on {
-        let (active_bg, active_hover) = t.icon_toggle_active_fills();
-        btn = btn.fill(active_bg).hover(active_hover);
-    } else if !disabled {
-        btn = btn.hover_group().hover(t.color("surface-hover-overlay"));
-    }
-    if disabled {
-        btn = btn.disabled(true).opacity(0.35);
-        if focusable_when_disabled {
-            btn = btn.focusable(true);
+    let template = match tone {
+        ActionTone::Danger => IconButtonTemplate::Danger,
+        ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => {
+            IconButtonTemplate::from_active(active)
         }
-        return btn;
-    }
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    btn.on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
+    };
+    IconButton::with_template(glyph, label, template)
+        .size(TOOLBAR_BUTTON_SIZE)
+        .icon_size(TOOLBAR_ICON_SIZE)
+        .disabled(disabled)
+        .disabled_opacity(0.35)
+        .focusable_when_disabled(focusable_when_disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 /// Disabled idle selection toolbar matching `.mission-picker-idle-actions`

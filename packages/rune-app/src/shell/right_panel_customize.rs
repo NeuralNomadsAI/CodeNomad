@@ -162,6 +162,59 @@ impl RightPanelCustomization {
         set_hidden(&mut self.hidden_status_section_ids, id, hidden)
     }
 
+    pub(crate) fn reorder_tab(
+        &mut self,
+        displayed: &[&str],
+        source_id: &str,
+        target_id: &str,
+        after: bool,
+    ) -> bool {
+        let next = reorder_items_at(&self.tab_order, displayed, source_id, target_id, after);
+        if next == self.tab_order {
+            return false;
+        }
+        self.tab_order = next;
+        true
+    }
+
+    pub(crate) fn move_tab(&mut self, displayed: &[&str], id: &str, delta: i8) -> bool {
+        let Some(index) = displayed.iter().position(|entry| *entry == id) else {
+            return false;
+        };
+        let target_index = if delta < 0 {
+            index.checked_sub(1)
+        } else {
+            (index + 1 < displayed.len()).then_some(index + 1)
+        };
+        let Some(target) = target_index.and_then(|idx| displayed.get(idx)).copied() else {
+            return false;
+        };
+        self.reorder_tab(displayed, id, target, delta > 0)
+    }
+
+    pub(crate) fn order_tab_entries<T>(&self, entries: Vec<(String, T)>) -> Vec<(String, T)> {
+        if self.tab_order.is_empty()
+            || !entries
+                .iter()
+                .any(|(id, _)| self.tab_order.iter().any(|saved| saved == id))
+        {
+            return entries;
+        }
+        let mut ranked: Vec<(usize, (String, T))> = Vec::new();
+        let mut unranked: Vec<(String, T)> = Vec::new();
+        for entry in entries {
+            if let Some(pos) = self.tab_order.iter().position(|saved| saved == &entry.0) {
+                ranked.push((pos, entry));
+            } else {
+                unranked.push(entry);
+            }
+        }
+        ranked.sort_by_key(|(pos, _)| *pos);
+        let mut result: Vec<(String, T)> = ranked.into_iter().map(|(_, entry)| entry).collect();
+        result.extend(unranked);
+        result
+    }
+
     pub(crate) fn reorder_status_section(
         &mut self,
         displayed: &[&str],
@@ -261,6 +314,9 @@ pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
+    pub(crate) dragging_section_preview: Option<(Option<f32>, f32)>,
+    pub(crate) dragging_section_pointer: Option<[f32; 2]>,
+    pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     pub(crate) confirm_disable_missions: bool,
     missions_activation: Option<MissionsActivationFlight>,
     queued_missions_activation: Option<(Backend, String, bool)>,
@@ -279,6 +335,11 @@ impl Default for CustomizationState {
             popover_open: false,
             status_group_expanded: true,
             dragging_section: None,
+            dragging_section_preview: None,
+            dragging_section_pointer: None,
+            tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::with_scroll_key(
+                "right-panel-tabs-scroll",
+            ),
             confirm_disable_missions: false,
             missions_activation: None,
             queued_missions_activation: None,
@@ -292,6 +353,10 @@ impl CustomizationState {
         self.confirm_disable_missions = false;
         self.missions_activation = None;
         self.queued_missions_activation = None;
+        self.dragging_section = None;
+        self.dragging_section_preview = None;
+        self.dragging_section_pointer = None;
+        self.tab_strip.cancel_drag();
     }
 
     pub(crate) fn handle_section_drag(
@@ -303,12 +368,26 @@ impl CustomizationState {
         match drag {
             status_panel::SectionDrag::Start => {
                 self.dragging_section = Some(section_id);
+                self.dragging_section_preview = None;
+                self.dragging_section_pointer = None;
+            }
+            status_panel::SectionDrag::Move {
+                indicator_y,
+                ghost_y,
+                pointer,
+            } => {
+                if self.dragging_section == Some(section_id) {
+                    self.dragging_section_preview = Some((indicator_y, ghost_y));
+                    self.dragging_section_pointer = Some(pointer);
+                }
             }
             status_panel::SectionDrag::Step(dir) => {
                 mutate(|cfg| cfg.move_status_section(displayed, section_id, dir));
             }
             status_panel::SectionDrag::End => {
                 self.dragging_section = None;
+                self.dragging_section_preview = None;
+                self.dragging_section_pointer = None;
             }
         }
     }
@@ -486,7 +565,37 @@ pub(super) fn popover_view(
     }
 
     let config = current();
-    let ordered_tabs = config.ordered_all_tabs(available_tabs);
+    enum CustomizeTab {
+        Core(RightPanelTab),
+        #[cfg(not(target_arch = "wasm32"))]
+        Script(codenomad_client::panel_scripts::Package),
+    }
+    let raw_tab_entries: Vec<(String, CustomizeTab)> = {
+        let core = available_tabs
+            .iter()
+            .copied()
+            .map(|tab| (tab_id(tab).to_owned(), CustomizeTab::Core(tab)));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            core.chain(
+                s.panel_scripts
+                    .installed()
+                    .iter()
+                    .cloned()
+                    .map(|pkg| (pkg.id.clone(), CustomizeTab::Script(pkg))),
+            )
+            .collect()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            core.collect()
+        }
+    };
+    let ordered_tab_entries = config.order_tab_entries(raw_tab_entries);
+    let displayed_tab_ids: Vec<String> = ordered_tab_entries
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect();
     let ordered_sections = config.ordered_all_sections(available_sections);
     let visible_sections = config.ordered_visible_sections(available_sections);
     let visible_section_count = visible_sections.len();
@@ -531,176 +640,225 @@ pub(super) fn popover_view(
             )
         }
     };
-    let mut rows = Vec::new();
-    for tab in ordered_tabs {
-        if tab == RightPanelTab::Status {
-            let scope = s.input_scope.clone();
-            rows.push(status_panel::customization_status_parent_row(
-                tab_label(tab),
-                state.status_group_expanded,
-                move |s: &mut State, _tx| {
-                    if s.current_scope(&scope) {
-                        s.status_services.customize.status_group_expanded =
-                            !s.status_services.customize.status_group_expanded;
-                    }
-                },
-            ));
-            if state.status_group_expanded {
-                let displayed: Vec<&'static str> = ordered_sections.clone();
-                for section_id in displayed.iter().copied() {
-                    let visible = !config.is_section_hidden(section_id);
-                    let disable_hide = visible && visible_section_count <= 1;
-                    let label = section_label(section_id);
-                    let toggle = set_visibility.clone();
-                    let choice = Visibility::Section(section_id);
-                    let scope_move = s.input_scope.clone();
-                    let moved = displayed.clone();
-                    let on_move: status_panel::Move<State> = Rc::new(move |s, step, _tx| {
-                        if s.current_scope(&scope_move) {
-                            mutate(|cfg| cfg.move_status_section(&moved, section_id, step));
-                        }
-                    });
-
-                    let button = status_panel::customization_item_row(
-                        format!("customize-section-{section_id}"),
-                        label,
-                        visible,
-                        disable_hide,
-                        false,
-                        true,
-                        move |s: &mut State, tx| {
-                            toggle(s, vec![choice], !visible, tx);
-                        },
-                        Some(on_move),
-                    );
-                    rows.push(decorate(button, choice, visible, disable_hide));
+    let make_tab_move = |id: String, scroll_key: String| -> Option<status_panel::Move<State>> {
+        if displayed_tab_ids.len() <= 1 {
+            return None;
+        }
+        let scope_move = s.input_scope.clone();
+        let all_ids = displayed_tab_ids.clone();
+        Some(Rc::new(move |s: &mut State, step: i8, tx: &mut Tx| {
+            if s.current_scope(&scope_move) {
+                let refs: Vec<&str> = all_ids.iter().map(String::as_str).collect();
+                if mutate(|cfg| cfg.move_tab(&refs, &id, step)) {
+                    tx.scroll_into_view_in("right-panel-customization-popover", scroll_key.clone());
+                    tx.instant();
                 }
             }
-        } else {
-            let id = tab_id(tab);
-            let visible = !config.is_tab_hidden(id);
-            let choice = Visibility::Tab(tab);
-            let toggle = set_visibility.clone();
-            let toggle_scope = s.input_scope.clone();
-            let button = status_panel::customization_item_row(
-                format!("customize-tab-{id}"),
-                tab_label(tab),
-                visible,
-                false,
-                false,
-                false,
-                move |s: &mut State, tx| {
-                    if tab == RightPanelTab::Missions && visible {
-                        if s.current_scope(&toggle_scope)
-                            && s.status_services.customize.popover_open
-                        {
-                            s.status_services.customize.confirm_disable_missions = true;
-                            tx.instant();
+        }))
+    };
+    let mut rows = Vec::new();
+    for (entry_id, entry) in ordered_tab_entries {
+        match entry {
+            CustomizeTab::Core(RightPanelTab::Status) => {
+                let scope = s.input_scope.clone();
+                rows.push(status_panel::customization_status_parent_row_movable(
+                    tab_label(RightPanelTab::Status),
+                    state.status_group_expanded,
+                    move |s: &mut State, _tx| {
+                        if s.current_scope(&scope) {
+                            s.status_services.customize.status_group_expanded =
+                                !s.status_services.customize.status_group_expanded;
                         }
-                    } else if tab == RightPanelTab::Missions {
-                        if s.current_scope(&toggle_scope)
-                            && s.status_services.customize.popover_open
-                        {
-                            s.status_services.customize.confirm_disable_missions = false;
-                            toggle(s, vec![choice], true, tx);
-                            dispatch_missions_activation(s, true);
-                        }
-                    } else {
-                        toggle(s, vec![choice], !visible, tx);
-                    }
-                },
-                None,
-            );
-            rows.push(decorate(
-                button,
-                choice,
-                visible,
-                tab == RightPanelTab::Missions,
-            ));
-            if tab == RightPanelTab::Missions && visible && state.confirm_disable_missions {
-                let title = t("alertDialog.fallbackTitle.warning");
-                let message = t("missions.activation.disableConfirm");
-                let confirm_toggle = set_visibility.clone();
-                let confirm_scope = s.input_scope.clone();
-                let cancel_scope = s.input_scope.clone();
-                let modal_scope = s.input_scope.clone();
-                rows.push(
-                    col()
-                        .key("customize-missions-disable-confirm-dialog")
-                        .full_width()
-                        .inset_surface()
-                        .pad(Space::Sm)
-                        .separate(Space::Xs)
-                        .role("alertdialog")
-                        .label(title)
-                        .description(message)
-                        .focus_return("customize-tab-missions")
-                        .modal_tx(true, move |s: &mut State, tx| {
-                            if s.current_scope(&modal_scope) {
-                                s.status_services.customize.confirm_disable_missions = false;
-                                tx.return_focus("customize-tab-missions", tx.focus_visible());
+                    },
+                    make_tab_move(entry_id, "right-panel-customize-status-group".to_owned()),
+                ));
+                if state.status_group_expanded {
+                    let displayed: Vec<&'static str> = ordered_sections.clone();
+                    for section_id in displayed.iter().copied() {
+                        let visible = !config.is_section_hidden(section_id);
+                        let disable_hide = visible && visible_section_count <= 1;
+                        let label = section_label(section_id);
+                        let toggle = set_visibility.clone();
+                        let choice = Visibility::Section(section_id);
+                        let scope_move = s.input_scope.clone();
+                        let moved = displayed.clone();
+                        let section_row_key = format!("customize-section-{section_id}");
+                        let on_move: status_panel::Move<State> = Rc::new(move |s, step, tx| {
+                            if s.current_scope(&scope_move)
+                                && mutate(|cfg| cfg.move_status_section(&moved, section_id, step))
+                            {
+                                tx.scroll_into_view_in(
+                                    "right-panel-customization-popover",
+                                    section_row_key.clone(),
+                                );
                                 tx.instant();
                             }
-                        })
-                        .child(text(title).text_role(TextRole::Button).role("heading"))
-                        .child(text(message).text_role(TextRole::Small).wrap())
-                        .child(
-                            layout::action_row()
-                                .child(
-                                    chrome::secondary_action_tx(
-                                        t("alertDialog.actions.cancel"),
-                                        false,
-                                        move |s: &mut State, tx| {
-                                            if s.current_scope(&cancel_scope) {
-                                                s.status_services
-                                                    .customize
-                                                    .confirm_disable_missions = false;
-                                                tx.return_focus(
-                                                    "customize-tab-missions",
-                                                    tx.focus_visible(),
-                                                );
-                                                tx.instant();
-                                            }
-                                        },
-                                    )
-                                    .key("customize-missions-disable-cancel")
-                                    .autofocus(),
-                                )
-                                .child(
-                                    chrome::primary_action_tx(
-                                        t("alertDialog.actions.confirm"),
-                                        false,
-                                        move |s: &mut State, tx| {
-                                            if s.current_scope(&confirm_scope)
-                                                && s.status_services.customize.popover_open
-                                            {
-                                                s.status_services
-                                                    .customize
-                                                    .confirm_disable_missions = false;
-                                                confirm_toggle(
-                                                    s,
-                                                    vec![Visibility::Tab(RightPanelTab::Missions)],
-                                                    false,
-                                                    tx,
-                                                );
-                                                dispatch_missions_activation(s, false);
-                                                tx.return_focus(
-                                                    "customize-tab-missions",
-                                                    tx.focus_visible(),
-                                                );
-                                            }
-                                        },
-                                    )
-                                    .key("customize-missions-disable-confirm"),
-                                ),
-                        ),
+                        });
+
+                        let button = status_panel::customization_item_row(
+                            format!("customize-section-{section_id}"),
+                            label,
+                            visible,
+                            disable_hide,
+                            false,
+                            true,
+                            move |s: &mut State, tx| {
+                                toggle(s, vec![choice], !visible, tx);
+                            },
+                            Some(on_move),
+                        );
+                        rows.push(decorate(button, choice, visible, disable_hide));
+                    }
+                }
+            }
+            CustomizeTab::Core(tab) => {
+                let id = tab_id(tab);
+                let visible = !config.is_tab_hidden(id);
+                let choice = Visibility::Tab(tab);
+                let toggle = set_visibility.clone();
+                let toggle_scope = s.input_scope.clone();
+                let button = status_panel::customization_item_row(
+                    format!("customize-tab-{id}"),
+                    tab_label(tab),
+                    visible,
+                    false,
+                    false,
+                    false,
+                    move |s: &mut State, tx| {
+                        if tab == RightPanelTab::Missions && visible {
+                            if s.current_scope(&toggle_scope)
+                                && s.status_services.customize.popover_open
+                            {
+                                s.status_services.customize.confirm_disable_missions = true;
+                                tx.instant();
+                            }
+                        } else if tab == RightPanelTab::Missions {
+                            if s.current_scope(&toggle_scope)
+                                && s.status_services.customize.popover_open
+                            {
+                                s.status_services.customize.confirm_disable_missions = false;
+                                toggle(s, vec![choice], true, tx);
+                                dispatch_missions_activation(s, true);
+                            }
+                        } else {
+                            toggle(s, vec![choice], !visible, tx);
+                        }
+                    },
+                    make_tab_move(entry_id, format!("customize-tab-{id}")),
                 );
+                rows.push(decorate(
+                    button,
+                    choice,
+                    visible,
+                    tab == RightPanelTab::Missions,
+                ));
+                if tab == RightPanelTab::Missions && visible && state.confirm_disable_missions {
+                    let title = t("alertDialog.fallbackTitle.warning");
+                    let message = t("missions.activation.disableConfirm");
+                    let confirm_toggle = set_visibility.clone();
+                    let confirm_scope = s.input_scope.clone();
+                    let cancel_scope = s.input_scope.clone();
+                    let modal_scope = s.input_scope.clone();
+                    rows.push(
+                        col()
+                            .key("customize-missions-disable-confirm-dialog")
+                            .full_width()
+                            .inset_surface()
+                            .pad(Space::Sm)
+                            .separate(Space::Xs)
+                            .role("alertdialog")
+                            .label(title)
+                            .description(message)
+                            .focus_return("customize-tab-missions")
+                            .modal_tx(true, move |s: &mut State, tx| {
+                                if s.current_scope(&modal_scope) {
+                                    s.status_services.customize.confirm_disable_missions = false;
+                                    tx.return_focus("customize-tab-missions", tx.focus_visible());
+                                    tx.instant();
+                                }
+                            })
+                            .child(text(title).text_role(TextRole::Button).role("heading"))
+                            .child(text(message).text_role(TextRole::Small).wrap())
+                            .child(
+                                layout::action_row()
+                                    .child(
+                                        chrome::secondary_action_tx(
+                                            t("alertDialog.actions.cancel"),
+                                            false,
+                                            move |s: &mut State, tx| {
+                                                if s.current_scope(&cancel_scope) {
+                                                    s.status_services
+                                                        .customize
+                                                        .confirm_disable_missions = false;
+                                                    tx.return_focus(
+                                                        "customize-tab-missions",
+                                                        tx.focus_visible(),
+                                                    );
+                                                    tx.instant();
+                                                }
+                                            },
+                                        )
+                                        .key("customize-missions-disable-cancel")
+                                        .autofocus(),
+                                    )
+                                    .child(
+                                        chrome::primary_action_tx(
+                                            t("alertDialog.actions.confirm"),
+                                            false,
+                                            move |s: &mut State, tx| {
+                                                if s.current_scope(&confirm_scope)
+                                                    && s.status_services.customize.popover_open
+                                                {
+                                                    s.status_services
+                                                        .customize
+                                                        .confirm_disable_missions = false;
+                                                    confirm_toggle(
+                                                        s,
+                                                        vec![Visibility::Tab(
+                                                            RightPanelTab::Missions,
+                                                        )],
+                                                        false,
+                                                        tx,
+                                                    );
+                                                    dispatch_missions_activation(s, false);
+                                                    tx.return_focus(
+                                                        "customize-tab-missions",
+                                                        tx.focus_visible(),
+                                                    );
+                                                }
+                                            },
+                                        )
+                                        .key("customize-missions-disable-confirm"),
+                                    ),
+                            ),
+                    );
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            CustomizeTab::Script(package) => {
+                let host = &s.panel_scripts;
+                let (key, name, enabled) = (
+                    format!("customize-tab-extension-{}", package.id),
+                    package.name.clone(),
+                    package.enabled,
+                );
+                let toggle = scoped(s, move |s, wake| {
+                    s.panel_scripts.set_enabled(&package, !enabled, wake)
+                });
+                rows.push(status_panel::customization_item_row(
+                    key.clone(),
+                    &name,
+                    enabled,
+                    !host.can_review(),
+                    false,
+                    false,
+                    move |s: &mut State, tx| toggle(s, tx),
+                    make_tab_move(entry_id, key),
+                ));
             }
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    extension_tabs(s, &mut rows);
     let extensions = extension_section(s);
 
     let scope_reset = s.input_scope.clone();
@@ -761,33 +919,6 @@ fn scoped_with(
             }
         }
     })
-}
-
-/// One checkbox per installed panel script, after the panel's own tabs: a checked script shows
-/// its tab and runs its panel.
-#[cfg(not(target_arch = "wasm32"))]
-fn extension_tabs(s: &State, rows: &mut Vec<El>) {
-    let host = &s.panel_scripts;
-    for package in host.installed().iter().cloned() {
-        let (key, name, enabled) = (
-            format!("customize-tab-extension-{}", package.id),
-            package.name.clone(),
-            package.enabled,
-        );
-        let toggle = scoped(s, move |s, wake| {
-            s.panel_scripts.set_enabled(&package, !enabled, wake)
-        });
-        rows.push(status_panel::customization_item_row(
-            key,
-            &name,
-            enabled,
-            false,
-            !host.can_review(),
-            false,
-            move |s: &mut State, tx| toggle(s, tx),
-            None,
-        ));
-    }
 }
 
 /// The Extensions section under Reset: the search field, then the installed panel scripts and
@@ -1046,6 +1177,30 @@ fn materialize_order(ordered_ids: &[String], displayed: &[&str]) -> Vec<String> 
         order.insert(insert_at, id.to_owned());
     }
     order
+}
+
+fn reorder_items_at(
+    ordered_ids: &[String],
+    displayed: &[&str],
+    source_id: &str,
+    target_id: &str,
+    after: bool,
+) -> Vec<String> {
+    let order = materialize_order(ordered_ids, displayed);
+    if !displayed.contains(&source_id) || !displayed.contains(&target_id) || source_id == target_id
+    {
+        return order;
+    }
+    let mut next: Vec<String> = order
+        .into_iter()
+        .filter(|entry| entry != source_id)
+        .collect();
+    let Some(at) = next.iter().position(|entry| entry == target_id) else {
+        return next;
+    };
+    let insert_at = if after { at + 1 } else { at };
+    next.insert(insert_at, source_id.to_owned());
+    next
 }
 
 fn reorder_items(

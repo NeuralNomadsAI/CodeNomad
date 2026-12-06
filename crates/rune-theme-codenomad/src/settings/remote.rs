@@ -150,6 +150,20 @@ pub fn server_action_icon_button<S: 'static>(
         _ => &icons::SERVER,
     };
     let control_h = tokens(layout::dark()).number("control-height").px();
+    if icon_key == "trash-2" {
+        return crate::icon_button::IconButton::danger(glyph, label)
+            .size(control_h)
+            .icon_size(16.0)
+            .surface(crate::icon_button::IconButtonSurface::Bordered {
+                fill_role: "surface-control",
+                border_width: 1.0,
+            })
+            .disabled(disabled)
+            .disabled_opacity(0.55)
+            .activate_on_space(false)
+            .on_press_tx(move |s, _| press(s))
+            .build();
+    }
     crate::primitives::control_icon_button(
         glyph,
         label,

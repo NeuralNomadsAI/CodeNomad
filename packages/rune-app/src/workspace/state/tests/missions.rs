@@ -77,15 +77,12 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     };
 
     frame(&mut rt);
-    for (index, tab) in [
-        RightPanelTab::Status,
-        RightPanelTab::Files,
-        RightPanelTab::Missions,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        click(&mut rt, &format!("right-panel-tab-{index}"));
+    for (id, tab) in [
+        ("status", RightPanelTab::Status),
+        ("files", RightPanelTab::Files),
+        ("missions", RightPanelTab::Missions),
+    ] {
+        click(&mut rt, &format!("right-panel-tab-{id}"));
         assert_eq!(right_panel_tab(&rt.state), tab);
         assert_expanded(&rt, false);
         click(&mut rt, TOGGLE);
@@ -97,16 +94,14 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     // Outside click dismisses the modal popover without clicking through to background tabs.
     click(&mut rt, TOGGLE);
     assert_expanded(&rt, true);
-    click(&mut rt, "right-panel-tab-0");
+    click(&mut rt, "right-panel-tab-status");
     assert_expanded(&rt, false);
     assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Missions);
-    click(&mut rt, "right-panel-tab-0");
+    click(&mut rt, "right-panel-tab-status");
     assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Status);
-    assert!(
-        rt.elements().iter().any(|element| {
-            element.key.as_deref() == Some("right-panel-tab-0") && element.focused
-        })
-    );
+    assert!(rt.elements().iter().any(|element| {
+        element.key.as_deref() == Some("right-panel-tab-status") && element.focused
+    }));
 
     // While streaming, the modal dialog traps focus away from composer and Escape dismisses it
     // without triggering stream abort.
@@ -272,13 +267,13 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         assert!(meta.header.starts_with("GET /api/meta "));
         meta.reply(200, json!({"capabilities":["missions"]})).await;
         until(&mut rt, &signal, |rt| {
-            rt.find("right-panel-tab-2").is_some()
+            rt.find("right-panel-tab-missions").is_some()
         })
         .await;
         assert!(rt.find("missions-panel").is_none());
         http.quiet().await;
 
-        click(&mut rt, "right-panel-tab-2");
+        click(&mut rt, "right-panel-tab-missions");
         assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Missions);
         let mut seen_calendars = false;
         for _ in 0..3 {
@@ -484,7 +479,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         assert!(detail, "Reconnection rereads the selected header");
         assert!(calendars, "Reconnection refreshes programmed calendars");
         tick(&mut rt);
-        click(&mut rt, "right-panel-tab-0");
+        click(&mut rt, "right-panel-tab-status");
         assert!(rt.find("missions-panel").is_none());
         assert!(mission_observation_project(&rt.state).is_none());
         rt.update(|s, _| {
@@ -493,7 +488,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         });
         tick(&mut rt);
         http.quiet().await;
-        click(&mut rt, "right-panel-tab-2");
+        click(&mut rt, "right-panel-tab-missions");
         // Reads::background allows 2 concurrent flights; the 3rd queued read cancels before opening a socket.
         let first = http.accept().await;
         let second = http.accept().await;

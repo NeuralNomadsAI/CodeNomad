@@ -19,8 +19,9 @@ use crate::{
     tokens,
 };
 pub use header_tabs::{
-    ContextMeterDensity, connection_indicator, context_meter, panel_tabs, panel_tabs_in_direction,
-    right_panel_header,
+    ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_DRAG_GHOST_KEY,
+    RIGHT_PANEL_TABS_DROP_INDICATOR_KEY, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
+    context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive, right_panel_header,
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
@@ -633,19 +634,6 @@ pub fn header_two_row(
         )
 }
 
-pub(crate) fn icon_toggle_kit(dark: bool, active: bool) -> rune_kit::Kit {
-    let mut k = kit(dark).clone();
-    if active {
-        let t = tokens(dark);
-        let (pressed, hover) = t.icon_toggle_active_fills();
-        k.c.text_muted = t.color("text-primary");
-        k.c.icon_muted = t.color("text-primary");
-        k.c.pressed = pressed;
-        k.c.hover = hover;
-    }
-    k
-}
-
 pub fn header_overflow_trigger<S: 'static>(
     label: &'static str,
     open: bool,
@@ -655,11 +643,13 @@ pub fn header_overflow_trigger<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
     open_menu: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let k = icon_toggle_kit(dark, open);
-    control(&crate::icons::MORE_HORIZONTAL, label, touch)
-        .help(label)
-        .expanded(open)
+    crate::icon_button::IconButton::toggle(&crate::icons::MORE_HORIZONTAL, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .control_size(if touch {
+            ControlSize::Large
+        } else {
+            ControlSize::Regular
+        })
         .on_press_tx(move |s, tx| {
             toggle(s, tx);
             if !open {
@@ -670,7 +660,7 @@ pub fn header_overflow_trigger<S: 'static>(
                 }
             }
         })
-        .build(&k)
+        .build()
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;
@@ -791,12 +781,12 @@ pub fn older_button<S: 'static>(
     busy: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    control(&icons::UP, label, false)
-        .help(label)
+    crate::icon_button::IconButton::action(&icons::UP, label)
+        .control_size(ControlSize::Regular)
         .disabled(busy)
-        .on_press_tx(activate)
-        .build(&kit(layout::dark()))
         .key("older")
+        .on_press_tx(activate)
+        .build()
 }
 
 pub fn session_row<S: 'static>(
@@ -834,15 +824,18 @@ pub fn toggle<S: 'static>(
     let t = tokens(layout::dark());
     let side = t.space(Space::Xs).px();
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
-    let kit = icon_toggle_kit(layout::dark(), open);
-    let activate = Rc::new(activate);
-    let press = activate.clone();
-    let button = control(icon, label, touch)
-        .expanded(open)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit)
-        .on_key(enter_action(activate))
-        .key(key);
+    let button = crate::icon_button::IconButton::toggle(icon, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .no_help()
+        .control_size(if touch {
+            ControlSize::Large
+        } else {
+            ControlSize::Regular
+        })
+        .activate_on_space(false)
+        .key(key)
+        .on_press_tx(activate)
+        .build();
     let size = control_size(touch);
     row()
         .size(size, size)

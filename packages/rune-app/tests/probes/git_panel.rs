@@ -238,16 +238,16 @@ pub(super) fn run() {
         !rt.state.screen.is_launcher() && rt.state.phase == Phase::Ready
     });
     wait(&mut rt, "right panel control focusable", |rt| {
-        focusable(rt, "right-panel-tab-1") || focusable(rt, "right-panel-toggle")
+        focusable(rt, "right-panel-tab-files") || focusable(rt, "right-panel-toggle")
     });
-    if !focusable(&rt, "right-panel-tab-1") {
+    if !focusable(&rt, "right-panel-tab-files") {
         tap_ready(
             &mut rt,
             "right panel toggle focusable",
             "right-panel-toggle",
         );
     }
-    tap_ready(&mut rt, "Files tab focusable", "right-panel-tab-1");
+    tap_ready(&mut rt, "Files tab focusable", "right-panel-tab-files");
     wait(&mut rt, "Files mounted", |rt| rt.find("git-mode").is_some());
     tap_mode(&mut rt, 1);
     wait(&mut rt, "working-tree status", |rt| {

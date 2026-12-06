@@ -120,42 +120,21 @@ pub fn favorites_toggle_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
     let h = t.length(crate::Length::Control).px();
     let glyph = if active { &STAR_FILLED } else { &STAR_OUTLINE };
-    let ink = if active {
-        t.color("accent-primary")
-    } else {
-        t.color("text-muted")
-    };
-    let mut btn = el()
+    crate::icon_button::IconButton::toggle(glyph, label, active)
         .key("model-favorites-toggle")
-        .role("button")
-        .label(label)
-        .help(label)
-        .checked(active)
+        .size(h)
+        .icon_size(14.0)
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
         .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(on_press)
+        .build_for(dark)
         .aria_disabled(disabled)
-        .focusable(!disabled)
-        .size(h, h)
-        .center()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .child(rune::icon(glyph, 14.0).color(ink).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(0.5);
-    } else {
-        let action = std::rc::Rc::new(on_press);
-        let click = action.clone();
-        btn = btn
-            .cursor(rune::Cursor::Pointer)
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    btn
 }
 
 /// Footer action row at the bottom of the model picker (`Manage Providers`).
@@ -353,35 +332,18 @@ pub fn model_favorite_button<S: 'static>(
     favorite: bool,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
     let glyph = if favorite {
         &STAR_FILLED
     } else {
         &STAR_OUTLINE
     };
-    let ink = if favorite {
-        t.color("accent-primary")
-    } else {
-        t.color("text-muted")
-    };
-    let action = std::rc::Rc::new(on_toggle);
-    let click = action.clone();
-    el().key(key)
-        .role("button")
-        .label(label)
-        .help(label)
-        .checked(favorite)
-        .focusable(true)
-        .size(24.0, 24.0)
-        .center()
-        .cursor(rune::Cursor::Pointer)
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(rune::icon(glyph, 14.0).color(ink).a11y_hidden())
+    crate::icon_button::IconButton::toggle(glyph, label, favorite)
+        .key(key)
+        .size(24.0)
+        .icon_size(14.0)
+        .activate_on_space(false)
+        .on_press_tx(on_toggle)
+        .build()
 }
 
 /// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,

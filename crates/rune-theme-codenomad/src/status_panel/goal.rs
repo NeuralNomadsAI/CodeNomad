@@ -1,4 +1,4 @@
-use super::{AutomationBadgeTone, TRASH_2, compact_ghost_button};
+use super::{AutomationBadgeTone, TRASH_2, compact_ghost_button, compact_ghost_danger_button};
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
@@ -139,7 +139,8 @@ fn goal_line_inner<S: 'static>(
             goal_button(glyph, label, line.disabled, action).key(format!("{prefix}-toggle"))
         }))
         .child(
-            goal_button(&TRASH_2, clear_label, line.disabled, clear).key(format!("{prefix}-clear")),
+            compact_ghost_danger_button(&TRASH_2, clear_label, line.disabled, clear)
+                .key(format!("{prefix}-clear")),
         );
     if standalone_chrome {
         container = container
