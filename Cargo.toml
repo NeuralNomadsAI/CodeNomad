@@ -8,21 +8,21 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197", default-features = false, features = ["embedded-fonts", "accessibility", "tooling", "segmenter-dictionaries", "svg", "avif"] }
-rune-kit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197", default-features = false, features = ["syntax", "markdown", "mermaid"] }
+rune = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7", default-features = false, features = ["embedded-fonts", "accessibility", "tooling", "segmenter-dictionaries", "svg", "avif"] }
+rune-kit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7", default-features = false, features = ["syntax", "markdown", "mermaid"] }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-naga = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-winit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-parley_engine = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
-sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "fb8d5e95509a10ed0d45677d1d067c20d9cbf197" }
+wgpu-hal = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+naga = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+winit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+parley_engine = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+accesskit_windows = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+accesskit_atspi_common = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+accesskit_macos = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
+sctk-adwaita = { git = "https://github.com/NeuralNomadsAI/rune", rev = "edf8012f052a08b0399ccd24f90144313e537ec7" }
 # GLib: mutable variant out-pointer correction for the GTK binding family (packages/tauri-app/vendor/README.md).
 glib = { path = "packages/tauri-app/vendor/glib-0.18.5" }
 
