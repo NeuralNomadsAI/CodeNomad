@@ -69,6 +69,7 @@ struct FloatingState {
     panel: Option<Panel>,
     lent: Option<Rc<Lent>>,
     session_cell: Rc<RefCell<Option<String>>>,
+    fields: codenomad_panel_script::Fields,
     bridge: Arc<Mutex<Bridge>>,
     _lifetime: Rc<()>,
     main_wake: Option<codenomad_client::Wake>,
@@ -83,6 +84,7 @@ impl Default for FloatingState {
             panel: None,
             lent: None,
             session_cell: Rc::new(RefCell::new(None)),
+            fields: Default::default(),
             bridge: Arc::default(),
             _lifetime: Rc::new(()),
             main_wake: None,
@@ -101,6 +103,7 @@ fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
             modules,
             state.session_cell.clone(),
             &floating_wake,
+            |s: &mut FloatingState| &mut s.fields,
         );
         state.panel = Some(panel);
         state.lent = Some(lent);
@@ -187,6 +190,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                 changed = true;
             }
         }
+        panel.sync_fields(&mut state.fields);
         changed |= panel.script().poll(now, tx);
     }
     changed
@@ -265,6 +269,7 @@ fn open_detached_window(
             panel: None,
             lent: None,
             session_cell,
+            fields: Default::default(),
             bridge: bridge.clone(),
             _lifetime: lifetime.clone(),
             main_wake: Some(main_wake),
