@@ -3,6 +3,8 @@
 //! permissions.
 
 #[cfg(not(target_arch = "wasm32"))]
+mod confirmation;
+#[cfg(not(target_arch = "wasm32"))]
 mod detached;
 mod import;
 mod poll;
@@ -24,6 +26,8 @@ use codenomad_client::{
 
 use crate::{backend::Backend, platform};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use confirmation::overlay as worktree_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use detached::{detach_active, focus_if_detached};
 pub(crate) use import::choose_zip;
@@ -96,6 +100,8 @@ pub(crate) struct Host {
     detached: HashMap<String, detached::DetachedWindow>,
     #[cfg(not(target_arch = "wasm32"))]
     session: Rc<RefCell<Option<String>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    worktree_confirmation: Option<confirmation::Pending>,
     /// The package whose panel covers the right panel's own tabs.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) active: Option<String>,
@@ -146,6 +152,22 @@ fn scope(backend: &Backend) -> (&str, &str) {
 }
 
 impl Host {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn worktrees_changed(&self, workspace_id: &str) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|backend| backend.workspace == workspace_id)
+        {
+            for panel in self.panels.values() {
+                panel.panel.worktrees_changed();
+            }
+            for window in self.detached.values() {
+                window.worktrees_changed();
+            }
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn covers_status(&self) -> bool {
         self.active_panel().is_some()

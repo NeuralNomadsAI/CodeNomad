@@ -41,6 +41,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(shell::tab_rename::overlay(s));
         layer.extend(shell::session_actions::overlay(s));
         layer.extend(shell::worktree_dialogs::overlay(s));
+        #[cfg(not(target_arch = "wasm32"))]
+        layer.extend(crate::panel_scripts::worktree_overlay(s));
         layer.extend(shell::temporary::overlay(s));
         layer.extend(shell::blank_cleanup::overlay(s));
         shell::new_instance_launcher::append_overlay(s, &mut layer);

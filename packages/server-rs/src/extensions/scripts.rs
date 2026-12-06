@@ -42,7 +42,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
-const PERMISSIONS: [&str; 9] = [
+const PERMISSIONS: [&str; 11] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -51,6 +51,8 @@ const PERMISSIONS: [&str; 9] = [
     AGENTS,
     "panel.preferences",
     "repository.workItems.read",
+    "repository.worktrees.read",
+    "repository.worktrees.write",
     "integration.viewport",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
@@ -116,6 +118,7 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .route("/api/panel-scripts/{id}", any(change))
         .route("/api/panel-scripts/{id}/sources", get(sources))
         .route("/api/panel-scripts/{id}/call", post(call))
+        .route("/api/panel-scripts/{id}/worktree", post(confirm_worktree))
         .route("/api/panel-scripts/{id}/viewport-frame", post(super::scripts_integration::viewport_frame))
         .layer(Extension(source))
 }
@@ -139,6 +142,10 @@ pub(super) fn valid_manifest(m: &Manifest) -> bool {
         && m.permissions.iter().all(|p| PERMISSIONS.contains(&p.as_str()))
         && (!m.permissions.iter().any(|p| p == "session.images.prompts")
             || m.permissions.iter().any(|p| p == "session.images.read"))
+        && (!m.permissions.iter().any(|p| p == "repository.worktrees.read")
+            || m.permissions.iter().any(|p| p == "repository.workItems.read"))
+        && (!m.permissions.iter().any(|p| p == "repository.worktrees.write")
+            || m.permissions.iter().any(|p| p == "repository.worktrees.read"))
         && valid_fields(m)
 }
 
@@ -497,6 +504,8 @@ fn permission(method: &str) -> Option<&'static str> {
         "composer.references" => "composer.prefill",
         "preferences.get" | "preferences.set" => "panel.preferences",
         "workItems.list" | "workItems.open" => "repository.workItems.read",
+        "worktrees.list" => "repository.worktrees.read",
+        "worktrees.prepare" => "repository.worktrees.write",
         "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
         _ => return None,
     })
@@ -574,12 +583,11 @@ async fn call(
                     .await
                     .map_err(|_| UNAVAILABLE)??
             }
-            "workItems.list" | "workItems.open" => tokio::time::timeout_at(
-                deadline,
-                work_items(&app, &workspace, &endpoint, session, p.method == "workItems.open", p.input),
-            )
-            .await
-            .map_err(|_| UNAVAILABLE)??,
+            "workItems.list" | "workItems.open" | "worktrees.list" | "worktrees.prepare" => {
+                tokio::time::timeout_at(deadline, work_items(&app, &workspace, &endpoint, session, &p.method, p.input))
+                    .await
+                    .map_err(|_| UNAVAILABLE)??
+            }
             // The paths a prefill cites its images by: each target is checked again by the
             // plugin, and one it refuses leaves `null`.
             "composer.references" => {
@@ -661,7 +669,7 @@ async fn work_items(
     workspace: &Workspace,
     endpoint: &Arc<opencode::Endpoint>,
     session: Option<&str>,
-    open: bool,
+    method: &str,
     input: Value,
 ) -> Result<Value, Failure> {
     use crate::worktrees::{fence, ownership};
@@ -679,12 +687,28 @@ async fn work_items(
     let id = fence::identity(&owned.checkout);
     let _hold = fence::enter(std::slice::from_ref(&id)).ok_or(CONFLICT)?;
     let path = std::path::Path::new(&owned.directory);
-    let answer = if open {
-        crate::git::work_items::open(path, input).await
-    } else {
-        crate::git::work_items::list(path, input).await
-    }
-    .ok_or(INVALID)?;
+    let answer = match method {
+        "workItems.open" => crate::git::work_items::open(path, input).await.ok_or(INVALID)?,
+        "workItems.list" => crate::git::work_items::list(path, input).await.ok_or(INVALID)?,
+        "worktrees.list" => {
+            crate::worktrees::linked::panel_work_item_branches(app, workspace, endpoint, &owned.checkout)
+                .await
+                .map_err(|_| UNAVAILABLE)?
+        }
+        "worktrees.prepare" => {
+            let Some(session) = session else { return Ok(json!({"status":"no-session"})) };
+            let target: crate::git::work_items::Target = serde_json::from_value(input).map_err(|_| INVALID)?;
+            if !target.valid() {
+                return Err(INVALID);
+            }
+            match crate::worktrees::linked::panel_items::plan(app, workspace, session, &target).await {
+                Ok(plan) => json!({"status":"confirm","plan":plan,"target":target}),
+                Err((status, _)) if status == Status::CONFLICT => json!({"status":"conflict"}),
+                Err(_) => return Err(UNAVAILABLE),
+            }
+        }
+        _ => return Err(INVALID),
+    };
     if directory().await? != location
         || !ownership::resolve_checked(app, workspace, &location, true)
             .await
@@ -695,6 +719,54 @@ async fn work_items(
     }
     opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
     Ok(answer)
+}
+
+async fn confirm_worktree(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Response {
+    use crate::{
+        git::work_items::Target,
+        worktrees::linked::panel_items::{Plan, apply},
+    };
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Confirmed {
+        instance_id: String,
+        digest: String,
+        session_id: String,
+        target: Target,
+        plan: Plan,
+    }
+    let run = async {
+        let Confirmed { instance_id, digest, session_id, target, plan } = payload(req, 16 * 1024).await?;
+        if !target.valid() || !opencode::valid_id(&session_id) {
+            return Err(INVALID);
+        }
+        let check_grant = move |app: &App| {
+            let record = granted(app, &id, &digest)
+                .map_err(|(status, _)| crate::error(status, "Panel worktree grant changed"))?;
+            if !record.manifest.permissions.iter().any(|permission| permission == "repository.worktrees.write") {
+                return Err(crate::error(Status::FORBIDDEN, "Panel worktree permission is required"));
+            }
+            Ok(())
+        };
+        check_grant(&app).map_err(|_| DISABLED)?;
+        let workspace = app.workspace(&instance_id).map_err(|_| MISSING)?;
+        let endpoint = app.native.acquire(Instant::now() + CALL_TIMEOUT).await.map_err(|_| UNAVAILABLE)?;
+        // A dropped window does not abandon a dispatched Git/worktree mutation.
+        match tokio::spawn(apply(app, workspace, endpoint, principal, session_id, target, plan, check_grant))
+            .await
+            .map_err(|_| UNAVAILABLE)?
+        {
+            Ok(answer) => Ok(answer),
+            Err((status, _)) if status == Status::CONFLICT => Ok(json!({"status":"conflict"})),
+            Err(_) => Err(UNAVAILABLE),
+        }
+    };
+    response(run.await)
 }
 
 async fn images_status(

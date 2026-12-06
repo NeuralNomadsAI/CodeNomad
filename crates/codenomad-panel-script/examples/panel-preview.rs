@@ -43,6 +43,8 @@ impl Services for StandIn {
             Method::PreferencesSet => "preferences.set",
             Method::WorkItemsList => "workItems.list",
             Method::WorkItemsOpen => "workItems.open",
+            Method::WorktreesList => "worktrees.list",
+            Method::WorktreesOpen => "worktrees.open",
             Method::ViewportState => "viewport.state",
             Method::ViewportFrame => "viewport.frame",
             Method::ViewportInput => "viewport.input",

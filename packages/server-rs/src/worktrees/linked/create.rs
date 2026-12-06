@@ -42,14 +42,15 @@ pub async fn create(
     }
     // Detach the mutation so an HTTP client disconnect mid-flight cannot leave a
     // half-created detached checkout or skip rollback/announcement.
-    tokio::spawn(create_owned(app, id, branch.to_owned(), input.from_slug)).await.map_err(|_| native_error())?
+    tokio::spawn(create_owned(app, id, branch.to_owned(), input.from_slug, None)).await.map_err(|_| native_error())?
 }
 
-async fn create_owned(
+pub(super) async fn create_owned(
     app: Shared,
     id: String,
     branch: String,
     from_slug: Option<String>,
+    expected_revision: Option<String>,
 ) -> Result<(Status, Json<Value>), Error> {
     let branch = branch.as_str();
     let w = app.workspace(&id)?;
@@ -81,6 +82,11 @@ async fn create_owned(
         crate::git::run(&w.path, &["rev-parse", "--verify", "--quiet", &format!("{branch_ref}^{{commit}}")], 1024)
             .await?;
     let existing = branch_object.code == 0;
+    if let Some(expected) = &expected_revision
+        && (!existing || branch_object.text().trim() != expected)
+    {
+        return Err(conflict("The work item branch changed"));
+    }
     let rev = if existing {
         branch_object.text().trim().to_owned()
     } else {
@@ -308,7 +314,10 @@ async fn create_owned(
     let updated = read_catalogue_once_retry().await?;
     let row = updated
         .by_registered(service)
-        .filter(|r| r.branch.as_deref() == Some(branch))
+        .filter(|r| {
+            r.branch.as_deref() == Some(branch)
+                && expected_revision.as_ref().is_none_or(|expected| r.head.as_ref() == Some(expected))
+        })
         .ok_or_else(|| native_error())?
         .public();
     announce(&app, &w);

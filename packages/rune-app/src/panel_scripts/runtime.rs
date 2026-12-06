@@ -25,6 +25,7 @@ pub(super) enum Request {
     Prefill(String, Completer),
     Show(String),
     OpenWorkItem(String, Completer),
+    ConfirmWorktree(super::confirmation::Pending),
 }
 
 pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
@@ -80,6 +81,8 @@ fn name(method: Method) -> &'static str {
         Method::PreferencesSet => "preferences.set",
         Method::WorkItemsList => "workItems.list",
         Method::WorkItemsOpen => "workItems.open",
+        Method::WorktreesList => "worktrees.list",
+        Method::WorktreesOpen => "worktrees.prepare",
         Method::ViewportState => "viewport.state",
         Method::ViewportFrame => "viewport.frame",
         Method::ViewportInput => "viewport.input",
@@ -95,6 +98,10 @@ impl Services for Lent {
             self.shared.clone(),
         );
         let (session, wake) = (self.session.borrow().clone(), self.wake.clone());
+        if method == Method::WorktreesOpen && session.as_deref().is_none_or(|id| id == "info") {
+            done.complete("no-session");
+            return;
+        }
         if method == Method::ComposerPrefill {
             let text = input.get("text").as_str().unwrap_or_default().to_owned();
             let refs = input.get("refs").to_json();
@@ -306,6 +313,34 @@ impl Services for Lent {
                 wake();
                 return;
             }
+            if method == Method::WorktreesOpen {
+                if let (Some(answer), Some(session)) = (answer.as_ref(), session)
+                    && answer["status"] == "confirm"
+                {
+                    let pending = super::confirmation::Pending {
+                        backend,
+                        package: id,
+                        digest,
+                        session,
+                        target: answer["target"].clone(),
+                        plan: answer["plan"].clone(),
+                        done,
+                    };
+                    shared
+                        .requests
+                        .lock()
+                        .unwrap()
+                        .push(Request::ConfirmWorktree(pending));
+                } else {
+                    let status = answer
+                        .as_ref()
+                        .and_then(|value| value["status"].as_str())
+                        .unwrap_or("unavailable");
+                    done.complete(status);
+                }
+                wake();
+                return;
+            }
             done.complete(answer.as_ref().map_or(Data::Nil, data));
             wake();
         });
@@ -442,7 +477,7 @@ pub(super) struct Running {
     pub(super) digest: String,
     package: Package,
     modules: Vec<(String, String)>,
-    panel: Panel,
+    pub(super) panel: Panel,
     lent: Rc<Lent>,
 }
 
@@ -662,10 +697,11 @@ pub(super) fn poll_panels(
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
             Request::OpenWorkItem(url, done) => open_work_item(&url, done, tx),
+            Request::ConfirmWorktree(pending) => super::confirmation::offer(s, pending, tx),
         }
         changed = true;
     }
-    changed
+    changed | super::confirmation::revoke_stale(s)
 }
 
 /// The active panel, when a script covers the right panel's own tabs.

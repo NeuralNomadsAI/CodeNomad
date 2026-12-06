@@ -19,11 +19,13 @@ pub enum Permission {
     OpenCodeAgents,
     PanelPreferences,
     RepositoryWorkItemsRead,
+    RepositoryWorktreesRead,
+    RepositoryWorktreesWrite,
     IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 11] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -32,6 +34,8 @@ impl Permission {
         Permission::OpenCodeAgents,
         Permission::PanelPreferences,
         Permission::RepositoryWorkItemsRead,
+        Permission::RepositoryWorktreesRead,
+        Permission::RepositoryWorktreesWrite,
         Permission::IntegrationViewport,
     ];
 
@@ -45,6 +49,8 @@ impl Permission {
             Permission::OpenCodeAgents => "opencode.agents",
             Permission::PanelPreferences => "panel.preferences",
             Permission::RepositoryWorkItemsRead => "repository.workItems.read",
+            Permission::RepositoryWorktreesRead => "repository.worktrees.read",
+            Permission::RepositoryWorktreesWrite => "repository.worktrees.write",
             Permission::IntegrationViewport => "integration.viewport",
         }
     }
@@ -67,13 +73,15 @@ pub enum Method {
     PreferencesSet,
     WorkItemsList,
     WorkItemsOpen,
+    WorktreesList,
+    WorktreesOpen,
     ViewportState,
     ViewportFrame,
     ViewportInput,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 13] = [
+const METHODS: [(Permission, &str, &str, Method); 15] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -133,6 +141,18 @@ const METHODS: [(Permission, &str, &str, Method); 13] = [
         "workItems",
         "open",
         Method::WorkItemsOpen,
+    ),
+    (
+        Permission::RepositoryWorktreesRead,
+        "worktrees",
+        "list",
+        Method::WorktreesList,
+    ),
+    (
+        Permission::RepositoryWorktreesWrite,
+        "worktrees",
+        "open",
+        Method::WorktreesOpen,
     ),
     (
         Permission::IntegrationViewport,
@@ -256,6 +276,7 @@ pub trait Services {
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
 const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
+const WORKTREES_CHANGED: &str = "codenomad.worktrees.changed";
 const REDRAW: &str = "codenomad.redraw";
 
 const MAX_CALL_INPUT_DEPTH: usize = 16;
@@ -601,6 +622,10 @@ impl Panel {
                 .contains(&Permission::IntegrationViewport)
                 .then(|| host.signal(VIEWPORT_CHANGED))
                 .transpose()?;
+            let worktrees_changed = held
+                .contains(&Permission::RepositoryWorktreesRead)
+                .then(|| host.signal(WORKTREES_CHANGED))
+                .transpose()?;
 
             let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
             for (permission, table, function, method) in METHODS {
@@ -675,6 +700,11 @@ impl Panel {
             {
                 ctx.obj_set_str(viewport, "changed", changed);
             }
+            if let Some(changed) = worktrees_changed
+                && let Some(worktrees) = ctx.obj_get_str(module, "worktrees")
+            {
+                ctx.obj_set_str(worktrees, "changed", changed);
+            }
 
             host.register_module("@codenomad", module);
             Ok(())
@@ -704,6 +734,10 @@ impl Panel {
     /// as an image that arrived.
     pub fn redraw(&self) {
         self.script.fire(REDRAW, []);
+    }
+
+    pub fn worktrees_changed(&self) {
+        self.script.fire(WORKTREES_CHANGED, []);
     }
 
     /// Tells the panel what to read again: the gallery from its first page, the status, or both.
@@ -940,7 +974,7 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images preferences viewport workItems"
+            "composer conversation images preferences viewport workItems worktrees"
         );
     }
 

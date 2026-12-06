@@ -615,6 +615,8 @@ A manifest must include `session.context` and may request any unique subset of t
 | `opencode.agents` | none: while enabled, the package's OpenCode agents and skills are added to OpenCode (the user's own of the same id win) |
 | `panel.preferences` | `codenomad.preferences.get`, `codenomad.preferences.set` (4 KiB limit) |
 | `repository.workItems.read` | `codenomad.workItems.list({ kind, query, page })` → `{ status, repository, items, page, total, hasMore }` or `{ status: "unavailable", reason }`; `codenomad.workItems.open({ kind, number, repository })` opens the item's page if `"host/path"` still matches the checkout's repository |
+| `repository.worktrees.read` (requires `repository.workItems.read`) | `codenomad.worktrees.list()` → `{ repository, links }`, with up to 200 `{ kind, number, branch, worktree, current }` links for the given `"host/path"`; `codenomad.worktrees.changed` signals an inventory change |
+| `repository.worktrees.write` (requires `repository.worktrees.read`) | `codenomad.worktrees.open({ kind, number, repository })` asks for confirmation in the native window, then creates or reuses the item's worktree and moves the conversation family |
 
 Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.
 

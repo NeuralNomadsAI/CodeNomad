@@ -34,6 +34,7 @@ struct Bridge {
     reattach: bool,
     prefills: Vec<String>,
     shows: Vec<String>,
+    worktrees_changed: bool,
     window_wake: Option<codenomad_client::Wake>,
 }
 
@@ -45,6 +46,14 @@ pub(super) struct DetachedWindow {
 }
 
 impl DetachedWindow {
+    pub(super) fn worktrees_changed(&self) {
+        let mut bridge = self.bridge.lock().unwrap();
+        bridge.worktrees_changed = true;
+        if let Some(wake) = &bridge.window_wake {
+            wake();
+        }
+    }
+
     pub(super) fn is_alive(&self) -> bool {
         Rc::strong_count(&self.lifetime) > 1
     }
@@ -72,6 +81,7 @@ struct FloatingState {
     bridge: Arc<Mutex<Bridge>>,
     _lifetime: Rc<()>,
     main_wake: Option<codenomad_client::Wake>,
+    confirmation: Option<super::confirmation::Pending>,
 }
 
 #[cfg(not(test))]
@@ -86,6 +96,7 @@ impl Default for FloatingState {
             bridge: Arc::default(),
             _lifetime: Rc::new(()),
             main_wake: None,
+            confirmation: None,
         }
     }
 }
@@ -130,27 +141,58 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
                 .script()
                 .render_uncached::<FloatingState>("render", dark)
         });
-        status_panel::detached_panel_window(&title, reattach, body)
+        let body = status_panel::detached_panel_window(&title, reattach, body);
+        let overlay = state.confirmation.as_ref().map(|pending| {
+            strings::with_locale(locale, || {
+                super::confirmation::dialog(
+                    pending,
+                    |s: &mut FloatingState, _| {
+                        if let Some(pending) = s.confirmation.take() {
+                            let b = s.bridge.lock().unwrap();
+                            if b.session.as_deref() != Some(pending.session.as_str()) || b.reattach
+                            {
+                                pending.refuse("changed");
+                            } else if let Some(wake) = &b.window_wake {
+                                pending.approve(wake.clone());
+                            }
+                        }
+                    },
+                    |s: &mut FloatingState, _| {
+                        if let Some(pending) = s.confirmation.take() {
+                            pending.refuse("cancelled");
+                        }
+                    },
+                )
+            })
+        });
+        layout::with_overlays(body, overlay.into_iter().collect())
     })
     .locale_direction(locale)
 }
 
 #[cfg(not(test))]
 fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
-    let (session, locale, dark) = {
-        let b = state.bridge.lock().unwrap();
+    let (session, locale, dark, worktrees_changed) = {
+        let mut b = state.bridge.lock().unwrap();
         (
             b.session.clone(),
             if b.locale.is_empty() { "en" } else { b.locale },
             b.dark,
+            std::mem::take(&mut b.worktrees_changed),
         )
     };
     let mut changed = false;
     if *state.session_cell.borrow() != session {
         *state.session_cell.borrow_mut() = session.clone();
+        if let Some(pending) = state.confirmation.take() {
+            pending.refuse("changed");
+        }
         changed = true;
     }
     if let Some(panel) = &state.panel {
+        if worktrees_changed {
+            panel.worktrees_changed();
+        }
         panel.set_context(Context {
             session_id: session,
             locale: locale.to_owned(),
@@ -181,6 +223,16 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                         }
                         Request::OpenWorkItem(url, done) => {
                             super::runtime::open_work_item(&url, done, tx)
+                        }
+                        Request::ConfirmWorktree(pending) => {
+                            if b.session.as_deref() != Some(pending.session.as_str()) {
+                                pending.refuse("changed");
+                            } else if state.confirmation.is_some() {
+                                pending.refuse("busy");
+                            } else {
+                                state.confirmation = Some(pending);
+                                tx.focus_when_shown("panel-worktree-cancel", true);
+                            }
                         }
                     }
                 }
@@ -247,6 +299,7 @@ fn open_detached_window(
         prefills: Vec::new(),
         shows: Vec::new(),
         window_wake: None,
+        worktrees_changed: false,
     }));
 
     let digest = package.digest.clone();
@@ -271,6 +324,7 @@ fn open_detached_window(
             bridge: bridge.clone(),
             _lifetime: lifetime.clone(),
             main_wake: Some(main_wake),
+            confirmation: None,
         };
         let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
         let mut spec = settings::spec(win_title, FloatingState::default, render_floating);
