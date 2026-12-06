@@ -10,7 +10,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowActionTone {
     Default,
-    Favorite,
+    Toggle(bool),
     Danger,
 }
 

@@ -4,13 +4,12 @@
 
 use crate::{
     Space, TextRole, ansi, composer,
+    icon_button::{IconButton, IconButtonTemplate},
     icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
-    kit,
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
 use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -32,21 +31,13 @@ pub fn background_shells_toolbar<S: 'static>(
     refreshing: bool,
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let k = kit(layout::dark());
-    let action = Rc::new(on_refresh);
-    let click = action.clone();
-    let btn = IconButton::new(&REFRESH_CW)
-        .label(refresh_label)
-        .help(refresh_label)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
+    let btn = IconButton::action(&REFRESH_CW, refresh_label)
+        .size(COMPACT_ICON_BTN)
         .disabled(refreshing)
-        .on_press_tx(move |s: &mut S, tx| click(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
-        .w(COMPACT_ICON_BTN)
-        .h(COMPACT_ICON_BTN)
-        .key("background-shells-refresh");
+        .activate_on_space(false)
+        .key("background-shells-refresh")
+        .on_press_tx(on_refresh)
+        .build();
     row().full_width().items_center().child(btn)
 }
 
@@ -78,7 +69,6 @@ pub fn background_shell_row<S: 'static>(
     on_remove: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let k = kit(layout::dark());
 
     let indicator = match state {
         ShellRowState::Running => el()
@@ -156,20 +146,13 @@ pub fn background_shell_row<S: 'static>(
         .child(indicator)
         .child(label_row);
 
-    let remove_action = Rc::new(on_remove);
-    let remove_click = remove_action.clone();
-    let remove_btn = IconButton::new(&status_panel::TRASH_2)
-        .label(remove_label)
-        .help(remove_label)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
+    let remove_btn = IconButton::danger(&status_panel::TRASH_2, remove_label)
+        .size(COMPACT_ICON_BTN)
         .disabled(removing)
-        .on_press_tx(move |s: &mut S, tx| remove_click(s, tx))
-        .build(&k)
-        .on_key(enter_action(remove_action))
-        .w(COMPACT_ICON_BTN)
-        .h(COMPACT_ICON_BTN)
-        .key(format!("background-shell-remove-{id}"));
+        .activate_on_space(false)
+        .key(format!("background-shell-remove-{id}"))
+        .on_press_tx(on_remove)
+        .build();
 
     row()
         .key(format!("background-shell-row-{id}"))
@@ -187,11 +170,10 @@ fn header_icon_button<S: 'static>(
     glyph: &'static rune::Icon,
     label: &str,
     disabled: bool,
+    template: IconButtonTemplate,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
+    let t = tokens(layout::dark());
     let (w, h) = if layout::touch_controls() {
         let side = t.length(crate::Length::TouchTarget).px();
         (side, side)
@@ -201,20 +183,16 @@ fn header_icon_button<S: 'static>(
             t.metric("windowIcon", "height").px(),
         )
     };
-    let action = Rc::new(on_press);
-    let click = action.clone();
-    IconButton::new(glyph)
-        .label(label)
-        .help(label)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .disabled(disabled)
-        .on_press_tx(move |s: &mut S, tx| click(s, tx))
-        .build(&k)
-        .on_key(enter_action(action))
-        .w(w)
-        .h(h)
+    IconButton::with_template(glyph, label, template)
         .key(key)
+        .help(label)
+        .dimensions(w, h)
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(on_press)
+        .build()
 }
 
 /// Background shell command pane, output pane, and icon actions inside the diagnostic window.
@@ -247,6 +225,7 @@ pub fn shell_output_dialog<S: 'static>(
             &composer::icons::COPY,
             copy_label,
             output_text.is_empty(),
+            IconButtonTemplate::Action,
             on_copy,
         ))
         .child(header_icon_button(
@@ -254,6 +233,7 @@ pub fn shell_output_dialog<S: 'static>(
             &REFRESH_CW,
             refresh_label,
             loading,
+            IconButtonTemplate::Action,
             on_refresh,
         ));
     if let (Some(label), Some(handler)) = (stop_label, on_stop) {
@@ -262,6 +242,7 @@ pub fn shell_output_dialog<S: 'static>(
             &status_panel::TRASH_2,
             label,
             stopping,
+            IconButtonTemplate::Danger,
             move |s: &mut S, tx| handler(s, tx),
         ));
     }

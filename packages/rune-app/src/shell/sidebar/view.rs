@@ -15,7 +15,7 @@ use crate::{
 };
 use rune::{El, ScrollSpec, col};
 use rune_theme_codenomad::{
-    Space, action_menu, field_kit, git_panel, kit,
+    Space, action_menu, field_kit, git_panel,
     layout::{self, Layout, hinted_field},
     shell::{
         self,
@@ -59,23 +59,21 @@ pub fn view(
         };
         let available = !navigation_blocked && launcher::can_visit(s, back);
         let visit_scope = scope.clone();
-        shell::control(if back != rtl { &BACK } else { &FORWARD }, t(key), touch)
-            .help(t(help))
-            .disabled(!available)
-            .on_press(screen::action(scope, move |s| launcher::visit(s, back)))
-            .build(&kit(layout::dark()))
-            .key(key)
-            .on_key(move |s: &mut State, event, tx| {
-                if available && event.key == rune::Key::Enter && event.mods == rune::Mods::default()
-                {
-                    if !tx.key_repeat() && s.current_scope(&visit_scope) {
-                        launcher::visit(s, back);
-                    }
-                    true
-                } else {
-                    false
-                }
-            })
+        rune_theme_codenomad::icon_button::IconButton::action(
+            if back != rtl { &BACK } else { &FORWARD },
+            t(key),
+        )
+        .help(t(help))
+        .touch_size(touch)
+        .disabled(!available)
+        .key(key)
+        .activate_on_space(false)
+        .on_press_tx(move |s: &mut State, _| {
+            if available && s.current_scope(&visit_scope) {
+                launcher::visit(s, back);
+            }
+        })
+        .build()
     };
     let header = shell::header(
         true,
@@ -87,10 +85,9 @@ pub fn view(
             shell::spacer(),
             theme::title(title),
             shell::spacer(),
-            shell::control(
+            rune_theme_codenomad::icon_button::IconButton::action(
                 &PLUS_SQUARE,
                 t("sessionList.actions.newSession.ariaLabel"),
-                touch,
             )
             .help(crate::settings::with_shortcut_label_excluding(
                 s,
@@ -102,12 +99,13 @@ pub fn view(
                     &[]
                 },
             ))
+            .touch_size(touch)
             .disabled(disabled || l.creation_uncertain || crate::git::placement_unconfirmed(s))
+            .key("session-new")
             .on_press_tx(screen::action_tx(scope, |s, _| {
                 launcher::create_blank(s);
             }))
-            .build(&kit(layout::dark()))
-            .key("session-new"),
+            .build(),
             theme::search_toggle(
                 t("sessionList.filter.ariaLabel"),
                 t("sessionList.filter.open"),

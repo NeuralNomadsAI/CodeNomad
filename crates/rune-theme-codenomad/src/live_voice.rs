@@ -3,6 +3,7 @@
 use crate::{
     Space, composer as theme_composer,
     floating_window::{self, FloatingWindow, WindowDrag},
+    icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
     layout::{self, Layout},
     tokens, window_control,
 };
@@ -185,18 +186,38 @@ fn text_action<S: 'static>(
     btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
+fn close_action<S: 'static>(key: &'static str, label: &str, close: Action<S>) -> El {
+    let t = tokens(layout::dark());
+    let (w, h) = if layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
+    let click = close.clone();
+    IconButton::<S>::action(&window_control::CLOSE, label)
+        .key(key)
+        .dimensions(w, h)
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .build()
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(activate_key(close.clone(), Some(close)))
+}
+
 fn icon_action<S: 'static>(
     key: &'static str,
     label: &str,
     glyph: &'static Icon,
-    pressed: bool,
+    active: Option<bool>,
     disabled: bool,
     press: Action<S>,
     close: Option<Action<S>>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
+    let t = tokens(layout::dark());
     let size = t
         .length(if layout::touch_controls() {
             crate::Length::TouchTarget
@@ -204,43 +225,27 @@ fn icon_action<S: 'static>(
             crate::Length::Control
         })
         .px();
-    let active = pressed && !disabled;
-    let fg = if disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let (bg, hover) = if active {
-        t.icon_toggle_active_fills()
-    } else {
-        (t.color("surface-control"), t.color("surface-hover"))
-    };
-    let mut btn = el()
-        .key(key)
-        .role("button")
-        .label(label)
-        .help(label)
-        .checked(pressed)
-        .disabled(disabled)
-        .aria_disabled(disabled)
-        .focusable(!disabled)
-        .w(size)
-        .h(size)
-        .center()
-        .fill(bg)
-        .border(1.0, t.color("border-base"))
-        .motion(rune::Spring::NONE)
-        .child(icon(glyph, 14.0).color(fg).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    } else {
+    let mut btn =
+        IconButton::<S>::with_template(glyph, label, IconButtonTemplate::from_active(active))
+            .key(key)
+            .surface(IconButtonSurface::Bordered {
+                fill_role: "surface-control",
+                border_width: 1.0,
+            })
+            .size(size)
+            .icon_size(14.0)
+            .disabled(disabled)
+            .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())
+            .build()
+            .aria_disabled(disabled)
+            .motion(rune::Spring::NONE);
+    if !disabled {
         let click = press.clone();
         btn = btn
-            .hover(hover)
             .on_press_tx(move |s, tx| click(s, tx))
             .on_key(activate_key(press, close));
     }
-    btn.focus_ring(1.0, -1.0, kit.c.border_focus)
+    btn
 }
 
 /// Square composer footer toggle button for Voice Conversation (Live or Classic),
@@ -252,51 +257,19 @@ pub fn conversation_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
+    let t = tokens(layout::dark());
     let size = crate::composer::bar_height();
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let active_on = active && !disabled;
-    let fg = if disabled {
-        t.color("text-muted")
-    } else if active_on {
-        t.color("text-primary")
-    } else {
-        t.color("text-secondary")
-    };
-    let mut btn = el()
+    IconButton::toggle(&icons::VOLUME_2, label, active)
         .key("composer-conversation")
-        .role("button")
-        .label(label)
         .help(help)
-        .checked(active)
+        .size(size)
+        .icon_size(16.0)
         .disabled(disabled)
+        .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())
+        .on_press_tx(press)
+        .build()
         .aria_disabled(disabled)
-        .focusable(!disabled)
-        .w(size)
-        .h(size)
-        .center()
         .motion(rune::Spring::NONE)
-        .child(icon(&icons::VOLUME_2, 16.0).color(fg).a11y_hidden());
-    let (active_bg, active_hover) = t.icon_toggle_active_fills();
-    if active_on {
-        btn = btn.fill(active_bg);
-    }
-    if disabled {
-        btn = btn.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    } else {
-        btn = btn
-            .hover(if active_on {
-                active_hover
-            } else {
-                t.color("surface-hover")
-            })
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(activate_key(action, None));
-    }
-    btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
 fn activity_meter(level: f32) -> El {
@@ -327,7 +300,6 @@ pub fn dock<S: 'static>(
     let t = tokens(dark);
     let k = crate::kit(dark);
     let close_rc: Action<S> = Rc::new(on_close);
-    let header_close = close_rc.clone();
 
     let drag_title = floating_window::drag_surface(
         row()
@@ -369,17 +341,11 @@ pub fn dock<S: 'static>(
                     Rc::new(on_stop),
                     Some(close_rc.clone()),
                 ))
-                .child(
-                    window_control::close_button(dark, false)
-                        .key("live-voice-close")
-                        .role("button")
-                        .label(props.close_label)
-                        .help(props.close_label)
-                        .focusable(true)
-                        .hover(t.color("surface-hover"))
-                        .on_press_tx(move |s, tx| header_close(s, tx))
-                        .on_key(activate_key(close_rc.clone(), Some(close_rc.clone()))),
-                ),
+                .child(close_action(
+                    "live-voice-close",
+                    props.close_label,
+                    close_rc.clone(),
+                )),
         );
 
     let mut status_row = row().center_y().separate(Space::Xs).min_w(0.0);
@@ -437,7 +403,7 @@ pub fn dock<S: 'static>(
                     "live-voice-mute",
                     props.mute_label,
                     &icons::MIC_OFF,
-                    props.muted,
+                    Some(props.muted),
                     !props.live,
                     Rc::new(on_mute),
                     Some(close_rc.clone()),
@@ -446,7 +412,7 @@ pub fn dock<S: 'static>(
                     "live-voice-interrupt",
                     props.interrupt_label,
                     &icons::VOLUME_X,
-                    false,
+                    None,
                     !props.can_interrupt,
                     Rc::new(on_interrupt),
                     Some(close_rc.clone()),
@@ -455,7 +421,7 @@ pub fn dock<S: 'static>(
                     "live-voice-settings",
                     props.settings_label,
                     &icons::SETTINGS,
-                    false,
+                    None,
                     false,
                     Rc::new(on_settings),
                     Some(close_rc.clone()),
@@ -782,7 +748,6 @@ pub fn classic_bar<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let disable_rc: Action<S> = Rc::new(on_disable);
-    let close_action = disable_rc.clone();
     let pause_glyph = if props.paused {
         &theme_composer::icons::SEND_PLAY
     } else {
@@ -833,7 +798,7 @@ pub fn classic_bar<S: 'static>(
                     "classic-conversation-pause",
                     props.pause_or_resume_label,
                     pause_glyph,
-                    props.paused,
+                    Some(props.paused),
                     false,
                     Rc::new(on_pause_resume),
                     Some(disable_rc.clone()),
@@ -842,22 +807,16 @@ pub fn classic_bar<S: 'static>(
                     "classic-conversation-stop",
                     props.stop_label,
                     &theme_composer::icons::STOP_SQUARE,
-                    false,
+                    None,
                     !props.has_active_playback,
                     Rc::new(on_stop),
                     Some(disable_rc.clone()),
                 ))
-                .child(
-                    window_control::close_button(dark, false)
-                        .key("classic-conversation-close")
-                        .role("button")
-                        .label(props.disable_label)
-                        .help(props.disable_label)
-                        .focusable(true)
-                        .hover(t.color("surface-hover"))
-                        .on_press_tx(move |s, tx| close_action(s, tx))
-                        .on_key(activate_key(disable_rc.clone(), Some(disable_rc))),
-                ),
+                .child(close_action(
+                    "classic-conversation-close",
+                    props.disable_label,
+                    disable_rc,
+                )),
         );
 
     let pad_x = t

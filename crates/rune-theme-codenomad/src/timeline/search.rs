@@ -342,17 +342,11 @@ pub fn clear_button<S: 'static>(
     label: &str,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let press = std::rc::Rc::new(press);
-    let click = press.clone();
-    rune_kit::IconButton::new(&crate::window_control::CLOSE)
-        .label(label)
-        .help(label)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
+    crate::icon_button::IconButton::action(&crate::window_control::CLOSE, label)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .build(&crate::kit(dark))
-        .on_key(layout::enter_action(press))
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn status_banner(key: &str, text: &str, top_border: bool) -> El {
@@ -392,21 +386,17 @@ pub fn nav_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
     let glyph = if next { &CHEVRON_DOWN } else { &CHEVRON_UP };
-    rune_kit::IconButton::new(glyph)
-        .label(label)
+    crate::icon_button::IconButton::action(glyph, label)
         .help(label)
-        .variant(rune_kit::IconButtonVariant::Neutral)
-        .state(if disabled {
-            rune_kit::State::Disabled
-        } else {
-            rune_kit::State::Rest
+        .control_size(rune_kit::ControlSize::Regular)
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
         })
+        .disabled(disabled)
         .on_press_tx(press)
-        .build(&crate::kit(dark))
-        .border(1.0, t.color("border-base"))
+        .build()
 }
 
 pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f32) -> El {
@@ -437,12 +427,23 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
 
 pub fn close<S: 'static>(label: &str, action: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
     let dark = layout::dark();
-    crate::window_control::close_button(dark, false)
-        .hover(tokens(dark).color("surface-interactive-hover"))
-        .role("button")
-        .focusable(true)
-        .label(label)
+    let t = tokens(dark);
+    let (w, h) = if layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
+    crate::icon_button::IconButton::action(&crate::window_control::CLOSE, label)
+        .no_help()
+        .dimensions(w, h)
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .icon_size(t.metric("windowIconGlyph", "width").px())
         .on_press_tx(action)
+        .build_for(dark)
 }
 
 pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Select {
@@ -545,15 +546,11 @@ pub fn toggle<S: 'static>(
     open: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let k = crate::shell::icon_toggle_kit(dark, open);
-    rune_kit::IconButton::new(&crate::shell::icons::SEARCH)
-        .label(label)
-        .help(label)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
-        .expanded(open)
+    crate::icon_button::IconButton::toggle(&crate::shell::icons::SEARCH, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .control_size(rune_kit::ControlSize::Regular)
         .on_press_tx(press)
-        .build(&k)
+        .build()
 }
 
 pub fn body(has_content: bool) -> El {

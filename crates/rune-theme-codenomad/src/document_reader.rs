@@ -124,40 +124,12 @@ pub fn eye<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let k = &*kit(dark);
-    let mut selected;
-    let active_on = active && !disabled;
-    let (k, active_fill) = if active_on {
-        selected = k.clone();
-        let t = tokens(dark);
-        let (pressed, hover) = t.icon_toggle_active_fills();
-        selected.c.hover = hover;
-        selected.c.pressed = pressed;
-        selected.c.icon_base = t.color("text-primary");
-        selected.c.icon_muted = t.color("text-primary");
-        selected.c.text_base = t.color("text-primary");
-        selected.c.text_muted = t.color("text-primary");
-        (&selected, Some(pressed))
-    } else {
-        (k, None)
-    };
-    let mut built = rune_kit::IconButton::new(k.glyph.eye)
-        .label(label)
-        .help(label)
-        .pressed(active)
+    let glyph = kit(dark).glyph.eye;
+    crate::icon_button::IconButton::toggle(glyph, label, active)
+        .control_size(rune_kit::ControlSize::Regular)
         .disabled(disabled)
-        .variant(rune_kit::IconButtonVariant::Ghost)
-        .state(if disabled {
-            rune_kit::State::Disabled
-        } else {
-            rune_kit::State::Rest
-        })
         .on_press_tx(press)
-        .build(k);
-    if let Some(fill) = active_fill {
-        built = built.fill(fill);
-    }
-    built
+        .build_for(dark)
 }
 pub fn viewport(content: El, wrap: bool) -> El {
     let view = rune::col().w_full().grow(1.0).min_h(0.0);
@@ -537,11 +509,11 @@ pub fn code_copy<S: 'static>(
 ) -> El {
     let copy = std::rc::Rc::new(copy);
     let enter = copy.clone();
-    rune_kit::IconButton::new(&workspace_icons::COPY)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
-        .label(label)
+    crate::icon_button::IconButton::action(&workspace_icons::COPY, label)
+        .control_size(rune_kit::ControlSize::Regular)
+        .activate_on_space(false)
         .on_press_tx(move |s, tx| copy(s, tx))
-        .build(&kit(dark))
+        .build_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;

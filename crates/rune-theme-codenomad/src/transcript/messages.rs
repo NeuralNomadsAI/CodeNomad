@@ -250,49 +250,27 @@ pub fn scroll_button<S: 'static>(
 ) -> El {
     let dark = dark();
     let t = tokens(dark);
-    let (outline, offset) = focus_outline();
     let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let button = crate::kit(dark)
-        .elevate(
-            row()
-                .key(key)
-                .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
-                .center()
-                .radius(SCROLL_BUTTON_RADIUS)
-                // Match Solid `.message-scroll-button` (`background-color: transparent`) so
-                // transcript text remains readable through the floating circular buttons.
-                .fill(rune::Color::TRANSPARENT)
-                .border(1.0, t.color("border-base"))
-                .hover(t.color("surface-hover"))
-                .focus_ring(outline, offset, t.color("focus-ring-color"))
-                .role("button")
-                .label(label)
-                .help(label)
-                .disabled(disabled)
-                .focusable(!disabled)
+    // Match Solid `.message-scroll-button` (transparent fill over transcript text) while sharing
+    // the unified Action icon-button rollover (`icon_muted` -> `icon_base` + hover/press fill).
+    let inner = crate::icon_button::IconButton::action(glyph, label)
+        .key(key)
+        .size(SCROLL_BUTTON_SIZE)
+        .radius(SCROLL_BUTTON_RADIUS)
+        .custom_glyph(
+            icon(glyph, SCROLL_ICON_SIZE)
                 .motion(rune::Spring::NONE)
-                .child(
-                    icon(glyph, SCROLL_ICON_SIZE)
-                        .color(t.color(if disabled {
-                            "text-muted"
-                        } else {
-                            "accent-primary"
-                        }))
-                        .motion(rune::Spring::NONE)
-                        .a11y_hidden(),
-                ),
-            &t.shadows("scroll-elevation-shadow"),
+                .a11y_hidden(),
         )
+        .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build_for(dark)
+        .border(1.0, t.color("border-base"))
         .motion(rune::Spring::NONE);
-    if disabled {
-        button
-    } else {
-        button
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action))
-    }
+    crate::kit(dark)
+        .elevate(inner, &t.shadows("scroll-elevation-shadow"))
+        .motion(rune::Spring::NONE)
 }
 
 pub fn scroll_controls(_locale: &str, oldest: Option<El>, latest: Option<El>) -> Option<El> {

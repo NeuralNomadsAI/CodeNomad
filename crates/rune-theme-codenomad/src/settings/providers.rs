@@ -78,7 +78,20 @@ pub fn tool_icon_button<S: 'static>(
         "volume" => &icons::VOLUME_2,
         _ => &icons::INFO,
     };
-    if icon_kind == "back" {
+    if icon_kind == "trash" {
+        crate::icon_button::IconButton::danger(glyph, label)
+            .size(34.0)
+            .icon_size(16.0)
+            .surface(crate::icon_button::IconButtonSurface::Bordered {
+                fill_role: "surface-control",
+                border_width: 1.0,
+            })
+            .disabled(disabled)
+            .disabled_opacity(0.5)
+            .activate_on_space(true)
+            .on_press_tx(press)
+            .build()
+    } else if icon_kind == "back" {
         crate::primitives::control_icon_button_mirrored(
             glyph, label, 34.0, disabled, 0.5, true, press,
         )

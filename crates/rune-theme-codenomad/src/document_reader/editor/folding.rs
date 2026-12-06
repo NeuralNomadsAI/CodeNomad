@@ -35,31 +35,23 @@ pub fn fold_gutter<S: 'static>(
             let closed = folds.closed[line];
             let help = label(line + 1, closed);
             let press = press.clone();
-            let run = Rc::new(move |s: &mut S, tx: &mut Tx| press(s, line, tx));
-            let click = run.clone();
             controls.push(
-                rune::row()
-                    .key(format!("file-fold-{line}"))
-                    .size(side, side)
-                    .center()
-                    .role("button")
-                    .label(help.clone())
-                    .help(help)
-                    .expanded(!closed)
-                    .focusable(true)
-                    .hover(t.color("surface-hover"))
-                    .focus_ring(
-                        t.metric("windowIconFocus", "outlineWidth").px(),
-                        t.metric("windowIconFocus", "outlineOffset").px(),
-                        t.color("focus-ring-color"),
-                    )
-                    .on_press_tx(move |s, tx| click(s, tx))
-                    .on_key(crate::layout::enter_action(run))
-                    .child(crate::disclosure::chevron(
-                        !closed,
-                        t.length(Length::Icon).px(),
-                    ))
-                    .pin(Some(width - t.space(Space::Sm).px()), Some(y), None, None),
+                crate::icon_button::IconButton::toggle(
+                    &crate::workspace_tree::icons::CHEVRON_RIGHT,
+                    help,
+                    !closed,
+                )
+                .custom_glyph(crate::disclosure::chevron(
+                    !closed,
+                    t.length(Length::Icon).px(),
+                ))
+                .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+                .key(format!("file-fold-{line}"))
+                .size(side)
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| press(s, line, tx))
+                .build_for(dark)
+                .pin(Some(width - t.space(Space::Sm).px()), Some(y), None, None),
             );
         }
         y += rows as f32 * side;

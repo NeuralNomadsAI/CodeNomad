@@ -348,24 +348,21 @@ pub fn info_tip<S: 'static>(
             None => toggle(s),
         })
     };
-    let idle_opacity = t.number("icon-button-idle-opacity").px();
-    let mut glyph = icon(&INFO_ICON, 12.0)
-        .key(&key)
-        .color(t.color(if open { "text-secondary" } else { "text-muted" }))
-        .group_color(t.color("text-secondary"))
-        .a11y_hidden();
-    if !open {
-        glyph = glyph.group_opacity(idle_opacity, 1.0);
-    }
-    let button = crate::primitives::info_button_base(
-        label,
-        &description,
-        t.color("focus-ring-color"),
-        glyph,
-        activate.clone(),
-    )
-    .expanded(open)
-    .hover_group();
+    let side = if layout::touch_controls() {
+        t.length(crate::Length::TouchTarget).px()
+    } else {
+        20.0
+    };
+    let glyph = icon(&INFO_ICON, 12.0).key(&key).a11y_hidden();
+    let button = crate::icon_button::IconButton::toggle(&INFO_ICON, label, open)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .custom_glyph(glyph)
+        .no_help()
+        .description(&description)
+        .size(side)
+        .activate_on_space(false)
+        .on_press_rc(activate.clone())
+        .build();
     let enter = layout::enter_action(activate);
     match hints {
         Some(hints) => {

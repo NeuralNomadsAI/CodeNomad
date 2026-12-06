@@ -1,15 +1,14 @@
 pub use crate::window_control::CLOSE;
 use crate::{
-    Space, field_kit, kit,
+    Space, field_kit,
+    icon_button::{IconButton as ThemeIconButton, IconButtonSurface, IconButtonTemplate},
+    kit,
     layout::{self, Layout, dark},
     tokens,
 };
 pub use rune::Icon as Glyph;
 use rune::{Color, El, Phase, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, Select,
-    SelectAppearance,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Select, SelectAppearance};
 use std::rc::Rc;
 
 pub enum ButtonLook {
@@ -37,17 +36,6 @@ pub fn button<S: 'static>(
     button.build(&kit(dark()))
 }
 
-fn apply_active_toggle(k: &mut rune_kit::Kit, dark: bool) {
-    let t = crate::tokens(dark);
-    let (active_bg, active_hover) = t.icon_toggle_active_fills();
-    k.c.bg_button_neutral = active_bg;
-    k.c.hover = active_hover;
-    k.c.pressed = active_hover;
-    k.c.text_base = t.color("text-primary");
-    k.c.icon_base = t.color("text-primary");
-    k.c.icon_muted = t.color("text-primary");
-}
-
 pub fn icon_button<S: 'static>(
     glyph: &'static Glyph,
     name: impl Into<String>,
@@ -55,28 +43,12 @@ pub fn icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let name = name.into();
-    let dark = dark();
-    let button = IconButton::new(glyph)
+    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
         .control_size(ControlSize::Small)
-        .label(name.clone())
-        .help(name)
+        .surface(IconButtonSurface::Ghost)
         .disabled(disabled)
-        .on_press_tx(press);
-    let built = if active == Some(true) && !disabled {
-        let mut k = kit(dark).clone();
-        k.elevation.button_neutral = Vec::new();
-        apply_active_toggle(&mut k, dark);
-        button.variant(IconButtonVariant::Neutral).build(&k)
-    } else {
-        button
-            .variant(IconButtonVariant::GhostMuted)
-            .build(&kit(dark))
-    };
-    match active {
-        Some(active) => built.checked(active),
-        None => built,
-    }
+        .on_press_tx(press)
+        .build()
 }
 
 pub(crate) fn icon_button_mirrored<S: 'static>(
@@ -86,53 +58,14 @@ pub(crate) fn icon_button_mirrored<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let name = name.into();
-    let dark = dark();
-    let t = crate::tokens(dark);
-    let k = kit(dark);
-    let m = k
-        .metrics
-        .icon_button
-        .as_ref()
-        .expect("theme kit icon_button metrics")
-        .small;
-    let active_on = active == Some(true) && !disabled;
-    let (fill, hover, ink) = if active_on {
-        let (active_bg, active_hover) = t.icon_toggle_active_fills();
-        (active_bg, active_hover, t.color("text-primary"))
-    } else {
-        (Color::TRANSPARENT, k.c.hover, k.c.icon_muted)
-    };
-    let mut btn = row()
-        .role("button")
-        .size(m.size, m.size)
-        .center()
-        .radius(m.radius)
-        .label(name.clone())
-        .help(name)
+    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
+        .control_size(ControlSize::Small)
+        .surface(IconButtonSurface::Ghost)
+        .mirror_in_rtl(true)
         .disabled(disabled)
-        .focusable(!disabled)
-        .fill(fill)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(
-            rune::icon(glyph, m.icon)
-                .key("icon")
-                .color(ink)
-                .mirror_in_rtl()
-                .a11y_hidden(),
-        );
-    if let Some(checked) = active {
-        btn = btn.checked(checked);
-    }
-    if disabled {
-        btn.opacity(0.45)
-    } else {
-        btn.hover(hover).on_press_tx(press)
-    }
+        .disabled_opacity(0.45)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn toolbar_icon_button<S: 'static>(
@@ -142,30 +75,15 @@ pub fn toolbar_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let name = name.into();
-    let dark = dark();
-    let mut k = kit(dark).clone();
-    if active == Some(true) && !disabled {
-        apply_active_toggle(&mut k, dark);
-    } else {
-        let t = crate::tokens(dark);
-        k.c.bg_button_neutral = t.color("surface-canvas");
-        k.c.hover = t.color("surface-hover");
-        k.c.pressed = t.color("surface-hover");
-        k.c.text_base = t.color("icon-button-color");
-    }
-    let button = IconButton::new(glyph)
-        .variant(IconButtonVariant::Neutral)
+    ThemeIconButton::with_template(glyph, name, IconButtonTemplate::from_active(active))
         .control_size(ControlSize::Small)
-        .label(name.clone())
-        .help(name)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-canvas",
+            border_width: 1.0,
+        })
         .disabled(disabled)
         .on_press_tx(press)
-        .build(&k);
-    match active {
-        Some(active) => button.checked(active),
-        None => button,
-    }
+        .build()
 }
 
 fn build_bordered_text_button<S: 'static>(
@@ -247,11 +165,10 @@ pub fn tertiary_button<S: 'static>(
 }
 
 pub fn overflow_trigger(label: &str) -> El {
-    IconButton::new(&super::MORE_HORIZONTAL)
-        .label(label)
-        .variant(IconButtonVariant::GhostMuted)
+    ThemeIconButton::<()>::action(&super::MORE_HORIZONTAL, label)
         .control_size(ControlSize::Small)
-        .build(&kit(dark()))
+        .no_help()
+        .build()
 }
 
 pub fn compact_file_actions(width: f32, label: &str) -> bool {
@@ -545,30 +462,21 @@ pub fn session_worktree_bar<S: 'static>(
     let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        let mut cell = el()
-            .key(crate::composer::WORKTREE_TRIGGER)
-            .role("combobox")
-            .label(aria_label.clone())
-            .help(aria_label)
-            .expanded(props.open)
-            .disabled(props.disabled)
-            .focusable(!props.disabled)
-            .w(h)
-            .h(h)
-            .center()
-            .motion(rune::Spring::NONE)
-            .child(
-                crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")),
-            );
-        if props.disabled {
-            cell = cell.opacity(0.5);
-        } else {
-            cell = cell
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(layout::enter_action(toggle_action));
-        }
-        cell.focus_ring(1.0, -1.0, k.c.border_focus)
+        crate::icon_button::IconButton::toggle(
+            &crate::workspace_tree::icons::CHEVRON_RIGHT,
+            aria_label,
+            props.open,
+        )
+        .custom_glyph(crate::disclosure::selector_chevron(props.open, 12.0))
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .key(crate::composer::WORKTREE_TRIGGER)
+        .size(h)
+        .disabled(props.disabled)
+        .activate_on_space(false)
+        .on_press_rc(toggle_action)
+        .build()
+        .role("combobox")
+        .motion(rune::Spring::NONE)
     } else {
         crate::composer::selector_trigger(
             crate::composer::Selector {
@@ -702,29 +610,14 @@ pub fn session_worktree_bar<S: 'static>(
             if entry.removable {
                 let del_slug = entry.slug.to_owned();
                 let del_cb = on_delete.clone();
-                let del_action =
-                    Rc::new(move |s: &mut S, tx: &mut Tx| del_cb(s, del_slug.clone(), tx));
-                let del_click = del_action.clone();
                 actions_col = actions_col.child(
-                    row()
+                    ThemeIconButton::danger(&crate::shell::icons::TRASH, props.delete_label)
                         .key(format!("session-worktree-delete-{}", entry.slug))
-                        .role("button")
-                        .label(props.delete_label)
-                        .help(props.delete_label)
-                        .focusable(true)
-                        .size(20.0, 20.0)
-                        .center()
-                        .cursor(rune::Cursor::Pointer)
-                        .fill(Color::TRANSPARENT)
-                        .hover(t.color("status-error").alpha(0.12))
-                        .focus_ring(1.0, -1.0, k.c.border_focus)
-                        .on_press_tx(move |s, tx| del_click(s, tx))
-                        .on_key(layout::enter_action(del_action))
-                        .child(
-                            rune::icon(&crate::shell::icons::TRASH, 12.0)
-                                .color(t.color("text-secondary"))
-                                .a11y_hidden(),
-                        ),
+                        .size(20.0)
+                        .icon_size(12.0)
+                        .activate_on_space(false)
+                        .on_press_tx(move |s: &mut S, tx| del_cb(s, del_slug.clone(), tx))
+                        .build(),
                 );
             } else if !entry.directory.is_empty() {
                 actions_col = actions_col.child(el().size(20.0, 20.0).a11y_hidden());
@@ -733,57 +626,32 @@ pub fn session_worktree_bar<S: 'static>(
             if !entry.directory.is_empty() {
                 let copy_dir = entry.directory.to_owned();
                 let copy_cb = on_copy.clone();
-                let copy_action =
-                    Rc::new(move |s: &mut S, tx: &mut Tx| copy_cb(s, copy_dir.clone(), tx));
-                let copy_click = copy_action.clone();
-                let copy_btn = row()
-                    .key(format!("session-worktree-copy-{}", entry.slug))
-                    .role("button")
-                    .label(props.copy_label)
-                    .help(props.copy_label)
-                    .focusable(true)
-                    .size(20.0, 20.0)
-                    .center()
-                    .cursor(rune::Cursor::Pointer)
-                    .fill(Color::TRANSPARENT)
-                    .hover(t.color("surface-interactive-hover"))
-                    .focus_ring(1.0, -1.0, k.c.border_focus)
-                    .on_press_tx(move |s, tx| copy_click(s, tx))
-                    .on_key(layout::enter_action(copy_action))
-                    .child(
-                        rune::icon(&crate::shell::icons::COPY, 12.0)
-                            .color(t.color("text-secondary"))
-                            .a11y_hidden(),
-                    );
+                let copy_btn =
+                    ThemeIconButton::action(&crate::shell::icons::COPY, props.copy_label)
+                        .key(format!("session-worktree-copy-{}", entry.slug))
+                        .size(20.0)
+                        .icon_size(12.0)
+                        .activate_on_space(false)
+                        .on_press_tx(move |s: &mut S, tx| copy_cb(s, copy_dir.clone(), tx))
+                        .build();
                 let mut bottom_actions = row().items_center().gap(4.0).child(copy_btn);
                 if props.can_open_in_file_manager {
                     let open_slug = entry.slug.to_owned();
                     let open_dir = entry.directory.to_owned();
                     let open_cb = on_open_in_file_manager.clone();
-                    let open_action = Rc::new(move |s: &mut S, tx: &mut Tx| {
-                        open_cb(s, open_slug.clone(), open_dir.clone(), tx);
-                    });
-                    let open_click = open_action.clone();
                     bottom_actions = bottom_actions.child(
-                        row()
-                            .key(format!("session-worktree-open-{}", entry.slug))
-                            .role("button")
-                            .label(props.open_in_file_manager_label)
-                            .help(props.open_in_file_manager_label)
-                            .focusable(true)
-                            .size(20.0, 20.0)
-                            .center()
-                            .cursor(rune::Cursor::Pointer)
-                            .fill(Color::TRANSPARENT)
-                            .hover(t.color("surface-interactive-hover"))
-                            .focus_ring(1.0, -1.0, k.c.border_focus)
-                            .on_press_tx(move |s, tx| open_click(s, tx))
-                            .on_key(layout::enter_action(open_action))
-                            .child(
-                                rune::icon(&crate::workspace_tree::icons::FOLDER_OPEN, 12.0)
-                                    .color(t.color("text-secondary"))
-                                    .a11y_hidden(),
-                            ),
+                        ThemeIconButton::action(
+                            &crate::workspace_tree::icons::FOLDER_OPEN,
+                            props.open_in_file_manager_label,
+                        )
+                        .key(format!("session-worktree-open-{}", entry.slug))
+                        .size(20.0)
+                        .icon_size(12.0)
+                        .activate_on_space(false)
+                        .on_press_tx(move |s: &mut S, tx| {
+                            open_cb(s, open_slug.clone(), open_dir.clone(), tx);
+                        })
+                        .build(),
                     );
                 }
                 actions_col = actions_col.child(bottom_actions);

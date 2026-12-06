@@ -273,11 +273,7 @@ pub(super) fn session_list_items(
                             row_labels.favorite_add
                         },
                         fav_disabled,
-                        if favorite {
-                            RowActionTone::Favorite
-                        } else {
-                            RowActionTone::Default
-                        },
+                        RowActionTone::Toggle(favorite),
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             session_actions::toggle_favorite(s, fav_id.clone(), tx)
                         }),

@@ -1,11 +1,23 @@
 use super::{COMPACT_ICON_BTN, MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
 use crate::{
-    Space, TextRole, action_menu, kit,
+    Space, TextRole, action_menu,
+    icon_button::{IconButton, IconButtonSurface},
+    kit,
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
+
+fn compact_button_side() -> f32 {
+    if layout::touch_controls() {
+        tokens(layout::dark())
+            .length(crate::Length::TouchTarget)
+            .px()
+    } else {
+        COMPACT_ICON_BTN
+    }
+}
 
 /// Compact 24×24 square icon button matching `.plugin-controls .icon-button-compact`.
 pub fn compact_icon_button<S: 'static>(
@@ -15,48 +27,30 @@ pub fn compact_icon_button<S: 'static>(
     expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let button = compact_icon_trigger(glyph, label, disabled, expanded);
-    if disabled {
-        return button;
-    }
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    button
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(enter_action(action))
+    IconButton::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
+        .size(compact_button_side())
+        .icon_size(14.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
-    let t = tokens(layout::dark());
-    let side = if layout::touch_controls() {
-        t.length(crate::Length::TouchTarget).px()
-    } else {
-        COMPACT_ICON_BTN
-    };
-    let btn = row()
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
-        .expanded(expanded)
+    IconButton::<()>::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .surface(IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
+        })
+        .size(compact_button_side())
+        .icon_size(14.0)
         .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("focus-ring-color"),
-        )
-        .radius(0.0)
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden());
-    if disabled {
-        btn.opacity(0.5)
-    } else {
-        btn.hover(t.color("surface-hover-overlay"))
-    }
+        .build()
 }
 
 /// Borderless compact 24×24 icon button matching Solid plugin row overflow `…` triggers.
@@ -67,7 +61,13 @@ pub fn compact_ghost_icon_button<S: 'static>(
     expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    compact_ghost_button(glyph, label, disabled, press).expanded(expanded)
+    IconButton::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .size(compact_button_side())
+        .icon_size(14.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 pub(super) fn compact_ghost_button<S: 'static>(
@@ -76,38 +76,26 @@ pub(super) fn compact_ghost_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let side = if layout::touch_controls() {
-        t.length(crate::Length::TouchTarget).px()
-    } else {
-        COMPACT_ICON_BTN
-    };
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let mut btn = row()
-        .size(side, side)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
+    IconButton::action(glyph, label)
+        .size(compact_button_side())
+        .icon_size(14.0)
         .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("focus-ring-color"),
-        )
-        .radius(0.0)
-        .child(icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(0.5);
-    } else {
-        btn = btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(enter_action(action));
-    }
-    btn
+        .on_press_tx(press)
+        .build()
+}
+
+pub(super) fn compact_ghost_danger_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::danger(glyph, label)
+        .size(compact_button_side())
+        .icon_size(14.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 /// Semantic color variant for compact plugin/integration activation switches, matching Solid

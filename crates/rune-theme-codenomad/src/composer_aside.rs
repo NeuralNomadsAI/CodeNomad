@@ -2,12 +2,12 @@
 //! matching `PromptAsideWindow.tsx`, `DismissibleWindow`, and `styles/components/session-aside.css`.
 use crate::{
     Space,
-    composer::icons,
+    composer::{self, icons},
     field_kit,
     floating_window::{self, FloatingWindow, WindowDrag},
     form_controls, kit,
     layout::{self, Layout},
-    tokens, window_control,
+    tokens,
 };
 use rune::{El, KeyEvent, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, row, text};
 use std::rc::Rc;
@@ -135,22 +135,7 @@ pub fn overlay<S: 'static>(
     let t = tokens(dark);
     let k = kit(dark);
     let field = &*field_kit(dark);
-    let close_rc: Action<S> = Rc::new(on_close);
-    let close_click = close_rc.clone();
-    let mut close_btn = window_control::close_button(dark, false);
-    if layout::touch_controls() {
-        let size = t.length(crate::Length::TouchTarget).px();
-        close_btn = close_btn.w(size).h(size);
-    }
-    let close_btn = close_btn
-        .key("composer-btw-close")
-        .role("button")
-        .label(props.close_label)
-        .help(props.close_label)
-        .focusable(true)
-        .hover(t.color("surface-interactive-hover"))
-        .on_press_tx(move |s, tx| close_click(s, tx))
-        .on_key(button_key(close_rc));
+    let close_btn = composer::close_icon_button("composer-btw-close", props.close_label, on_close);
 
     let drag_title = floating_window::drag_surface(
         row()
