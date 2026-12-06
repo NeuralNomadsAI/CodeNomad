@@ -42,6 +42,7 @@ pub use plugins::{
     compact_icon_button, plugin_action, plugin_actions, plugin_confirmation, plugin_control_row,
     plugin_dialog, plugins_header_row, success_switch,
 };
+pub use section_drag::section_drag_preview;
 pub use sections::{
     SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,
     status_section_drop_indicator, status_section_header, status_section_header_with_extra,

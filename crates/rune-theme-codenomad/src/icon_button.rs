@@ -101,6 +101,7 @@ pub struct IconButton<S: 'static> {
     disabled: bool,
     disabled_opacity: f32,
     force_hovered: bool,
+    rest_ink: Option<Color>,
     focusable_when_disabled: bool,
     mirror_in_rtl: bool,
     activate_on_space: bool,
@@ -149,6 +150,7 @@ impl<S: 'static> IconButton<S> {
             disabled: false,
             disabled_opacity: 0.5,
             force_hovered: false,
+            rest_ink: None,
             focusable_when_disabled: false,
             mirror_in_rtl: false,
             activate_on_space: true,
@@ -235,6 +237,11 @@ impl<S: 'static> IconButton<S> {
 
     pub(crate) fn force_hovered(mut self, hovered: bool) -> Self {
         self.force_hovered = hovered;
+        self
+    }
+
+    pub(crate) fn rest_ink(mut self, color: Color) -> Self {
+        self.rest_ink = Some(color);
         self
     }
 
@@ -360,6 +367,11 @@ impl<S: 'static> IconButton<S> {
             }
         };
 
+        let rest_ink = if !active_toggle && !self.disabled {
+            self.rest_ink.unwrap_or(rest_ink)
+        } else {
+            rest_ink
+        };
         let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
             (hover_fill, lit_ink)
         } else {

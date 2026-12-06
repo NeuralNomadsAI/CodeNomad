@@ -453,13 +453,25 @@ pub fn panel_tabs_interactive<S: 'static>(
             if ix.can_reorder && tab_count > 1 {
                 let state_mut = ix.state_mut;
                 let on_move = ix.on_move.clone();
+                let activate_drag = activate.clone();
+                let drag_focus_key = format!("right-panel-tab-{tab_id}");
                 let drag_id = tab_id;
                 let all_ids = owned_ids.clone();
                 tab = tab.on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                    if let Some((from, target, after)) =
-                        (state_mut)(s).handle_tab_drag(&drag_id, &all_ids, rtl, drag, tx)
-                    {
-                        on_move(s, &from, &target, after, tx);
+                    match (state_mut)(s).handle_tab_drag(&drag_id, &all_ids, rtl, drag, tx) {
+                        scroll::TabDragOutcome::None => {}
+                        scroll::TabDragOutcome::Activate(_) => {
+                            activate_drag(s, index, tx);
+                            tx.focus(drag_focus_key.clone(), false);
+                            tx.scroll_into_view_in(scroll_key, drag_focus_key.clone());
+                        }
+                        scroll::TabDragOutcome::Reorder {
+                            from,
+                            target,
+                            after,
+                        } => {
+                            on_move(s, &from, &target, after, tx);
+                        }
                     }
                 });
             }
@@ -983,6 +995,26 @@ mod tests {
                 .iter()
                 .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
             "focus must remain on the keyboard-reordered right-panel tab"
+        );
+        // A slightly jittered click (5 pt, above Rune's 4 pt click slop but below DRAG_THRESHOLD)
+        // must still activate the clicked tab rather than doing nothing.
+        let missions_rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-missions"))
+            .unwrap()
+            .rect;
+        let mx = missions_rect[0] + missions_rect[2] * 0.5;
+        let my = missions_rect[1] + missions_rect[3] * 0.5;
+        rt.pointer_down(mx, my);
+        rt.pointer_move(mx + 5.0, my);
+        rt.pointer_up(mx + 5.0, my);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.chosen, 2,
+            "5pt-jittered click must still activate the target right-panel tab"
         );
         assert!(
             !rt.elements()

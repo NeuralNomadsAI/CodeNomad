@@ -481,6 +481,32 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                             ghost_y,
                         )
                     });
+                    let dragging_active = s
+                        .status_services
+                        .customize
+                        .dragging_section
+                        .zip(s.status_services.customize.dragging_section_pointer);
+                    let mut sections_col = col().full_width().children(section_els);
+                    if let Some((section_id, pointer)) = dragging_active {
+                        sections_col = sections_col.on_layout_tx(move |_: &mut State, _, tx| {
+                            tx.live_only();
+                            tx.read_elements(move |s: &mut State, elements, tx| {
+                                if s.status_services.customize.dragging_section == Some(section_id)
+                                    && let Some(preview) = status_panel::section_drag_preview(
+                                        elements, section_id, pointer,
+                                    )
+                                    && s.status_services.customize.dragging_section_preview
+                                        != Some(preview)
+                                {
+                                    s.status_services.customize.dragging_section_preview =
+                                        Some(preview);
+                                    tx.instant();
+                                } else {
+                                    tx.live_only();
+                                }
+                            });
+                        });
+                    }
                     col()
                         .key("status-sections-viewport")
                         .remaining()
@@ -494,7 +520,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                                 .on_scroll_offset(move |at| {
                                     status_scroll.set((at.offset[1], at.max[1]));
                                 })
-                                .child(col().full_width().children(section_els)),
+                                .child(sections_col),
                         )
                         .children(drag_ghost)
                         .children(drop_indicator)

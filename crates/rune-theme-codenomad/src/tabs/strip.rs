@@ -173,7 +173,7 @@ pub(super) fn strip_inner<S: 'static>(
             inner(s, id, tx);
         })
     } else {
-        raw_select
+        raw_select.clone()
     };
     let close = Rc::new(on_close);
     let close_label = word("instanceTab.actions.close.ariaLabel");
@@ -192,33 +192,44 @@ pub(super) fn strip_inner<S: 'static>(
     for (i, descriptor) in tabs.iter().enumerate() {
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
-        let drag_wiring = interaction.as_ref().map(|ix| {
-            let tab_rect = ix.state.tab_rect(descriptor.id);
-            let close_rect = ix.state.close_rect(descriptor.id);
-            let dragging = drag_preview
-                .as_ref()
-                .is_some_and(|p| p.tab_id == descriptor.id);
-            let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
-                (ix.can_reorder && tabs.len() > 1).then(|| {
-                    let state_mut = ix.state_mut;
-                    let on_move = ix.on_move.clone();
-                    let tab_id = descriptor.id.to_owned();
-                    let tab_ids = ids.clone();
-                    Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                        if let Some((from, target, after)) =
-                            (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx)
-                        {
-                            on_move(s, &from, &target, after, tx);
-                        }
-                    }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
-                });
-            TabDragWiring {
-                tab_rect,
-                close_rect,
-                dragging,
-                on_drag,
-            }
-        });
+        let drag_wiring =
+            interaction.as_ref().map(|ix| {
+                let tab_rect = ix.state.tab_rect(descriptor.id);
+                let close_rect = ix.state.close_rect(descriptor.id);
+                let dragging = drag_preview
+                    .as_ref()
+                    .is_some_and(|p| p.tab_id == descriptor.id);
+                let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
+                    (ix.can_reorder && tabs.len() > 1).then(|| {
+                        let state_mut = ix.state_mut;
+                        let on_move = ix.on_move.clone();
+                        let on_activate = raw_select.clone();
+                        let tab_id = descriptor.id.to_owned();
+                        let tab_ids = ids.clone();
+                        Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+                            match (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx) {
+                                scroll::TabDragOutcome::None => {}
+                                scroll::TabDragOutcome::Activate(id) => {
+                                    on_activate(s, &id, tx);
+                                    tx.scroll_into_view_in(scroll::SCROLL_KEY, format!("t-{id}"));
+                                }
+                                scroll::TabDragOutcome::Reorder {
+                                    from,
+                                    target,
+                                    after,
+                                } => {
+                                    on_move(s, &from, &target, after, tx);
+                                }
+                            }
+                        }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
+                    });
+                TabDragWiring {
+                    tab_rect,
+                    close_rect,
+                    dragging,
+                    on_drag,
+                }
+            });
         items.push(tab_with_help(
             locale,
             descriptor,

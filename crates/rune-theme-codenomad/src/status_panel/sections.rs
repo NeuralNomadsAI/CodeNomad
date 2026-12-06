@@ -151,6 +151,7 @@ pub enum SectionDrag {
     Move {
         indicator_y: Option<f32>,
         ghost_y: f32,
+        pointer: [f32; 2],
     },
     Step(i8),
     End,
@@ -370,6 +371,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                                 SectionDrag::Move {
                                     indicator_y: preview.indicator_y,
                                     ghost_y: preview.ghost_y,
+                                    pointer: point,
                                 },
                                 tx,
                             );
@@ -387,6 +389,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                                 SectionDrag::Move {
                                     indicator_y: preview.indicator_y,
                                     ghost_y: preview.ghost_y,
+                                    pointer: point,
                                 },
                                 tx,
                             );

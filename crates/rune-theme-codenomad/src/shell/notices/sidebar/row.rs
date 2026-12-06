@@ -37,42 +37,8 @@ pub fn row_expander<S: 'static>(
     title: &str,
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    if let Some(kind) = activity {
-        let k = crate::kit(dark);
-        let chevron = crate::disclosure::chevron(expanded, EXPANDER_GLYPH).color(kind.colors(t).0);
-        let toggle = Rc::new(toggle);
-        let press = toggle.clone();
-        let (rest_fill, hover_fill, press_fill) = if expanded {
-            let (active_bg, active_hover) = t.icon_toggle_active_fills();
-            (active_bg, active_hover, active_hover)
-        } else {
-            (Color::TRANSPARENT, k.c.hover, k.c.pressed)
-        };
-        let btn = row()
-            .key(key)
-            .role("button")
-            .focusable(true)
-            .expanded(expanded)
-            .label(label)
-            .help(title)
-            .size(EXPANDER_SIZE, EXPANDER_SIZE)
-            .center()
-            .fill(rest_fill)
-            .focus_ring(
-                t.metric("windowIconFocus", "outlineWidth").px(),
-                -1.0,
-                t.color("accent-primary"),
-            )
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(enter_action(toggle))
-            .child(chevron);
-        return k
-            .interactive_with(btn, hover_fill, press_fill)
-            .hover_group_pointer();
-    }
-    crate::icon_button::IconButton::toggle(
+    let t = tokens(layout::dark());
+    let mut btn = crate::icon_button::IconButton::toggle(
         &crate::workspace_tree::icons::CHEVRON_RIGHT,
         label,
         expanded,
@@ -84,8 +50,11 @@ pub fn row_expander<S: 'static>(
     .size(EXPANDER_SIZE)
     .focus_ring_role("accent-primary")
     .activate_on_space(false)
-    .on_press_tx(toggle)
-    .build()
+    .on_press_tx(toggle);
+    if let Some(kind) = activity {
+        btn = btn.rest_ink(kind.colors(t).0);
+    }
+    btn.build()
 }
 
 /// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.

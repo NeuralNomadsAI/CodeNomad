@@ -350,6 +350,7 @@ fn touch_reorder_controls<S: 'static>(
     let move_up = on_move.clone();
     let move_down = on_move.clone();
     row()
+        .key(format!("{key_prefix}-reorder"))
         .items_center()
         .gap(tokens(layout::dark()).space(Space::Xxs).px())
         .child(
@@ -433,6 +434,7 @@ pub fn customization_status_parent_row_movable<S: 'static>(
         && layout::touch_controls()
     {
         return row()
+            .key("right-panel-customize-status-group-row")
             .w_full()
             .items_center()
             .gap(t.space(Space::Xs).px())
@@ -525,6 +527,7 @@ pub fn customization_item_row<S: 'static>(
         && layout::touch_controls()
     {
         return row()
+            .key(format!("{key_for_touch}-row"))
             .w_full()
             .items_center()
             .gap(t.space(Space::Xs).px())

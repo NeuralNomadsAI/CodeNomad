@@ -60,6 +60,17 @@ struct ActiveDrag {
     tab_width: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TabDragOutcome {
+    None,
+    Activate(String),
+    Reorder {
+        from: String,
+        target: String,
+        after: bool,
+    },
+}
+
 /// Interactive state for one horizontal tab strip (scroll overflow + drag-reorder).
 pub struct TabStripState {
     scroll_key: &'static str,
@@ -73,7 +84,7 @@ pub struct TabStripState {
     close_rects: RefCell<BTreeMap<String, DrawnRect>>,
     known_offset: f32,
     drag: Option<ActiveDrag>,
-    suppress_press: Option<String>,
+    suppress_press: RefCell<Option<String>>,
 }
 
 impl Default for TabStripState {
@@ -100,7 +111,7 @@ impl TabStripState {
             close_rects: RefCell::new(BTreeMap::new()),
             known_offset: 0.0,
             drag: None,
-            suppress_press: None,
+            suppress_press: RefCell::new(None),
         }
     }
 
@@ -184,6 +195,9 @@ impl TabStripState {
     /// Re-evaluates the drag preview against the latest laid-out tab rects (including after any
     /// edge auto-scroll) using the exact same hit-test geometry that `Phase::Up` commits.
     pub fn drag_preview_for(&self, tab_ids: &[String], rtl: bool) -> Option<DragPreview> {
+        // Any trailing synchronous click from the previous pointer-up has already fired before the
+        // next render; clear stale suppression so later keyboard activations are never swallowed.
+        *self.suppress_press.borrow_mut() = None;
         let active = self.drag.as_ref()?;
         if !active.activated {
             return None;
@@ -211,13 +225,14 @@ impl TabStripState {
     pub fn cancel_drag(&mut self) -> bool {
         let had_active = self.drag.as_ref().is_some_and(|d| d.activated);
         self.drag = None;
-        self.suppress_press = None;
+        *self.suppress_press.borrow_mut() = None;
         had_active
     }
 
     pub(crate) fn take_suppressed_press(&mut self, id: &str) -> bool {
-        if self.suppress_press.as_deref() == Some(id) {
-            self.suppress_press = None;
+        let mut slot = self.suppress_press.borrow_mut();
+        if slot.as_deref() == Some(id) {
+            *slot = None;
             true
         } else {
             false
@@ -313,7 +328,8 @@ impl TabStripState {
         true
     }
 
-    /// Processes a pointer drag gesture on a tab and returns `(from_id, target_id, after)` on drop.
+    /// Processes a pointer drag gesture on a tab and returns either a sub-threshold click
+    /// activation or a completed reorder on drop.
     pub(crate) fn handle_tab_drag(
         &mut self,
         tab_id: &str,
@@ -321,15 +337,15 @@ impl TabStripState {
         rtl: bool,
         drag: &mut rune::Drag,
         tx: &mut Tx,
-    ) -> Option<(String, String, bool)> {
+    ) -> TabDragOutcome {
         if tab_ids.len() <= 1 {
             self.drag = None;
-            return None;
+            return TabDragOutcome::None;
         }
         let point = drag.window_point();
         match drag.phase {
             Phase::Down => {
-                self.suppress_press = None;
+                *self.suppress_press.borrow_mut() = None;
                 let close_hit = self
                     .close_rects
                     .borrow()
@@ -338,7 +354,7 @@ impl TabStripState {
                 if close_hit {
                     self.drag = None;
                     tx.live_only();
-                    return None;
+                    return TabDragOutcome::None;
                 }
                 let tab_rect = self
                     .tab_rects
@@ -358,27 +374,27 @@ impl TabStripState {
                     tab_width,
                 });
                 tx.live_only();
-                None
+                TabDragOutcome::None
             }
             Phase::Move => {
                 let Some(mut active) = self.drag.clone() else {
                     tx.live_only();
-                    return None;
+                    return TabDragOutcome::None;
                 };
                 if active.tab_id != tab_id {
                     self.drag = None;
                     tx.live_only();
-                    return None;
+                    return TabDragOutcome::None;
                 }
                 if !tab_ids.iter().any(|id| id == tab_id) {
                     self.drag = None;
-                    return None;
+                    return TabDragOutcome::None;
                 }
                 let was_active = active.activated;
                 if !active.activated {
                     if drag.dx.hypot(drag.dy) < DRAG_THRESHOLD {
                         tx.live_only();
-                        return None;
+                        return TabDragOutcome::None;
                     }
                     active.activated = true;
                 }
@@ -439,43 +455,68 @@ impl TabStripState {
                 } else {
                     tx.live_only();
                 }
-                None
+                TabDragOutcome::None
             }
             Phase::Up => {
                 let Some(active) = self.drag.take() else {
                     tx.live_only();
-                    return None;
+                    return TabDragOutcome::None;
                 };
-                if drag.cancelled() || !active.activated {
+                if drag.cancelled() {
                     if active.activated {
                         tx.instant();
                     } else {
                         tx.live_only();
                     }
-                    return None;
+                    return TabDragOutcome::None;
                 }
-                tx.instant();
                 let origin_hit = self
                     .tab_rects
                     .borrow()
                     .get(&active.tab_id)
                     .is_some_and(|rect| contains(rect.get(), point));
+                let close_hit = self
+                    .close_rects
+                    .borrow()
+                    .get(&active.tab_id)
+                    .is_some_and(|rect| contains(rect.get(), point));
+                if !active.activated {
+                    if origin_hit && !close_hit {
+                        // Activate even if pointer jitter exceeded Rune's 4 pt click slop while
+                        // staying below DRAG_THRESHOLD, and deduplicate any trailing on_press_tx.
+                        *self.suppress_press.borrow_mut() = Some(active.tab_id.clone());
+                        return TabDragOutcome::Activate(active.tab_id);
+                    }
+                    tx.live_only();
+                    return TabDragOutcome::None;
+                }
+                tx.instant();
                 if origin_hit {
                     // Rune fires the trailing click handler when drag-up lands on the origin.
-                    self.suppress_press = Some(active.tab_id.clone());
+                    *self.suppress_press.borrow_mut() = Some(active.tab_id.clone());
                 }
-                let from_idx = tab_ids.iter().position(|id| id == &active.tab_id)?;
-                let slot = self.resolve_drop_slot(&active.tab_id, point, tab_ids, rtl)?;
+                let Some(from_idx) = tab_ids.iter().position(|id| id == &active.tab_id) else {
+                    return TabDragOutcome::None;
+                };
+                let Some(slot) = self.resolve_drop_slot(&active.tab_id, point, tab_ids, rtl) else {
+                    return TabDragOutcome::None;
+                };
                 if slot == from_idx || slot == from_idx + 1 {
-                    return None;
+                    return TabDragOutcome::None;
                 }
                 let (target_idx, after) = if slot > from_idx + 1 {
                     (slot - 1, true)
                 } else {
                     (slot, false)
                 };
-                let target_id = tab_ids.get(target_idx)?.clone();
-                Some((active.tab_id, target_id, after))
+                let Some(target) = tab_ids.get(target_idx).cloned() else {
+                    return TabDragOutcome::None;
+                };
+                TabDragOutcome::Reorder {
+                    from: active.tab_id,
+                    target,
+                    after,
+                }
             }
         }
     }

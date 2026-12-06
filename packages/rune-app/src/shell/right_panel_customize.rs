@@ -315,6 +315,7 @@ pub(crate) struct CustomizationState {
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
     pub(crate) dragging_section_preview: Option<(Option<f32>, f32)>,
+    pub(crate) dragging_section_pointer: Option<[f32; 2]>,
     pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     pub(crate) confirm_disable_missions: bool,
     missions_activation: Option<MissionsActivationFlight>,
@@ -335,6 +336,7 @@ impl Default for CustomizationState {
             status_group_expanded: true,
             dragging_section: None,
             dragging_section_preview: None,
+            dragging_section_pointer: None,
             tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::with_scroll_key(
                 "right-panel-tabs-scroll",
             ),
@@ -353,6 +355,7 @@ impl CustomizationState {
         self.queued_missions_activation = None;
         self.dragging_section = None;
         self.dragging_section_preview = None;
+        self.dragging_section_pointer = None;
         self.tab_strip.cancel_drag();
     }
 
@@ -366,13 +369,16 @@ impl CustomizationState {
             status_panel::SectionDrag::Start => {
                 self.dragging_section = Some(section_id);
                 self.dragging_section_preview = None;
+                self.dragging_section_pointer = None;
             }
             status_panel::SectionDrag::Move {
                 indicator_y,
                 ghost_y,
+                pointer,
             } => {
                 if self.dragging_section == Some(section_id) {
                     self.dragging_section_preview = Some((indicator_y, ghost_y));
+                    self.dragging_section_pointer = Some(pointer);
                 }
             }
             status_panel::SectionDrag::Step(dir) => {
@@ -381,6 +387,7 @@ impl CustomizationState {
             status_panel::SectionDrag::End => {
                 self.dragging_section = None;
                 self.dragging_section_preview = None;
+                self.dragging_section_pointer = None;
             }
         }
     }

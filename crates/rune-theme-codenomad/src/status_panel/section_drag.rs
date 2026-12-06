@@ -19,6 +19,18 @@ pub(super) fn drop_distance(elements: &[ElementInfo], source: &str, [x, y]: [f32
     }
 }
 
+/// Recomputes `(indicator_y, ghost_y)` for an active section drag against the latest layout,
+/// used to keep the drop indicator in sync when the Status viewport scrolls mid-drag.
+pub fn section_drag_preview(
+    elements: &[ElementInfo],
+    section_id: &str,
+    point: [f32; 2],
+) -> Option<(Option<f32>, f32)> {
+    let key = format!("status-grip-{section_id}");
+    let preview = drop_preview(elements, &key, point)?;
+    Some((preview.indicator_y, preview.ghost_y))
+}
+
 pub(super) fn drop_preview(
     elements: &[ElementInfo],
     source: &str,
@@ -196,6 +208,7 @@ mod tests {
             order: Vec<usize>,
             dragging: Option<usize>,
             preview: Option<(Option<f32>, f32)>,
+            pointer: Option<[f32; 2]>,
         }
 
         fn view(state: &DragState, _: &mut Cx<DragState>) -> El {
@@ -214,12 +227,18 @@ mod tests {
                     dragging,
                     |_, _| {},
                     move |s: &mut DragState, drag, tx| match drag {
-                        SectionDrag::Start => s.dragging = Some(id),
+                        SectionDrag::Start => {
+                            s.dragging = Some(id);
+                            s.preview = None;
+                            s.pointer = None;
+                        }
                         SectionDrag::Move {
                             indicator_y,
                             ghost_y,
+                            pointer,
                         } => {
                             s.preview = Some((indicator_y, ghost_y));
+                            s.pointer = Some(pointer);
                             tx.instant();
                         }
                         SectionDrag::Step(direction) => {
@@ -230,6 +249,7 @@ mod tests {
                         SectionDrag::End => {
                             s.dragging = None;
                             s.preview = None;
+                            s.pointer = None;
                             tx.instant();
                         }
                     },
@@ -250,6 +270,25 @@ mod tests {
                 .dragging
                 .zip(state.preview)
                 .map(|(id, (_, y))| status_section_drag_ghost(ROWS[id].0, y));
+            let mut sections_col = col().w_full().children(items);
+            if let (Some(id), Some(pointer)) = (state.dragging, state.pointer) {
+                let name = ROWS[id].0;
+                sections_col = sections_col.on_layout_tx(move |_: &mut DragState, _, tx| {
+                    tx.live_only();
+                    tx.read_elements(move |s: &mut DragState, elements, tx| {
+                        if s.dragging == Some(id)
+                            && let Some(preview) =
+                                super::section_drag_preview(elements, name, pointer)
+                            && s.preview != Some(preview)
+                        {
+                            s.preview = Some(preview);
+                            tx.instant();
+                        } else {
+                            tx.live_only();
+                        }
+                    });
+                });
+            }
             col()
                 .key("status-sections-viewport")
                 .w_full()
@@ -262,10 +301,10 @@ mod tests {
                         .scroll(rune::ScrollSpec {
                             stick_bottom: false,
                         })
-                        .child(col().w_full().children(items)),
+                        .child(sections_col),
                 )
-                .children(indicator)
                 .children(ghost)
+                .children(indicator)
         }
 
         // 1. Live indicator + ghost mount out of flow, boundary edge does not shift layout,
@@ -275,6 +314,7 @@ mod tests {
                 order: vec![0, 1, 2],
                 dragging: None,
                 preview: None,
+                pointer: None,
             },
             view,
             (240.0, 360.0),
@@ -333,12 +373,14 @@ mod tests {
         );
 
         // 2. After scrolling the Status viewport, the floating drag ghost tracks the pointer Y
-        //    instead of drifting upward by the scroll offset.
+        //    instead of drifting upward by the scroll offset, and wheeling mid-drag without
+        //    moving the pointer updates the drop indicator to match the release destination.
         let mut scrolled = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
                 dragging: None,
                 preview: None,
+                pointer: None,
             },
             view,
             (240.0, 200.0),
@@ -367,5 +409,49 @@ mod tests {
         );
         scrolled.pointer_up(gx, target_y);
         scrolled.frame(0.01);
+
+        // 3. Wheel-scrolling mid-drag without pointer movement refreshes the drop indicator so
+        //    it stays aligned with what Phase::Up commits.
+        let mut mid_wheel = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                dragging: None,
+                preview: None,
+                pointer: None,
+            },
+            view,
+            (240.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        mid_wheel.frame(0.0);
+        let (px, py) = mid_wheel.find("status-grip-Permissions").unwrap();
+        // Hold pointer near the bottom of Permissions (over the source section -> no indicator).
+        let hold_y = 130.0;
+        mid_wheel.pointer_down(px, py);
+        mid_wheel.frame(0.01);
+        mid_wheel.pointer_move(px, hold_y);
+        mid_wheel.frame(0.01);
+        mid_wheel.frame(0.01);
+        assert!(
+            mid_wheel.state.preview.and_then(|(ind, _)| ind).is_none(),
+            "while over the source section before scrolling, drop indicator must be absent"
+        );
+        // Wheel down so Usage scrolls under the stationary pointer without any pointer_move.
+        mid_wheel.wheel(px, hold_y, -80.0);
+        for _ in 0..8 {
+            mid_wheel.frame(0.016);
+        }
+        assert!(
+            mid_wheel.state.preview.and_then(|(ind, _)| ind).is_some(),
+            "wheel-scrolling Usage under the stationary pointer must mount the drop indicator"
+        );
+        mid_wheel.pointer_up(px, hold_y);
+        mid_wheel.frame(0.01);
+        mid_wheel.frame(0.01);
+        assert_eq!(
+            mid_wheel.state.order,
+            [1, 0, 2],
+            "releasing after mid-drag wheel scroll must commit the announced Usage destination"
+        );
     }
 }
