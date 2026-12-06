@@ -56,19 +56,21 @@ fn discreet_info_button<S: 'static>(
         20.0
     };
     let glyph = text("ⓘ").text_role(TextRole::Small).a11y_hidden();
-    // Info buttons reveal help: an Action, never a Toggle, even while their tooltip is pinned.
-    let mut btn = crate::icon_button::IconButton::action(&crate::icons::INFO, label)
+    // Info buttons reveal help only on click: an Action with no hover tooltip, whose text shows
+    // while pinned (`info_tip`) or whose press opens a help page (`info_link`).
+    let btn = crate::icon_button::IconButton::action(&crate::icons::INFO, label)
         .custom_glyph(glyph)
-        .help(help)
+        .no_help()
         .description(help)
         .size(side)
         .activate_on_space(false)
         .on_press_tx(press)
         .build();
-    if let Some(open) = open {
-        btn = btn.expanded(open).help_open(open);
+    match open {
+        Some(true) => btn.expanded(true).help(help).help_open(true),
+        Some(false) => btn.expanded(false),
+        None => btn,
     }
-    btn
 }
 
 pub fn info_link<S: 'static>(help: &str, open: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {

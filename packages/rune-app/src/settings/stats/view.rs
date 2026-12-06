@@ -84,19 +84,17 @@ pub(in crate::settings) fn view<S: 'static>(
     }
     if let Some(snapshot) = &stats.snapshot {
         let hint = t("settings.usage.costHint");
-        let help = chrome::info_link(hint, move |s, _| {
+        let help = chrome::info_tip(hint, hint, stats.help, move |s| {
             if let Some(stats) = access(s) {
                 stats.help = !stats.help;
             }
-        })
-        .expanded(stats.help);
+        });
         body = body.children(contents(
             &snapshot.stats,
             stats.zone.as_deref().unwrap_or("UTC"),
             cx.window_layout_with("stats-metrics", |rect| style::metric_columns(rect[2]))
                 .unwrap_or(2),
             help,
-            stats.help.then(|| style::caption(hint)),
         ));
     }
     chrome::card(body)
@@ -107,13 +105,7 @@ fn status(key: &str, role: &'static str) -> El {
     style::caption(label).role(role).label(label)
 }
 
-fn contents(
-    stats: &Stats,
-    timezone: &str,
-    columns: usize,
-    help: El,
-    detail: Option<El>,
-) -> [El; 5] {
+fn contents(stats: &Stats, timezone: &str, columns: usize, help: El) -> [El; 5] {
     let locale = locale();
     let number = |value| numbers::exact(locale, value);
     let money = |value| numbers::dashboard_usd(locale, value);
@@ -134,7 +126,7 @@ fn contents(
         ("streak", stats.streak),
     ]
     .map(|(key, value)| style::metric(labels(key), number(value), None, None));
-    let cost = style::metric(labels("cost"), money(stats.cost), Some(help), detail);
+    let cost = style::metric(labels("cost"), money(stats.cost), Some(help), None);
     let header = ["model", "steps", "input", "output", "cost"].map(|key| labels(key).to_owned());
     let mut model_rows = Vec::with_capacity(stats.models.len());
     for m in &stats.models {

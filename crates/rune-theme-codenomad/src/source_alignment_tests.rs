@@ -1207,7 +1207,7 @@ fn chrome_controls_and_geometry_match_solid() {
             );
         }
 
-        // Status info icon uses the shared Toggle icon-button template with a 12 px anchored glyph.
+        // Status info icon uses the shared Action icon-button template with a 12 px anchored glyph.
         rt.pointer_move(0.0, 0.0);
         now += 1.0;
         rt.frame(now);
@@ -1237,12 +1237,12 @@ fn chrome_controls_and_geometry_match_solid() {
             .expect("status info icon on hover");
         let hover_color = info_hover.text_color.expect("status info icon hover color");
         assert!(
-            (hover_color.r - k.c.icon_accent.r).abs() <= 1e-3
-                && (hover_color.g - k.c.icon_accent.g).abs() <= 1e-3
-                && (hover_color.b - k.c.icon_accent.b).abs() <= 1e-3
-                && (hover_color.a - k.c.icon_accent.a).abs() <= 1e-3,
-            "status info icon on hover must use icon_accent (got {hover_color:?}, expected {:?})",
-            k.c.icon_accent
+            (hover_color.r - k.c.icon_base.r).abs() <= 1e-3
+                && (hover_color.g - k.c.icon_base.g).abs() <= 1e-3
+                && (hover_color.b - k.c.icon_base.b).abs() <= 1e-3
+                && (hover_color.a - k.c.icon_base.a).abs() <= 1e-3,
+            "status info icon on hover must use icon_base (got {hover_color:?}, expected {:?})",
+            k.c.icon_base
         );
         rt.pointer_move(0.0, 0.0);
         now += 1.0;
@@ -1252,9 +1252,9 @@ fn chrome_controls_and_geometry_match_solid() {
             .iter()
             .find(|n| n.key.as_deref() == Some("status-info-open"))
             .expect("open status info button");
-        assert_eq!(
+        assert_ne!(
             info_open_btn.fill, active_bg,
-            "open status info button must use active toggle fill"
+            "an open status info button keeps the Action look, never the toggle fill"
         );
         let info_open_rest = open_elements
             .iter()
@@ -1262,8 +1262,8 @@ fn chrome_controls_and_geometry_match_solid() {
             .expect("open status info icon");
         assert_eq!(
             info_open_rest.text_color,
-            Some(k.c.icon_base),
-            "open status info icon must use icon_base at rest"
+            Some(k.c.icon_muted),
+            "open status info icon must stay icon_muted at rest"
         );
 
         // Right-panel customize trigger sits on the 27 px action line, clearing the 44 px popover.

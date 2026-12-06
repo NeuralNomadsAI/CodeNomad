@@ -101,6 +101,20 @@ pub(crate) enum HintKind {
     Command,
 }
 
+fn transient_or_pinned(state: &ActiveHints, key: &str) -> bool {
+    let hovered = state.surface_hover.as_ref().or(state.hover.as_ref());
+    let transient = if state.focus_wins {
+        state.focus.as_ref().or(hovered)
+    } else {
+        hovered.or(state.focus.as_ref())
+    };
+    state
+        .pinned
+        .as_ref()
+        .or(transient)
+        .is_some_and(|id| id == key)
+}
+
 fn hint(
     key: &str,
     trigger: El,
@@ -110,17 +124,12 @@ fn hint(
 ) -> (El, Option<String>) {
     let shown = {
         let state = hints.0.borrow();
-        let hovered = state.surface_hover.as_ref().or(state.hover.as_ref());
-        let transient = if state.focus_wins {
-            state.focus.as_ref().or(hovered)
+        if kind == HintKind::Info {
+            // "i" buttons reveal their text on click only, never on hover or focus.
+            state.pinned.as_deref() == Some(key)
         } else {
-            hovered.or(state.focus.as_ref())
-        };
-        state
-            .pinned
-            .as_ref()
-            .or(transient)
-            .is_some_and(|id| id == key)
+            transient_or_pinned(&state, key)
+        }
     };
     let content_key = format!("{key}-content");
     if shown {
@@ -371,7 +380,8 @@ pub fn info_tip<S: 'static>(
                 scroll_key(scroll.as_deref(), event, tx) || enter(s, event, tx)
             })
         }
-        None => button.help(description).help_open(open).on_key(enter),
+        None if open => button.help(description).help_open(true).on_key(enter),
+        None => button.on_key(enter),
     }
 }
 
@@ -385,7 +395,7 @@ mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[test]
-    fn info_opens_from_keyboard_or_pointer_and_dismisses() {
+    fn info_opens_only_on_activation_and_dismisses() {
         #[derive(Default)]
         struct State {
             hints: Hints,
@@ -442,7 +452,7 @@ mod tests {
         rt.frame(0.0);
         rt.update(|_, tx| tx.focus("info", true));
         rt.frame(0.1);
-        assert!(shown(&rt), "keyboard focus shows the hint");
+        assert!(!shown(&rt), "keyboard focus alone does not show the hint");
         rt.key(key(Key::Enter));
         rt.frame(0.2);
         assert!(rt.state.hints.pinned("status-hint-Permissions"));
@@ -468,10 +478,7 @@ mod tests {
         rt.pointer_move(10.0, 10.0);
         rt.frame(1.0);
         rt.frame(1.4);
-        assert!(shown(&rt), "pointer hover shows the hint");
-        rt.key(key(Key::Escape));
-        rt.frame(1.5);
-        assert!(!shown(&rt), "Escape dismisses a hover-only hint");
+        assert!(!shown(&rt), "pointer hover does not show the hint");
         assert!(!rt.state.underlying_escape);
     }
 

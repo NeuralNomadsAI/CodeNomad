@@ -691,9 +691,12 @@ mod tests {
                     .iter()
                     .find(|n| n.key.as_deref() == Some("status-usage-console-info"))
                     .expect("console info button");
-                assert_eq!(
-                    console_info.help.as_deref(),
-                    Some(t("providerUsage.console.info"))
+                assert_eq!(console_info.help, None, "the info tip shows on click only");
+                assert!(
+                    console_info
+                        .description
+                        .as_deref()
+                        .is_some_and(|text| text.contains(t("providerUsage.console.info")))
                 );
                 assert_eq!(console_info.radius, 0.0);
 

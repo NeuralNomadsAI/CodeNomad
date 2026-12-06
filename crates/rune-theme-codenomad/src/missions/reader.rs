@@ -24,15 +24,24 @@ pub fn reader_column(content: El) -> El {
     )
 }
 
-/// Standalone info icon row rendered below the Mission Reader header band.
-pub fn reader_info_row(tip: &str) -> El {
-    row().full_width().center_y().child(
-        IconButton::<()>::action(&crate::timeline::icons::INFO, tip)
-            .key("mission-reader-info")
-            .size(20.0)
-            .icon_size(14.0)
-            .build(),
-    )
+/// Standalone info icon row rendered below the Mission Reader header band. Like every "i", it
+/// shows its tip on click only.
+pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S) + 'static) -> El {
+    let button = IconButton::action(&crate::timeline::icons::INFO, tip)
+        .key("mission-reader-info")
+        .size(20.0)
+        .icon_size(14.0)
+        .no_help()
+        .description(tip)
+        .on_press_tx(move |s, _| toggle(s))
+        .build()
+        .expanded(open);
+    let button = if open {
+        button.help(tip).help_open(true)
+    } else {
+        button
+    };
+    row().full_width().center_y().child(button)
 }
 
 /// Section heading inside the Mission Reader body, rendered in white body text.
