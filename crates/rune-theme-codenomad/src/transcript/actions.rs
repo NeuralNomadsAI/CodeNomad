@@ -123,7 +123,14 @@ pub fn prune_action<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let glyph = if loading { &LOADER } else { &ERASER };
-    bare_action(glyph, label, description, disabled || loading, press)
+    bare_action_with_template(
+        glyph,
+        label,
+        description,
+        IconButtonTemplate::Danger,
+        disabled || loading,
+        press,
+    )
 }
 
 pub fn pruning_menu_trigger(label: &str, description: &str) -> El {

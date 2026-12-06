@@ -507,9 +507,10 @@ impl TabStripState {
                     .get(&active.tab_id)
                     .is_some_and(|rect| contains(rect.get(), point));
                 if !active.activated {
-                    if origin_hit && !close_hit {
+                    if origin_hit && !close_hit && self.in_drop_zone(point) {
                         // Activate even if pointer jitter exceeded Rune's 4 pt click slop while
-                        // staying below DRAG_THRESHOLD, and deduplicate any trailing on_press_tx.
+                        // staying below DRAG_THRESHOLD, provided release stayed inside the visible
+                        // tab viewport; deduplicate any trailing on_press_tx.
                         *self.suppress_press.borrow_mut() = Some(active.tab_id.clone());
                         return TabDragOutcome::Activate(active.tab_id);
                     }

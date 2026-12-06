@@ -462,30 +462,21 @@ pub fn session_worktree_bar<S: 'static>(
     let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        let mut cell = el()
-            .key(crate::composer::WORKTREE_TRIGGER)
-            .role("combobox")
-            .label(aria_label.clone())
-            .help(aria_label)
-            .expanded(props.open)
-            .disabled(props.disabled)
-            .focusable(!props.disabled)
-            .w(h)
-            .h(h)
-            .center()
-            .motion(rune::Spring::NONE)
-            .child(
-                crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")),
-            );
-        if props.disabled {
-            cell = cell.opacity(0.5);
-        } else {
-            cell = cell
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(layout::enter_action(toggle_action));
-        }
-        cell.focus_ring(1.0, -1.0, k.c.border_focus)
+        crate::icon_button::IconButton::toggle(
+            &crate::workspace_tree::icons::CHEVRON_RIGHT,
+            aria_label,
+            props.open,
+        )
+        .custom_glyph(crate::disclosure::selector_chevron(props.open, 12.0))
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .key(crate::composer::WORKTREE_TRIGGER)
+        .size(h)
+        .disabled(props.disabled)
+        .activate_on_space(false)
+        .on_press_rc(toggle_action)
+        .build()
+        .role("combobox")
+        .motion(rune::Spring::NONE)
     } else {
         crate::composer::selector_trigger(
             crate::composer::Selector {

@@ -93,75 +93,23 @@ fn bordered_icon_button_with_mirror<S: 'static>(
     mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let Some(ink_role) = spec.ink_role else {
-        return IconButton::with_template(
-            glyph,
-            label,
-            IconButtonTemplate::from_active(spec.active),
-        )
-        .size(spec.side)
-        .icon_size(spec.glyph_size)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: spec.idle_fill_role,
-            border_width: spec.border_width,
-        })
-        .disabled(spec.disabled)
-        .disabled_opacity(0.55)
-        .mirror_in_rtl(mirror_in_rtl)
-        .activate_on_space(false)
-        .on_press_tx(press)
-        .build_for(spec.dark);
-    };
-    let t = tokens(spec.dark);
-    let k = crate::kit(spec.dark);
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
-    let pressed = spec.active == Some(true) && !spec.disabled;
-    let (fill, hover, press_fill) = if pressed {
-        let (active_bg, active_hover) = t.icon_toggle_active_fills();
-        (active_bg, active_hover, active_hover)
-    } else {
-        (t.color(spec.idle_fill_role), k.c.hover, k.c.pressed)
-    };
-    let ink = t.color(ink_role);
-    let label = label.into();
-    let mut glyph_el = icon(glyph, spec.glyph_size)
-        .key("icon")
-        .color(ink)
-        .a11y_hidden();
-    if mirror_in_rtl {
-        glyph_el = glyph_el.mirror_in_rtl();
+    let mut btn =
+        IconButton::with_template(glyph, label, IconButtonTemplate::from_active(spec.active))
+            .size(spec.side)
+            .icon_size(spec.glyph_size)
+            .surface(IconButtonSurface::Bordered {
+                fill_role: spec.idle_fill_role,
+                border_width: spec.border_width,
+            })
+            .disabled(spec.disabled)
+            .disabled_opacity(0.55)
+            .mirror_in_rtl(mirror_in_rtl)
+            .activate_on_space(false)
+            .on_press_tx(press);
+    if let Some(ink_role) = spec.ink_role {
+        btn = btn.rest_ink(tokens(spec.dark).color(ink_role));
     }
-    let mut button = row()
-        .size(spec.side, spec.side)
-        .center()
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(!spec.disabled)
-        .disabled(spec.disabled)
-        .fill(fill)
-        .border(spec.border_width, t.color("border-base"))
-        .border_layout()
-        .focus_ring(
-            focus_width,
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .child(glyph_el);
-    if let Some(checked) = spec.active {
-        button = button.checked(checked);
-    }
-    if spec.disabled {
-        button.opacity(0.55)
-    } else {
-        let action: TxAction<S> = Rc::new(press);
-        let click = action.clone();
-        k.interactive_with(button, hover, press_fill)
-            .hover_group_pointer()
-            .press_color(ink)
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(action))
-    }
+    btn.build_for(spec.dark)
 }
 
 /// Square control-surface icon button used in settings toolbars and server rows.

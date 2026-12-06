@@ -23,7 +23,7 @@ pub fn shortcut_row<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let clear_btn =
-        crate::icon_button::IconButton::action(&crate::window_control::CLOSE, clear_label)
+        crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, clear_label)
             .control_size(rune_kit::ControlSize::Small)
             .disabled(clear_disabled)
             .activate_on_space(false)

@@ -442,10 +442,11 @@ pub fn status_section_header_with_extra<S: 'static>(
         bar.items_center()
     };
     if dragging {
+        // Paint the drag outline without `.border_layout()` so dragging never grows the source
+        // section or shifts sibling drop boundaries.
         bar = bar
             .fill(t.color("surface-hover"))
-            .border(1.0, t.color("accent-primary").alpha(0.45))
-            .border_layout();
+            .border(1.0, t.color("accent-primary").alpha(0.45));
     }
     bar
 }
