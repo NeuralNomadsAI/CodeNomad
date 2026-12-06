@@ -70,7 +70,7 @@ Bir alt ajanda **İzinler**, kök konuşmanın modunu gösterir ve değiştirir.
 
 Çatallanan konuşma kaynak konuşmanın kurallarını kopyalar ve kendi modu vardır. CodeNomad hangi kuralların kaldırılacağını doğrulayamazsa kurallar korunur ve mesaj göndermeye devam edebilirsiniz.
 
-Mod doğrulanmadıysa **İzinleri yeniden yükle** seçeneğini kullanın. Başlangıç modunu seçmek için [Yeni konuşmaların izinleri](settings.md#new-conversation-permissions) bölümüne bakın.
+Mod doğrulanmadıysa **İzinleri yeniden yükle** seçeneğini kullanın. Başlangıç modunu seçmek için [Yeni konuşmalar için özerk izinler](settings.md#new-conversation-permissions) bölümüne bakın.
 
 ## Eksik veya eski istekleri kurtarma {#request-recovery}
 

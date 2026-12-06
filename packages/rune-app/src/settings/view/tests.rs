@@ -689,8 +689,8 @@ fn conversation_preferences_show_the_tokens_choice_on_a_new_profile() {
 }
 
 #[test]
-fn pending_permissions_keep_tab_focus_and_refuse_new_selections() {
-    const KEY: &str = "new-conversation-permissions-trigger";
+fn pending_permissions_keep_tab_focus_and_refuse_new_toggles() {
+    const KEY: &str = "behavior-newConversationPermissions";
     let state = Window::default();
     let mut prefs = state.shared.borrow_mut();
     prefs.fixture_locale("en");
@@ -714,12 +714,12 @@ fn pending_permissions_keep_tab_focus_and_refuse_new_selections() {
     });
     rt.frame(0.02);
     assert!(focused(&rt));
-    let trigger = rt
+    let checkbox = rt
         .elements()
         .into_iter()
         .find(|entry| entry.key.as_deref() == Some(KEY))
         .unwrap();
-    assert!(trigger.focusable);
+    assert!(checkbox.focusable);
 
     let press = |rt: &mut Runtime<Window>, key| {
         rt.key(rune::KeyEvent {
@@ -742,13 +742,14 @@ fn pending_permissions_keep_tab_focus_and_refuse_new_selections() {
         focused(&rt),
         "Tab navigation still includes the pending control"
     );
+    let revision_before = rt.state.shared.borrow().revision;
     press(&mut rt, rune::Key::Enter);
-    press(&mut rt, rune::Key::Down);
+    press(&mut rt, rune::Key::Text(" ".into()));
     let (x, y) = rt.find(KEY).unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
-    assert!(listbox(&rt.accessibility_json()).is_none());
+    assert_eq!(rt.state.shared.borrow().revision, revision_before);
     assert_eq!(
         rt.state.shared.borrow().new_conversation_permissions(),
         "autonomous"
@@ -756,8 +757,8 @@ fn pending_permissions_keep_tab_focus_and_refuse_new_selections() {
 }
 
 #[test]
-fn behavior_permissions_picker_steps_closed_without_opening_popup() {
-    const KEY: &str = "new-conversation-permissions-trigger";
+fn behavior_permissions_checkbox_toggles_with_keyboard_and_stays_checked_until_confirmed() {
+    const KEY: &str = "behavior-newConversationPermissions";
     let state = Window::default();
     {
         let mut prefs = state.shared.borrow_mut();
@@ -767,6 +768,19 @@ fn behavior_permissions_picker_steps_closed_without_opening_popup() {
     }
     let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
     rt.frame(0.0);
+    let initial = rt.accessibility_json();
+    let initial_box = node(&initial, KEY).unwrap();
+    assert_eq!(initial_box["role"], "check-box");
+    assert_eq!(
+        initial_box["name"],
+        "Autonomous permissions for new conversations"
+    );
+    assert!(
+        initial_box["states"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("checked"))
+    );
     rt.update(|_, tx| tx.focus(KEY, true));
     rt.frame(0.02);
     assert!(
@@ -776,16 +790,19 @@ fn behavior_permissions_picker_steps_closed_without_opening_popup() {
             .new_conversation_permissions_pending()
     );
     rt.key(rune::KeyEvent {
-        key: rune::Key::Down,
+        key: rune::Key::Text(" ".into()),
         mods: Default::default(),
     });
     rt.frame(0.02);
-    assert!(listbox(&rt.accessibility_json()).is_none());
     assert!(
         rt.state
             .shared
             .borrow()
             .new_conversation_permissions_pending()
+    );
+    assert_eq!(
+        rt.state.shared.borrow().new_conversation_permissions(),
+        "autonomous"
     );
 }
 
@@ -827,7 +844,7 @@ fn native_preferences_close_requires_discard_consent_from_both_paths() {
 }
 
 #[test]
-fn general_behavior_renders_six_checkboxes_natively_and_hides_keep_awake_on_web() {
+fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_web() {
     let state = Window::default();
     {
         let mut prefs = state.shared.borrow_mut();
@@ -853,6 +870,11 @@ fn general_behavior_renders_six_checkboxes_natively_and_hides_keep_awake_on_web(
         (
             "behavior-autoExpandActiveSubsessions",
             "Automatically expand subsessions",
+            true,
+        ),
+        (
+            "behavior-newConversationPermissions",
+            "Autonomous permissions for new conversations",
             true,
         ),
         ("behavior-followUpBehavior", "Queue sent prompts", false),
@@ -950,12 +972,8 @@ fn general_behavior_renders_six_checkboxes_natively_and_hides_keep_awake_on_web(
         |s, cx| {
             let prefs = s.shared.borrow();
             render_with(cx, &prefs, false, false, |_| {
-                let mut layers = Vec::new();
                 s.behavior
-                    .view(&s.shared, false, &mut layers, |s: &mut WebCard| {
-                        &mut s.behavior
-                    })
-                    .children(layers)
+                    .view(&s.shared, false, |s: &mut WebCard| &mut s.behavior)
             })
         },
         chrome::WINDOW_SIZE,
@@ -963,10 +981,9 @@ fn general_behavior_renders_six_checkboxes_natively_and_hides_keep_awake_on_web(
     );
     web_rt.frame(0.0);
     let web_tree = web_rt.accessibility_json();
-    for (key, _, _) in &expected[..5] {
+    for (key, _, _) in &expected[..6] {
         assert!(node(&web_tree, key).is_some(), "web missing {key}");
     }
-    assert!(node(&web_tree, "new-conversation-permissions-trigger").is_some());
     assert!(
         node(&web_tree, "behavior-keepComputerAwake").is_none(),
         "keepComputerAwake must stay native-only"
