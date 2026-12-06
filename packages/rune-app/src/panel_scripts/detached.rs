@@ -34,6 +34,7 @@ struct Bridge {
     reattach: bool,
     prefills: Vec<String>,
     shows: Vec<String>,
+    notes_changed: bool,
     window_wake: Option<codenomad_client::Wake>,
 }
 
@@ -47,6 +48,15 @@ pub(super) struct DetachedWindow {
 impl DetachedWindow {
     pub(super) fn is_alive(&self) -> bool {
         Rc::strong_count(&self.lifetime) > 1
+    }
+
+    /// Its panel reads its notes again on the window's next poll.
+    pub(super) fn notes_changed(&self) {
+        let mut bridge = self.bridge.lock().unwrap();
+        bridge.notes_changed = true;
+        if let Some(wake) = &bridge.window_wake {
+            wake();
+        }
     }
 
     pub(super) fn focus(&self) {
@@ -137,14 +147,18 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
 
 #[cfg(not(test))]
 fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
-    let (session, locale, dark) = {
-        let b = state.bridge.lock().unwrap();
+    let (session, locale, dark, notes_changed) = {
+        let mut b = state.bridge.lock().unwrap();
         (
             b.session.clone(),
             if b.locale.is_empty() { "en" } else { b.locale },
             b.dark,
+            std::mem::take(&mut b.notes_changed),
         )
     };
+    if notes_changed && let Some(panel) = &state.panel {
+        panel.notes_changed();
+    }
     let mut changed = false;
     if *state.session_cell.borrow() != session {
         *state.session_cell.borrow_mut() = session.clone();
@@ -243,6 +257,7 @@ fn open_detached_window(
         reattach: false,
         prefills: Vec::new(),
         shows: Vec::new(),
+        notes_changed: false,
         window_wake: None,
     }));
 

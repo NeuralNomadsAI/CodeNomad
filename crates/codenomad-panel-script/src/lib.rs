@@ -18,11 +18,12 @@ pub enum Permission {
     ImagesConversation,
     DesignAgent,
     PanelPreferences,
+    PanelNotes,
     IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 8] = [
+    pub const ALL: [Permission; 9] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -30,6 +31,7 @@ impl Permission {
         Permission::ImagesConversation,
         Permission::DesignAgent,
         Permission::PanelPreferences,
+        Permission::PanelNotes,
         Permission::IntegrationViewport,
     ];
 
@@ -42,6 +44,7 @@ impl Permission {
             Permission::ImagesConversation => "images.conversation",
             Permission::DesignAgent => "opencode.designAgent",
             Permission::PanelPreferences => "panel.preferences",
+            Permission::PanelNotes => "panel.notes",
             Permission::IntegrationViewport => "integration.viewport",
         }
     }
@@ -65,10 +68,15 @@ pub enum Method {
     ViewportState,
     ViewportFrame,
     ViewportInput,
+    NotesGet,
+    NotesSet,
+    NotesList,
+    NotesDelete,
+    NotesOpen,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 11] = [
+const METHODS: [(Permission, &str, &str, Method); 16] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -135,6 +143,16 @@ const METHODS: [(Permission, &str, &str, Method); 11] = [
         "input",
         Method::ViewportInput,
     ),
+    (Permission::PanelNotes, "notes", "get", Method::NotesGet),
+    (Permission::PanelNotes, "notes", "set", Method::NotesSet),
+    (Permission::PanelNotes, "notes", "list", Method::NotesList),
+    (
+        Permission::PanelNotes,
+        "notes",
+        "delete",
+        Method::NotesDelete,
+    ),
+    (Permission::PanelNotes, "notes", "open", Method::NotesOpen),
 ];
 
 /// What every panel reads: `codenomad.context()`.
@@ -238,6 +256,7 @@ pub trait Services {
 
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
+const NOTES_CHANGED: &str = "codenomad.notes.changed";
 const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
 const REDRAW: &str = "codenomad.redraw";
 
@@ -584,6 +603,10 @@ impl Panel {
                 .contains(&Permission::IntegrationViewport)
                 .then(|| host.signal(VIEWPORT_CHANGED))
                 .transpose()?;
+            let notes_changed = held
+                .contains(&Permission::PanelNotes)
+                .then(|| host.signal(NOTES_CHANGED))
+                .transpose()?;
 
             let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
             for (permission, table, function, method) in METHODS {
@@ -658,6 +681,11 @@ impl Panel {
             {
                 ctx.obj_set_str(viewport, "changed", changed);
             }
+            if let Some(changed) = notes_changed
+                && let Some(notes) = ctx.obj_get_str(module, "notes")
+            {
+                ctx.obj_set_str(notes, "changed", changed);
+            }
 
             host.register_module("@codenomad", module);
             Ok(())
@@ -698,6 +726,11 @@ impl Panel {
                 ("status", status.into()),
             ])],
         );
+    }
+
+    /// Tells the panel to read its notes again: one was written, possibly from another window.
+    pub fn notes_changed(&self) {
+        self.script.fire(NOTES_CHANGED, []);
     }
 
     /// Tells the panel that an attached integration viewport produced a new frame or state.
@@ -903,8 +936,54 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images preferences viewport"
+            "composer conversation images notes preferences viewport"
         );
+    }
+
+    #[test]
+    fn notes_permission_exposes_the_note_calls_and_their_changed_signal() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const codenomad = require("@codenomad");
+            let told = 0;
+            codenomad.notes.changed.Connect(() => { told += 1; });
+            module.exports = {
+                async write() {
+                    await codenomad.notes.set({ text: "Plan", revision: 0 });
+                    await codenomad.notes.open("s2");
+                },
+                told() { return String(told); },
+                calls() { return Object.keys(codenomad.notes).sort().join(" "); },
+            };
+        "#;
+        let p = Panel::new::<Panel>(
+            "notes",
+            Sources::single(src),
+            &[Permission::SessionContext, Permission::PanelNotes],
+            Context::default(),
+            lent.clone(),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        let mut rt = Runtime::new(
+            p,
+            |_: &Panel, _: &mut Cx<Panel>| rune::el(),
+            (100.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        assert_eq!(text(&rt, "calls"), "changed delete get list open set");
+        rt.state.script().call("write", []).unwrap();
+        rt.state.notes_changed();
+        rt.frame(0.1);
+        assert_eq!(text(&rt, "told"), "1");
+        let calls: Vec<Method> = lent
+            .calls
+            .borrow()
+            .iter()
+            .map(|(method, _)| *method)
+            .collect();
+        assert_eq!(calls, [Method::NotesSet, Method::NotesOpen]);
     }
 
     #[test]

@@ -124,6 +124,10 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.panel_scripts.revalidate();
             return Step::Skip;
         }
+        WorkspaceEvent::PanelNotesChanged { id } => {
+            s.panel_scripts.notes_changed(&id);
+            return Step::Skip;
+        }
         event => {
             if let WorkspaceEvent::Stopped {
                 workspace_id,

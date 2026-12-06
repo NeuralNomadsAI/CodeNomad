@@ -603,7 +603,7 @@ A Rune panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), on
 
 ### Permissions and `@codenomad` API
 
-A manifest must include `session.context` and may request any unique subset of the 7 finite permissions enforced by both `crates/codenomad-panel-script/src/lib.rs` and `packages/server-rs/src/extensions/scripts.rs`:
+A manifest must include `session.context` and may request any unique subset of the finite permissions enforced by both `crates/codenomad-panel-script/src/lib.rs` and `packages/server-rs/src/extensions/scripts.rs`:
 
 | Permission | `@codenomad` methods |
 |---|---|
@@ -614,6 +614,9 @@ A manifest must include `session.context` and may request any unique subset of t
 | `images.conversation` | `codenomad.conversation.status`, `codenomad.conversation.open`, `codenomad.conversation.startNew` |
 | `opencode.designAgent` | Design agent access on the backend |
 | `panel.preferences` | `codenomad.preferences.get`, `codenomad.preferences.set` (4 KiB limit) |
+| `panel.notes` | `codenomad.notes.get()` → `{ note }`, `note` being `{ text, revision }` or `null` (no answer: unavailable, never "no note"); `notes.set({ text, revision })` → `{ status: "saved", revision }`, `{ status: "conflict", note }`, `too-large`, `full` or `no-session`; `notes.list(cursor?)` → `{ notes: [{ sessionID, title, text, revision, updated, orphan }], cursor }`; `notes.delete({ sessionID, revision })` → `deleted` or `conflict`; `notes.open(sessionID)` → `{ opened }`; `notes.changed` (a signal) |
+
+Notes (`extensions/script_notes.rs`) are one per conversation, filed by the project's [agent-memory identity](AGENT_MEMORY.md) of the displayed conversation's folder (else the workspace's), in `panel-script-notes/<id>/<project>.json` beside the store: at most 256 notes of 32 KiB per project. A write takes the store lock, checks the caller's revision and issues a greater one than any the project issued, deleted notes' included; empty text deletes. Each write publishes `storage.stateChanged` with owner `panelScriptNotes` and the package id, and Rune fires `notes.changed` in that package's docked and floating panels. `notes.open` shows a conversation only when it has a note here and still belongs to this project. Disabling or replacing the package keeps its notes; removing it deletes them.
 
 Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.
 
