@@ -188,12 +188,17 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
         assert!(open(s, tx));
         crate::settings::poll(s, tx);
     });
+    // Wait for the Docs row itself: the SideCar list can arrive before the settings reads, and
+    // until those land the window draws only its bootstrap screen.
+    let docs_row = |rt: &Runtime<State>| {
+        filtered_entries(&rt.state)
+            .0
+            .iter()
+            .position(|e| e.kind == RecentKind::SideCar && e.path == "docs")
+            .filter(|index| rt.find(&item_key(*index)).is_some())
+    };
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !filtered_entries(&rt.state)
-        .0
-        .iter()
-        .any(|e| e.kind == RecentKind::SideCar && e.path == "docs")
-    {
+    while docs_row(&rt).is_none() {
         assert!(
             Instant::now() < deadline,
             "running SideCar did not appear in recent tabs"
@@ -204,8 +209,6 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
         settle(&mut rt);
         thread::yield_now();
     }
-    // The list can reach the state in the update before the loop: draw it before clicking a row.
-    settle(&mut rt);
     let (entries, _) = filtered_entries(&rt.state);
     assert!(
         !entries
