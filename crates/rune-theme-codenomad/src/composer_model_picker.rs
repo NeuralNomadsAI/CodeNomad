@@ -121,8 +121,7 @@ pub fn favorites_toggle_button<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let h = t.length(crate::Length::Control).px();
-    let glyph = if active { &STAR_FILLED } else { &STAR_OUTLINE };
-    crate::icon_button::IconButton::toggle(glyph, label, active)
+    crate::icon_button::IconButton::toggle(&STAR_OUTLINE, label, active)
         .key("model-favorites-toggle")
         .size(h)
         .icon_size(14.0)
@@ -332,12 +331,7 @@ pub fn model_favorite_button<S: 'static>(
     favorite: bool,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let glyph = if favorite {
-        &STAR_FILLED
-    } else {
-        &STAR_OUTLINE
-    };
-    crate::icon_button::IconButton::toggle(glyph, label, favorite)
+    crate::icon_button::IconButton::toggle(&STAR_OUTLINE, label, favorite)
         .key(key)
         .size(24.0)
         .icon_size(14.0)

@@ -367,14 +367,13 @@ pub fn filter_favorites_toggle<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let (fill, hover_bg, border, ink, glyph) = if active {
+    let (fill, hover_bg, border, ink) = if active {
         let (active_bg, active_hover) = t.icon_toggle_active_fills();
         (
             active_bg,
             active_hover,
             t.color("border-base"),
             t.color("text-primary"),
-            &icons::STAR_FILLED,
         )
     } else {
         (
@@ -382,7 +381,6 @@ pub fn filter_favorites_toggle<S: 'static>(
             t.color("surface-hover"),
             t.color("border-base"),
             t.color("text-secondary"),
-            &icons::STAR,
         )
     };
     let toggle = Rc::new(on_toggle);
@@ -406,7 +404,11 @@ pub fn filter_favorites_toggle<S: 'static>(
             -1.0,
             t.color("accent-primary"),
         )
-        .child(rune::icon(glyph, MENU_ITEM_GLYPH).color(ink).a11y_hidden())
+        .child(
+            rune::icon(&icons::STAR, MENU_ITEM_GLYPH)
+                .color(ink)
+                .a11y_hidden(),
+        )
         .child(
             text(label)
                 .text_role(TextRole::Small)
