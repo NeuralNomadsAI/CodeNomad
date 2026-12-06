@@ -159,6 +159,21 @@ impl Host {
         self.detached.contains_key(id)
     }
 
+    /// Package `id` wrote a note: its panels, docked or floating, read their notes again.
+    pub(crate) fn notes_changed(&self, id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(running) = self.panels.get(id) {
+                running.panel.notes_changed();
+            }
+            if let Some(window) = self.detached.get(id) {
+                window.notes_changed();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
+    }
+
     pub(crate) fn installed(&self) -> &[Package] {
         &self.packages
     }

@@ -45,6 +45,11 @@ impl Services for StandIn {
             Method::ViewportState => "viewport.state",
             Method::ViewportFrame => "viewport.frame",
             Method::ViewportInput => "viewport.input",
+            Method::NotesGet => "notes.get",
+            Method::NotesSet => "notes.set",
+            Method::NotesList => "notes.list",
+            Method::NotesDelete => "notes.delete",
+            Method::NotesOpen => "notes.open",
         };
         eprintln!("panel-preview: {name} {input:?}");
         done.complete(data(&self.calls[name]));

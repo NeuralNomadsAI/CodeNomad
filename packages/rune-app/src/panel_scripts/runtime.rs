@@ -71,6 +71,11 @@ fn name(method: Method) -> &'static str {
         Method::ViewportState => "viewport.state",
         Method::ViewportFrame => "viewport.frame",
         Method::ViewportInput => "viewport.input",
+        Method::NotesGet => "notes.get",
+        Method::NotesSet => "notes.set",
+        Method::NotesList => "notes.list",
+        Method::NotesDelete => "notes.delete",
+        Method::NotesOpen => "notes.open",
     }
 }
 
@@ -238,7 +243,7 @@ impl Services for Lent {
         }
         let shows = matches!(
             method,
-            Method::ConversationOpen | Method::ConversationStartNew
+            Method::ConversationOpen | Method::ConversationStartNew | Method::NotesOpen
         );
         let is_viewport_state = method == Method::ViewportState;
         let integration_key = if is_viewport_state {
@@ -415,7 +420,7 @@ pub(super) struct Running {
     pub(super) digest: String,
     package: Package,
     modules: Vec<(String, String)>,
-    panel: Panel,
+    pub(super) panel: Panel,
     lent: Rc<Lent>,
 }
 
