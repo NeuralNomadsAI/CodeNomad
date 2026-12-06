@@ -19,8 +19,7 @@ use crate::{
     tokens,
 };
 pub use header_tabs::{
-    ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_DRAG_GHOST_KEY,
-    RIGHT_PANEL_TABS_DROP_INDICATOR_KEY, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
+    ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
     context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive, right_panel_header,
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};

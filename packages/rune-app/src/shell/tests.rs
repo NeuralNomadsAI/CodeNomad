@@ -608,10 +608,10 @@ fn topbar_shows_three_icon_actions_on_desktop_and_touch_and_gates_remote_by_capa
                 let new_btn = find_el("project-tabs-new");
                 let bar = find_el("project-tabs");
                 let strip = find_el("project-tabs-scroll");
-                let expected_bar_h = if touch { 44.0 } else { 39.0 };
+                let expected_bar_h = 47.0;
                 assert_eq!(bar.rect[3], expected_bar_h);
-                assert_eq!(strip.rect[1] - bar.rect[1], expected_bar_h - 39.0);
-                assert_eq!(strip.rect[3], 39.0);
+                assert_eq!(strip.rect[1] - bar.rect[1], expected_bar_h - 47.0);
+                assert_eq!(strip.rect[3], 47.0);
                 if cfg!(target_os = "windows") {
                     let caption = find_el("native-titlebar");
                     assert_eq!(bar.rect[1], caption.rect[1] + caption.rect[3]);

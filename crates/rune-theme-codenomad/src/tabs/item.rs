@@ -67,6 +67,7 @@ pub(super) struct TabDragWiring<S> {
     pub(super) tab_rect: layout::DrawnRect,
     pub(super) close_rect: layout::DrawnRect,
     pub(super) dragging: bool,
+    pub(super) offset_x: f32,
     pub(super) on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>>,
 }
 
@@ -340,16 +341,28 @@ pub(super) fn tab_with_help<S: 'static>(
             on_context(s, &id, (point.x, point.y), tx);
         });
     }
+    let mut drag_transform = None;
     if let Some(wiring) = drag {
         slot = slot.drawn_rect_into(&wiring.tab_rect);
-        if wiring.dragging {
-            slot = slot.opacity(0.32);
-        }
+        drag_transform = Some((wiring.dragging, wiring.offset_x));
         if let Some(on_drag) = wiring.on_drag {
             slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
         }
     }
-    focus_layers(slot.locale_direction(locale), &key, "tabFocus")
+    let mut wrapped = focus_layers(slot.locale_direction(locale), &key, "tabFocus")
         .key(format!("tab-slot-{}", tab.id))
-        .locale_direction(locale)
+        .locale_direction(locale);
+    if let Some((dragging, offset_x)) = drag_transform {
+        wrapped = wrapped.offset(offset_x, 0.0).offset_motion(if dragging {
+            rune::Anim::INSTANT
+        } else {
+            super::scroll::sibling_slide_anim()
+        });
+        if dragging {
+            wrapped = wrapped
+                .opacity(super::scroll::DRAGGED_TAB_OPACITY)
+                .paint_order(super::scroll::DRAGGED_TAB_PAINT_ORDER);
+        }
+    }
+    wrapped
 }

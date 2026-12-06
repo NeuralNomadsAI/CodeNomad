@@ -1110,7 +1110,13 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
     }
     assert!(rt.state.shell.tab_strip.scroll_offset() <= 0.5);
 
-    // Drag tab-0 after tab-1: floating drag ghost and drop indicator appear during drag.
+    // Drag tab-0 after tab-1: tab-0 translates with pointer and tab-1 slides left to open the gap.
+    let occ0_before = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("occurrence-tab-0"))
+        .unwrap()
+        .rect;
     let t0 = rt
         .elements()
         .into_iter()
@@ -1126,12 +1132,22 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
         occ1.rect[0] + occ1.rect[2] - 4.0,
         occ1.rect[1] + occ1.rect[3] * 0.5,
     );
-    rt.frame(1.0 / 60.0);
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some(scroll::DRAG_GHOST_KEY)),
-        "expected floating drag ghost during shell tab drag"
+        rt.state.shell.tab_strip.is_dragging(),
+        "expected active tab drag state during shell tab drag"
+    );
+    let occ0_drag = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("occurrence-tab-0"))
+        .unwrap()
+        .rect;
+    assert!(
+        occ0_drag[0] > occ0_before[0] + 40.0,
+        "expected dragged tab-0 to translate horizontally with pointer"
     );
     rt.pointer_up(
         occ1.rect[0] + occ1.rect[2] - 4.0,
