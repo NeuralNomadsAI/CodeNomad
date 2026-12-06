@@ -466,6 +466,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
         let mut id: Option<String> = None;
         let mut action: Option<(String, bool)> = None;
         let mut resources: Option<(Vec<String>, bool)> = None;
+        let mut can_save = false;
         let mut message: Option<(String, bool)> = None;
         let mut part_id_upper = KeyIdField::Absent;
         let mut part_id_camel = KeyIdField::Absent;
@@ -498,6 +499,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             match key.as_str() {
                 "action" => action = Some(map.next_value_seed(TruncatedStringSeed)?),
                 "resources" => resources = Some(map.next_value_seed(ResourcesSeed)?),
+                "save" => can_save = map.next_value_seed(SaveSeed)?,
                 "message" => message = Some(map.next_value_seed(OptionalMessageSeed)?),
                 "partID" => part_id_upper = map.next_value_seed(KeyIdSeed)?,
                 "partId" => part_id_camel = map.next_value_seed(KeyIdSeed)?,
@@ -594,6 +596,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             resources,
             message,
             supported: !bounded && diff != Some(PermissionDiff::Unavailable),
+            can_save,
             tool: explicit_tool.or(fallback_tool),
             diff,
         }))
@@ -882,6 +885,59 @@ impl<'de> Visitor<'de> for ResourcesVisitor {
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Self::Value, A::Error> {
         drain_map(map)?;
         Ok((Vec::new(), true))
+    }
+}
+
+struct SaveSeed;
+
+impl<'de> DeserializeSeed<'de> for SaveSeed {
+    type Value = bool;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<bool, D::Error> {
+        d.deserialize_any(SaveVisitor)
+    }
+}
+
+struct SaveVisitor;
+
+impl<'de> Visitor<'de> for SaveVisitor {
+    type Value = bool;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("save patterns array")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<bool, A::Error> {
+        let mut can_save = false;
+        while let Some(item) =
+            seq.next_element_seed(OptionalStringSeed(|text: &str| !text.trim().is_empty()))?
+        {
+            if item == Some(true) {
+                can_save = true;
+                drain_seq(seq)?;
+                break;
+            }
+        }
+        Ok(can_save)
+    }
+    fn visit_bool<E: DeError>(self, _: bool) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_i64<E: DeError>(self, _: i64) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_u64<E: DeError>(self, _: u64) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_f64<E: DeError>(self, _: f64) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_str<E: DeError>(self, _: &str) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_unit<E: DeError>(self) -> std::result::Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<bool, A::Error> {
+        drain_map(map)?;
+        Ok(false)
     }
 }
 

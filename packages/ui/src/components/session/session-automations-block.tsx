@@ -100,6 +100,10 @@ const SessionAutomationsBlock: Component<SessionAutomationsBlockProps> = (props)
     const snapshot = sessionAutomations.state(props.instanceId, props.sessionId)
     return snapshot.status === "ok" ? snapshot.automations : []
   })
+  const canRunNow = createMemo(() => {
+    const snapshot = sessionAutomations.state(props.instanceId, props.sessionId)
+    return snapshot.status === "ok" && snapshot.canRunNow === true
+  })
 
   const byId = createMemo(() => new Map(automations().map(item => [item.id, item])))
   const live = createMemo(() => sortLiveAutomations(automations().filter(item => item.status !== "done")))
@@ -209,6 +213,11 @@ const SessionAutomationsBlock: Component<SessionAutomationsBlockProps> = (props)
       )
     }
 
+    const runNow = () => {
+      if (busy()) return
+      void runSessionAutomationAction(props.instanceId, props.sessionId, id, "run")
+    }
+
     return (
       <div
         class="session-automation-row"
@@ -275,6 +284,19 @@ const SessionAutomationsBlock: Component<SessionAutomationsBlockProps> = (props)
             </Tooltip.Content>
           </Tooltip.Portal>
         </Tooltip>
+
+        <Show when={canRunNow() && item().status === "active" && item().trigger.type !== "event"}>
+          <button
+            type="button"
+            class="window-icon-button"
+            aria-label={t("instanceShell.automations.actions.runNow")}
+            title={t("instanceShell.automations.actions.runNow")}
+            aria-disabled={busy()}
+            onClick={runNow}
+          >
+            <Play aria-hidden="true" />
+          </button>
+        </Show>
 
         <Show when={item().status !== "done"}>
           <button

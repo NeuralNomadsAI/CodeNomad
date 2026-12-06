@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "删除自动化",
   "instanceShell.automations.actions.pause": "暂停自动化",
   "instanceShell.automations.actions.resume": "恢复自动化",
+  "instanceShell.automations.actions.runNow": "立即运行",
   "instanceShell.automations.delete.message": "删除“{name}”？",
   "instanceShell.automations.delete.title": "删除自动化",
   "instanceShell.automations.detail.action.code": "代码",

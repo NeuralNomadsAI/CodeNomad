@@ -283,6 +283,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         resources: vec!["git status".into()],
         message: String::new(),
         supported: true,
+        can_save: true,
         tool: None,
         diff: None,
     });
@@ -502,6 +503,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
         resources: vec![],
         message: String::new(),
         supported: true,
+        can_save: true,
         tool: None,
         diff: None,
     };
@@ -1909,6 +1911,7 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
             resources: vec![],
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         };
@@ -2220,6 +2223,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
             resources: vec![],
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         }]),
@@ -2244,6 +2248,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
             resources: vec![],
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         }]),
@@ -2353,6 +2358,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
             resources: vec![],
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         }]),
@@ -2549,6 +2555,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
             resources: vec!["truncated".into()],
             message: String::new(),
             supported: false,
+            can_save: true,
             tool: None,
             diff: None,
         },
@@ -2559,6 +2566,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
             resources: vec!["README.md".into()],
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         },
@@ -3214,6 +3222,7 @@ fn global_only_sweep_preserves_mission_question_reveal_and_retires_covered_exter
                 resources: vec!["ls".into()],
                 message: String::new(),
                 supported: true,
+                can_save: true,
                 tool: None,
                 diff: None,
             }],
@@ -3489,6 +3498,7 @@ fn permission_badge_pruning_is_independent_of_dock_cap_across_partial_scans() {
         tool: None,
         diff: None,
         supported: true,
+        can_save: true,
     };
 
     // Scans 1 & 2: partial scan covers worktree A with `perm_a` still pending so
@@ -3739,6 +3749,7 @@ fn transient_session_refresh_failure_keeps_known_session_sendable_and_retries_un
         resources: vec![],
         message: String::new(),
         supported: true,
+        can_save: true,
         tool: None,
         diff: None,
     }];

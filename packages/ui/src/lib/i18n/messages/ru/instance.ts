@@ -258,6 +258,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "Истекла",
   "instanceShell.automations.runsShort": "{count}×",
   "instanceShell.automations.doneToggle": "Завершённые ({count})",
+  "instanceShell.automations.actions.runNow": "Запустить сейчас",
   "instanceShell.automations.actions.pause": "Приостановить автоматизацию",
   "instanceShell.automations.actions.resume": "Возобновить автоматизацию",
   "instanceShell.automations.actions.delete": "Удалить автоматизацию",

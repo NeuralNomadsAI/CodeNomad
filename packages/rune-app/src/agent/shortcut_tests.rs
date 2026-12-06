@@ -22,6 +22,7 @@ fn permission(id: &str, supported: bool) -> Permission {
         resources: vec!["cargo test".into()],
         message: "Run tests".into(),
         supported,
+        can_save: true,
         tool: None,
         diff: None,
     }
@@ -711,4 +712,38 @@ fn form_dock_shortcuts_submit_cancel_and_navigate_multi_requests() {
     });
     rtl.frame(0.02);
     assert_eq!(rtl.state.agent.as_ref().unwrap().selected, "p2");
+}
+
+#[test]
+fn permission_without_save_hides_always_allow_and_blocks_shift_a() {
+    let mut unsavable = permission("perm-nosave", true);
+    unsavable.can_save = false;
+    let (mut rt, replies, _) = runtime_with_channels(
+        |ui| ui.apply_permissions(Some(vec![unsavable])),
+        view_en,
+    );
+    assert!(rt.find("allow_always").is_none());
+    assert!(rt.find("allow_once").is_some());
+    assert!(rt.find("reject").is_some());
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+    rt.key(KeyEvent {
+        key: Key::Text("A".into()),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(0.02);
+    assert!(replies.try_recv().is_err());
+    rt.key(KeyEvent {
+        key: Key::Text("a".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(matches!(
+        replies.try_recv(),
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, None, _), _))
+            if id == "perm-nosave" && decision == "once"
+    ));
 }

@@ -51,9 +51,10 @@ pub fn below_minimum(version: &str) -> bool {
     release.as_slice() < minimum.as_slice()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub reload: bool,
+    pub automation_run: bool,
 }
 
 /// `assertSupportedOpenCode`, then for any other version than the reviewed minimum the declared
@@ -64,7 +65,7 @@ pub async fn inspect(client: &Client, endpoint: &Endpoint) -> Result<Capabilitie
         return Err(unsupported("native_contract"));
     }
     if endpoint.version == MINIMUM_VERSION {
-        return Ok(Capabilities { reload: true });
+        return Ok(Capabilities { reload: true, automation_run: false });
     }
     let target = endpoint.url.join("/openapi.json").map_err(|_| Refusal::Failed("Missing OpenCode contract".into()))?;
     let response = client
@@ -84,10 +85,6 @@ pub async fn inspect(client: &Client, endpoint: &Endpoint) -> Result<Capabilitie
         .await
         .map_err(|_| Refusal::Failed("OpenCode contract exceeds limit".into()))?;
     contract(&document).map_err(unsupported)
-}
-
-pub async fn admit(client: &Client, endpoint: &Endpoint) -> Result<(), Refusal> {
-    inspect(client, endpoint).await.map(|_| ())
 }
 
 /// The declared contract checks of `negotiateRuntime`.
@@ -130,5 +127,8 @@ pub fn contract(document: &Value) -> Result<Capabilities, &'static str> {
     {
         return Err("native_contract");
     }
-    Ok(Capabilities { reload: has("/api/location/reload", "post") })
+    Ok(Capabilities {
+        reload: has("/api/location/reload", "post"),
+        automation_run: has("/api/experimental/automation/{automationID}/run", "post"),
+    })
 }

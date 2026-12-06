@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "Delete automation",
   "instanceShell.automations.actions.pause": "Pause automation",
   "instanceShell.automations.actions.resume": "Resume automation",
+  "instanceShell.automations.actions.runNow": "Run now",
   "instanceShell.automations.delete.message": "Delete \"{name}\"?",
   "instanceShell.automations.delete.title": "Delete automation",
   "instanceShell.automations.detail.action.code": "Code",

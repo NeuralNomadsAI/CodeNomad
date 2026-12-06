@@ -255,6 +255,7 @@ fn sidebar_active_session_exposes_live_status_badge_and_keeps_keyboard_navigatio
         resources: vec![],
         message: String::new(),
         supported: true,
+        can_save: true,
     });
     perm.agent = Some(agent);
     let mut rt = Runtime::new(perm, english, (1400.0, 900.0), Env::new(false, 1.0));

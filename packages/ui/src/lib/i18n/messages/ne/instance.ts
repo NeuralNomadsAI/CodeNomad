@@ -258,6 +258,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "म्याद समाप्त",
   "instanceShell.automations.runsShort": "{count}×",
   "instanceShell.automations.doneToggle": "सम्पन्न ({count})",
+  "instanceShell.automations.actions.runNow": "अहिले चलाउनुहोस्",
   "instanceShell.automations.actions.pause": "स्वचालन रोक्नुहोस्",
   "instanceShell.automations.actions.resume": "स्वचालन पुनः सुरु गर्नुहोस्",
   "instanceShell.automations.actions.delete": "स्वचालन मेटाउनुहोस्",

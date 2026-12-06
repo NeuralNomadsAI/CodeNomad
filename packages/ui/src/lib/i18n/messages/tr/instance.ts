@@ -247,6 +247,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "Süresi doldu",
   "instanceShell.automations.runsShort": "{count}×",
   "instanceShell.automations.doneToggle": "Tamamlananlar ({count})",
+  "instanceShell.automations.actions.runNow": "Şimdi çalıştır",
   "instanceShell.automations.actions.pause": "Otomasyonu duraklat",
   "instanceShell.automations.actions.resume": "Otomasyonu sürdür",
   "instanceShell.automations.actions.delete": "Otomasyonu sil",

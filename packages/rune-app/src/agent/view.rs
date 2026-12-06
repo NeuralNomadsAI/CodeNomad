@@ -645,20 +645,20 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                     crate::screen::edit(&scope, crate::screen::Editor::Reason(id)),
                 ));
                 let deny_id = p.id.clone();
-                let always_id = p.id.clone();
                 let once_id = p.id.clone();
-                let actions = form_controls::actions_row([
-                    button(
-                        "reject",
-                        t("permissionApproval.actions.deny"),
-                        !a.can_reply_permission(p, "reject"),
-                        crate::screen::action(&scope, move |s: &mut State| {
-                            if let Some(a) = s.agent.as_mut() {
-                                a.reply_permission(deny_id.clone(), "reject");
-                            }
-                        }),
-                    ),
-                    button(
+                let mut buttons = vec![button(
+                    "reject",
+                    t("permissionApproval.actions.deny"),
+                    !a.can_reply_permission(p, "reject"),
+                    crate::screen::action(&scope, move |s: &mut State| {
+                        if let Some(a) = s.agent.as_mut() {
+                            a.reply_permission(deny_id.clone(), "reject");
+                        }
+                    }),
+                )];
+                if p.can_save {
+                    let always_id = p.id.clone();
+                    buttons.push(button(
                         "allow_always",
                         t("permissionApproval.actions.alwaysAllow"),
                         !a.can_reply_permission(p, "always"),
@@ -667,18 +667,19 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                                 a.reply_permission(always_id.clone(), "always");
                             }
                         }),
-                    ),
-                    form_controls::primary_button(
-                        "allow_once",
-                        t("permissionApproval.actions.allowOnce"),
-                        !a.can_reply_permission(p, "once"),
-                        crate::screen::action(&scope, move |s: &mut State| {
-                            if let Some(a) = s.agent.as_mut() {
-                                a.reply_permission(once_id.clone(), "once");
-                            }
-                        }),
-                    ),
-                ]);
+                    ));
+                }
+                buttons.push(form_controls::primary_button(
+                    "allow_once",
+                    t("permissionApproval.actions.allowOnce"),
+                    !a.can_reply_permission(p, "once"),
+                    crate::screen::action(&scope, move |s: &mut State| {
+                        if let Some(a) = s.agent.as_mut() {
+                            a.reply_permission(once_id.clone(), "once");
+                        }
+                    }),
+                ));
+                let actions = form_controls::actions_row(buttons);
                 (panel, actions)
             } else if let Some(f) = selected_form {
                 crate::agent_form_view::form_panel(s, f)

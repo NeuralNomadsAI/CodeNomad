@@ -302,6 +302,11 @@ export function createServerApi(ctx: BackendHttp) {
         method: "POST",
       })
     },
+    runSessionAutomation(instanceId: string, sessionId: string, automationId: string): Promise<SessionAutomationMutationResponse> {
+      return request(`/api/workspaces/${encodeURIComponent(parseInstanceKey(instanceId).workspaceId)}/sessions/${encodeURIComponent(sessionId)}/automations/${encodeURIComponent(automationId)}/run`, {
+        method: "POST",
+      })
+    },
     deleteSessionAutomation(instanceId: string, sessionId: string, automationId: string): Promise<SessionAutomationMutationResponse> {
       return request(`/api/workspaces/${encodeURIComponent(parseInstanceKey(instanceId).workspaceId)}/sessions/${encodeURIComponent(sessionId)}/automations/${encodeURIComponent(automationId)}`, {
         method: "DELETE",

@@ -258,6 +258,7 @@ export const instanceMessages = {
   "instanceShell.automations.outcome.expired": "已过期",
   "instanceShell.automations.runsShort": "{count}次",
   "instanceShell.automations.doneToggle": "已完成（{count}）",
+  "instanceShell.automations.actions.runNow": "立即运行",
   "instanceShell.automations.actions.pause": "暂停自动化",
   "instanceShell.automations.actions.resume": "恢复自动化",
   "instanceShell.automations.actions.delete": "删除自动化",

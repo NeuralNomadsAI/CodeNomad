@@ -71,6 +71,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
             ],
             message: "Apply visual parity update to interruption dock".into(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-1".into(), TextEdit::new(""));
 
@@ -122,6 +123,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         resources: vec![],
         message: String::new(),
         supported: false,
+        can_save: true,
     });
     ui.reasons
         .insert("perm-unsupported".into(), TextEdit::new(""));
@@ -160,6 +162,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         resources: vec![],
         message: String::new(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-pre".into(), TextEdit::new(""));
     let rt_pre = render_settled(preconnect, (390.0, 740.0), false);
@@ -178,6 +181,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         resources: vec!["README.md".into()],
         message: String::new(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-offline".into(), TextEdit::new(""));
     let rt = render_settled(offline, (390.0, 740.0), false);
@@ -206,6 +210,7 @@ fn multi_request_navigation_uses_compact_icon_buttons_and_updates_polite_positio
             resources: vec![format!("/repo/{id}.rs")],
             message: String::new(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert(id.into(), TextEdit::new(""));
     }
@@ -672,6 +677,7 @@ fn permission_dock_button_order_labels_primary_style_and_reject_reason_cap() {
             resources: vec!["cargo test".into()],
             message: String::new(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-order".into(), TextEdit::new(""));
 
@@ -846,6 +852,7 @@ fn interruption_dock_subagent_and_other_conversation_visibility_collapsed_pill_a
                 diff: None,
                 tool: None,
                 supported: true,
+                can_save: true,
             }],
             external_permissions_known: true,
             external_permissions_complete: true,
@@ -914,6 +921,7 @@ fn interruption_dock_subagent_and_other_conversation_visibility_collapsed_pill_a
                     diff: None,
                     tool: None,
                     supported: true,
+                    can_save: true,
                 }],
                 external_permissions_known: true,
                 external_permissions_complete: true,
@@ -976,6 +984,7 @@ fn interruption_dock_subagent_and_other_conversation_visibility_collapsed_pill_a
                 diff: None,
                 tool: None,
                 supported: true,
+                can_save: true,
             },
         );
         ui.reasons.insert("perm-own".into(), TextEdit::new(""));
@@ -1074,6 +1083,7 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
         diff: Some(codenomad_client::agent_api::PermissionDiff::Deferred),
         tool: None,
         supported: true,
+        can_save: true,
     };
     let ext_form = Form {
         id: "form-ext".into(),
@@ -1245,6 +1255,7 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
                 diff: None,
                 tool: None,
                 supported: true,
+                can_save: true,
             }],
             external_permissions_known: true,
             external_permissions_complete: true,
@@ -1275,6 +1286,7 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
         diff: None,
         tool: None,
         supported: true,
+        can_save: true,
     }]));
     assert_eq!(
         ui_race.selected, "perm-b",
@@ -1334,6 +1346,7 @@ fn external_hints_do_not_starve_local_forms_or_revive_settled_requests() {
         diff: None,
         tool: None,
         supported: true,
+        can_save: true,
     };
     ui.permissions.push(external.clone());
     ui.refresh_external_requests();

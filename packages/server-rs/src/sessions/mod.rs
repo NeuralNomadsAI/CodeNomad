@@ -41,6 +41,7 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/sessions/{session}/automations/done", delete(automations::delete_done))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/resume", post(automations::resume))
+        .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/run", post(automations::run))
         .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}", delete(automations::delete))
         .route("/api/workspaces/{id}/sessions/{session}/permission-receipts", get(receipts::list))
         .route(

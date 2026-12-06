@@ -1749,6 +1749,7 @@ pub(crate) async fn run_with_reading_fenced(
                                 _ => {}
                             }
                         }
+                        "session.tool.durable" => {}
                         kind if kind.starts_with("session.tool.") => {
                             let row_idx = reader.resident.iter().position(|row| row.id == id);
                             let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {

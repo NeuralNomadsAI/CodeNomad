@@ -6,7 +6,7 @@ export interface RuntimeIdentity {
   pid: number
   discovery: "status" | "health" | "info"
   /** Filled only by a successful, authenticated schema negotiation. */
-  contract?: { profile?: Exclude<ContractProfile, "unknown">; reload?: boolean }
+  contract?: { profile?: Exclude<ContractProfile, "unknown">; reload?: boolean; automationRun?: boolean }
 }
 
 // Keep authenticated daemon metadata out of public endpoints and credentials.

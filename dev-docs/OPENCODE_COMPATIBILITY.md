@@ -28,8 +28,11 @@ serving the pinned client contract. Test runtime versions come from
 range, so changing the minimum edits only `runtime-support.ts`. Version-refusal
 scenarios supply their explicit incompatible identity.
 
-Minimum runtime **2.4.2**, recommended **2.4.3** (`runtime-support.ts`), with **2.4.3**
-client/schema/plugin pins and the matching `effect` **4.1.0**. The minimum carries
+Minimum runtime **2.4.2**, recommended **2.4.5** (`runtime-support.ts`), with **2.4.5**
+client/schema/plugin pins and the matching `effect` **4.1.0**. Optional capabilities
+such as on-demand session automation execution (`POST /api/experimental/automation/{automationID}/run`)
+are negotiated from `/openapi.json` (`automationRun` / `automation_run`) rather than gated on version numbers.
+Permission prompts only offer **Always Allow** when the native request carries non-empty `save` patterns. The minimum carries
 the browser tools' permission hook, resilient Automations (upstream
 [#66422](https://github.com/anomalyco/opencode/pull/66422),
 [#65626](https://github.com/anomalyco/opencode/pull/65626)), native
@@ -117,7 +120,7 @@ reply the goal reviewer rejects, pausing the goal) runs in the minimum/latest CI
 
 The Status tab's automations block reads and controls a Session's native automations
 through `GET /api/workspaces/:id/sessions/:sessionId/automations`,
-`POST .../automations/:automationId/{pause,resume}` and
+`POST .../automations/:automationId/{pause,resume,run}` and
 `DELETE .../automations/:automationId` (`server/routes/session-automations.ts`,
 `opencode/automation-contract.ts`). The route resolves the Session, maps only native
 `SessionNotFoundError` to 404 (other lookup failures answer `unavailable`/503), checks

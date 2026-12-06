@@ -666,3 +666,22 @@ fn parse_array_any_keeps_multi_session_permissions_and_rejects_global_or_empty()
         "strict per-session decode must reject foreign session permissions"
     );
 }
+
+#[test]
+fn permission_save_patterns_control_can_save() {
+    let rows = permissions(
+        &json!({"data": [
+            {"id": "p-save", "sessionID": "ses-1", "action": "bash", "resources": ["echo hi"], "save": ["*"]},
+            {"id": "p-omitted", "sessionID": "ses-1", "action": "bash", "resources": ["echo hi"]},
+            {"id": "p-empty", "sessionID": "ses-1", "action": "bash", "resources": ["echo hi"], "save": []},
+            {"id": "p-blank", "sessionID": "ses-1", "action": "bash", "resources": ["echo hi"], "save": ["   ", 42]}
+        ]}),
+        "ses-1",
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].can_save);
+    assert!(!rows[1].can_save);
+    assert!(!rows[2].can_save);
+    assert!(!rows[3].can_save);
+}

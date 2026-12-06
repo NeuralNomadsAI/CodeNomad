@@ -157,6 +157,7 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                     .collect(),
                 message: String::new(),
                 supported: true,
+                can_save: true,
             });
             ui.reasons.insert(ui.selected.clone(), TextEdit::new(""));
             let mut rt = runtime(state, size);
@@ -281,6 +282,7 @@ fn settlement_during_edit(permission: bool) {
             resources: vec!["/synthetic".into()],
             message: String::new(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert(ui.selected.clone(), TextEdit::new(""));
         key = "reason-settled_pending";
@@ -365,6 +367,7 @@ fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_i
         resources: vec![],
         message: String::new(),
         supported: true,
+        can_save: true,
     });
     ui.reasons
         .insert(ui.selected.clone(), TextEdit::new("first session"));
@@ -462,6 +465,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                     resources: (0..18).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
                     message: "Approve synthetic edit".into(),
                     supported: true,
+                    can_save: true,
                 });
                 ui.reasons
                     .insert("perm-1".into(), TextEdit::new("Partial reason"));
@@ -600,6 +604,7 @@ fn multiple_pending_requests_show_navigation_controls() {
             resources: vec!["/synthetic/a".into()],
             message: String::new(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert(id.into(), TextEdit::new(""));
     }
@@ -1016,6 +1021,7 @@ fn ultra_short_touch_drag_cases_1_to_5() {
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
         message: "Approve synthetic edit".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-1".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 320.0), Env::new(false, 1.0));
@@ -1306,6 +1312,7 @@ fn ultra_short_touch_drag_cases_6_to_9() {
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
         message: "Approve synthetic edit".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-short".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 320.0), Env::new(true, 1.0));
@@ -1613,6 +1620,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
         resources: (0..12).map(|i| format!("/synthetic/err-{i}.rs")).collect(),
         message: "Approve synthetic edit with error banner".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-err".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (360.0, 260.0), Env::new(false, 1.0));
@@ -1762,6 +1770,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
         resources: vec!["/synthetic/wrap.rs".into()],
         message: "Approve synthetic wrap".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-wrap".into(), TextEdit::new(""));
     ui.error = true;
@@ -1896,6 +1905,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
             resources: (0..4).map(|i| format!("/synthetic/live-{i}.rs")).collect(),
             message: "Live permission arriving while keyboard is open".into(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-live".into(), TextEdit::new(""));
         s.revision += 1;
@@ -1993,6 +2003,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         resources: vec!["/synthetic/ultra.rs".into()],
         message: "Approve synthetic ultra-short caret test".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons
         .insert("perm-ultra-caret".into(), TextEdit::new(""));
@@ -2290,6 +2301,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             resources: vec!["/synthetic/22b.rs".into()],
             message: "Boundary wheel chaining test".into(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-22b".into(), TextEdit::new(""));
         let mut rt = Runtime::new(s, view, (390.0, 260.0), Env::new(false, 1.0));
@@ -2364,6 +2376,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec!["/synthetic/r2b3.rs".into()],
         message: "Approve synthetic permission 1".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-r2b3-1".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 260.0), Env::new(false, 1.0));
@@ -2397,6 +2410,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             resources: vec!["/synthetic/r2b3-2.rs".into()],
             message: "Second permission arrives".into(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-r2b3-2".into(), TextEdit::new(""));
     });
@@ -2435,6 +2449,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec![],
         message: "Edit".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-24".into(), TextEdit::new(""));
     // Mount the control-error row above the permission so it wraps at 160px and unwraps at 600px
@@ -2507,6 +2522,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         resources: vec!["/synthetic/r1m3.rs".into()],
         message: "Attachment error disappearance test".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-r1m3".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 220.0), Env::new(false, 1.0));
@@ -2628,6 +2644,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/27a.rs".into()],
         message: "First pending permission for model-search width resize check.".into(),
         supported: true,
+        can_save: true,
     });
     ui.permissions.push(Permission {
         session_id: String::new(),
@@ -2638,6 +2655,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/27b.rs".into()],
         message: "Second pending permission for model-search width resize check.".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-27a".into(), TextEdit::new(""));
     ui.reasons.insert("perm-27b".into(), TextEdit::new(""));
@@ -2728,6 +2746,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         resources: vec!["/synthetic/perm-29.rs".into()],
         message: "Approve edit for Tab-focus interruption reveal check.".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-29".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 400.0), Env::new(false, 1.0));
@@ -2817,6 +2836,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
             .collect(),
         message: "Saturated permission dock.".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-31".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (320.0, 420.0), Env::new(false, 1.0));
@@ -3001,6 +3021,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
         resources: vec!["/synthetic/footer-focus.rs".into()],
         message: "Keep footer action visible when viewport shrinks.".into(),
         supported: true,
+        can_save: true,
     });
     ui.reasons.insert("perm-34".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 600.0), Env::new(false, 1.0));
@@ -3085,6 +3106,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
             resources: vec!["/synthetic/banner.rs".into()],
             message: "Pending permission keeping interruption dock mounted.".into(),
             supported: true,
+            can_save: true,
         });
         ui.reasons.insert("perm-banner".into(), TextEdit::new(""));
     }

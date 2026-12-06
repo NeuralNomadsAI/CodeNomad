@@ -5,11 +5,13 @@ import { z } from "zod"
 import type { WorkspaceManager } from "../../workspaces/manager"
 import type { ServiceConnection } from "../../workspaces/opencode-service"
 import { readLocationRef, sameLocation } from "../../opencode/compatibility/location"
+import { runtimeIdentity } from "../../opencode/compatibility/runtime"
 import { assertOrdinaryMissionScheduleSession, MissionScheduleInputError } from "../mission-schedule-input-guard"
 import {
   automationIdSchema,
   projectSessionAutomation,
   type SessionAutomation,
+  type SessionAutomationAction,
   type SessionAutomationMutationResponse,
   type SessionAutomationsResponse,
 } from "../../opencode/automation-contract"
@@ -21,6 +23,7 @@ export interface SessionAutomationsRouteDeps {
 const sessionIdSchema = z.string().min(4).max(512).regex(/^ses[A-Za-z0-9_-]*$/)
 const READ_TIMEOUT_MS = 8_000
 const MUTATION_TIMEOUT_MS = 10_000
+const RUN_TIMEOUT_MS = 30_000
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 async function readBoundedJson(response: Response, connection: ServiceConnection): Promise<unknown> {
@@ -207,7 +210,8 @@ export function registerSessionAutomationsRoutes(app: FastifyInstance, deps: Ses
         automations.push(projected.automation)
       }
       await owned.revalidate()
-      return { status: "ok", automations } satisfies SessionAutomationsResponse
+      const canRunNow = Boolean(runtimeIdentity(owned.connection.endpoint)?.contract?.automationRun)
+      return { status: "ok", automations, ...(canRunNow ? { canRunNow: true } : {}) } satisfies SessionAutomationsResponse
     } catch (error) {
       if (error instanceof MissionScheduleInputError && error.statusCode === 403) {
         return reply.code(403).send({ error: error.message })
@@ -222,7 +226,7 @@ export function registerSessionAutomationsRoutes(app: FastifyInstance, deps: Ses
     workspaceId: string,
     rawSessionId: string,
     rawAutomationId: string,
-    action: "pause" | "resume" | "delete",
+    action: SessionAutomationAction,
     reply: FastifyReply,
   ) => {
     reply.header("cache-control", "no-store")
@@ -236,7 +240,7 @@ export function registerSessionAutomationsRoutes(app: FastifyInstance, deps: Ses
     const abort = () => { if (!reply.raw.writableEnded) controller.abort() }
     reply.raw.once("close", abort)
     try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(MUTATION_TIMEOUT_MS)])
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(action === "run" ? RUN_TIMEOUT_MS : MUTATION_TIMEOUT_MS)])
       const owned = await resolveOwnedSession(deps.workspaceManager, workspaceId, sessionID, signal)
       if (owned.kind === "forbidden") return reply.code(403).send({ status: "error", error: owned.message ?? "Session does not belong to workspace" } satisfies SessionAutomationMutationResponse)
       if (owned.kind === "not-found") return reply.code(404).send({ status: "error", error: "Session not found" } satisfies SessionAutomationMutationResponse)
@@ -319,6 +323,11 @@ export function registerSessionAutomationsRoutes(app: FastifyInstance, deps: Ses
   app.post<{ Params: { id: string; sessionId: string; automationId: string } }>(
     "/api/workspaces/:id/sessions/:sessionId/automations/:automationId/resume",
     async (request, reply) => mutate(request.params.id, request.params.sessionId, request.params.automationId, "resume", reply),
+  )
+
+  app.post<{ Params: { id: string; sessionId: string; automationId: string } }>(
+    "/api/workspaces/:id/sessions/:sessionId/automations/:automationId/run",
+    async (request, reply) => mutate(request.params.id, request.params.sessionId, request.params.automationId, "run", reply),
   )
 
   app.delete<{ Params: { id: string; sessionId: string; automationId: string } }>(
