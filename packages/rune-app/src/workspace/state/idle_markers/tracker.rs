@@ -104,6 +104,11 @@ impl Tracker {
         self.active_hydration_needed = false;
         self.active_retry_after = None;
         self.active_retry_backoff = 0.0;
+        self.pending_hydration = None;
+        self.pending_hydration_workspace = None;
+        self.pending_hydration_needed = false;
+        self.pending_retry_after = None;
+        self.pending_retry_backoff = 0.0;
         self.bound_working = None;
         self.last_visible = false;
         self.reconciled_agent_instance = 0;

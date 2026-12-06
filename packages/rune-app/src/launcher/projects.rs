@@ -139,6 +139,63 @@ pub fn open_temporary_folder(
     true
 }
 
+pub(crate) fn matches_saved_backend(l: &Launcher, saved: &crate::workspace::Workspace) -> bool {
+    let local = l.local_connection();
+    if let Some(selected) = &l.saved_server {
+        saved.backend_id.as_deref() == Some(&selected.profile.id)
+            && saved.server_id.is_some()
+            && saved.server_id == l.server_id
+    } else if local {
+        saved.backend_id.is_none()
+    } else {
+        saved.backend_id.as_deref()
+            == Some(if cfg!(target_arch = "wasm32") {
+                "web"
+            } else {
+                "external"
+            })
+            && saved.server_id.is_some()
+            && saved.server_id == l.server_id
+    }
+}
+
+async fn bind_saved_session(
+    backend: &crate::backend::Backend,
+    project: &Project,
+    saved: &crate::workspace::Workspace,
+) -> crate::history::Result<Restored> {
+    let mut bound = Restored::Empty;
+    for id in saved
+        .active_session_id
+        .iter()
+        .chain(&saved.view.restore_parent_session)
+    {
+        let fence = super::sessions::placement_fence(backend, project, id);
+        match backend.bind_history_selection(project, id, false).await {
+            Ok((session_backend, session, slug, stamp)) => {
+                bound = Restored::Bound(
+                    session_backend,
+                    session.title,
+                    slug,
+                    fence.map(|fence| (fence, stamp)),
+                );
+                break;
+            }
+            Err(err) if err.is::<SessionMissing>() => {
+                if matches!(bound, Restored::Empty) {
+                    bound = Restored::Missing(
+                        id.clone(),
+                        err.downcast_ref::<SessionMissing>()
+                            .is_some_and(|reason| reason.is_deleted()),
+                    );
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(bound)
+}
+
 pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     let intent = s
         .workspace
@@ -157,24 +214,7 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     if l.server_id.is_none() && backend.client.needs_capability_recheck() {
         return;
     }
-    let local = l.local_connection();
-    let identity = if let Some(selected) = &l.saved_server {
-        saved.backend_id.as_deref() == Some(&selected.profile.id)
-            && saved.server_id.is_some()
-            && saved.server_id == l.server_id
-    } else if local {
-        saved.backend_id.is_none()
-    } else {
-        saved.backend_id.as_deref()
-            == Some(if cfg!(target_arch = "wasm32") {
-                "web"
-            } else {
-                "external"
-            })
-            && saved.server_id.is_some()
-            && saved.server_id == l.server_id
-    };
-    if !identity {
+    if !matches_saved_backend(l, &saved) {
         l.error = Some("rune.restore_error");
         return;
     }
@@ -188,39 +228,38 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     l.job("rune.restore_error", async move {
         let opening = pending.create(&saved.folder).await?;
         let rows = backend.sessions(&opening.project, None).await?;
-        let mut bound = Restored::Empty;
-        for id in saved
-            .active_session_id
-            .iter()
-            .chain(&saved.view.restore_parent_session)
-        {
-            let fence = super::sessions::placement_fence(&backend, &opening.project, id);
-            match backend
-                .bind_history_selection(&opening.project, id, false)
-                .await
-            {
-                Ok((session_backend, session, slug, stamp)) => {
-                    bound = Restored::Bound(
-                        session_backend,
-                        session.title,
-                        slug,
-                        fence.map(|fence| (fence, stamp)),
-                    );
-                    break;
-                }
-                Err(err) if err.is::<SessionMissing>() => {
-                    if matches!(bound, Restored::Empty) {
-                        bound = Restored::Missing(
-                            id.clone(),
-                            err.downcast_ref::<SessionMissing>()
-                                .is_some_and(|reason| reason.is_deleted()),
-                        );
-                    }
-                }
-                Err(err) => return Err(err),
-            }
-        }
+        let bound = bind_saved_session(&backend, &opening.project, &saved).await?;
         Ok(Reply::Opened(opening, rows, bound))
+    });
+    l.pending_restore_intent = Some(intent);
+}
+
+pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::workspace::Workspace) {
+    let intent = s
+        .workspace
+        .as_ref()
+        .map(|ui| ui.active_key().to_string())
+        .unwrap_or_else(|| "launcher".into());
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if l.pending {
+        return;
+    }
+    let Some(backend) = l.connection.clone() else {
+        return;
+    };
+    if l.server_id.is_none() && backend.client.needs_capability_recheck() {
+        return;
+    }
+    if !matches_saved_backend(l, &saved) {
+        l.error = Some("rune.restore_error");
+        return;
+    }
+    l.job("rune.restore_error", async move {
+        let rows = backend.sessions(&project, None).await?;
+        let bound = bind_saved_session(&backend, &project, &saved).await?;
+        Ok(Reply::RestoredProject(project, rows, bound))
     });
     l.pending_restore_intent = Some(intent);
 }

@@ -90,8 +90,6 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                             .status()
                             .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
                     }
-                } else if entry.project.is_none() && matches!(entry.saved, Tab::Workspace(_)) {
-                    Some(rune_theme_codenomad::tabs::Status::Unavailable)
                 } else {
                     fallback_status(entry, ui.clock, keep_unseen)
                 },

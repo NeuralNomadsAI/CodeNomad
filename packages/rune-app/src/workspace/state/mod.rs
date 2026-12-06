@@ -11,6 +11,9 @@ pub(crate) use tabs::{
     open_sidecar_in_tab, open_sidecar_tab, server_browse_slot, sidecar_tab_active,
 };
 
+mod background_restore;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod background_restore_tests;
 mod blank_cleanup;
 mod cleanup;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
@@ -76,8 +79,8 @@ pub use lifecycle::{
     schedule_catalogue_refresh, unselect_missing, unselect_session,
 };
 pub(crate) use lifecycle::{
-    active_workspace, cancel_saved_server_restore, contains_project, renew_connection,
-    resume_saved_server, waiting_saved_server,
+    active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
+    contains_project, renew_connection, resume_saved_server, waiting_saved_server,
 };
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
@@ -153,6 +156,9 @@ pub(super) struct Entry {
     closing_deferred: bool,
     live_drafts: std::collections::BTreeMap<String, drafts::LiveDraft>,
     unmarked_by_registry: bool,
+    background_only: bool,
+    background_restore: Option<background_restore::InFlight>,
+    background_restore_attempted: Option<u64>,
 }
 impl Entry {
     pub(in crate::workspace) fn key_str(&self) -> &str {
@@ -664,6 +670,9 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         closing_deferred: false,
         live_drafts: Default::default(),
         unmarked_by_registry: false,
+        background_only: false,
+        background_restore: None,
+        background_restore_attempted: None,
     }
 }
 

@@ -1,6 +1,7 @@
 use super::super::{State, Tab, Tx, Ui};
 use super::hints::{
     apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration, spawn_parent_lookup,
+    spawn_pending_hydration,
 };
 use super::{
     ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS, ACTIVE_HYDRATION_MAX_BACKOFF_SECS, ActiveContinuation,
@@ -285,6 +286,120 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                     tracker.active_hydration = Some(spawn_active_hydration(
                         s, backend, project, generation, after, started_at,
                     ));
+                }
+            }
+        }
+
+        // Drain and launch workspace-wide pending question/permission hydration for opened tabs
+        // without a live `agent::Ui` (background-restored inactive tabs and launcher-only tabs).
+        let has_agent = if is_active {
+            s.agent.is_some()
+        } else {
+            ui.entries[index]
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.agent().is_some())
+        };
+        if has_agent {
+            let tracker = &mut ui.entries[index].idle_markers;
+            tracker.pending_hydration = None;
+            tracker.pending_hydration_needed = false;
+            tracker.pending_retry_after = None;
+            tracker.pending_retry_backoff = 0.0;
+            if let Some(project) = entry_project.as_ref() {
+                tracker.pending_hydration_workspace = Some(project.id.clone());
+            }
+        } else {
+            if let Some(hydration) = ui.entries[index].idle_markers.pending_hydration.take() {
+                let tracker = &mut ui.entries[index].idle_markers;
+                let still_current = entry_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == hydration.workspace_id)
+                    && tracker.watch_generation == hydration.generation;
+                match hydration.reply.try_recv() {
+                    Ok(snapshot) => {
+                        if still_current {
+                            changed |= tracker.apply_pending_snapshot(
+                                &snapshot,
+                                hydration.started_at,
+                                now,
+                                keep_unseen,
+                            );
+                            tracker.pending_hydration_workspace = Some(hydration.workspace_id);
+                            let complete = snapshot.global_complete
+                                && (snapshot.external_permissions_complete
+                                    || !snapshot.external_permissions_known);
+                            if complete {
+                                tracker.pending_hydration_needed = false;
+                                tracker.pending_retry_after = None;
+                                tracker.pending_retry_backoff = 0.0;
+                            } else {
+                                tracker.pending_hydration_needed = true;
+                                let next_backoff = if tracker.pending_retry_backoff <= 0.0 {
+                                    ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                                } else {
+                                    (tracker.pending_retry_backoff * 2.0)
+                                        .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                                };
+                                tracker.pending_retry_backoff = next_backoff;
+                                let retry_at = now + next_backoff;
+                                tracker.pending_retry_after = Some(retry_at);
+                                tx.wake_at(retry_at);
+                            }
+                        }
+                    }
+                    Err(TryRecvError::Closed) => {
+                        if still_current {
+                            tracker.pending_hydration_needed = true;
+                            let next_backoff = if tracker.pending_retry_backoff <= 0.0 {
+                                ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                            } else {
+                                (tracker.pending_retry_backoff * 2.0)
+                                    .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                            };
+                            tracker.pending_retry_backoff = next_backoff;
+                            let retry_at = now + next_backoff;
+                            tracker.pending_retry_after = Some(retry_at);
+                            tx.wake_at(retry_at);
+                        }
+                    }
+                    Err(TryRecvError::Empty) => {
+                        if still_current {
+                            tracker.pending_hydration = Some(hydration);
+                        }
+                    }
+                }
+            }
+            if !auth_required
+                && let (Some(backend), Some(project)) =
+                    (entry_backend.clone(), entry_project.clone())
+            {
+                let tracker = &mut ui.entries[index].idle_markers;
+                if tracker.pending_hydration_workspace.as_deref() != Some(project.id.as_str()) {
+                    tracker.pending_hydration_workspace = Some(project.id.clone());
+                    tracker.pending_hydration_needed = true;
+                    tracker.pending_retry_after = None;
+                    tracker.pending_retry_backoff = 0.0;
+                }
+                if tracker.pending_hydration.is_none() && tracker.pending_hydration_needed {
+                    let launch = if let Some(retry_at) = tracker.pending_retry_after {
+                        if now < retry_at {
+                            tx.wake_at(retry_at);
+                            false
+                        } else {
+                            tracker.pending_retry_after = None;
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    if launch {
+                        let generation = tracker.watch_generation;
+                        let started_at = codenomad_client::stream::pending_observation();
+                        tracker.pending_hydration = Some(spawn_pending_hydration(
+                            s, backend, project, generation, started_at,
+                        ));
+                    }
                 }
             }
         }

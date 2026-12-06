@@ -57,6 +57,7 @@ use crate::{
     history::Result,
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
+pub(crate) use connection::watch_catalogue;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use connection::{
     ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
@@ -75,8 +76,8 @@ use poll::apply_connected;
 pub(crate) use poll::apply_connected_for_test;
 pub use poll::poll;
 pub(crate) use poll::session_loaded;
-pub(crate) use projects::set_project;
 pub use projects::{choose_project, open, open_temporary_folder, restore};
+pub(crate) use projects::{matches_saved_backend, restore_opened, set_project};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use reopen::reopen;
 use rune::{Tx, edit::TextEdit};
@@ -247,6 +248,7 @@ enum Reply {
     },
     AuthenticationExpired(Backend),
     Opened(crate::workspace::opening::Opening, Sessions, Restored),
+    RestoredProject(Project, Sessions, Restored),
     Listed(String, Sessions, Option<String>),
     Created(
         Backend,

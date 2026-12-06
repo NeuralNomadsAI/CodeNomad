@@ -143,7 +143,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return changed;
     };
-    let protected_ids = if matches!(result, Ok(Reply::Opened(..) | Reply::Listed(..))) {
+    let protected_ids = if matches!(
+        result,
+        Ok(Reply::Opened(..) | Reply::RestoredProject(..) | Reply::Listed(..))
+    ) {
         protected_session_ids(s)
     } else {
         HashSet::new()
