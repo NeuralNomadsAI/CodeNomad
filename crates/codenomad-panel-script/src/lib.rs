@@ -18,11 +18,12 @@ pub enum Permission {
     ImagesConversation,
     OpenCodeAgents,
     PanelPreferences,
+    RepositoryWorkItemsRead,
     IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 8] = [
+    pub const ALL: [Permission; 9] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -30,6 +31,7 @@ impl Permission {
         Permission::ImagesConversation,
         Permission::OpenCodeAgents,
         Permission::PanelPreferences,
+        Permission::RepositoryWorkItemsRead,
         Permission::IntegrationViewport,
     ];
 
@@ -42,6 +44,7 @@ impl Permission {
             Permission::ImagesConversation => "images.conversation",
             Permission::OpenCodeAgents => "opencode.agents",
             Permission::PanelPreferences => "panel.preferences",
+            Permission::RepositoryWorkItemsRead => "repository.workItems.read",
             Permission::IntegrationViewport => "integration.viewport",
         }
     }
@@ -62,13 +65,15 @@ pub enum Method {
     ConversationStartNew,
     PreferencesGet,
     PreferencesSet,
+    WorkItemsList,
+    WorkItemsOpen,
     ViewportState,
     ViewportFrame,
     ViewportInput,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 11] = [
+const METHODS: [(Permission, &str, &str, Method); 13] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -116,6 +121,18 @@ const METHODS: [(Permission, &str, &str, Method); 11] = [
         "preferences",
         "set",
         Method::PreferencesSet,
+    ),
+    (
+        Permission::RepositoryWorkItemsRead,
+        "workItems",
+        "list",
+        Method::WorkItemsList,
+    ),
+    (
+        Permission::RepositoryWorkItemsRead,
+        "workItems",
+        "open",
+        Method::WorkItemsOpen,
     ),
     (
         Permission::IntegrationViewport,
@@ -923,7 +940,7 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images preferences viewport"
+            "composer conversation images preferences viewport workItems"
         );
     }
 

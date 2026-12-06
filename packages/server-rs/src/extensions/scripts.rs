@@ -42,7 +42,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
-const PERMISSIONS: [&str; 8] = [
+const PERMISSIONS: [&str; 9] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -50,6 +50,7 @@ const PERMISSIONS: [&str; 8] = [
     "images.conversation",
     AGENTS,
     "panel.preferences",
+    "repository.workItems.read",
     "integration.viewport",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
@@ -495,6 +496,7 @@ fn permission(method: &str) -> Option<&'static str> {
         "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
         "composer.references" => "composer.prefill",
         "preferences.get" | "preferences.set" => "panel.preferences",
+        "workItems.list" | "workItems.open" => "repository.workItems.read",
         "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
         _ => return None,
     })
@@ -572,6 +574,12 @@ async fn call(
                     .await
                     .map_err(|_| UNAVAILABLE)??
             }
+            "workItems.list" | "workItems.open" => tokio::time::timeout_at(
+                deadline,
+                work_items(&app, &workspace, &endpoint, session, p.method == "workItems.open", p.input),
+            )
+            .await
+            .map_err(|_| UNAVAILABLE)??,
             // The paths a prefill cites its images by: each target is checked again by the
             // plugin, and one it refuses leaves `null`.
             "composer.references" => {
@@ -646,6 +654,47 @@ async fn call(
         _ = principal.0.cancelled() => crate::auth::unauthorized().into_response(),
         result = work => response(result),
     }
+}
+
+async fn work_items(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<opencode::Endpoint>,
+    session: Option<&str>,
+    open: bool,
+    input: Value,
+) -> Result<Value, Failure> {
+    use crate::worktrees::{fence, ownership};
+    const FOREIGN: Failure = (Status::FORBIDDEN, "forbidden");
+    let directory = || async {
+        match session {
+            Some(id) => opencode::session_location_at(app, endpoint, id).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN),
+            None => Ok(workspace.path.to_string_lossy().into_owned()),
+        }
+    };
+    opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
+    let location = directory().await?;
+    let owned =
+        ownership::resolve_checked(app, workspace, &location, true).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN)?;
+    let id = fence::identity(&owned.checkout);
+    let _hold = fence::enter(std::slice::from_ref(&id)).ok_or(CONFLICT)?;
+    let path = std::path::Path::new(&owned.directory);
+    let answer = if open {
+        crate::git::work_items::open(path, input).await
+    } else {
+        crate::git::work_items::list(path, input).await
+    }
+    .ok_or(INVALID)?;
+    if directory().await? != location
+        || !ownership::resolve_checked(app, workspace, &location, true)
+            .await
+            .map_err(|_| UNAVAILABLE)?
+            .is_some_and(|latest| latest.directory == owned.directory && fence::identity(&latest.checkout) == id)
+    {
+        return Err(CONFLICT);
+    }
+    opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
+    Ok(answer)
 }
 
 async fn images_status(

@@ -41,6 +41,8 @@ impl Services for StandIn {
             Method::ConversationStartNew => "conversation.startNew",
             Method::PreferencesGet => "preferences.get",
             Method::PreferencesSet => "preferences.set",
+            Method::WorkItemsList => "workItems.list",
+            Method::WorkItemsOpen => "workItems.open",
             Method::ViewportState => "viewport.state",
             Method::ViewportFrame => "viewport.frame",
             Method::ViewportInput => "viewport.input",
