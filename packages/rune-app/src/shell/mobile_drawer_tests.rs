@@ -241,7 +241,7 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
     );
     assert_ne!(
         focused_key(&rt).as_deref(),
-        Some("right-panel-tab-1"),
+        Some("right-panel-tab-files"),
         "Shift+Tab must land on the last focusable Files control, not stop on the tab header"
     );
 
@@ -269,7 +269,7 @@ fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
             focused_key(&rt)
         );
         match focused_key(&rt).as_deref() {
-            Some("right-panel-tab-1") => reached_tab = true,
+            Some("right-panel-tab-files") => reached_tab = true,
             Some("git-worktree-trigger") => reached_worktree = true,
             Some("sessions-panel-toggle") => {
                 wrapped = true;

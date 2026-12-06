@@ -204,10 +204,10 @@ pub(super) fn run() {
         );
     });
     step(&mut rt, &path, "files", |rt| {
-        if rt.find("right-panel-tab-1").is_none() {
+        if rt.find("right-panel-tab-files").is_none() {
             tap(rt, "right-panel-toggle");
         }
-        tap(rt, "right-panel-tab-1");
+        tap(rt, "right-panel-tab-files");
         ui(rt, "workspace file", |rt| a11y(rt, "file-row-journey.txt"));
         let (x, y) = rt.find("file-row-journey.txt").unwrap();
         rt.pointer_move(x, y);

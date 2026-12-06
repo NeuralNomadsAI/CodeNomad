@@ -1,7 +1,10 @@
 use super::*;
-use crate::{action_menu, icons::MORE_HORIZONTAL as MORE, kit};
-use rune::{Color, El};
-use rune_kit::{Button, ButtonVariant};
+use crate::{
+    action_menu,
+    icon_button::{IconButton, IconButtonTemplate},
+    icons::MORE_HORIZONTAL as MORE,
+};
+use rune::El;
 
 fn button<S: 'static>(
     state: &State,
@@ -12,90 +15,44 @@ fn button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
     let hover = state.hovered.as_deref() == Some(key.as_str()) && !item.disabled;
     let focus =
         state.focused.as_deref() == Some(key.as_str()) && state.focus_visible && !item.disabled;
-    let is_toggle = item.checked.is_some();
     let active = item.checked == Some(true) && !item.disabled;
-    let (bg, hover_bg, press_bg, rest_ink, lit_ink) = if active {
-        let (active_bg, active_hover) = t.icon_toggle_active_fills();
-        (
-            active_bg,
-            active_hover,
-            active_hover,
-            k.c.icon_base,
-            k.c.icon_base,
-        )
-    } else if is_toggle {
-        (
-            Color::TRANSPARENT,
-            k.c.hover,
-            k.c.pressed,
-            k.c.icon_muted,
-            k.c.icon_accent,
-        )
-    } else {
-        (
-            Color::TRANSPARENT,
-            k.c.hover,
-            k.c.pressed,
-            k.c.icon_muted,
-            k.c.icon_base,
-        )
-    };
-    let ink = if active || hover || focus {
-        lit_ink
-    } else {
-        rest_ink
-    };
+    let template = IconButtonTemplate::from_active(item.checked);
     let alpha = if active || hover || focus {
         1.0
     } else {
         t.metric("fileRowAction", "opacity").px()
     };
     let disabled = item.disabled;
-    let glyph = item.icon.clone();
+    let glyph = item.icon.clone().map_or_else(rune::el, |glyph| {
+        glyph().size(
+            t.metric("fileRowActionGlyph", "width").px(),
+            t.metric("fileRowActionGlyph", "height").px(),
+        )
+    });
     let label = item.label.clone();
-    let mut e = Button::new(&label)
-        .variant(ButtonVariant::Ghost)
-        .label_with(move |_, _| {
-            glyph.map_or_else(rune::el, |glyph| {
-                let icon_el = glyph()
-                    .size(
-                        t.metric("fileRowActionGlyph", "width").px(),
-                        t.metric("fileRowActionGlyph", "height").px(),
-                    )
-                    .color(ink);
-                if disabled {
-                    icon_el
-                } else {
-                    icon_el.group_color(lit_ink)
-                }
-            })
-        })
-        .build(&k)
-        .disabled(disabled)
+    let mut builder = IconButton::with_template(&MORE, &label, template)
+        .custom_glyph(glyph)
         .key(&key)
         .help(&label)
-        .size(
+        .dimensions(
             t.metric("fileRowAction", "minWidth").px(),
             t.metric("fileRowAction", "minHeight").px(),
         )
-        .padding(t.metric("fileRowAction", "paddingLeft").px())
-        .gap(0.0)
         .radius(0.0)
-        .fill(bg)
-        .hover(if disabled {
-            Color::TRANSPARENT
-        } else {
-            hover_bg
-        })
-        .press(if disabled {
-            Color::TRANSPARENT
-        } else {
-            press_bg
-        })
+        .disabled(disabled)
+        .disabled_opacity(alpha)
+        .no_focus_ring()
+        .activate_on_space(false);
+    if !disabled {
+        let action = item.on_select.clone();
+        builder = builder.on_press_tx(move |s, tx| action(s, tx));
+    }
+    let mut e = builder
+        .build()
+        .padding(t.metric("fileRowAction", "paddingLeft").px())
         .opacity(alpha)
         .motion(rune::Spring::NONE)
         .focus_ring(
@@ -103,25 +60,7 @@ fn button<S: 'static>(
             t.metric("fileRowActionFocus", "outlineOffset").px(),
             t.color("accent-primary"),
         );
-    if let Some(on) = item.checked {
-        e = e.checked(on)
-    }
     if !disabled {
-        let action = item.on_select.clone();
-        let enter = action.clone();
-        e = e
-            .hover_group_pointer()
-            .press_color(lit_ink)
-            .on_press_tx(move |s, tx| action(s, tx))
-            .on_key(move |s: &mut S, event, tx| {
-                if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    enter(s, tx);
-                }
-                true
-            });
         let owner = owner.to_owned();
         e = e.on_hover_change(move |s, inside, _| {
             if let Some(state) = at(s, &owner) {

@@ -100,6 +100,7 @@ pub struct IconButton<S: 'static> {
     radius: Option<f32>,
     disabled: bool,
     disabled_opacity: f32,
+    force_hovered: bool,
     focusable_when_disabled: bool,
     mirror_in_rtl: bool,
     activate_on_space: bool,
@@ -147,6 +148,7 @@ impl<S: 'static> IconButton<S> {
             radius: None,
             disabled: false,
             disabled_opacity: 0.5,
+            force_hovered: false,
             focusable_when_disabled: false,
             mirror_in_rtl: false,
             activate_on_space: true,
@@ -228,6 +230,11 @@ impl<S: 'static> IconButton<S> {
 
     pub fn disabled_opacity(mut self, opacity: f32) -> Self {
         self.disabled_opacity = opacity;
+        self
+    }
+
+    pub(crate) fn force_hovered(mut self, hovered: bool) -> Self {
+        self.force_hovered = hovered;
         self
     }
 
@@ -351,6 +358,12 @@ impl<S: 'static> IconButton<S> {
                     k.c.danger.fg,
                 ),
             }
+        };
+
+        let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
+            (hover_fill, lit_ink)
+        } else {
+            (rest_fill, rest_ink)
         };
 
         let mut glyph_el = match self.custom_glyph {

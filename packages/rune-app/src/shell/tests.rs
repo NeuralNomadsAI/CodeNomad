@@ -30,9 +30,9 @@ fn right_panel_selects_files_and_restores_its_focus_on_shrink() {
     crate::workspace::opened(&mut state, &project);
     let mut rt = Runtime::new(state, english, (1400.0, 900.0), Env::new(false, 1.0));
     settle(&mut rt);
-    click(&mut rt, "right-panel-tab-1");
+    click(&mut rt, "right-panel-tab-files");
     assert!(crate::workspace::files_tab(&rt.state));
-    rt.update(|_, tx| tx.focus("right-panel-tab-1", true));
+    rt.update(|_, tx| tx.focus("right-panel-tab-files", true));
     settle(&mut rt);
     rt.set_viewport((580.0, 900.0), 1.0);
     settle(&mut rt);
@@ -44,9 +44,9 @@ fn right_panel_selects_files_and_restores_its_focus_on_shrink() {
     );
     rt.set_viewport((1400.0, 900.0), 1.0);
     settle(&mut rt);
-    assert!(rt.find("right-panel-tab-1").is_some());
+    assert!(rt.find("right-panel-tab-files").is_some());
     assert!(crate::workspace::files_tab(&rt.state));
-    click(&mut rt, "right-panel-tab-0");
+    click(&mut rt, "right-panel-tab-status");
     assert!(!crate::workspace::files_tab(&rt.state));
 }
 
@@ -397,7 +397,7 @@ fn keyboard_focus_wraps_at_the_visible_floating_drawer_edges() {
     };
     for (toggle, last) in [
         ("sessions-panel-toggle", "session-session"),
-        ("right-panel-toggle", "right-panel-tab-0"),
+        ("right-panel-toggle", "right-panel-tab-status"),
     ] {
         if !rt
             .state

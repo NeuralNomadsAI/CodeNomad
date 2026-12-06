@@ -62,7 +62,7 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
             }
         };
         settle_shell(&mut rt);
-        click(&mut rt, "right-panel-tab-1");
+        click(&mut rt, "right-panel-tab-files");
         settle_shell(&mut rt);
         assert!(
             rt.elements()
@@ -320,7 +320,7 @@ fn local_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_
             });
             rt.frame(0.025);
         }
-        click(&mut rt, "right-panel-tab-1");
+        click(&mut rt, "right-panel-tab-files");
         for _ in 0..10 {
             rt.update(|s, tx| {
                 crate::shell::sync(s);

@@ -341,7 +341,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             state: &s.status_services.customize.tab_strip,
             state_mut: |s: &mut State| &mut s.status_services.customize.tab_strip,
             ids: &tab_id_refs,
-            can_reorder: true,
+            can_reorder: !touch,
             on_move: std::rc::Rc::new(move |s: &mut State, from, target, after, tx: &mut Tx| {
                 if !s.current_scope(&scope_move) {
                     return;

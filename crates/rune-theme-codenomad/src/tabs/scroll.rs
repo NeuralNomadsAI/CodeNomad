@@ -28,6 +28,8 @@ pub struct DragPreview {
     pub tab_id: String,
     /// Insertion boundary in `0..=tab_count`; `None` when pointing at a no-op slot.
     pub drop_slot: Option<usize>,
+    /// Clamped local X offset inside the tab bar for placing the out-of-flow drop indicator.
+    pub drop_indicator_left: Option<f32>,
     /// Pointer horizontal position in window coordinates.
     pub pointer_x: f32,
     /// Pointer offset from the dragged tab's leading edge captured on pointer down.
@@ -52,6 +54,7 @@ struct ActiveDrag {
     tab_id: String,
     activated: bool,
     drop_slot: Option<usize>,
+    drop_indicator_left: Option<f32>,
     grab_offset_x: f32,
     pointer_x: f32,
     tab_width: f32,
@@ -169,6 +172,7 @@ impl TabStripState {
         active.activated.then(|| DragPreview {
             tab_id: active.tab_id.clone(),
             drop_slot: active.drop_slot,
+            drop_indicator_left: active.drop_indicator_left,
             pointer_x: active.pointer_x,
             grab_offset_x: active.grab_offset_x,
             tab_width: active.tab_width,
@@ -325,6 +329,7 @@ impl TabStripState {
                     tab_id: tab_id.to_owned(),
                     activated: false,
                     drop_slot: None,
+                    drop_indicator_left: None,
                     grab_offset_x,
                     pointer_x: point[0],
                     tab_width,
@@ -385,6 +390,7 @@ impl TabStripState {
                 }
 
                 let prev_slot = active.drop_slot;
+                let prev_indicator = active.drop_indicator_left;
                 let prev_x = active.pointer_x;
                 active.pointer_x = point[0];
                 active.drop_slot = if in_zone {
@@ -392,8 +398,14 @@ impl TabStripState {
                 } else {
                     None
                 };
+                active.drop_indicator_left = active
+                    .drop_slot
+                    .and_then(|slot| self.compute_drop_indicator_left(slot, tab_ids, rtl));
                 let moved = (active.pointer_x - prev_x).abs() > 0.5;
-                let changed = !was_active || active.drop_slot != prev_slot || moved;
+                let changed = !was_active
+                    || active.drop_slot != prev_slot
+                    || active.drop_indicator_left != prev_indicator
+                    || moved;
                 self.drag = Some(active);
                 if changed {
                     tx.instant();
@@ -475,18 +487,58 @@ impl TabStripState {
     }
 
     fn in_drop_zone(&self, [px, py]: [f32; 2]) -> bool {
-        let bar = self.bar_rect.get();
-        let rect = if bar[2] > 0.0 && bar[3] > 0.0 {
-            bar
+        let vp = self.viewport_rect.get();
+        let rect = if vp[2] > 0.0 && vp[3] > 0.0 {
+            vp
         } else {
-            self.viewport_rect.get()
+            self.bar_rect.get()
         };
         rect[2] > 0.0
             && rect[3] > 0.0
-            && px >= rect[0] - 4.0
-            && px <= rect[0] + rect[2] + 4.0
+            && px >= rect[0]
+            && px < rect[0] + rect[2]
             && py >= rect[1]
             && py < rect[1] + rect[3]
+    }
+
+    fn compute_drop_indicator_left(
+        &self,
+        slot: usize,
+        tab_ids: &[String],
+        rtl: bool,
+    ) -> Option<f32> {
+        let rects = self.tab_rects.borrow();
+        let boundary = if slot < tab_ids.len() {
+            if let Some(r) = rects
+                .get(&tab_ids[slot])
+                .map(DrawnRect::get)
+                .filter(|r| r[2] > 0.0)
+            {
+                if rtl { r[0] + r[2] } else { r[0] }
+            } else if slot > 0 {
+                let prev = rects
+                    .get(&tab_ids[slot - 1])
+                    .map(DrawnRect::get)
+                    .filter(|r| r[2] > 0.0)?;
+                if rtl { prev[0] } else { prev[0] + prev[2] }
+            } else {
+                return None;
+            }
+        } else {
+            let last = rects
+                .get(tab_ids.last()?)
+                .map(DrawnRect::get)
+                .filter(|r| r[2] > 0.0)?;
+            if rtl { last[0] } else { last[0] + last[2] }
+        };
+        let bar = self.bar_rect.get();
+        let vp = self.viewport_rect.get();
+        let host = if bar[2] > 0.0 { bar } else { vp };
+        let clip = if vp[2] > 0.0 { vp } else { host };
+        let min_x = clip[0];
+        let max_x = (clip[0] + clip[2] - DROP_INDICATOR_WIDTH).max(min_x);
+        let win_x = (boundary - DROP_INDICATOR_WIDTH * 0.5).clamp(min_x, max_x);
+        Some(win_x - host[0])
     }
 }
 
@@ -509,10 +561,12 @@ pub(crate) fn overlay_scrollbar_style(dark: bool) -> rune_kit::ScrollBarStyle {
         .thumb_hover(k.c.border_strong.alpha(0.9))
 }
 
-pub(crate) fn drop_indicator(key: &'static str, height: f32) -> El {
+pub(crate) fn drop_indicator(key: &'static str, height: f32, left: f32) -> El {
     let t = tokens(layout::dark());
     rune::el()
         .key(key)
+        .pin(Some(left), None, None, Some(0.0))
+        .unmirrored()
         .w(DROP_INDICATOR_WIDTH)
         .h(height)
         .fill(t.color("accent-primary"))

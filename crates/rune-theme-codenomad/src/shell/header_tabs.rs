@@ -262,10 +262,8 @@ pub fn panel_tabs_interactive<S: 'static>(
     let pad_x = t.space(Space::Lg).px();
     let edge = t.color("tab-border");
     let hover = t.color("surface-hover-overlay");
-    let ring_offset = t.metric("tabFocus", "ringOffset").px();
     let ring_width = t.metric("tabFocus", "ringWidth").px();
     let ring_color = t.color("accent-primary");
-    let ring_offset_color = t.color("surface-secondary");
     let label_font = t.text(TextRole::Body);
     let tab_count = labels.len();
     let scroll_key = interaction
@@ -283,16 +281,9 @@ pub fn panel_tabs_interactive<S: 'static>(
     }
 
     let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
-    let drop_slot = drag_preview.as_ref().and_then(|p| p.drop_slot);
-    let mut items = Vec::with_capacity(tab_count + usize::from(drop_slot.is_some()));
+    let mut items = Vec::with_capacity(tab_count);
 
     for (index, &label) in labels.iter().enumerate() {
-        if drop_slot == Some(index) {
-            items.push(scroll::drop_indicator(
-                RIGHT_PANEL_TABS_DROP_INDICATOR_KEY,
-                height,
-            ));
-        }
         let active = index == chosen;
         let start_w = if index == 0 { start_edge } else { 0.0 };
         let background = t.color(if active {
@@ -307,15 +298,16 @@ pub fn panel_tabs_interactive<S: 'static>(
         });
         let activate_click = activate.clone();
         let activate_key = activate.clone();
-        let key = format!("right-panel-tab-{index}");
-        let press_key = key.clone();
         let tab_id = owned_ids[index].clone();
+        let key = format!("right-panel-tab-{tab_id}");
+        let press_key = key.clone();
         let click_tab_id = tab_id.clone();
+        let nav_ids = owned_ids.clone();
         let state_mut_click = interaction.as_ref().map(|ix| ix.state_mut);
         let state_mut_esc = interaction.as_ref().map(|ix| ix.state_mut);
         // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
         let mut tab = row()
-            .key(key.clone())
+            .key(key)
             .role("tab")
             .label(label)
             .focusable(true)
@@ -337,8 +329,7 @@ pub fn panel_tabs_interactive<S: 'static>(
                 edge,
             )
             .border_layout()
-            .no_focus_ring()
-            .focus_ring_for(key.clone(), ring_width, ring_offset, ring_color)
+            .focus_ring(ring_width, -ring_width, ring_color)
             .on_press_tx(move |s, tx| {
                 if let Some(state_mut) = state_mut_click
                     && (state_mut)(s).take_suppressed_press(&click_tab_id)
@@ -376,7 +367,7 @@ pub fn panel_tabs_interactive<S: 'static>(
                             (index + tab_count - 1) % tab_count
                         };
                         activate_key(s, target, tx);
-                        let target_key = format!("right-panel-tab-{target}");
+                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
                         tx.focus(target_key.clone(), true);
                         tx.scroll_into_view_in(scroll_key, target_key);
                         true
@@ -388,21 +379,22 @@ pub fn panel_tabs_interactive<S: 'static>(
                             (index + 1) % tab_count
                         };
                         activate_key(s, target, tx);
-                        let target_key = format!("right-panel-tab-{target}");
+                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
                         tx.focus(target_key.clone(), true);
                         tx.scroll_into_view_in(scroll_key, target_key);
                         true
                     }
                     rune::Key::Home if tab_count > 0 => {
                         activate_key(s, 0, tx);
-                        tx.focus("right-panel-tab-0", true);
-                        tx.scroll_into_view_in(scroll_key, "right-panel-tab-0");
+                        let target_key = format!("right-panel-tab-{}", nav_ids[0]);
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
                         true
                     }
                     rune::Key::End if tab_count > 0 => {
                         let last = tab_count - 1;
                         activate_key(s, last, tx);
-                        let target_key = format!("right-panel-tab-{last}");
+                        let target_key = format!("right-panel-tab-{}", nav_ids[last]);
                         tx.focus(target_key.clone(), true);
                         tx.scroll_into_view_in(scroll_key, target_key);
                         true
@@ -433,19 +425,13 @@ pub fn panel_tabs_interactive<S: 'static>(
                 });
             }
         }
-        items.push(
-            row()
-                .focus_ring_for(key, ring_offset, 0.0, ring_offset_color)
-                .child(tab),
-        );
-    }
-    if drop_slot == Some(tab_count) {
-        items.push(scroll::drop_indicator(
-            RIGHT_PANEL_TABS_DROP_INDICATOR_KEY,
-            height,
-        ));
+        items.push(tab);
     }
 
+    let drop_indicator = drag_preview
+        .as_ref()
+        .and_then(|preview| preview.drop_indicator_left)
+        .map(|left| scroll::drop_indicator(RIGHT_PANEL_TABS_DROP_INDICATOR_KEY, height, left));
     let drag_ghost = drag_preview.as_ref().and_then(|preview| {
         let idx = owned_ids.iter().position(|id| id == &preview.tab_id)?;
         let label = *labels.get(idx)?;
@@ -508,7 +494,7 @@ pub fn panel_tabs_interactive<S: 'static>(
     if let Some(rect) = bar_rect {
         host = host.drawn_rect_into(&rect);
     }
-    host.children(drag_ghost)
+    host.children(drop_indicator).children(drag_ghost)
 }
 
 pub fn right_panel_header(left: bool, right: bool, touch: bool, tabs: El) -> El {
@@ -901,13 +887,13 @@ mod tests {
         let t0 = rt
             .elements()
             .into_iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-tab-0"))
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
             .unwrap()
             .rect;
         let t2 = rt
             .elements()
             .into_iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-tab-2"))
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-missions"))
             .unwrap()
             .rect;
         let start = (t0[0] + t0[2] * 0.5, t0[1] + t0[3] * 0.5);
@@ -933,6 +919,12 @@ mod tests {
         }
         let ids: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, ["files", "missions", "status"]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
+            "focus must stay on the moved tab identity rather than position 0"
+        );
         assert!(
             !rt.elements()
                 .iter()

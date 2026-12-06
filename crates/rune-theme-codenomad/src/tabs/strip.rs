@@ -186,12 +186,8 @@ pub(super) fn strip_inner<S: 'static>(
         ix.state.retain_tabs(&id_refs);
     }
     let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
-    let drop_slot = drag_preview.as_ref().and_then(|p| p.drop_slot);
-    let mut items = Vec::with_capacity(tabs.len() + usize::from(drop_slot.is_some()));
+    let mut items = Vec::with_capacity(tabs.len());
     for (i, descriptor) in tabs.iter().enumerate() {
-        if drop_slot == Some(i) {
-            items.push(scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, height));
-        }
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
         let drag_wiring = interaction.as_ref().map(|ix| {
@@ -240,9 +236,6 @@ pub(super) fn strip_inner<S: 'static>(
             move |s, id, tx| select(s, id, tx),
             move |s, id, tx| close(s, id, tx),
         ));
-    }
-    if drop_slot == Some(tabs.len()) {
-        items.push(scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, height));
     }
     let active_index = tabs
         .iter()
@@ -353,6 +346,10 @@ pub(super) fn strip_inner<S: 'static>(
                     .children(actions),
             )
     };
+    let drop_indicator = drag_preview
+        .as_ref()
+        .and_then(|preview| preview.drop_indicator_left)
+        .map(|left| scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, strip_height, left));
     let drag_ghost = drag_preview.as_ref().and_then(|preview| {
         let tab = tabs.iter().find(|tab| tab.id == preview.tab_id)?;
         let glyph = (!tab.blank).then_some(if tab.temporary {
@@ -449,6 +446,7 @@ pub(super) fn strip_inner<S: 'static>(
         } else {
             actions_row.self_center()
         })
+        .children(drop_indicator)
         .children(drag_ghost)
         .locale_direction(locale)
 }

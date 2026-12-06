@@ -245,7 +245,28 @@ fn drag_reorder_moves_left_to_right_and_right_to_left_without_breaking_click_or_
     }
     assert_eq!(rt.state.order(), ["tab-0", "tab-1", "tab-2"]);
 
-    // 4. Pressing/dragging on close button c-tab-2 closes without triggering reorder.
+    // 4. Dragging over the trailing New Project button clears the indicator and does not reorder.
+    let before_new_drop: Vec<String> = rt.state.order().into_iter().map(str::to_owned).collect();
+    let new_pt = center(&rt, "project-tabs-new");
+    let first_pt = center(&rt, "t-tab-0");
+    rt.pointer_down(first_pt.0, first_pt.1);
+    rt.pointer_move(new_pt.0, new_pt.1);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !has_key(&rt, scroll::DROP_INDICATOR_KEY),
+        "drop indicator must clear when pointer moves onto the New Project button"
+    );
+    rt.pointer_up(new_pt.0, new_pt.1);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.order(),
+        before_new_drop,
+        "releasing on the New Project button must not reorder tabs"
+    );
+
+    // 5. Pressing/dragging on close button c-tab-2 closes without triggering reorder.
     let close_pt = center(&rt, "c-tab-2");
     tap(&mut rt, close_pt);
     assert_eq!(rt.state.closed, ["tab-2"]);
