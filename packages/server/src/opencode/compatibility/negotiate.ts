@@ -71,6 +71,7 @@ export async function negotiateRuntime(endpoint: Endpoint, fetcher: typeof fetch
   if (identity?.contract) {
     identity.contract.profile = "modern"
     identity.contract.reload = has("/api/location/reload", "post")
+    identity.contract.automationRun = has("/api/experimental/automation/{automationID}/run", "post")
   }
   return "modern"
 }

@@ -259,6 +259,7 @@ fn inactive_sessions_track_pending_permissions_forms_and_reconcile_with_agent() 
         diff: None,
         tool: None,
         supported: true,
+        can_save: true,
     });
     agent.forms.push(crate::agent_api::Form {
         id: "form-ext".into(),
@@ -357,6 +358,7 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
         diff: None,
         tool: None,
         supported: true,
+        can_save: true,
     });
     assert!(
         crate::workspace::cache::has_wake_lock_eligible_work(&state.phase, Some(&agent)),
@@ -451,6 +453,7 @@ fn older_http_read_cannot_remove_a_new_hint_or_resurrect_a_settled_permission() 
         diff: None,
         tool: None,
         supported: true,
+        can_save: true,
     });
     assert!(!tracker.reconcile_agent_pending(&agent, 4.0, true));
     assert_eq!(tracker.row_status("ses_other", 4.0, true), None);

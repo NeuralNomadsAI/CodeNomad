@@ -164,6 +164,7 @@ mod tests {
                 resources: vec![],
                 message: String::new(),
                 supported: true,
+                can_save: true,
                 tool: None,
                 diff: None,
             });

@@ -125,7 +125,7 @@ A goal belongs to its conversation: subsessions and forks start without one. Ope
 
 1. Create or manage scheduled or event-driven automations in a conversation with `/automation` (or through the agent's automation tools).
 2. While the conversation has automations, **Status** lists them above **Tokens** (below **Goal** when one is set): each row shows its state (**Active**, **Paused** or **Done**), name, next run or schedule, and run count. Completed automations stay folded under **Done (N)** until expanded.
-3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly.
+3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Run now** (for active timed automations when supported by OpenCode), **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly.
 
 Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
 

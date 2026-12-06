@@ -107,6 +107,10 @@ fn apply(row: &mut Message, kind: &str, data: &Value) -> Fit {
 }
 
 pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u64>) -> Fit {
+    // Durable tool checkpoints carry opaque restart state for Code Mode, not transcript UI changes.
+    if kind == "session.tool.durable" {
+        return Fit::Drop;
+    }
     let at = at.filter(|at| *at > 0);
     let Some(id) = data["id"]
         .as_str()
@@ -803,5 +807,38 @@ mod tests {
             merged_exec.metadata["toolCalls"][0]["input"]["filePath"],
             "a.rs"
         );
+    }
+
+    #[test]
+    fn durable_tool_checkpoint_events_are_dropped_without_triggering_repair() {
+        let mut row =
+            crate::history::decode_message(&json!({"id":"m1","type":"assistant"})).unwrap();
+        assert!(matches!(
+            apply_at(
+                &mut row,
+                "session.tool.input.started",
+                &json!({"id":"t1","name":"execute"}),
+                Some(1_000)
+            ),
+            Fit::Applied(_)
+        ));
+        assert!(matches!(
+            apply_at(
+                &mut row,
+                "session.tool.called",
+                &json!({"id":"t1","input":{"code":"1"}}),
+                Some(1_100)
+            ),
+            Fit::Applied(_)
+        ));
+        assert!(matches!(
+            apply_at(
+                &mut row,
+                "session.tool.durable",
+                &json!({"id":"t1","data":{"checkpoint":1}}),
+                Some(1_200)
+            ),
+            Fit::Drop
+        ));
     }
 }

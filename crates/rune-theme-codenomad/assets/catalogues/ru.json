@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "Удалить автоматизацию",
   "instanceShell.automations.actions.pause": "Приостановить автоматизацию",
   "instanceShell.automations.actions.resume": "Возобновить автоматизацию",
+  "instanceShell.automations.actions.runNow": "Запустить сейчас",
   "instanceShell.automations.delete.message": "Удалить «{name}»?",
   "instanceShell.automations.delete.title": "Удалить автоматизацию",
   "instanceShell.automations.detail.action.code": "Код",

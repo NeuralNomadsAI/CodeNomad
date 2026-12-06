@@ -227,6 +227,8 @@ struct PermissionSummary {
     message: Value,
     #[serde(default)]
     resources: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    save: Option<Value>,
     #[serde(default)]
     source: Value,
     #[serde(rename = "partID", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
@@ -493,4 +495,28 @@ fn controls_validate_the_native_query_and_exact_body_fields() {
     let cancel = classify("/api/session/s/form/q", &Method::DELETE).unwrap();
     assert!(cancel.validate(&json!({"extra":true}), &url("")).is_err());
     assert!(classify("/api/session/s/form/q/reply/extra", &Method::POST).is_none());
+}
+
+#[test]
+fn permission_summary_preserves_save_when_present_and_omits_when_absent() {
+    let with_save: PermissionSummary = serde_json::from_value(json!({
+        "id": "p-1",
+        "sessionID": "s-1",
+        "action": "bash",
+        "resources": ["echo hi"],
+        "save": ["*"]
+    }))
+    .unwrap();
+    let encoded = serde_json::to_value(&with_save).unwrap();
+    assert_eq!(encoded["save"], json!(["*"]));
+
+    let without_save: PermissionSummary = serde_json::from_value(json!({
+        "id": "p-2",
+        "sessionID": "s-1",
+        "action": "bash",
+        "resources": ["echo hi"]
+    }))
+    .unwrap();
+    let encoded = serde_json::to_value(&without_save).unwrap();
+    assert!(encoded.get("save").is_none());
 }

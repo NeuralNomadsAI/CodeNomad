@@ -18,6 +18,10 @@ export function mergePermissionRequest(previous: PermissionRequest | undefined, 
   }
 }
 
+export function canSavePermissionApproval(permission: PermissionRequest | null | undefined): boolean {
+  return Array.isArray(permission?.save) && permission.save.some((value) => typeof value === "string" && value.trim().length > 0)
+}
+
 export function getPermissionId(permission: PermissionRequest | null | undefined): string {
   return permission?.id ?? ""
 }

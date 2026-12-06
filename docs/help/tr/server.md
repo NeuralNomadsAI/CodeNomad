@@ -8,7 +8,7 @@ Tarayıcı ve mobil erişimi, yürütmeyi ana bilgisayarın dışına taşımaz.
 
 1. `codenomad-rs` ikili dosyasını ve `public/` WebAssembly arayüz paketini birlikte derleyin veya edinin (bkz. [Kaynaktan derleyin](support.md#build-from-source)). `codenomad-rs` çalıştırmak için ana bilgisayarda Node.js çalışma zamanı gerekmez.
 2. Git'i **arka uç sürecinin PATH** değişkenine ekleyin. Yalnızca WSL içindeki Git, Windows arka ucu için yeterli değildir.
-3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.4.3** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
+3. OpenCode'u yükleyin veya seçin: **2.4.2** gerekli minimum sürümdür (**2.4.5** önerilir). Bkz. [OpenCode kurulumu](opencode.md).
 4. Sunucunun başlatılacağı klasörü seçin veya `--workspace-root` bayrağını açıkça iletin.
 
 Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullanılabilir durumda kalır; Git ve çalışma ağacı işlemleri başarısız olur. Git'i yükleyin ve PATH değişikliğinden sonra arka ucu yeniden başlatın. Çalışma alanı kökü, aracının yürütülmesini değil, açmayı/göz atmayı sınırlar: bkz. [Güvenlik](security.md).

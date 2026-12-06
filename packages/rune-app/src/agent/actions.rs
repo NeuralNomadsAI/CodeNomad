@@ -125,6 +125,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
+                    && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
                         Some(PermissionDiff::Source { .. }) => self

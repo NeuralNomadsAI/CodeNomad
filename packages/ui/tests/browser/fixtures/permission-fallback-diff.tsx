@@ -12,7 +12,7 @@ import "../../../src/index.css"
 
 const instanceId = "permission-fallback"
 const diff = "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+" + "first\n".repeat(1_700) + "middle\n".repeat(1_700) + "END-OF-DIFF\n"
-let current: PermissionRequest = { id: "request", sessionID: "session", action: "edit", resources: ["a.ts"], metadata: { diff, path: "a.ts" } }
+let current: PermissionRequest = { id: "request", sessionID: "session", action: "edit", resources: ["a.ts"], save: ["*"], metadata: { diff, path: "a.ts" } }
 const replies: unknown[] = []
 const client: any = { permission: { reply: async (reply: unknown) => { replies.push(reply) } } }
 ;(sdkManager as any).clients.set(`${instanceId}:/workspaces/${instanceId}/instance`, client)

@@ -70,7 +70,10 @@ pub(crate) fn focused_control_key(
         return Some((key.to_string(), None));
     }
     if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
-        if key == "reject" || (p.supported && matches!(key, "allow_once" | "allow_always")) {
+        if key == "reject"
+            || (p.supported
+                && (key == "allow_once" || (key == "allow_always" && p.can_save)))
+        {
             return Some((key.to_string(), None));
         }
         if !p.action.is_empty() && key == rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR {

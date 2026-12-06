@@ -590,6 +590,7 @@
   "instanceShell.automations.actions.delete": "オートメーションを削除",
   "instanceShell.automations.actions.pause": "オートメーションを一時停止",
   "instanceShell.automations.actions.resume": "オートメーションを再開",
+  "instanceShell.automations.actions.runNow": "今すぐ実行",
   "instanceShell.automations.delete.message": "「{name}」を削除しますか？",
   "instanceShell.automations.delete.title": "オートメーションを削除",
   "instanceShell.automations.detail.action.code": "コード",

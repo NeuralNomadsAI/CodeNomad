@@ -18,7 +18,7 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 | Clasificación | Requisito actual | Significado |
 | --- | --- | --- |
 | Mínima | OpenCode **2.4.2** | Necesaria para esta versión de CodeNomad. Las conversaciones guardadas con versiones anteriores siguen siendo legibles tras actualizar. |
-| Recomendada | OpenCode **2.4.3** | Para CodeNomad **1.2.1**. |
+| Recomendada | OpenCode **2.4.5** | Para CodeNomad **1.2.1**. |
 | No verificada | Una versión más nueva o personalizada no validada por completo | No se rechaza simplemente por no estar probada; se comprueban los contratos API reales del servicio conectado. |
 
 ## Equipo, WSL y ámbito del servicio compartido {#execution-host}

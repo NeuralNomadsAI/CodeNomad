@@ -455,6 +455,7 @@ fn apply_pending_snapshot_fences_newer_sse_and_settled_requests_while_pruning_st
             resources: Vec::new(),
             message: String::new(),
             supported: true,
+            can_save: true,
             tool: None,
             diff: None,
         }],

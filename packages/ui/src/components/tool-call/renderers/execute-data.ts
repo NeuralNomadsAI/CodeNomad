@@ -26,7 +26,9 @@ export function executeData(state: ToolState | undefined) {
   }
   return { code: typeof input.code === "string" ? input.code : "", calls,
     failed: metadata.error === true, truncated: metadata.truncated === true,
-    outputPath: typeof metadata.outputPath === "string" ? metadata.outputPath : undefined }
+    outputPath: typeof metadata.fullOutputPath === "string"
+      ? metadata.fullOutputPath
+      : typeof metadata.outputPath === "string" ? metadata.outputPath : undefined }
 }
 
 /** Parsing bound: larger outputs keep the shared raw rendering. */

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import Fastify from "fastify"
+import { rememberRuntime, runtimeIdentity } from "../../opencode/compatibility/runtime"
 import { ROUTER_OPTIONS } from "../routed-path"
 import { registerSessionAutomationsRoutes } from "./session-automations"
 
@@ -35,6 +36,7 @@ function fixture() {
     sessionGetError: undefined as unknown,
     session: { id: "ses_a", projectID: "proj_1", location: { directory: "/repo/worktree" } } as any,
     closed: false,
+    endpoint: { url: "http://localhost:3000", password: "fixture" },
     onOwnsLocation: undefined as undefined | (() => void),
     current: () => {},
     fetch: async (url: URL, init?: RequestInit): Promise<Response> => {
@@ -59,6 +61,9 @@ function fixture() {
       }
       if (url.pathname === "/api/experimental/automation/aut_1/resume" && init?.method === "POST") {
         return Response.json({ data: rawAutomation({ status: "active" }) })
+      }
+      if (url.pathname === "/api/experimental/automation/aut_1/run" && init?.method === "POST") {
+        return Response.json({ data: rawAutomation({ runCount: 3, lastOutcome: "fired" }) })
       }
       if (url.pathname === "/api/experimental/automation/aut_1" && init?.method === "DELETE") {
         return new Response(null, { status: 204 })
@@ -87,7 +92,7 @@ function fixture() {
       },
       getSharedServiceConnection: async () => ({
         client,
-        endpoint: { url: "http://localhost:3000", password: "fixture" },
+        endpoint: state.endpoint,
         assertCurrent: () => state.current(),
         fetch: (url: URL, init?: RequestInit) => state.fetch(url, init),
       }) as any,
@@ -330,5 +335,29 @@ test("deduplicates directory ownership checks across many automations on list", 
     assert.equal(response.json().automations.length, 100)
     // 1 in resolveOwnedSession + 1 for the distinct `/repo/root` directory + 1 in revalidate.
     assert.equal(ownsCalls, 3)
+  } finally { await f.app.close() }
+})
+
+test("advertises canRunNow from negotiated capability and runs owned automations on demand", async () => {
+  const f = fixture()
+  try {
+    const withoutCapability = await f.app.inject({ method: "GET", url: "/api/workspaces/w/sessions/ses_a/automations" })
+    assert.equal(withoutCapability.statusCode, 200)
+    assert.equal(withoutCapability.json().canRunNow, undefined)
+
+    rememberRuntime(f.state.endpoint, { version: "2.4.5", pid: 1, discovery: "info" })
+    runtimeIdentity(f.state.endpoint)!.contract!.automationRun = true
+
+    const withCapability = await f.app.inject({ method: "GET", url: "/api/workspaces/w/sessions/ses_a/automations" })
+    assert.equal(withCapability.statusCode, 200)
+    assert.equal(withCapability.json().canRunNow, true)
+
+    const ran = await f.app.inject({ method: "POST", url: "/api/workspaces/w/sessions/ses_a/automations/aut_1/run" })
+    assert.equal(ran.statusCode, 200)
+    assert.equal(ran.json().status, "ok")
+    assert.equal(ran.json().automation.runCount, 3)
+
+    const foreign = await f.app.inject({ method: "POST", url: "/api/workspaces/w/sessions/ses_a/automations/aut_foreign/run" })
+    assert.equal(foreign.statusCode, 403)
   } finally { await f.app.close() }
 })
