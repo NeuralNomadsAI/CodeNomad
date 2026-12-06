@@ -56,7 +56,7 @@ struct ActiveDrag {
     drop_slot: Option<usize>,
     drop_indicator_left: Option<f32>,
     grab_offset_x: f32,
-    pointer_x: f32,
+    pointer: [f32; 2],
     tab_width: f32,
 }
 
@@ -173,7 +173,30 @@ impl TabStripState {
             tab_id: active.tab_id.clone(),
             drop_slot: active.drop_slot,
             drop_indicator_left: active.drop_indicator_left,
-            pointer_x: active.pointer_x,
+            pointer_x: active.pointer[0],
+            grab_offset_x: active.grab_offset_x,
+            tab_width: active.tab_width,
+            bar_left: bar[0],
+            bar_width: bar[2],
+        })
+    }
+
+    /// Re-evaluates the drag preview against the latest laid-out tab rects (including after any
+    /// edge auto-scroll) using the exact same hit-test geometry that `Phase::Up` commits.
+    pub fn drag_preview_for(&self, tab_ids: &[String], rtl: bool) -> Option<DragPreview> {
+        let active = self.drag.as_ref()?;
+        if !active.activated {
+            return None;
+        }
+        let bar = self.bar_rect.get();
+        let drop_slot = self.resolve_drop_slot(&active.tab_id, active.pointer, tab_ids, rtl);
+        let drop_indicator_left =
+            drop_slot.and_then(|slot| self.compute_drop_indicator_left(slot, tab_ids, rtl));
+        Some(DragPreview {
+            tab_id: active.tab_id.clone(),
+            drop_slot,
+            drop_indicator_left,
+            pointer_x: active.pointer[0],
             grab_offset_x: active.grab_offset_x,
             tab_width: active.tab_width,
             bar_left: bar[0],
@@ -331,7 +354,7 @@ impl TabStripState {
                     drop_slot: None,
                     drop_indicator_left: None,
                     grab_offset_x,
-                    pointer_x: point[0],
+                    pointer: point,
                     tab_width,
                 });
                 tx.live_only();
@@ -347,10 +370,10 @@ impl TabStripState {
                     tx.live_only();
                     return None;
                 }
-                let Some(from_idx) = tab_ids.iter().position(|id| id == tab_id) else {
+                if !tab_ids.iter().any(|id| id == tab_id) {
                     self.drag = None;
                     return None;
-                };
+                }
                 let was_active = active.activated;
                 if !active.activated {
                     if drag.dx.hypot(drag.dy) < DRAG_THRESHOLD {
@@ -361,6 +384,7 @@ impl TabStripState {
                 }
 
                 let in_zone = self.in_drop_zone(point);
+                let mut auto_scrolled = false;
                 // Auto-scroll when dragging inside the tab strip near horizontal viewport edges.
                 let vp = self.viewport_rect.get();
                 let (offset, max_x, _) = self.effective_scroll();
@@ -385,30 +409,33 @@ impl TabStripState {
                         if (next - offset).abs() > 0.1 {
                             tx.scroll_to_instant(self.scroll_key, next, 0.0);
                             self.known_offset = next;
+                            auto_scrolled = true;
                         }
                     }
                 }
 
                 let prev_slot = active.drop_slot;
                 let prev_indicator = active.drop_indicator_left;
-                let prev_x = active.pointer_x;
-                active.pointer_x = point[0];
-                active.drop_slot = if in_zone {
-                    self.compute_drop_slot(point[0], from_idx, tab_ids, rtl)
-                } else {
-                    None
-                };
+                let prev_pointer = active.pointer;
+                active.pointer = point;
+                active.drop_slot = self.resolve_drop_slot(&active.tab_id, point, tab_ids, rtl);
                 active.drop_indicator_left = active
                     .drop_slot
                     .and_then(|slot| self.compute_drop_indicator_left(slot, tab_ids, rtl));
-                let moved = (active.pointer_x - prev_x).abs() > 0.5;
+                let moved = (active.pointer[0] - prev_pointer[0]).abs() > 0.5
+                    || (active.pointer[1] - prev_pointer[1]).abs() > 0.5;
                 let changed = !was_active
+                    || auto_scrolled
                     || active.drop_slot != prev_slot
                     || active.drop_indicator_left != prev_indicator
                     || moved;
                 self.drag = Some(active);
                 if changed {
                     tx.instant();
+                    if auto_scrolled {
+                        // Re-evaluate preview on the next frame once Rune commits the scrolled rects.
+                        tx.wake_after(std::time::Duration::ZERO);
+                    }
                 } else {
                     tx.live_only();
                 }
@@ -437,11 +464,8 @@ impl TabStripState {
                     // Rune fires the trailing click handler when drag-up lands on the origin.
                     self.suppress_press = Some(active.tab_id.clone());
                 }
-                if !self.in_drop_zone(point) {
-                    return None;
-                }
                 let from_idx = tab_ids.iter().position(|id| id == &active.tab_id)?;
-                let slot = self.compute_drop_slot(point[0], from_idx, tab_ids, rtl)?;
+                let slot = self.resolve_drop_slot(&active.tab_id, point, tab_ids, rtl)?;
                 if slot == from_idx || slot == from_idx + 1 {
                     return None;
                 }
@@ -454,6 +478,20 @@ impl TabStripState {
                 Some((active.tab_id, target_id, after))
             }
         }
+    }
+
+    fn resolve_drop_slot(
+        &self,
+        tab_id: &str,
+        point: [f32; 2],
+        tab_ids: &[String],
+        rtl: bool,
+    ) -> Option<usize> {
+        if !self.in_drop_zone(point) {
+            return None;
+        }
+        let from_idx = tab_ids.iter().position(|id| id == tab_id)?;
+        self.compute_drop_slot(point[0], from_idx, tab_ids, rtl)
     }
 
     fn compute_drop_slot(

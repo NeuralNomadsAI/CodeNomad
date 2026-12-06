@@ -70,7 +70,7 @@ In a subagent, **Permissions** shows and changes the root conversation’s mode.
 
 A fork gets a copy of its source’s rules and has its own mode. If CodeNomad can’t verify which rules to remove, the fork keeps them and you can still send messages.
 
-If the mode is unconfirmed, choose **Reload permissions**. To set the starting mode, see [New conversation permissions](settings.md#new-conversation-permissions).
+If the mode is unconfirmed, choose **Reload permissions**. To set the starting mode, see [Autonomous permissions for new conversations](settings.md#new-conversation-permissions).
 
 ## Recover missing or stale requests {#request-recovery}
 

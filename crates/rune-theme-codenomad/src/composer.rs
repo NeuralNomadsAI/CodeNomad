@@ -361,6 +361,23 @@ pub fn close_icon_button<S: 'static>(
         .build()
 }
 
+/// Destructive remove icon button for composer attachments, sized like `close_icon_button`.
+pub fn remove_icon_button<S: 'static>(
+    key: impl Into<String>,
+    label: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let (w, h) = window_icon_dimensions(t);
+    IconButton::danger(&crate::window_control::CLOSE, label)
+        .key(key)
+        .dimensions(w, h)
+        .icon_size(t.metric("windowIconGlyph", "width").px())
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .on_press_tx(press)
+        .build()
+}
+
 /// Pasted-text chip action restoring the text into the editor, sized like `close_icon_button`.
 pub fn expand_icon_button<S: 'static>(
     key: impl Into<String>,

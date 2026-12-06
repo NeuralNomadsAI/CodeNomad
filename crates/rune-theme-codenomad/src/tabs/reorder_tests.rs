@@ -210,13 +210,19 @@ fn drag_reorder_moves_left_to_right_and_right_to_left_without_breaking_click_or_
     rt.pointer_down(a.0, a.1);
     rt.pointer_move(drop_after_c.0, drop_after_c.1);
     rt.frame(1.0 / 60.0);
+    let indicator_idx = rt
+        .elements()
+        .iter()
+        .position(|e| e.key.as_deref() == Some(scroll::DROP_INDICATOR_KEY))
+        .expect("drop indicator must mount while dragging over a valid slot");
+    let ghost_idx = rt
+        .elements()
+        .iter()
+        .position(|e| e.key.as_deref() == Some(scroll::DRAG_GHOST_KEY))
+        .expect("floating drag ghost must follow the pointer during drag");
     assert!(
-        has_key(&rt, scroll::DROP_INDICATOR_KEY),
-        "drop indicator must mount while dragging over a valid slot"
-    );
-    assert!(
-        has_key(&rt, scroll::DRAG_GHOST_KEY),
-        "floating drag ghost must follow the pointer during drag"
+        indicator_idx > ghost_idx,
+        "drop indicator must paint above drag ghost (indicator={indicator_idx}, ghost={ghost_idx})"
     );
     rt.pointer_up(drop_after_c.0, drop_after_c.1);
     for _ in 0..3 {

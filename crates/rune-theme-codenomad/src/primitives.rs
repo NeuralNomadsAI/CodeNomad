@@ -234,32 +234,6 @@ fn control_icon_button_with_mirror<S: 'static>(
         .build()
 }
 
-/// Shared accessible info-button container used by Settings and Status info tips.
-pub(crate) fn info_button_base<S: 'static>(
-    label: &str,
-    description: &str,
-    focus_ring_color: Color,
-    content: El,
-    action: TxAction<S>,
-) -> El {
-    let side = if layout::touch_controls() {
-        tokens(layout::dark())
-            .length(crate::Length::TouchTarget)
-            .px()
-    } else {
-        20.0
-    };
-    el().role("button")
-        .label(label)
-        .description(description)
-        .focusable(true)
-        .size(side, side)
-        .center()
-        .focus_ring(2.0, 1.0, focus_ring_color)
-        .child(content)
-        .on_press_tx(move |s, tx| action(s, tx))
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum ScrollCornerLayout {
     Centered { width: f32 },

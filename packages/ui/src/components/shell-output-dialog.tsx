@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js"
 import type { ShellInfo } from "@opencode/client"
+import { Copy, RefreshCw } from "lucide-solid"
 
 import { createAnsiStreamRenderer, hasAnsi } from "../lib/ansi"
 import { useI18n } from "../lib/i18n"
@@ -26,7 +27,10 @@ export function ShellOutputDialog(props: ShellOutputDialogProps) {
   const [truncated, setTruncated] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
 
+  const [refreshTick, setRefreshTick] = createSignal(0)
+
   createEffect(() => {
+    refreshTick()
     const shell = props.shell
     const directory = props.directory
     const workspaceID = props.workspaceID
@@ -87,16 +91,35 @@ export function ShellOutputDialog(props: ShellOutputDialogProps) {
 
   return (
     <OutputWindow id={id} open={props.open} title={t("backgroundProcessOutputDialog.title")}
-      subtitle={props.shell?.command} onClose={props.onClose}>
-              <Show when={loading()}><p class="text-xs text-secondary">{t("backgroundProcessOutputDialog.loading")}</p></Show>
-              <Show when={truncated()}><p class="mb-2 text-xs text-secondary">{t("backgroundProcessOutputDialog.truncatedNotice")}</p></Show>
-              <Show when={!loading()}>
-                <Show when={ansiEnabled()} fallback={
-                  <pre class="border border-base bg-surface-inset p-4 font-mono text-xs text-primary whitespace-pre-wrap break-all">{output()}</pre>
-                }>
-                  <pre class="border border-base bg-surface-inset p-4 font-mono text-xs text-primary whitespace-pre-wrap break-all" innerHTML={outputHtml()} />
-                </Show>
-              </Show>
+      onClose={props.onClose}
+      actions={
+        <div class="window-actions">
+          <button type="button" class="window-icon-button" title={t("codeBlockInline.actions.copy")}
+            aria-label={t("codeBlockInline.actions.copy")} disabled={!output()}
+            onClick={() => { if (output()) void navigator.clipboard?.writeText(output()) }}>
+            <Copy class="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button type="button" class="window-icon-button" title={t("instanceShell.rightPanel.actions.refresh")}
+            aria-label={t("instanceShell.rightPanel.actions.refresh")} disabled={loading()}
+            onClick={() => setRefreshTick((n) => n + 1)}>
+            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      }>
+      <div class="flex flex-col gap-2">
+        <Show when={props.shell?.command}>
+          {(command) => <pre class="output-window-command" dir="ltr">{command()}</pre>}
+        </Show>
+        <Show when={loading()}><p class="text-xs text-secondary">{t("backgroundProcessOutputDialog.loading")}</p></Show>
+        <Show when={truncated()}><p class="text-xs text-secondary">{t("backgroundProcessOutputDialog.truncatedNotice")}</p></Show>
+        <Show when={!loading()}>
+          <Show when={ansiEnabled()} fallback={
+            <pre class="border border-base bg-surface-inset p-4 font-mono text-xs text-primary whitespace-pre-wrap break-all">{output()}</pre>
+          }>
+            <pre class="border border-base bg-surface-inset p-4 font-mono text-xs text-primary whitespace-pre-wrap break-all" innerHTML={outputHtml()} />
+          </Show>
+        </Show>
+      </div>
     </OutputWindow>
   )
 }

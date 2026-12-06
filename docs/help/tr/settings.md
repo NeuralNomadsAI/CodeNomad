@@ -40,9 +40,9 @@ Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir p
 
 **Ayarlar → Genel** bölümündeki **CodeNomad çalışırken bilgisayarı uyanık tut** seçeneği varsayılan olarak kapalıdır. Hiçbir oturum çalışmasa bile yerel bir CodeNomad penceresi açıkken (simge durumuna küçültülmüş olsa bile) sistemin uykuya geçmesini önlemek için açın; ekran yine de kapanabilir. Bu seçenek kapalıyken CodeNomad, bilgisayarı yalnızca bir oturum çalışırken uyanık tutar. Seçenek yalnızca masaüstü uygulamasının yerel pencerelerinde ve Tercihler penceresinde görünür; tarayıcı ve uzak görünümlerde gizlidir.
 
-## Yeni konuşmaların izinleri {#new-conversation-permissions}
+## Yeni konuşmalar için özerk izinler {#new-conversation-permissions}
 
-CodeNomad’da oluşturduğunuz yeni ana konuşmalar için **Ayarlar → Genel → Yeni konuşmaların izinleri** bölümünden **Özerk** (varsayılan) veya **Denetimli** modunu seçin. Mevcut konuşmalar değişmez. Bir konuşmanın modunu değiştirmek için o konuşmada [Durum → İzinler](permissions.md#conversation-mode) bölümünü açın.
+**Ayarlar → Genel** bölümündeki **Yeni konuşmalar için özerk izinler** seçeneği varsayılan olarak etkindir; böylece CodeNomad’da oluşturduğunuz yeni ana konuşmalar **Özerk** modda başlar. **Denetimli** modda başlatmak için işareti kaldırın. Mevcut konuşmalar değişmez. Bir konuşmanın modunu değiştirmek için o konuşmada [Durum → İzinler](permissions.md#conversation-mode) bölümünü açın.
 
 ## Kalıcı ajan belleği {#agent-memory}
 

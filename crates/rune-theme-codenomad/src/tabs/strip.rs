@@ -185,7 +185,9 @@ pub(super) fn strip_inner<S: 'static>(
     if let Some(ref ix) = interaction {
         ix.state.retain_tabs(&id_refs);
     }
-    let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
+    let drag_preview = interaction
+        .as_ref()
+        .and_then(|ix| ix.state.drag_preview_for(&ids, rtl));
     let mut items = Vec::with_capacity(tabs.len());
     for (i, descriptor) in tabs.iter().enumerate() {
         let (select, close) = (select.clone(), close.clone());
@@ -446,7 +448,7 @@ pub(super) fn strip_inner<S: 'static>(
         } else {
             actions_row.self_center()
         })
-        .children(drop_indicator)
         .children(drag_ghost)
+        .children(drop_indicator)
         .locale_direction(locale)
 }

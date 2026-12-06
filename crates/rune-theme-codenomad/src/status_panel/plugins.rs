@@ -27,7 +27,8 @@ pub fn compact_icon_button<S: 'static>(
     expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::action(glyph, label)
+    IconButton::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
         .surface(IconButtonSurface::Bordered {
             fill_role: "surface-control",
             border_width: 1.0,
@@ -37,11 +38,11 @@ pub fn compact_icon_button<S: 'static>(
         .disabled(disabled)
         .on_press_tx(press)
         .build()
-        .expanded(expanded)
 }
 
 fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
-    IconButton::<()>::action(glyph, label)
+    IconButton::<()>::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
         .surface(IconButtonSurface::Bordered {
             fill_role: "surface-control",
             border_width: 1.0,
@@ -50,7 +51,6 @@ fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expan
         .icon_size(14.0)
         .disabled(disabled)
         .build()
-        .expanded(expanded)
 }
 
 /// Borderless compact 24×24 icon button matching Solid plugin row overflow `…` triggers.
@@ -61,7 +61,13 @@ pub fn compact_ghost_icon_button<S: 'static>(
     expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    compact_ghost_button(glyph, label, disabled, press).expanded(expanded)
+    IconButton::toggle(glyph, label, expanded)
+        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+        .size(compact_button_side())
+        .icon_size(14.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 pub(super) fn compact_ghost_button<S: 'static>(

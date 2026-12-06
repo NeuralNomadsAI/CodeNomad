@@ -56,15 +56,32 @@ export const BehaviorSettingRows: Component<BehaviorSettingRowsProps> = (props) 
     const disabled = createMemo(() => Boolean(setting.disabled?.()))
 
     if (setting.kind === "toggle" && groupedToggles()) {
+      const [saving, setSaving] = createSignal(false)
+      const [saveFailed, setSaveFailed] = createSignal(false)
       return (
         <SettingsChoiceRow
           checked={Boolean(readValue(setting))}
           title={t(setting.titleKey)}
           caption={setting.subtitleKey ? t(setting.subtitleKey) : undefined}
+          error={saveFailed() && setting.saveErrorKey ? t(setting.saveErrorKey) : undefined}
           info={setting.infoKey ? t(setting.infoKey) : undefined}
           help={setting.help}
           disabled={disabled()}
+          busy={saving()}
           onChange={async (next) => {
+            if (saving()) return
+            if (setting.saveErrorKey) {
+              setSaving(true)
+              setSaveFailed(false)
+              try {
+                setSaveFailed((await setting.set(next)) === false)
+              } catch {
+                setSaveFailed(true)
+              } finally {
+                setSaving(false)
+              }
+              return
+            }
             try {
               await setting.set(next)
               setOverride(setting.id, next)

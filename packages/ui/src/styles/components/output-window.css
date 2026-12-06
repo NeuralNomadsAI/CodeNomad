@@ -35,3 +35,17 @@
   font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
 }
+
+.output-window-command {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border-base);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  padding: var(--space-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+}

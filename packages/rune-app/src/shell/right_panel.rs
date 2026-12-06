@@ -496,8 +496,8 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                                 })
                                 .child(col().full_width().children(section_els)),
                         )
-                        .children(drop_indicator)
                         .children(drag_ghost)
+                        .children(drop_indicator)
                 }
             })
             .children(popover),

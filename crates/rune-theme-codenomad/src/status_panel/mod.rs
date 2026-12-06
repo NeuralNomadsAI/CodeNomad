@@ -25,7 +25,8 @@ pub use automations::{
 };
 pub use customize::{
     Move, Offer, Press, customization_disclosure, customization_divider, customization_item_row,
-    customization_popover, customization_status_parent_row, customize_trigger, detach_trigger,
+    customization_popover, customization_status_parent_row,
+    customization_status_parent_row_movable, customize_trigger, detach_trigger,
     detached_panel_window, reattach_trigger, right_panel_header, right_panel_header_with_action,
 };
 pub use extensions::{

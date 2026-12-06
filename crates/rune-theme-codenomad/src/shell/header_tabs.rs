@@ -280,7 +280,9 @@ pub fn panel_tabs_interactive<S: 'static>(
         ix.state.retain_tabs(&id_refs);
     }
 
-    let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
+    let drag_preview = interaction
+        .as_ref()
+        .and_then(|ix| ix.state.drag_preview_for(&owned_ids, rtl));
     let mut items = Vec::with_capacity(tab_count);
 
     for (index, &label) in labels.iter().enumerate() {
@@ -302,6 +304,10 @@ pub fn panel_tabs_interactive<S: 'static>(
         let key = format!("right-panel-tab-{tab_id}");
         let press_key = key.clone();
         let click_tab_id = tab_id.clone();
+        let key_reorder = interaction
+            .as_ref()
+            .filter(|_| tab_count > 1)
+            .map(|ix| (ix.state_mut, ix.on_move.clone()));
         let nav_ids = owned_ids.clone();
         let state_mut_click = interaction.as_ref().map(|ix| ix.state_mut);
         let state_mut_esc = interaction.as_ref().map(|ix| ix.state_mut);
@@ -341,6 +347,39 @@ pub fn panel_tabs_interactive<S: 'static>(
                 tx.scroll_into_view_in(scroll_key, press_key.clone());
             })
             .on_key(move |s, event, tx| {
+                if event.mods.alt
+                    && event.mods.shift
+                    && !event.mods.ctrl
+                    && !event.mods.cmd
+                    && matches!(event.key, rune::Key::Left | rune::Key::Right)
+                    && let Some((state_mut, on_move)) = &key_reorder
+                {
+                    (state_mut)(s).cancel_drag();
+                    let move_forward = if rtl {
+                        event.key == rune::Key::Left
+                    } else {
+                        event.key == rune::Key::Right
+                    };
+                    let moved = if move_forward && index + 1 < tab_count {
+                        let from = &nav_ids[index];
+                        let target = &nav_ids[index + 1];
+                        on_move(s, from, target, true, tx);
+                        Some(from.clone())
+                    } else if !move_forward && index > 0 {
+                        let from = &nav_ids[index];
+                        let target = &nav_ids[index - 1];
+                        on_move(s, from, target, false, tx);
+                        Some(from.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(moved_id) = moved {
+                        let target_key = format!("right-panel-tab-{moved_id}");
+                        tx.focus(target_key.clone(), true);
+                        tx.scroll_into_view_in(scroll_key, target_key);
+                    }
+                    return true;
+                }
                 if event.mods != rune::Mods::default() {
                     return false;
                 }
@@ -494,7 +533,7 @@ pub fn panel_tabs_interactive<S: 'static>(
     if let Some(rect) = bar_rect {
         host = host.drawn_rect_into(&rect);
     }
-    host.children(drop_indicator).children(drag_ghost)
+    host.children(drag_ghost).children(drop_indicator)
 }
 
 pub fn right_panel_header(left: bool, right: bool, touch: bool, tabs: El) -> El {
@@ -924,6 +963,26 @@ mod tests {
                 .iter()
                 .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
             "focus must stay on the moved tab identity rather than position 0"
+        );
+        // Keyboard Alt+Shift+Left reorders the focused right-panel tab without a mouse.
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: rune::Mods {
+                alt: true,
+                shift: true,
+                ..rune::Mods::default()
+            },
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let ids_after_key: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids_after_key, ["files", "status", "missions"]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("right-panel-tab-status") && el.focused),
+            "focus must remain on the keyboard-reordered right-panel tab"
         );
         assert!(
             !rt.elements()
