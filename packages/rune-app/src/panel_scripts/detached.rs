@@ -196,6 +196,9 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                         Request::Show(session_id) => {
                             b.shows.push(session_id);
                         }
+                        Request::OpenWorkItem(url, done) => {
+                            super::runtime::open_work_item(&url, done, tx)
+                        }
                     }
                 }
                 if let Some(wake) = &state.main_wake {

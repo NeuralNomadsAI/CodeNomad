@@ -24,6 +24,16 @@ pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 pub(super) enum Request {
     Prefill(String, Completer),
     Show(String),
+    OpenWorkItem(String, Completer),
+}
+
+pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
+    let status = if tx.open_url(url).is_ok() {
+        "opened"
+    } else {
+        "unavailable"
+    };
+    done.complete(status);
 }
 
 pub(super) struct Lent {
@@ -68,6 +78,8 @@ fn name(method: Method) -> &'static str {
         Method::ConversationStartNew => "conversation.startNew",
         Method::PreferencesGet => "preferences.get",
         Method::PreferencesSet => "preferences.set",
+        Method::WorkItemsList => "workItems.list",
+        Method::WorkItemsOpen => "workItems.open",
         Method::ViewportState => "viewport.state",
         Method::ViewportFrame => "viewport.frame",
         Method::ViewportInput => "viewport.input",
@@ -283,6 +295,21 @@ impl Services for Lent {
                     .lock()
                     .unwrap()
                     .push(Request::Show(session.to_owned()));
+            }
+            if method == Method::WorkItemsOpen
+                && let Some(url) = answer
+                    .as_ref()
+                    .filter(|answer| answer["status"] == "ok")
+                    .and_then(|answer| answer["url"].as_str())
+                    .filter(|url| url.starts_with("https://"))
+            {
+                shared
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .push(Request::OpenWorkItem(url.into(), done));
+                wake();
+                return;
             }
             done.complete(answer.as_ref().map_or(Data::Nil, data));
             wake();
@@ -649,6 +676,7 @@ pub(super) fn poll_panels(
             Request::Show(session) => {
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
+            Request::OpenWorkItem(url, done) => open_work_item(&url, done, tx),
         }
         changed = true;
     }

@@ -11,6 +11,7 @@ use axum::{
     http::StatusCode as Status,
 };
 use reqwest::Url;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{path::Path as DiskPath, process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{process::Command, sync::Semaphore};
@@ -53,8 +54,37 @@ pub(super) async fn read(
 }
 
 async fn discover(directory: &DiskPath) -> Value {
-    let unavailable = |reason| json!({"status":"unavailable","reason":reason});
-    let Some(names) = read_git(directory, &["remote"]).await else { return unavailable("no_remote") };
+    match resolve(directory).await {
+        Ok(repository) => json!({"status":"ok","repository":repository}),
+        Err(reason) => json!({"status":"unavailable","reason":reason}),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Provider {
+    GitHub,
+    GitLab,
+    Gitea,
+}
+
+#[derive(Serialize)]
+pub(super) struct Repository {
+    pub provider: Provider,
+    pub host: String,
+    pub repository: String,
+    #[serde(skip)]
+    pub tea_login: Option<String>,
+}
+
+impl Repository {
+    pub fn public(&self) -> bool {
+        matches!(self.host.as_str(), "github.com" | "gitlab.com" | "codeberg.org" | "gitea.com")
+    }
+}
+
+pub(super) async fn resolve(directory: &DiskPath) -> Result<Repository, &'static str> {
+    let names = read_git(directory, &["remote"]).await.ok_or("no_remote")?;
     let mut names: Vec<_> = names.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
     names.sort_by_key(|name| match *name {
         "upstream" => 0,
@@ -67,12 +97,10 @@ async fn discover(directory: &DiskPath) -> Value {
         else {
             continue;
         };
-        return match provider(&host).await {
-            Some(provider) => json!({"status":"ok","repository":{"provider":provider,"host":host,"repository":path}}),
-            None => unavailable("unsupported_host"),
-        };
+        let (provider, tea_login) = provider(&host).await.ok_or("unsupported_host")?;
+        return Ok(Repository { provider, host, repository: path, tea_login });
     }
-    unavailable("no_remote")
+    Err("no_remote")
 }
 
 async fn read_git(directory: &DiskPath, args: &[&str]) -> Option<String> {
@@ -138,18 +166,22 @@ fn parse(raw: &str) -> Option<(String, String)> {
         .then_some((host, path))
 }
 
-async fn provider(host: &str) -> Option<&'static str> {
+async fn provider(host: &str) -> Option<(Provider, Option<String>)> {
     match host {
-        "github.com" => return Some("github"),
-        "gitlab.com" => return Some("gitlab"),
-        "codeberg.org" | "gitea.com" => return Some("gitea"),
+        "github.com" => return Some((Provider::GitHub, None)),
+        "gitlab.com" => return Some((Provider::GitLab, None)),
+        "codeberg.org" | "gitea.com" => return Some((Provider::Gitea, None)),
         _ => {}
     }
-    for (cli, provider) in [("gh", "github"), ("glab", "gitlab")] {
+    for (cli, provider) in [("gh", Provider::GitHub), ("glab", Provider::GitLab)] {
         if probe(cli, &["auth", "status", "--hostname", host], false).await.is_some() {
-            return Some(provider);
+            return Some((provider, None));
         }
     }
+    Some((Provider::Gitea, Some(tea_login(host).await?)))
+}
+
+pub(super) async fn tea_login(host: &str) -> Option<String> {
     let tea = probe("tea", &["logins", "list", "-o", "json"], true).await?;
     let entries: Vec<Value> = serde_json::from_slice(&tea).ok()?;
     let login = entries.iter().find(|row| {
@@ -159,7 +191,7 @@ async fn provider(host: &str) -> Option<&'static str> {
             })
         })
     })?;
-    login["name"].as_str().filter(|s| !s.is_empty()).map(|_| "gitea")
+    login["name"].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 async fn probe(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8>> {

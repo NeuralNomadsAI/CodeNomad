@@ -10,6 +10,7 @@ mod p95_tests;
 mod repository_source;
 mod status_read;
 mod user_command;
+pub(crate) mod work_items;
 
 pub fn routes() -> axum::Router<Shared> {
     use axum::routing::{get, post};
