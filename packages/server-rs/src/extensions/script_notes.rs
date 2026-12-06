@@ -137,14 +137,13 @@ pub(super) async fn call(
     };
     let project = crate::memory::identity::resolve(&directory).await.map_err(|_| UNAVAILABLE)?;
     match method {
+        // Wrapped, so that a missing answer (a failure) never reads as "no note" and lets a draft
+        // overwrite one.
         "notes.get" => {
-            let Some(session) = session else { return Ok(Value::Null) };
+            let Some(session) = session else { return Ok(json!({"note": null})) };
             let notes = load(app, id, &project)?;
-            Ok(notes
-                .notes
-                .iter()
-                .find(|note| note.session_id == session)
-                .map_or(Value::Null, |note| json!({"text": note.text, "revision": note.revision})))
+            let note = notes.notes.iter().find(|note| note.session_id == session);
+            Ok(json!({"note": note.map(|note| json!({"text": note.text, "revision": note.revision}))}))
         }
         "notes.set" => {
             let (Some(session), Some(record)) = (session, &record) else {
