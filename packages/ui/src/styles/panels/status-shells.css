@@ -64,15 +64,3 @@
   min-width: 24px;
   min-height: 24px;
 }
-
-.status-process-tooltip {
-  max-width: min(32rem, calc(100vw - 16px));
-  max-height: var(--kb-popper-content-available-height, calc(100dvh - 16px));
-  overflow: auto;
-  white-space: normal;
-}
-
-.status-process-detail-command {
-  white-space: pre-wrap;
-  unicode-bidi: isolate;
-}
