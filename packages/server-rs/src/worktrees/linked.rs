@@ -1,5 +1,6 @@
 //! Linked worktrees: creation, removal with session evacuation and session placement.
 mod create;
+pub(crate) mod panel_items;
 mod placement;
 mod remove;
 #[cfg(test)]
@@ -24,6 +25,27 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+pub(crate) async fn panel_work_item_branches(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    checkout: &Path,
+) -> Result<Value, Error> {
+    let (repository, mut links) = git::work_items::linked_branches(checkout).await?;
+    if links.is_empty() {
+        return Ok(json!({"repository":repository,"links":links}));
+    }
+    let inventory =
+        super::inventory::catalogue_at(app, workspace, false, Some(endpoint), super::inventory::SCAN_TIMEOUT).await?;
+    for row in &mut links {
+        let branch = row["branch"].as_str();
+        let tree = inventory.trees.iter().find(|tree| tree.branch.as_deref() == branch);
+        row["worktree"] = json!(tree.is_some());
+        row["current"] = json!(tree.is_some_and(|target| target.registered() == checkout));
+    }
+    Ok(json!({"repository":repository,"links":links}))
+}
 
 fn invalid(message: &str) -> Error {
     error(Status::BAD_REQUEST, message)

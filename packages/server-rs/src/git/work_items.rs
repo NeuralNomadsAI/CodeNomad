@@ -1,4 +1,5 @@
 //! Read-only views of issues and pull requests in the checkout's forge repository.
+mod branches;
 mod transport;
 
 use super::repository_source::{self, Provider, Repository};
@@ -28,16 +29,42 @@ struct List {
     page: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Open {
+pub(crate) struct Target {
     kind: Kind,
     number: u64,
     repository: String,
 }
 
+impl Target {
+    pub(crate) fn valid(&self) -> bool {
+        (1..=MAX_NUMBER).contains(&self.number) && self.repository.len() <= 4096
+    }
+
+    pub(crate) fn branch(&self) -> String {
+        branches::branch(self.kind, self.number)
+    }
+
+    pub(crate) async fn revision(&self, checkout: &Path) -> Result<Option<String>, crate::Error> {
+        branches::revision(checkout, self).await
+    }
+
+    pub(crate) async fn ensure_branch<F: Future<Output = Result<(), crate::Error>> + Send>(
+        &self,
+        checkout: &Path,
+        admit: impl Fn() -> F + Send + Sync,
+    ) -> Result<String, crate::Error> {
+        branches::ensure(checkout, self, admit).await
+    }
+}
+
 fn unavailable(reason: &str) -> Value {
     json!({"status":"unavailable","reason":reason})
+}
+
+pub(crate) async fn linked_branches(checkout: &Path) -> Result<(String, Vec<Value>), crate::Error> {
+    branches::list(checkout).await
 }
 
 fn exact_number(query: &str) -> Option<u64> {
@@ -206,8 +233,8 @@ pub(crate) async fn list(directory: &Path, input: Value) -> Option<Value> {
 }
 
 pub(crate) async fn open(directory: &Path, input: Value) -> Option<Value> {
-    let Open { kind, number, repository } = serde_json::from_value(input).ok()?;
-    if !(1..=MAX_NUMBER).contains(&number) || repository.len() > 4096 {
+    let target: Target = serde_json::from_value(input).ok()?;
+    if !target.valid() {
         return None;
     }
     let Ok(_slot) = SLOTS.try_acquire() else { return Some(unavailable("busy")) };
@@ -215,8 +242,8 @@ pub(crate) async fn open(directory: &Path, input: Value) -> Option<Value> {
         .await
         .unwrap_or(Err("unavailable"));
     Some(match result {
-        Ok(repo) if repository == format!("{}/{}", repo.host, repo.repository) => {
-            json!({"status":"ok","url":web_url(&repo, kind, number)})
+        Ok(repo) if target.repository == format!("{}/{}", repo.host, repo.repository) => {
+            json!({"status":"ok","url":web_url(&repo, target.kind, target.number)})
         }
         Ok(_) => unavailable("repository_changed"),
         Err(reason) => unavailable(reason),
@@ -228,7 +255,13 @@ mod tests {
     use super::*;
 
     fn repository(provider: Provider, host: &str) -> Repository {
-        Repository { provider, host: host.into(), repository: "team/project".into(), tea_login: None }
+        Repository {
+            provider,
+            host: host.into(),
+            repository: "team/project".into(),
+            remote: "origin".into(),
+            tea_login: None,
+        }
     }
 
     #[test]

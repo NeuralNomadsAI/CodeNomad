@@ -309,22 +309,33 @@ pub async fn place(
 ) -> Result<Json<Value>, Error> {
     // Keep the verification/rollback obligation if the HTTP observer goes
     // away after dispatch. Revocation still blocks the next native move.
-    tokio::spawn(place_owned(app, id, session, input, principal)).await.map_err(|_| native_error())?
+    tokio::spawn(place_owned(app, id, session, input, principal, None)).await.map_err(|_| native_error())?
 }
 
-async fn place_owned(
+pub(super) async fn place_owned(
     app: Shared,
     id: String,
     session: String,
     input: Move,
     principal: crate::auth::Principal,
+    expected: Option<(String, String, String)>,
 ) -> Result<Json<Value>, Error> {
     let (w, _guard) = topology(&app, &id, Status::CONFLICT).await?;
     principal.live()?;
     let cat = catalogue(&app, &w, true).await?;
     let target = cat.get(input.worktree_slug.trim())?;
+    if let Some((branch, revision, _)) = &expected
+        && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
+    {
+        return Err(conflict("The work item checkout changed"));
+    }
     for _ in 0..3 {
         let (_, members) = family(&sessions(&app, &cat.project).await?, &session)?;
+        if let Some((_, _, from)) = &expected
+            && members.iter().find(|row| row["id"] == session).map(directory).transpose()? != Some(from.as_str())
+        {
+            return Err(conflict("The displayed conversation moved"));
+        }
         let mut paths = vec![fence::identity(target.registered())];
         for member in &members {
             let tree = owner(&cat, directory(member)?).ok_or_else(|| conflict("Session worktree is not owned"))?;

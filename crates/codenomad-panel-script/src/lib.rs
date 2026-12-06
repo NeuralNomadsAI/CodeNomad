@@ -19,12 +19,14 @@ pub enum Permission {
     OpenCodeAgents,
     PanelPreferences,
     RepositoryWorkItemsRead,
+    RepositoryWorktreesRead,
+    RepositoryWorktreesWrite,
     PanelNotes,
     IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 10] = [
+    pub const ALL: [Permission; 12] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -33,6 +35,8 @@ impl Permission {
         Permission::OpenCodeAgents,
         Permission::PanelPreferences,
         Permission::RepositoryWorkItemsRead,
+        Permission::RepositoryWorktreesRead,
+        Permission::RepositoryWorktreesWrite,
         Permission::PanelNotes,
         Permission::IntegrationViewport,
     ];
@@ -47,6 +51,8 @@ impl Permission {
             Permission::OpenCodeAgents => "opencode.agents",
             Permission::PanelPreferences => "panel.preferences",
             Permission::RepositoryWorkItemsRead => "repository.workItems.read",
+            Permission::RepositoryWorktreesRead => "repository.worktrees.read",
+            Permission::RepositoryWorktreesWrite => "repository.worktrees.write",
             Permission::PanelNotes => "panel.notes",
             Permission::IntegrationViewport => "integration.viewport",
         }
@@ -70,6 +76,8 @@ pub enum Method {
     PreferencesSet,
     WorkItemsList,
     WorkItemsOpen,
+    WorktreesList,
+    WorktreesOpen,
     ViewportState,
     ViewportFrame,
     ViewportInput,
@@ -81,7 +89,7 @@ pub enum Method {
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 18] = [
+const METHODS: [(Permission, &str, &str, Method); 20] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -141,6 +149,18 @@ const METHODS: [(Permission, &str, &str, Method); 18] = [
         "workItems",
         "open",
         Method::WorkItemsOpen,
+    ),
+    (
+        Permission::RepositoryWorktreesRead,
+        "worktrees",
+        "list",
+        Method::WorktreesList,
+    ),
+    (
+        Permission::RepositoryWorktreesWrite,
+        "worktrees",
+        "open",
+        Method::WorktreesOpen,
     ),
     (
         Permission::IntegrationViewport,
@@ -275,6 +295,7 @@ const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
 const NOTES_CHANGED: &str = "codenomad.notes.changed";
 const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
+const WORKTREES_CHANGED: &str = "codenomad.worktrees.changed";
 const REDRAW: &str = "codenomad.redraw";
 
 const MAX_CALL_INPUT_DEPTH: usize = 16;
@@ -751,6 +772,10 @@ impl Panel {
                 .contains(&Permission::IntegrationViewport)
                 .then(|| host.signal(VIEWPORT_CHANGED))
                 .transpose()?;
+            let worktrees_changed = held
+                .contains(&Permission::RepositoryWorktreesRead)
+                .then(|| host.signal(WORKTREES_CHANGED))
+                .transpose()?;
             let notes_changed = held
                 .contains(&Permission::PanelNotes)
                 .then(|| host.signal(NOTES_CHANGED))
@@ -829,6 +854,11 @@ impl Panel {
             {
                 ctx.obj_set_str(viewport, "changed", changed);
             }
+            if let Some(changed) = worktrees_changed
+                && let Some(worktrees) = ctx.obj_get_str(module, "worktrees")
+            {
+                ctx.obj_set_str(worktrees, "changed", changed);
+            }
             if let Some(changed) = notes_changed
                 && let Some(notes) = ctx.obj_get_str(module, "notes")
             {
@@ -884,6 +914,10 @@ impl Panel {
     /// as an image that arrived.
     pub fn redraw(&self) {
         self.script.fire(REDRAW, []);
+    }
+
+    pub fn worktrees_changed(&self) {
+        self.script.fire(WORKTREES_CHANGED, []);
     }
 
     /// Tells the panel what to read again: the gallery from its first page, the status, or both.
@@ -1221,7 +1255,7 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images notes preferences viewport workItems"
+            "composer conversation images notes preferences viewport workItems worktrees"
         );
     }
 

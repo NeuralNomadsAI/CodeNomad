@@ -373,6 +373,27 @@ impl Backend {
         .await
     }
 
+    /// Commits the worktree plan accepted in the native window.
+    pub async fn confirm_panel_worktree(
+        &self,
+        id: &str,
+        digest: &str,
+        session: &str,
+        target: Value,
+        plan: Value,
+    ) -> Result<Value> {
+        let body = json!({"instanceId":self.workspace,"digest":digest,"sessionId":session,"target":target,"plan":plan});
+        let request = self
+            .client
+            .post(self.panel_scripts_url(&format!("/{id}/worktree")))
+            .json(&body);
+        read_json_limited(
+            timed(request, 180).send().await?.error_for_status()?,
+            CALL_BYTES,
+        )
+        .await
+    }
+
     /// Binary live viewport frame fetch (zero-base64 RGBA8 on local desktop or binary PNG/JPEG).
     pub async fn fetch_panel_viewport_frame(
         &self,

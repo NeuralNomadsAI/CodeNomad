@@ -74,6 +74,8 @@ pub(super) struct Repository {
     pub host: String,
     pub repository: String,
     #[serde(skip)]
+    pub remote: String,
+    #[serde(skip)]
     pub tea_login: Option<String>,
 }
 
@@ -98,7 +100,7 @@ pub(super) async fn resolve(directory: &DiskPath) -> Result<Repository, &'static
             continue;
         };
         let (provider, tea_login) = provider(&host).await.ok_or("unsupported_host")?;
-        return Ok(Repository { provider, host, repository: path, tea_login });
+        return Ok(Repository { provider, host, repository: path, remote: name.to_owned(), tea_login });
     }
     Err("no_remote")
 }
