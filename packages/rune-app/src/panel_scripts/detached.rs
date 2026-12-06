@@ -35,6 +35,7 @@ struct Bridge {
     prefills: Vec<String>,
     shows: Vec<String>,
     worktrees_changed: bool,
+    notes_changed: bool,
     window_wake: Option<codenomad_client::Wake>,
 }
 
@@ -58,6 +59,15 @@ impl DetachedWindow {
         Rc::strong_count(&self.lifetime) > 1
     }
 
+    /// Its panel reads its notes again on the window's next poll.
+    pub(super) fn notes_changed(&self) {
+        let mut bridge = self.bridge.lock().unwrap();
+        bridge.notes_changed = true;
+        if let Some(wake) = &bridge.window_wake {
+            wake();
+        }
+    }
+
     pub(super) fn focus(&self) {
         if let Some(window) = &self.window {
             window.focus();
@@ -78,6 +88,7 @@ struct FloatingState {
     panel: Option<Panel>,
     lent: Option<Rc<Lent>>,
     session_cell: Rc<RefCell<Option<String>>>,
+    fields: codenomad_panel_script::Fields,
     bridge: Arc<Mutex<Bridge>>,
     _lifetime: Rc<()>,
     main_wake: Option<codenomad_client::Wake>,
@@ -93,6 +104,7 @@ impl Default for FloatingState {
             panel: None,
             lent: None,
             session_cell: Rc::new(RefCell::new(None)),
+            fields: Default::default(),
             bridge: Arc::default(),
             _lifetime: Rc::new(()),
             main_wake: None,
@@ -112,6 +124,7 @@ fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
             modules,
             state.session_cell.clone(),
             &floating_wake,
+            |s: &mut FloatingState| &mut s.fields,
         );
         state.panel = Some(panel);
         state.lent = Some(lent);
@@ -172,15 +185,19 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
 
 #[cfg(not(test))]
 fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
-    let (session, locale, dark, worktrees_changed) = {
+    let (session, locale, dark, worktrees_changed, notes_changed) = {
         let mut b = state.bridge.lock().unwrap();
         (
             b.session.clone(),
             if b.locale.is_empty() { "en" } else { b.locale },
             b.dark,
             std::mem::take(&mut b.worktrees_changed),
+            std::mem::take(&mut b.notes_changed),
         )
     };
+    if notes_changed && let Some(panel) = &state.panel {
+        panel.notes_changed();
+    }
     let mut changed = false;
     if *state.session_cell.borrow() != session {
         *state.session_cell.borrow_mut() = session.clone();
@@ -242,6 +259,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                 changed = true;
             }
         }
+        panel.sync_fields(&mut state.fields);
         changed |= panel.script().poll(now, tx);
     }
     changed
@@ -298,6 +316,7 @@ fn open_detached_window(
         reattach: false,
         prefills: Vec::new(),
         shows: Vec::new(),
+        notes_changed: false,
         window_wake: None,
         worktrees_changed: false,
     }));
@@ -321,6 +340,7 @@ fn open_detached_window(
             panel: None,
             lent: None,
             session_cell,
+            fields: Default::default(),
             bridge: bridge.clone(),
             _lifetime: lifetime.clone(),
             main_wake: Some(main_wake),

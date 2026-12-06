@@ -1243,14 +1243,13 @@ try {
   await savedOff
   assert.deepEqual(writes,[{settings:{highContrast:'off'}}])
   await page.getByRole('radio',{name:'Off',checked:true,exact:true}).waitFor({state:'attached'})
-  const permissionTrigger = page.getByRole('combobox',{name:'New conversation permissions',exact:true})
-  await permissionTrigger.and(page.locator('[aria-description="Autonomous"]')).waitFor({state:'attached'})
-  await permissionTrigger.click({force:true})
+  const permissionCheckbox = page.getByRole('checkbox',{name:'Autonomous permissions for new conversations',exact:true})
+  await page.getByRole('checkbox',{name:'Autonomous permissions for new conversations',checked:true,exact:true}).waitFor({state:'attached'})
   const savedPermissions = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
-  await page.getByRole('option',{name:'Supervised',exact:true}).click({force:true})
+  await permissionCheckbox.click({force:true})
   await savedPermissions
   assert.deepEqual(writes.at(-1),{settings:{newConversationPermissions:'supervised'}})
-  await permissionTrigger.and(page.locator('[aria-description="Supervised"]')).waitFor({state:'attached'})
+  await page.getByRole('checkbox',{name:'Autonomous permissions for new conversations',checked:false,exact:true}).waitFor({state:'attached'})
   const languageTrigger = page.getByRole('combobox',{name:'Language',exact:true})
   await languageTrigger.and(page.locator('[aria-description="English"]')).waitFor({state:'attached'})
   await languageTrigger.click({force:true})

@@ -90,19 +90,21 @@ test("compact shell rows, native output and stop target the displayed background
     assert.equal(await row.getByRole("button").count(), 2)
     assert.equal(await row.locator(".lucide-terminal-square").count(), 0)
     await row.locator(".status-process-command").click()
-    await page.getByRole("dialog").locator("pre").filter({ hasText: "plain output" }).waitFor()
-    assert.equal(await page.getByRole("dialog").locator("pre").textContent(), output)
+    await page.getByRole("dialog").locator("pre.output-window-command").filter({ hasText: "npm run dev -- --port 3001" }).waitFor()
+    const outputPre = page.getByRole("dialog").locator("pre:not(.output-window-command)")
+    await outputPre.filter({ hasText: "plain output" }).waitFor()
+    assert.equal(await outputPre.textContent(), output)
     const initialLength = output.length
     output += "\nthird incremental line"
-    await page.getByRole("dialog").locator("pre").filter({ hasText: "third incremental line" }).waitFor()
-    assert.equal(await page.getByRole("dialog").locator("pre").textContent(), output)
+    await outputPre.filter({ hasText: "third incremental line" }).waitFor()
+    assert.equal(await outputPre.textContent(), output)
     assert.ok(outputCursors.includes(initialLength), "incremental reads preserve the native cursor")
     await page.getByRole("button", { name: "Close", exact: true }).click()
     output = "\u001b[31mred output\u001b[0m"
     await row.locator(".status-process-command").focus()
     await page.keyboard.press("Enter")
-    await page.getByRole("dialog").locator("pre").filter({ hasText: "red output" }).waitFor()
-    assert.equal(await page.getByRole("dialog").locator("pre").textContent(), "red output")
+    await outputPre.filter({ hasText: "red output" }).waitFor()
+    assert.equal(await outputPre.textContent(), "red output")
     await page.getByText("Output truncated for display.", { exact: true }).waitFor()
     await page.getByRole("button", { name: "Close", exact: true }).click()
     await row.locator(".status-process-command").focus()
@@ -111,7 +113,7 @@ test("compact shell rows, native output and stop target the displayed background
     await page.getByRole("button", { name: "Close", exact: true }).click()
     outputFailed = true
     await row.locator(".status-process-command").click()
-    await page.getByRole("dialog").locator("pre").filter({ hasText: "Failed to load output." }).waitFor()
+    await outputPre.filter({ hasText: "Failed to load output." }).waitFor()
     await page.getByRole("button", { name: "Close", exact: true }).click()
     const count = listReads
     const originalRow = await row.elementHandle()
@@ -191,18 +193,10 @@ test("command details, state changes and distinct arguments survive a narrow LTR
       }
     }
     await command.hover()
-    const tooltip = page.getByRole("tooltip")
-    await tooltip.waitFor()
-    let text = await tooltip.innerText()
-    for (const value of [shells[0].command, "Running", "Folder: C:\\Build Tools", "Shell: pwsh", "PID 42", "Started:"]) assert.ok(text.includes(value), text)
-    assert.ok(text.indexOf("Running") < text.indexOf("Folder:"))
-    assert.ok(text.indexOf("Folder:") < text.indexOf("Shell:"))
-    await page.keyboard.press("Escape")
-    await tooltip.waitFor({ state: "hidden" })
-    await page.mouse.move(900, 650)
+    await page.waitForTimeout(250)
+    assert.equal(await page.getByRole("tooltip").count(), 0, "status background-shell rows have no command tooltip")
     await command.focus()
-    await tooltip.waitFor()
-    assert.ok(await command.getAttribute("aria-describedby"), "focus exposes details as an accessible description")
+    assert.equal(await page.getByRole("tooltip").count(), 0)
     const original = await command.elementHandle()
     shells = shells.map(shell => shell.id === "sh_one" ? { ...shell, status: "exited", exit: 0 } : shell)
     await Promise.all([
@@ -211,26 +205,12 @@ test("command details, state changes and distinct arguments survive a narrow LTR
     ])
     await page.waitForFunction(() => document.querySelector('[data-shell-id="sh_one"] .status-process-state')?.getAttribute("data-state") === "exited")
     assert.equal(await original!.evaluate(el => el.isConnected && el === document.activeElement), true)
-    await page.keyboard.press("Escape")
     for (const [id, state, status] of [["sh_two", "exited", "Exited"], ["sh_fail", "failed", "Failed"],
       ["sh_timeout", "timeout", "Timed out"], ["sh_killed", "killed", "Stopped"]]) {
       const current = page.locator(`[data-shell-id="${id}"]`)
       assert.equal(await current.locator(".status-process-state").getAttribute("data-state"), state)
       assert.match(await current.locator(".status-process-command").getAttribute("aria-label") ?? "", new RegExp(status))
-      await current.locator(".status-process-command").focus()
-      await tooltip.waitFor()
-      if (id === "sh_two") {
-        text = await tooltip.innerText()
-        assert.ok(text.includes("Exit 0"))
-        assert.ok(text.includes("Ended:"))
-        assert.ok(text.indexOf("Exit 0") < text.indexOf("Started:"))
-        assert.ok(text.indexOf("Started:") < text.indexOf("Ended:"))
-      }
-      await page.keyboard.press("Escape")
     }
-    await page.locator('[data-shell-id="sh_minimal"] .status-process-command').focus()
-    await tooltip.waitFor()
-    assert.equal(await tooltip.innerText(), "raw command\nExited")
   } finally { await page.close() }
 })
 
@@ -365,41 +345,6 @@ test("removing a focused shell hands focus to its neighboring trash", async () =
   } finally { await page.close() }
 })
 
-for (const offset of [0, 220, 500]) test(`keyboard scroll keys reveal long details within the viewport (panel offset: ${offset}px)`, async () => {
-  const page = await fixture.browser.newPage({ viewport: { width: 600, height: 700 } })
-  try {
-    await page.addInitScript(() => { (window as any).EventSource = class { addEventListener() {} removeEventListener() {} close() {} } })
-    await page.route("**/api/**", route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith("/background-shells")
-      ? { data: [{ id: "sh_long", command: "node script.js " + "argument ".repeat(1800), status: "exited", exit: 0,
-        cwd: "/repo", shell: "bash", pid: 42, file: "/tmp/out", metadata: {}, time: { started: 1, completed: 2 } }] } : {} }))
-    await page.goto(fixture.url)
-    await page.locator("aside").evaluate((el, offset) => { el.style.marginTop = `${offset}px` }, offset)
-    const command = page.locator(".status-process-command"), tooltip = page.getByRole("tooltip")
-    await command.focus()
-    await tooltip.waitFor()
-    assert.equal(await tooltip.evaluate(el => el.scrollHeight > el.clientHeight), true)
-    await page.keyboard.press("PageDown")
-    assert.ok(await tooltip.evaluate(el => el.scrollTop) > 0, "PageDown scrolls the open details")
-    assert.equal(await command.evaluate(el => el === document.activeElement), true)
-    await page.keyboard.press("End")
-    const end = await tooltip.evaluate(el => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight,
-      last: el.lastElementChild!.getBoundingClientRect().bottom, bottom: el.getBoundingClientRect().bottom,
-      y: el.getBoundingClientRect().top, viewport: window.innerHeight }))
-    assert.ok(Math.abs(end.top - end.max) <= 1)
-    assert.ok(end.last <= end.bottom, "the final completion date is visible")
-    assert.ok(end.y >= 0 && end.bottom <= end.viewport, `details fit the viewport: ${JSON.stringify(end)}`)
-    assert.ok(end.last <= end.viewport, "End reveals the final completion date inside the viewport")
-    await page.keyboard.press("ArrowUp")
-    assert.ok(await tooltip.evaluate(el => el.scrollTop) < end.top)
-    await page.keyboard.press("Home")
-    assert.equal(await tooltip.evaluate(el => el.scrollTop), 0)
-    await page.keyboard.press("Escape")
-    await tooltip.waitFor({ state: "hidden" })
-    await page.keyboard.press("Tab")
-    assert.equal(await page.locator(".status-process-card > .window-icon-button").evaluate(el => el === document.activeElement), true)
-  } finally { await page.close() }
-})
-
 test("Hebrew labels keep long Windows, WSL and POSIX commands on one 220px row", async () => {
   const page = await fixture.browser.newPage({ locale: "he-IL", viewport: { width: 600, height: 700 } })
   const commands = [
@@ -460,7 +405,7 @@ test("a confirmation keeps its captured location when the selected directory cha
   } finally { await page.close() }
 })
 
-test("touch tap opens output; long press exposes dismissible details without opening output", async () => {
+test("touch tap opens output and trash never opens output", async () => {
   const context = await fixture.browser.newContext({ hasTouch: true, viewport: { width: 500, height: 700 } })
   const page = await context.newPage()
   let outputReads = 0
@@ -478,32 +423,16 @@ test("touch tap opens output; long press exposes dismissible details without ope
       return route.fulfill({ json: {} })
     })
     await page.goto(fixture.url)
-    const command = page.locator(".status-process-command"), tooltip = page.getByRole("tooltip")
+    const command = page.locator(".status-process-command")
     await command.tap()
-    await page.getByRole("dialog").locator("pre").filter({ hasText: "touch output" }).waitFor()
+    await page.getByRole("dialog").locator("pre.output-window-command").filter({ hasText: shell.command }).waitFor()
+    await page.getByRole("dialog").locator("pre:not(.output-window-command)").filter({ hasText: "touch output" }).waitFor()
     await page.getByRole("button", { name: "Close", exact: true }).tap()
     const readsBefore = outputReads
     await page.locator(".status-process-card > .window-icon-button").tap()
     await page.getByRole("alertdialog").waitFor()
     assert.equal(outputReads, readsBefore, "touch trash never opens output")
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).tap()
-    const cdp = await context.newCDPSession(page)
-    const box = (await command.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
-    await tooltip.waitFor()
-    // The long-press helper fires at 450 ms, later than the ordinary focus tooltip.
-    await page.waitForTimeout(500)
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-    assert.equal(await page.getByRole("dialog").count(), 0)
-    assert.equal(outputReads, readsBefore)
-    assert.match(await tooltip.innerText(), /PID 7/)
-    await page.touchscreen.tap(450, 600)
-    await tooltip.waitFor({ state: "hidden" })
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 40 }] })
-    await page.waitForTimeout(500)
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-    assert.equal(await tooltip.count(), 0, "touch scrolling cancels long press")
-    assert.equal(outputReads, readsBefore)
+    assert.equal(await page.getByRole("tooltip").count(), 0)
   } finally { await context.close() }
 })

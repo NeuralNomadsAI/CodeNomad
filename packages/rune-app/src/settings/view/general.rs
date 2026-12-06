@@ -53,6 +53,6 @@ pub(super) fn view(
         ))
         .child(
             s.behavior
-                .view(&s.shared, true, layers, |s: &mut Window| &mut s.behavior),
+                .view(&s.shared, true, |s: &mut Window| &mut s.behavior),
         )
 }

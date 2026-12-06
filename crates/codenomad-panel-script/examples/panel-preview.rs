@@ -11,13 +11,14 @@
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use codenomad_panel_script::{
-    Completer, Context, Data, Method, Panel, Permission, Services, Sources, data,
+    Completer, Context, Data, Fields, Method, Panel, Permission, Services, Sources, data,
 };
 use rune::{AppSpec, Cx, El, ImageCache, Tx, Waker, col};
 use serde_json::Value;
 
 struct State {
     panel: Panel,
+    fields: Fields,
     standin: Rc<StandIn>,
 }
 
@@ -48,6 +49,11 @@ impl Services for StandIn {
             Method::ViewportState => "viewport.state",
             Method::ViewportFrame => "viewport.frame",
             Method::ViewportInput => "viewport.input",
+            Method::NotesGet => "notes.get",
+            Method::NotesSet => "notes.set",
+            Method::NotesList => "notes.list",
+            Method::NotesDelete => "notes.delete",
+            Method::NotesOpen => "notes.open",
         };
         eprintln!("panel-preview: {name} {input:?}");
         done.complete(data(&self.calls[name]));
@@ -124,17 +130,22 @@ fn init() -> State {
         logged: Default::default(),
     });
     let sources = Sources::from_dir(&dir).expect("the extension's script files");
-    let panel = Panel::new::<State>(
+    let panel = Panel::with_fields::<State>(
         manifest["id"].as_str().unwrap_or("panel"),
         sources,
         &permissions,
         context,
         standin.clone(),
+        |s: &mut State| &mut s.fields,
     );
     if let Err(error) = panel.script().watch(&dir) {
         eprintln!("panel-preview: not watching {}: {error}", dir.display());
     }
-    State { panel, standin }
+    State {
+        panel,
+        fields: Fields::default(),
+        standin,
+    }
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -152,6 +163,7 @@ fn setup(s: &mut State, waker: Waker) {
 }
 
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    s.panel.sync_fields(&mut s.fields);
     let changed = s.panel.script().poll(now, tx);
     let log = s.panel.script().log();
     for line in log.iter().skip(s.standin.logged.replace(log.len())) {

@@ -96,6 +96,9 @@ pub(crate) struct Host {
     failed_loads: HashMap<String, FailedLoad>,
     #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
+    /// The text fields of the panels in this window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fields: codenomad_panel_script::Fields,
     #[cfg(not(target_arch = "wasm32"))]
     detached: HashMap<String, detached::DetachedWindow>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -176,6 +179,21 @@ impl Host {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn is_detached(&self, id: &str) -> bool {
         self.detached.contains_key(id)
+    }
+
+    /// Package `id` wrote a note: its panels, docked or floating, read their notes again.
+    pub(crate) fn notes_changed(&self, id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(running) = self.panels.get(id) {
+                running.panel.notes_changed();
+            }
+            if let Some(window) = self.detached.get(id) {
+                window.notes_changed();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
     }
 
     pub(crate) fn installed(&self) -> &[Package] {

@@ -134,6 +134,11 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
                 s.panel_scripts.revalidate();
             }
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelNotesChanged {
+                id,
+            }) => {
+                s.panel_scripts.notes_changed(&id);
+            }
             Event::Workspace(
                 event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::SessionGoalChanged { .. }

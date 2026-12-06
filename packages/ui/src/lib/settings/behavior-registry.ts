@@ -22,6 +22,7 @@ export type BehaviorToggleSetting = {
   /** Secondary explanation shown behind an "i" beside the title. */
   infoKey?: string
   help?: HelpDestination
+  saveErrorKey?: string
   get: (preferences: Preferences) => boolean
   set: (next: boolean) => void | Promise<unknown>
   disabled?: () => boolean
@@ -340,21 +341,16 @@ export function getBehaviorSettings(actions: BehaviorRegistryActions): BehaviorS
       },
     },
     {
-      kind: "enum",
+      kind: "toggle",
       id: "behavior.newConversationPermissions",
       titleKey: "settings.behavior.newConversationPermissions.title",
       saveErrorKey: "settings.behavior.newConversationPermissions.saveFailed",
       help: { page: "permissions", anchor: "conversation-mode" },
       infoKey: "settings.behavior.newConversationPermissions.info",
-      get: (p) => p.newConversationPermissions,
-      set: async (next) => {
-        if (next !== "autonomous" && next !== "supervised") return false
-        return (await updatePreferences?.({ newConversationPermissions: next })) === true
-      },
-      options: [
-        { value: "autonomous", labelKey: "permissions.mode.autonomous" },
-        { value: "supervised", labelKey: "permissions.mode.supervised" },
-      ],
+      // Checked starts new conversations in Autonomous mode; unchecked starts them in Supervised mode.
+      get: (p) => p.newConversationPermissions !== "supervised",
+      set: async (next) =>
+        (await updatePreferences?.({ newConversationPermissions: next ? "autonomous" : "supervised" })) === true,
     },
     {
       kind: "toggle",

@@ -69,6 +69,8 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                             package.enabled && &package.id == id && package.digest == running.digest
                         })
                     });
+                    let panels = &host.panels;
+                    host.fields.keep(|id| panels.contains_key(id));
                     if host.active.as_ref().is_some_and(|id| {
                         !packages
                             .iter()

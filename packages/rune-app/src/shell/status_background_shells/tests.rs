@@ -496,11 +496,19 @@ fn st20_multiline_background_shell_command_flattens_to_single_line_row_preservin
             "ST20: visible row text must flatten newlines onto 1 line: {row_texts:?}"
         );
         assert!(
+            btn.help.is_none(),
+            "ST20: status row must not show a command tooltip: {:?}",
             btn.help
-                .as_deref()
-                .is_some_and(|tip| tip.contains("Write-Host line1\nWrite-Host line2")),
-            "ST20: hover tooltip must preserve the full multi-line command: {:?}",
-            btn.help
+        );
+        rt.state
+            .status_services
+            .background_shells
+            .open_output("sh_multi");
+        rt.frame(0.02);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            a11y.contains("Write-Host line1"),
+            "ST20: output dialog command pane must show the full command: {a11y}"
         );
     });
 }

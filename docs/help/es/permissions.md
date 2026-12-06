@@ -70,7 +70,7 @@ En un subagente, **Permisos** muestra y cambia el modo de la conversación raíz
 
 Una bifurcación copia las reglas de su conversación de origen y tiene su propio modo. Si CodeNomad no puede verificar qué reglas quitar, la bifurcación las conserva y puedes seguir enviando mensajes.
 
-Si el modo está sin confirmar, selecciona **Volver a cargar los permisos**. Para elegir el modo inicial, consulta [Permisos de las conversaciones nuevas](settings.md#new-conversation-permissions).
+Si el modo está sin confirmar, selecciona **Volver a cargar los permisos**. Para elegir el modo inicial, consulta [Permisos autónomos para conversaciones nuevas](settings.md#new-conversation-permissions).
 
 ## Recuperar solicitudes ausentes u obsoletas {#request-recovery}
 

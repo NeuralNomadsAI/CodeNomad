@@ -63,6 +63,10 @@ pub enum WorkspaceEvent {
     },
     MemoryChanged,
     PanelScriptsChanged,
+    /// A panel script wrote a note: package `id`'s panels read their notes again.
+    PanelNotesChanged {
+        id: String,
+    },
     IntegrationCatalogChanged {
         fetched_at: String,
     },
