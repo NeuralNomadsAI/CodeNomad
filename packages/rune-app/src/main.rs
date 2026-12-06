@@ -520,7 +520,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Last, so the native menu bar reflects every dialog and state this poll settled.
     changed |= platform::titlebar::poll(s);
     if changed {
-        workspace::enforce_memory_budget(s);
+        workspace::enforce_memory_budget_for_poll(s, Some(now));
     }
     timeline::poll_reveal(s, tx, changed);
     if changed {

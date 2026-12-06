@@ -129,6 +129,27 @@ impl Backend {
         self.client.session_children(&project.id, parent_id)
     }
 
+    /// Monotonic version bumped whenever cached child-session edges change on this connection.
+    pub fn session_children_version(&self) -> u64 {
+        self.client.session_children_version()
+    }
+
+    /// Monotonic version bumped whenever cached archived-session flags change on this connection.
+    pub fn archived_sessions_version(&self) -> u64 {
+        self.client.archived_sessions_version()
+    }
+
+    /// Snapshots archived flags and child-session edges for `project` in one lock per table.
+    pub fn project_session_tree_snapshot(
+        &self,
+        project: &Project,
+    ) -> (
+        std::collections::HashSet<String>,
+        std::collections::HashMap<String, Vec<crate::http::ChildSession>>,
+    ) {
+        self.client.project_session_tree_snapshot(&project.id)
+    }
+
     /// Replaces the child-session map for `project` with an authoritative workspace projection.
     pub fn replace_session_children(
         &self,

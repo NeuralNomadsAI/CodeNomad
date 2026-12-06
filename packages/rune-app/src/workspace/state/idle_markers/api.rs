@@ -38,6 +38,13 @@ pub(crate) fn session_children_ids(s: &State, parent_id: &str) -> Vec<String> {
     entry.idle_markers.children_of(parent_id)
 }
 
+pub(crate) fn session_parent_version(s: &State) -> u64 {
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .map_or(0, |entry| entry.idle_markers.parent_version())
+}
+
 pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<SessionRowStatus> {
     let active_tab = s
         .workspace

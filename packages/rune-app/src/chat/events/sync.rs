@@ -240,7 +240,11 @@ pub(super) fn install_initial_preview(
     can_older: bool,
     boundary: codenomad_client::backend::HistoryFence,
 ) -> bool {
-    if !s.messages.is_empty()
+    let upgrading_unhydrated = s
+        .reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_unhydrated_preview);
+    if (!s.messages.is_empty() && !upgrading_unhydrated)
         || rows.is_empty()
         || !s
             .reader
@@ -249,7 +253,18 @@ pub(super) fn install_initial_preview(
     {
         return false;
     }
-    let (rows, can_older) = initial_viewport(s, rows, can_older);
+    let (mut rows, can_older) = if upgrading_unhydrated {
+        (rows, can_older)
+    } else {
+        initial_viewport(s, rows, can_older)
+    };
+    if upgrading_unhydrated && !s.messages.is_empty() {
+        let previous_rows = std::mem::take(&mut s.messages);
+        let unchanged = reuse_unchanged_rows(&previous_rows, &mut rows);
+        if !unchanged {
+            chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+        }
+    }
     s.messages = rows;
     s.transcript_display.note_session_candidates_changed();
     s.can_older = can_older;
