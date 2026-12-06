@@ -718,10 +718,8 @@ fn form_dock_shortcuts_submit_cancel_and_navigate_multi_requests() {
 fn permission_without_save_hides_always_allow_and_blocks_shift_a() {
     let mut unsavable = permission("perm-nosave", true);
     unsavable.can_save = false;
-    let (mut rt, replies, _) = runtime_with_channels(
-        |ui| ui.apply_permissions(Some(vec![unsavable])),
-        view_en,
-    );
+    let (mut rt, replies, _) =
+        runtime_with_channels(|ui| ui.apply_permissions(Some(vec![unsavable])), view_en);
     assert!(rt.find("allow_always").is_none());
     assert!(rt.find("allow_once").is_some());
     assert!(rt.find("reject").is_some());

@@ -1676,12 +1676,8 @@ mod tests {
         let mut supported = crate::init();
         supported.status_services.automations.can_run_now = true;
         supported.status_services.automations.items = vec![active_timer, paused_timer, event_item];
-        let mut rt = rune::Runtime::new(
-            supported,
-            render,
-            (360.0, 420.0),
-            rune::Env::new(true, 1.0),
-        );
+        let mut rt =
+            rune::Runtime::new(supported, render, (360.0, 420.0), rune::Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("automation-run-aut_timer").is_some());
         assert!(rt.find("automation-run-aut_paused").is_none());
