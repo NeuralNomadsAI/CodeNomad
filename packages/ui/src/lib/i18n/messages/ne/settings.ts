@@ -565,6 +565,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "CodeNomad मा बनाइएका नयाँ कुराकानी स्वायत्त मोडमा सुरु गर्छ; निगरानीसहित मोडका लागि बन्द गर्नुहोस्।",
   "settings.behavior.newConversationPermissions.saveFailed": "पूर्वनिर्धारित मोड सुरक्षित गर्न सकिएन। फेरि प्रयास गर्नुहोस्।",
   "settings.behavior.followUpBehavior.title": "पठाइएका प्रम्प्टहरू लाममा राख्नुहोस्",
+  "settings.behavior.confirmMissionDelete.title": "मिसन मेटाउनुअघि पुष्टि गर्नुहोस्",
   "settings.voice.credentials.title": "API प्रमाणीकरण विवरण",
   "settings.voice.dictation.title": "श्रुतलेखन",
   "settings.voice.dictation.off": "बन्द",

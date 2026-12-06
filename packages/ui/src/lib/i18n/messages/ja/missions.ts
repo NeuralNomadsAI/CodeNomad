@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "ミッションを作成",
   "missions.control.edit": "ミッションを編集",
   "missions.control.delete": "ミッションを削除",
+  "missions.control.deleteConfirm": "ミッション「{title}」を削除しますか？",
+  "missions.control.dontAskAgain": "今後確認しない",
   "missions.control.objective": "目的",
   "missions.control.template": "プレイブック",
   "missions.control.save": "保存",

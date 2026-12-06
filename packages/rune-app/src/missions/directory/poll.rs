@@ -177,6 +177,15 @@ impl Panel {
                 self.refresh();
             }
         }
+        let settled = !self.busy(Kind::Summaries) && !self.lanes[Kind::Summaries as usize].owed;
+        let summaries = &self.summaries;
+        self.one_time
+            .advance_delete(&self.backend, &self.wake, settled, |id| {
+                summaries
+                    .iter()
+                    .find(|row| row.id == id)
+                    .map(|row| row.revision)
+            });
         changed |= self.poll_row_activities();
         changed | self.poll_control_fields()
     }

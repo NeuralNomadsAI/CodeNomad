@@ -127,6 +127,25 @@ pub(crate) fn toggle_message_timeline(s: &crate::State) -> bool {
     true
 }
 
+/// Whether deleting a Mission asks first (`confirmMissionDelete`, on until confirmed off).
+pub(crate) fn confirm_mission_delete(s: &crate::State) -> bool {
+    use preferences::behavior::GeneralToggle;
+    s.settings
+        .shared
+        .borrow()
+        .general_toggle(GeneralToggle::ConfirmMissionDelete)
+        != Some(false)
+}
+
+/// The confirmation's "Don't ask again": Preferences → General turns it back on.
+pub(crate) fn stop_confirming_mission_delete(s: &crate::State) {
+    use preferences::behavior::GeneralToggle;
+    s.settings
+        .shared
+        .borrow_mut()
+        .set_general_toggle(GeneralToggle::ConfirmMissionDelete, false);
+}
+
 pub(crate) fn auto_cleanup_blank_sessions(s: &crate::State) -> bool {
     s.settings.shared.borrow().auto_cleanup_blank_sessions()
 }

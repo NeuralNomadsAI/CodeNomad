@@ -6,7 +6,7 @@ use crate::{
 };
 use codenomad_client::missions::{RunState, Status, Summary, content_digest};
 use rune::{Env, Runtime, edit::TextEdit};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -569,23 +569,114 @@ fn one_time_editor_and_delete_dialog_render_without_overlap() {
     assert!(rt.find("mission-editor-playbook").is_some());
     assert!(rt.find("mission-one-time-submit").is_some());
 
-    // Switch to delete confirmation and verify alertdialog + checkbox + danger confirm button.
+    // Deletion never confirms inline in the panel.
     rt.update(|s, _| {
         s.0.one_time.close();
         s.0.open_delete_mission("msn_1");
     });
     rt.frame(0.02);
-    let tree: Value = rt.accessibility_json();
-    let delete_dump = tree.to_string();
-    assert!(delete_dump.contains("mission-delete-dialog"));
-    let dialog_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("mission-delete-dialog"))
-        .expect("delete dialog element");
-    assert_eq!(dialog_el.role, "alertdialog");
-    assert!(rt.find("mission-delete-sessions-checkbox").is_some());
-    assert!(rt.find("mission-delete-confirm").is_some());
+    assert!(rt.find("mission-delete-dialog").is_none());
+}
+
+#[test]
+fn delete_confirms_in_a_floating_dialog_with_dont_ask_again() {
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    let http = rt_io.block_on(Http::new());
+    let mut panel = make_panel(&http);
+    panel.one_time.prefs_loaded = true;
+    panel.summaries = vec![summary("msn_1", "Alpha", 2)];
+    panel.open_delete_mission("msn_1");
+
+    let mut rt = Runtime::new(
+        panel,
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                crate::missions::mission_delete_confirmation(
+                    s,
+                    |s: &mut Panel, accept, _| s.decide_delete(accept),
+                    |s: &mut Panel| s.toggle_delete_dont_ask(),
+                )
+                .unwrap_or_else(rune::el)
+            })
+        },
+        (480.0, 360.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("alert-dialog"), "{tree}");
+    assert!(tree.contains("Delete mission “Alpha”?"), "{tree}");
+    assert!(rt.find("mission-delete-dont-ask").is_some());
+
+    rt.update(|s, _| s.toggle_delete_dont_ask());
+    rt.frame(0.02);
+    rt.update(|s, _| assert!(s.delete_dont_ask()));
+    rt.update(|s, _| s.decide_delete(false));
+    rt.frame(0.04);
+    assert!(rt.find("mission-delete-dialog").is_none());
+}
+
+#[test]
+fn delete_without_confirmation_sends_at_once() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.confirm_delete = false;
+        panel.summaries = vec![summary("msn_1", "Alpha", 3)];
+
+        panel.open_delete_mission("msn_1");
+        assert!(panel.one_time.delete_dialog().is_none());
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("DELETE /api/workspaces/fixture/missions/msn_1 ")
+        );
+        assert_eq!(req.body["expectedRevision"], 3);
+        req.reply(200, json!({ "deleted": true })).await;
+        poll_until(&mut panel, |p| {
+            !p.one_time.is_open() && p.summaries.is_empty()
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_stale_revision_refusal_deletes_at_the_newer_revision() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.summaries = vec![summary("msn_1", "Alpha", 4)];
+
+        panel.open_delete_mission("msn_1");
+        panel.decide_delete(true);
+        let first = http.accept().await;
+        assert_eq!(first.body["expectedRevision"], 4);
+        let first_request = first.body["requestId"].clone();
+        // A status tick moves the Mission on before the refusal arrives.
+        panel.summaries[0].revision = 5;
+        first
+            .reply(409, json!({ "code": "revision-conflict" }))
+            .await;
+        poll_until(
+            &mut panel,
+            |p| matches!(&p.one_time.mode, Some(Mode::Delete(d)) if d.expected_revision == 5),
+        )
+        .await;
+
+        let second = http.accept().await;
+        assert_eq!(second.body["expectedRevision"], 5);
+        assert_ne!(second.body["requestId"], first_request);
+        second.reply(200, json!({ "deleted": true })).await;
+        poll_until(&mut panel, |p| {
+            !p.one_time.is_open() && p.summaries.is_empty()
+        })
+        .await;
+        assert!(panel.one_time.error.is_none());
+    });
 }
 
 #[test]

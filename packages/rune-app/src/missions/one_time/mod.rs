@@ -125,8 +125,12 @@ impl OneTimeController {
         }
     }
 
-    pub(super) fn deleting(&self) -> bool {
-        matches!(self.mode, Some(Mode::Delete(_)))
+    /// The deletion awaiting confirmation: before its first send, and again after a failure.
+    pub(in crate::missions) fn delete_dialog(&self) -> Option<&DeleteDraft> {
+        match &self.mode {
+            Some(Mode::Delete(draft)) if !draft.confirmed => Some(draft),
+            _ => None,
+        }
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -464,6 +468,10 @@ impl OneTimeController {
             delete_managed_sessions: self.prefs.delete_managed_sessions,
             request_id: request_id().unwrap_or_else(|_| "req-delete".into()),
             attempted: false,
+            confirmed: false,
+            dont_ask_again: false,
+            awaiting_revision: false,
+            rebased: false,
         };
         self.mode = Some(Mode::Delete(draft));
         if !self.prefs_loaded {

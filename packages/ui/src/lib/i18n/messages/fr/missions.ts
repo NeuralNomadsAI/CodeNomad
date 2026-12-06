@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "Créer une mission",
   "missions.control.edit": "Modifier la mission",
   "missions.control.delete": "Supprimer la mission",
+  "missions.control.deleteConfirm": "Supprimer la mission « {title} » ?",
+  "missions.control.dontAskAgain": "Ne plus demander",
   "missions.control.objective": "Objectif",
   "missions.control.template": "Scénario",
   "missions.control.save": "Enregistrer",

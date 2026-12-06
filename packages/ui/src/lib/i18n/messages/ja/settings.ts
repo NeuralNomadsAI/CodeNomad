@@ -564,6 +564,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "CodeNomad で作成する新しい会話を自律モードで開始します。オフにすると監督付きモードになります。",
   "settings.behavior.newConversationPermissions.saveFailed": "既定のモードを保存できませんでした。もう一度お試しください。",
   "settings.behavior.followUpBehavior.title": "送信したプロンプトをキューに入れる",
+  "settings.behavior.confirmMissionDelete.title": "ミッションを削除する前に確認する",
   "settings.voice.credentials.title": "API認証情報",
   "settings.voice.dictation.title": "音声入力",
   "settings.voice.dictation.off": "オフ",

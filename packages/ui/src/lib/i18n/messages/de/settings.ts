@@ -565,6 +565,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "Startet neue Unterhaltungen in CodeNomad im Modus Autonom; deaktivieren für Beaufsichtigt.",
   "settings.behavior.newConversationPermissions.saveFailed": "Der Standard konnte nicht gespeichert werden. Versuchen Sie es erneut.",
   "settings.behavior.followUpBehavior.title": "Gesendete Prompts in die Warteschlange stellen",
+  "settings.behavior.confirmMissionDelete.title": "Vor dem Löschen einer Mission nachfragen",
   "settings.voice.credentials.title": "API-Zugangsdaten",
   "settings.voice.dictation.title": "Diktat",
   "settings.voice.dictation.off": "Aus",

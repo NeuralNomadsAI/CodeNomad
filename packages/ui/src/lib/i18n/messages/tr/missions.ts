@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "Görev oluştur",
   "missions.control.edit": "Görevi düzenle",
   "missions.control.delete": "Görevi sil",
+  "missions.control.deleteConfirm": "\"{title}\" görevi silinsin mi?",
+  "missions.control.dontAskAgain": "Bir daha sorma",
   "missions.control.objective": "Hedef",
   "missions.control.template": "Rehber",
   "missions.control.save": "Kaydet",

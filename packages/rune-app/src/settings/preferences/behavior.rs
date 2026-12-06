@@ -11,6 +11,7 @@ pub(in crate::settings) enum GeneralToggle {
     FollowUpBehavior,
     KeepComputerAwake,
     PromptVoiceInput,
+    ConfirmMissionDelete,
 }
 
 impl GeneralToggle {
@@ -23,6 +24,7 @@ impl GeneralToggle {
             Self::FollowUpBehavior => "followUpBehavior",
             Self::KeepComputerAwake => "keepComputerAwake",
             Self::PromptVoiceInput => "showPromptVoiceInput",
+            Self::ConfirmMissionDelete => "confirmMissionDelete",
         }
     }
 
@@ -39,6 +41,7 @@ impl GeneralToggle {
             Self::FollowUpBehavior => "settings.behavior.followUpBehavior.title",
             Self::KeepComputerAwake => "settings.behavior.keepComputerAwake.title",
             Self::PromptVoiceInput => "settings.behavior.promptVoiceInput.title",
+            Self::ConfirmMissionDelete => "settings.behavior.confirmMissionDelete.title",
         }
     }
 
@@ -63,15 +66,17 @@ impl GeneralToggle {
                 | Self::DiffViewMode
                 | Self::AutoExpandActiveSubsessions
                 | Self::PromptVoiceInput
+                | Self::ConfirmMissionDelete
         )
     }
 
     pub(in crate::settings) fn read(self, settings: &Value) -> bool {
         let value = &settings[self.key()];
         match self {
-            Self::MessageTimeline | Self::AutoExpandActiveSubsessions | Self::PromptVoiceInput => {
-                value.as_bool().unwrap_or(true)
-            }
+            Self::MessageTimeline
+            | Self::AutoExpandActiveSubsessions
+            | Self::PromptVoiceInput
+            | Self::ConfirmMissionDelete => value.as_bool().unwrap_or(true),
             Self::ScrollControlsInTimelineCorner | Self::KeepComputerAwake => {
                 value.as_bool() == Some(true)
             }

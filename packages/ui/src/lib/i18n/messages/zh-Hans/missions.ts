@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "创建任务",
   "missions.control.edit": "编辑任务",
   "missions.control.delete": "删除任务",
+  "missions.control.deleteConfirm": "删除任务“{title}”？",
+  "missions.control.dontAskAgain": "不再询问",
   "missions.control.objective": "目标",
   "missions.control.template": "剧本",
   "missions.control.save": "保存",

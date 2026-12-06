@@ -564,6 +564,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "Inicia las conversaciones nuevas creadas en CodeNomad en modo Autónomo; desmarca para usar el modo Supervisado.",
   "settings.behavior.newConversationPermissions.saveFailed": "No se pudo guardar el modo predeterminado. Inténtalo de nuevo.",
   "settings.behavior.followUpBehavior.title": "Poner en cola los prompts enviados",
+  "settings.behavior.confirmMissionDelete.title": "Confirmar antes de eliminar una misión",
   "settings.voice.credentials.title": "Credenciales de API",
   "settings.voice.dictation.title": "Dictado",
   "settings.voice.dictation.off": "Desactivado",

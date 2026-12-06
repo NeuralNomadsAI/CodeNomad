@@ -93,7 +93,9 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                 } else {
                     fallback_status(entry, ui.clock, keep_unseen)
                 },
-                closable: !busy(s) && !close_blocked(s, index),
+                // `close` ignores presses while busy; hiding the button for that instant
+                // would flicker the whole strip on every session switch.
+                closable: !close_blocked(s, index),
                 temporary: *temporary,
             }
         })

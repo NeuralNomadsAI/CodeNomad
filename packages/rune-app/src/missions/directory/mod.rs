@@ -103,6 +103,8 @@ pub(super) struct SelectedTask {
 }
 
 pub(crate) struct Panel {
+    /// Preferences → General `confirmMissionDelete`, refreshed by the workspace poll.
+    pub(crate) confirm_delete: bool,
     pub(super) backend: Backend,
     pub(super) reads: Reads,
     pub(super) wake: Wake,
@@ -161,9 +163,9 @@ pub(crate) struct Panel {
 const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
-    /// Whether the one-time Mission delete confirmation covers the panel.
+    /// Whether the one-time Mission delete confirmation is shown.
     pub(crate) fn deleting(&self) -> bool {
-        self.one_time.deleting()
+        self.one_time.delete_dialog().is_some()
     }
 
     pub(crate) fn is_composing(&self) -> bool {
@@ -226,6 +228,7 @@ impl Panel {
             row_chevron_slot: Arc::new(async_lock::Semaphore::new(1)),
             reader_suspended: false,
             overflow_menu_open: false,
+            confirm_delete: true,
             toolbar_staging: std::cell::RefCell::new(ToolbarStaging::default()),
         }
     }

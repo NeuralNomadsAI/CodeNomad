@@ -245,10 +245,46 @@ pub(crate) fn mission_confirmation(s: &State) -> Option<El> {
     {
         return missions::briefing_confirmation(&ui.mission_briefing, briefing_act);
     }
+    if let Some(dialog) = missions::mission_delete_confirmation(
+        panel,
+        decide_mission_delete,
+        toggle_mission_delete_dont_ask,
+    ) {
+        return Some(dialog);
+    }
     if let Some(dialog) = missions::calendar_delete_confirmation(panel, confirm_calendar_delete) {
         return Some(dialog);
     }
     None
+}
+
+fn active_missions(s: &mut State) -> Option<&mut missions::Panel> {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
+        return None;
+    }
+    let ui = s.workspace.as_mut()?;
+    ui.entries[ui.active].missions.as_mut()
+}
+
+fn decide_mission_delete(s: &mut State, accept: bool, tx: &mut rune::Tx) {
+    let Some(panel) = active_missions(s) else {
+        return;
+    };
+    let stop_asking = accept && panel.delete_dont_ask();
+    panel.decide_delete(accept);
+    if stop_asking {
+        crate::settings::stop_confirming_mission_delete(s);
+    }
+    if !accept {
+        tx.return_focus("mission-toolbar-delete", tx.focus_visible());
+    }
+    tx.instant();
+}
+
+fn toggle_mission_delete_dont_ask(s: &mut State) {
+    if let Some(panel) = active_missions(s) {
+        panel.toggle_delete_dont_ask();
+    }
 }
 
 fn confirm_calendar_delete(s: &mut State, accept: bool, tx: &mut rune::Tx) {
@@ -571,6 +607,7 @@ pub(super) fn poll_missions(
         changed = true;
     }
     let brief_host = crate::settings::bound_backend(s);
+    let confirm_delete = crate::settings::confirm_mission_delete(s);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if index != ui.active {
             if let Some(panel) = &mut entry.missions {
@@ -625,6 +662,7 @@ pub(super) fn poll_missions(
         }
         if let Some(panel) = &mut entry.missions {
             panel.bind_brief_host(brief_host.as_ref());
+            panel.confirm_delete = confirm_delete;
             use codenomad_client::missions::ActorState;
             let mut session_states: std::collections::HashMap<_, _> = entry
                 .idle_markers
