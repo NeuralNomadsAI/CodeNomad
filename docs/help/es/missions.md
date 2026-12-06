@@ -160,4 +160,4 @@ La limpieza de conversaciones de tareas es una opción de Misiones puntuales. El
 
 La edición en ⋯ abre el mismo formulario. Antes del primer inicio se editan campos desbloqueados; después, instrucciones y Notas cuando esté permitido. Los campos bloqueados explican el motivo.
 
-Detén el trabajo antes de eliminarlo. La Misión puntual se elimina directamente. Eliminar programación cierra primero futuros inicios. La preferencia de eliminar conversaciones de tareas afecta solo a las elegibles; coordinadores, conversaciones reutilizadas/compartidas o sin propiedad comprobable se conservan. La limpieza muestra pendientes y reintentos explícitos.
+Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios. La preferencia de eliminar conversaciones de tareas afecta solo a las elegibles; coordinadores, conversaciones reutilizadas/compartidas o sin propiedad comprobable se conservan. La limpieza muestra pendientes y reintentos explícitos.

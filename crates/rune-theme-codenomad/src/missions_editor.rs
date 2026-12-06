@@ -1,5 +1,4 @@
-//! Theme primitives for the one-time Mission editor, delete confirmation, Compare report,
-//! and Playbook reader.
+//! Theme primitives for the one-time Mission editor, Compare report and Playbook reader.
 use crate::{
     Space, TextRole,
     layout::{Layout, dark},
@@ -57,34 +56,6 @@ pub fn followed_source_list() -> El {
         .h(4.0 * t.number("control-height").px())
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
-}
-
-/// Inline danger confirmation card for one-time Mission deletion (`mission.delete`).
-pub fn delete_confirm_card(title: &str, mission_name: &str) -> El {
-    let t = tokens(dark());
-    let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
-        .lh(title_size * t.number("line-height-tight").px());
-    col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
-        .separate(Space::Xs)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-critical"))
-        .child(
-            text(title)
-                .font(title_style)
-                .color(t.color("status-error-fg"))
-                .role("heading")
-                .wrap_anywhere(),
-        )
-        .child(
-            text(mission_name)
-                .text_role(TextRole::Body)
-                .color(t.color("text-primary"))
-                .wrap_anywhere(),
-        )
 }
 
 /// Compare mission verdict card (`MissionComparisonVerdict` parity).

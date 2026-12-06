@@ -160,4 +160,4 @@ Doğrulanmamış asıl isteği koruyun: Yerel program görünümü veya düzenle
 
 ⋯ düzenleme aynı formu açar. İlk başlatmadan önce kilitsiz hazırlık alanları, sonra izin verilen talimat ve Notlar düzenlenebilir. Kilitli alanlar nedenini belirtir.
 
-Silmeden önce işi durdurun. Tek seferlik Görev doğrudan kaldırılır. Programı silmek önce gelecek başlatmaları kapatır. İş konuşmalarını silme tercihi yalnızca uygun konuşmaları etkiler; koordinatörler, yeniden kullanılan/paylaşılan veya sahipliği doğrulanamayan konuşmalar tutulur. Temizlik kalan işi ve açık yeniden denemeleri gösterir.
+Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır. İş konuşmalarını silme tercihi yalnızca uygun konuşmaları etkiler; koordinatörler, yeniden kullanılan/paylaşılan veya sahipliği doğrulanamayan konuşmalar tutulur. Temizlik kalan işi ve açık yeniden denemeleri gösterir.

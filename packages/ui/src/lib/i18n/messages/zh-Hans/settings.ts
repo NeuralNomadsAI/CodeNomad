@@ -564,6 +564,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "在 CodeNomad 中创建的新对话将以自主模式启动；取消勾选则使用受监督模式。",
   "settings.behavior.newConversationPermissions.saveFailed": "无法保存默认模式。请重试。",
   "settings.behavior.followUpBehavior.title": "将已发送的提示加入队列",
+  "settings.behavior.confirmMissionDelete.title": "删除任务前确认",
   "settings.voice.credentials.title": "API 凭据",
   "settings.voice.dictation.title": "听写",
   "settings.voice.dictation.off": "关闭",

@@ -102,6 +102,8 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Delete(draft)) => {
+                // `advance_delete` sends it once preferences settle.
+                draft.confirmed = true;
                 if self.prefs_loading && !draft.attempted {
                     return;
                 }
@@ -137,6 +139,51 @@ impl OneTimeController {
             }
             None => {}
         }
+    }
+
+    /// Sends a confirmed deletion once preferences settle, and resends a stale-revision refusal
+    /// at the `revision` the settled directory shows (`None`: the Mission is gone).
+    pub(in crate::missions) fn advance_delete(
+        &mut self,
+        backend: &Backend,
+        wake: &Wake,
+        directory_settled: bool,
+        revision: impl Fn(&str) -> Option<u64>,
+    ) {
+        if self.busy || self.prefs_loading {
+            return;
+        }
+        let Some(Mode::Delete(draft)) = &mut self.mode else {
+            return;
+        };
+        if !draft.confirmed {
+            return;
+        }
+        if draft.awaiting_revision {
+            if !directory_settled {
+                return;
+            }
+            draft.awaiting_revision = false;
+            match revision(&draft.mission_id) {
+                None => {
+                    self.mode = None;
+                    return;
+                }
+                Some(current) if current > draft.expected_revision => {
+                    draft.expected_revision = current;
+                    draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
+                    draft.attempted = false;
+                }
+                Some(_) => {
+                    draft.confirmed = false;
+                    self.error = Some(delete_error_key(DeleteMissionOutcome::RevisionConflict));
+                    return;
+                }
+            }
+        } else if draft.attempted {
+            return;
+        }
+        self.submit(backend, wake);
     }
 
     pub(in crate::missions) fn reconcile_creation(&mut self, backend: &Backend, wake: &Wake) {
@@ -418,19 +465,42 @@ impl OneTimeController {
                     self.busy = false;
                     self.status_note = None;
                     changed = true;
+                    let mut draft = match &mut self.mode {
+                        Some(Mode::Delete(draft)) => Some(draft),
+                        _ => None,
+                    };
                     match outcome {
-                        DeleteMissionOutcome::Deleted | DeleteMissionOutcome::PendingCleanup => {
+                        // Already gone counts as done.
+                        DeleteMissionOutcome::Deleted
+                        | DeleteMissionOutcome::PendingCleanup
+                        | DeleteMissionOutcome::Missing => {
                             self.mode = None;
                             self.error = None;
                             effect = PollEffect::Deleted(mission_id);
                         }
-                        DeleteMissionOutcome::AuthExpired => {
-                            self.auth_expired = Some(backend.clone());
-                            self.error = Some("missions.cleanup.error.unconfirmed");
+                        // The Mission moved on since the row was read (a status tick): delete
+                        // what the directory shows next, once.
+                        DeleteMissionOutcome::RevisionConflict
+                            if draft.as_ref().is_some_and(|d| !d.rebased) =>
+                        {
+                            if let Some(draft) = draft {
+                                draft.awaiting_revision = true;
+                                draft.rebased = true;
+                            }
+                            effect = PollEffect::RefreshDirectory;
                         }
                         other => {
-                            self.error = Some(delete_error_key(other));
-                            effect = PollEffect::RefreshDirectory;
+                            // Reopen the confirmation with the reason.
+                            if let Some(draft) = draft.as_deref_mut() {
+                                draft.confirmed = false;
+                            }
+                            if other == DeleteMissionOutcome::AuthExpired {
+                                self.auth_expired = Some(backend.clone());
+                                self.error = Some("missions.cleanup.error.unconfirmed");
+                            } else {
+                                self.error = Some(delete_error_key(other));
+                                effect = PollEffect::RefreshDirectory;
+                            }
                         }
                     }
                 }

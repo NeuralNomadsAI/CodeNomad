@@ -312,9 +312,13 @@ pub(super) fn tab_with_help<S: 'static>(
         };
         slot = slot.child(indicator);
     }
-    if tab.closable {
-        let glyph = t.metric("tabCloseGlyph", "width").px();
-        let padding = t.metric("tabClose", "paddingLeft").px();
+    let glyph = t.metric("tabCloseGlyph", "width").px();
+    let padding = t.metric("tabClose", "paddingLeft").px();
+    if !tab.closable {
+        // Keep the close slot's width so the tab and its neighbours never jump.
+        let side = glyph + padding * 2.0;
+        slot = slot.child(rune::el().size(side, side).a11y_hidden());
+    } else {
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);

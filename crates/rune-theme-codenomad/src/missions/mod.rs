@@ -26,8 +26,8 @@ pub use chrome::{
     search_field_height, selection_toolbar, toolbar_icon_button,
 };
 pub use editor::{
-    compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
-    followed_source_list, hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
+    compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,
+    hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,

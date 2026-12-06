@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "मिसन सिर्जना गर्नुहोस्",
   "missions.control.edit": "मिसन सम्पादन गर्नुहोस्",
   "missions.control.delete": "मिसन मेटाउनुहोस्",
+  "missions.control.deleteConfirm": "मिसन \"{title}\" मेटाउने?",
+  "missions.control.dontAskAgain": "फेरि नसोध्नुहोस्",
   "missions.control.objective": "उद्देश्य",
   "missions.control.template": "प्लेबुक",
   "missions.control.save": "सेभ गर्नुहोस्",

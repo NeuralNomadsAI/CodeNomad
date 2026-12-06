@@ -381,6 +381,12 @@ pub(in crate::missions) struct DeleteDraft {
     pub(in crate::missions) delete_managed_sessions: bool,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) attempted: bool,
+    /// Confirmed, or confirmation turned off: the dialog hides unless the send fails.
+    pub(in crate::missions) confirmed: bool,
+    pub(in crate::missions) dont_ask_again: bool,
+    /// Refused at a stale revision: sent once more when the directory shows a newer one.
+    pub(in crate::missions) awaiting_revision: bool,
+    pub(in crate::missions) rebased: bool,
 }
 
 pub(in crate::missions) enum Mode {

@@ -233,7 +233,40 @@ impl Panel {
             &mission_title,
             revision,
         );
+        if !self.confirm_delete
+            && self
+                .one_time
+                .delete_dialog()
+                .is_some_and(|draft| draft.mission_id == id)
+        {
+            self.submit_one_time();
+        }
         (self.wake)();
+    }
+
+    /// The delete confirmation's answer; `false` closes it.
+    pub(crate) fn decide_delete(&mut self, accept: bool) {
+        if self.one_time.delete_dialog().is_none() {
+            return;
+        }
+        if accept {
+            self.submit_one_time();
+        } else if !self.one_time.busy {
+            self.one_time.close();
+        }
+        (self.wake)();
+    }
+
+    pub(crate) fn delete_dont_ask(&self) -> bool {
+        self.one_time
+            .delete_dialog()
+            .is_some_and(|draft| draft.dont_ask_again)
+    }
+
+    pub(crate) fn toggle_delete_dont_ask(&mut self) {
+        if let Some(one_time::Mode::Delete(draft)) = &mut self.one_time.mode {
+            draft.dont_ask_again = !draft.dont_ask_again;
+        }
     }
 
     pub(in crate::missions) fn open_playbook(

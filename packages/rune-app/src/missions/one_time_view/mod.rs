@@ -1,10 +1,10 @@
-//! Inline UI views for one-time Mission creation, editing (`mission.configure`),
-//! and deletion confirmation (`mission.delete`).
+//! Inline UI views for one-time Mission creation and editing (`mission.configure`).
+//! Deletion confirms in a floating dialog (`delete_confirmation`).
 mod create_parts;
 mod edit_delete;
 use self::{
     create_parts::{coordinator_picker, followed_sources, profiles_section},
-    edit_delete::{delete_view, edit_view},
+    edit_delete::edit_view,
 };
 use super::{
     briefs::Editor as BriefEditor,
@@ -45,8 +45,46 @@ pub(super) fn view<S: 'static>(
     match ctrl.mode.as_ref()? {
         Mode::Create(draft) => Some(create_view(ui, draft, owner, on_reader_open, layers)),
         Mode::Edit(draft) => Some(edit_view(ui, draft, owner, on_reader_open)),
-        Mode::Delete(draft) => Some(delete_view(ui, draft, owner)),
+        Mode::Delete(_) => None,
     }
+}
+
+/// Floating confirmation for deleting a one-time Mission, reopened with the reason when the
+/// send fails.
+pub(crate) fn delete_confirmation<S: 'static>(
+    ui: &Panel,
+    decide: fn(&mut S, bool, &mut Tx),
+    toggle_dont_ask: fn(&mut S),
+) -> Option<El> {
+    let draft = ui.one_time.delete_dialog()?;
+    let dark = layout::dark();
+    let message = catalogue::format(
+        locale(),
+        "missions.control.deleteConfirm",
+        &[("title", &draft.title)],
+    );
+    let mut extra = Vec::new();
+    if let Some(err_key) = ui.one_time.error {
+        extra.push(theme::note(t(err_key), "alert").key("mission-delete-error"));
+    }
+    extra.push(
+        rune_kit::Checkbox::new(draft.dont_ask_again)
+            .label(t("missions.control.dontAskAgain"))
+            .on_toggle(toggle_dont_ask)
+            .build(&rune_theme_codenomad::kit(dark))
+            .key("mission-delete-dont-ask"),
+    );
+    Some(
+        rune_theme_codenomad::document_reader::editor::confirmation_with(
+            dark,
+            &message,
+            extra,
+            t("missions.control.cancel"),
+            t("missions.control.delete"),
+            decide,
+        )
+        .key("mission-delete-dialog"),
+    )
 }
 
 fn create_view<S: 'static>(

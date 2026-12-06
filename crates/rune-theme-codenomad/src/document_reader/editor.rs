@@ -176,6 +176,19 @@ pub fn confirmation<S: 'static>(
     confirm: &str,
     decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
+    confirmation_with(dark, message, Vec::new(), cancel, confirm, decide)
+}
+
+/// [`confirmation`] with `extra` rows (an error line, an option) between the message and the
+/// buttons.
+pub fn confirmation_with<S: 'static>(
+    dark: bool,
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
     let t = tokens(dark);
     let decide = std::rc::Rc::new(decide);
     let cancel = rune_kit::Button::new(cancel)
@@ -195,7 +208,7 @@ pub fn confirmation<S: 'static>(
         .build(&kit(dark))
         .key("file-decision-confirm");
     let enter = decide.clone();
-    let card = rune::col()
+    let mut card = rune::col()
         .w_full()
         .max_w(t.length(Length::TouchTarget).px() * 10.0)
         .pad(Space::Lg)
@@ -203,7 +216,11 @@ pub fn confirmation<S: 'static>(
         .role("alertdialog")
         .label(message)
         .fill(t.color("surface-overlay"))
-        .child(rune::text(message).wrap())
+        .child(rune::text(message).wrap());
+    for row in extra {
+        card = card.child(row);
+    }
+    let card = card
         .child(
             rune::row()
                 .w_full()

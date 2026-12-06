@@ -743,6 +743,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "CodeNomad’da oluşturulan yeni konuşmaları Özerk modda başlatır; Denetimli mod için işareti kaldırın.",
   "settings.behavior.newConversationPermissions.saveFailed": "Varsayılan mod kaydedilemedi. Tekrar deneyin.",
   "settings.behavior.followUpBehavior.title": "Gönderilen istemleri kuyruğa al",
+  "settings.behavior.confirmMissionDelete.title": "Bir görevi silmeden önce onay iste",
   "settings.behavior.providerUsageCreditBalance.subtitle": "Kullanım panelinde ek sağlayıcı kredi bakiyelerini göster.",
   "settings.behavior.providerUsageCreditBalance.title": "Sağlayıcı kredi bakiyesi",
   "settings.providers.command.waitingMessage": "Kimlik doğrulama komutunun gösterdiği adımları tamamlayın.",

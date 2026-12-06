@@ -564,6 +564,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "מתחיל שיחות חדשות שנוצרות ב־CodeNomad במצב עצמאי; בטלו את הסימון למצב בפיקוח.",
   "settings.behavior.newConversationPermissions.saveFailed": "לא ניתן לשמור את ברירת המחדל. נסו שוב.",
   "settings.behavior.followUpBehavior.title": "הכנסת הנחיות שנשלחו לתור",
+  "settings.behavior.confirmMissionDelete.title": "אישור לפני מחיקת משימה",
   "settings.voice.credentials.title": "פרטי גישה ל־API",
   "settings.voice.dictation.title": "הכתבה",
   "settings.voice.dictation.off": "כבויה",

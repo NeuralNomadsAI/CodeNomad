@@ -564,6 +564,7 @@ export const settingsMessages = {
   "settings.behavior.newConversationPermissions.info": "Запускает новые разговоры, созданные в CodeNomad, в режиме «Автономный»; снимите флажок для режима «Под наблюдением».",
   "settings.behavior.newConversationPermissions.saveFailed": "Не удалось сохранить режим по умолчанию. Повторите попытку.",
   "settings.behavior.followUpBehavior.title": "Ставить отправленные промпты в очередь",
+  "settings.behavior.confirmMissionDelete.title": "Подтверждать удаление миссии",
   "settings.voice.credentials.title": "Данные доступа к API",
   "settings.voice.dictation.title": "Диктовка",
   "settings.voice.dictation.off": "Выкл.",

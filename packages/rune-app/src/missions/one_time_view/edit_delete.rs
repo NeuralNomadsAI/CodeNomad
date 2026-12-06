@@ -3,7 +3,7 @@ use crate::{
         briefs::Editor as BriefEditor,
         briefs_view,
         directory::Panel,
-        one_time::{DeleteDraft, EditDraft, Mode},
+        one_time::{EditDraft, Mode},
         view::{Scoped, template_label},
     },
     strings::t,
@@ -17,7 +17,6 @@ use rune_theme_codenomad::{
     },
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
-    settings as chrome,
 };
 
 pub(super) fn edit_view<S: 'static>(
@@ -201,117 +200,4 @@ pub(super) fn edit_view<S: 'static>(
         .role("region")
         .label(t("missions.control.edit"))
         .child(body.child(footer))
-}
-
-pub(super) fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Scoped<S>) -> El {
-    let ctrl = &ui.one_time;
-    let busy = ctrl.busy;
-    let waiting_prefs = ctrl.prefs_loading && !draft.attempted;
-    let checkbox_locked = busy || draft.attempted || waiting_prefs;
-    let delete_label = t("missions.preferences.deleteSessions");
-
-    let check_owner = owner.clone();
-    let checkbox = chrome::checkbox_cell(
-        delete_label.into(),
-        draft.delete_managed_sessions,
-        checkbox_locked,
-        move |state: &mut S| {
-            if let Some(panel) = check_owner.get(state).0
-                && let Some(Mode::Delete(d)) = &mut panel.one_time.mode
-                && !d.attempted
-                && !panel.one_time.prefs_loading
-            {
-                d.delete_managed_sessions = !d.delete_managed_sessions;
-            }
-        },
-    )
-    .key("mission-delete-sessions-checkbox");
-
-    let modal_owner = owner.clone();
-    let escape_owner = owner.clone();
-    let mut card = mtheme::delete_confirm_card(t("missions.control.delete"), &draft.title)
-        .key("mission-delete-dialog")
-        .role("alertdialog")
-        .label(t("missions.control.delete"))
-        .focus_return("mission-toolbar-delete")
-        .modal_tx(true, move |state: &mut S, tx| {
-            if let Some(panel) = modal_owner.get(state).0
-                && !panel.one_time.busy
-            {
-                panel.one_time.close();
-                tx.return_focus("mission-toolbar-delete", tx.focus_visible());
-                tx.instant();
-            }
-        })
-        .on_key(move |state: &mut S, key, tx| {
-            if !tx.key_repeat()
-                && key.mods == rune::Mods::default()
-                && key.key == rune::Key::Escape
-                && let Some(panel) = escape_owner.get(state).0
-                && !panel.one_time.busy
-            {
-                panel.one_time.close();
-                tx.return_focus("mission-toolbar-delete", tx.focus_visible());
-                tx.instant();
-                true
-            } else {
-                false
-            }
-        })
-        .child(chrome::setting_row_with_info(delete_label, None, checkbox))
-        .child(
-            text(t("missions.cleanup.preserved"))
-                .text_role(TextRole::Small)
-                .wrap_anywhere(),
-        );
-
-    if waiting_prefs {
-        card = card.child(theme::note(t("missions.control.form.loading"), "status"));
-    }
-    if let Some(err_key) = ctrl.error {
-        card = card.child(
-            mtheme::callout(t(err_key), CalloutTone::Danger, "alert").key("mission-delete-error"),
-        );
-    }
-    if let Some(note_key) = ctrl.status_note {
-        card = card.child(mtheme::callout(t(note_key), CalloutTone::Info, "status"));
-    }
-
-    let confirm_owner = owner.clone();
-    let cancel_owner = owner;
-    card.child(
-        layout::action_row()
-            .child(
-                mtheme::action_button(
-                    &mtheme::TRASH,
-                    t("missions.control.delete"),
-                    ActionTone::Danger,
-                    busy || waiting_prefs,
-                    false,
-                    move |state: &mut S, tx| {
-                        if let Some(panel) = confirm_owner.get(state).0 {
-                            panel.submit_one_time();
-                            tx.instant();
-                        }
-                    },
-                )
-                .key("mission-delete-confirm"),
-            )
-            .child(
-                theme::button(
-                    t("missions.control.cancel"),
-                    Flat,
-                    busy,
-                    move |state: &mut S, tx| {
-                        if let Some(panel) = cancel_owner.get(state).0 {
-                            panel.one_time.close();
-                            tx.return_focus("mission-toolbar-delete", tx.focus_visible());
-                            tx.instant();
-                        }
-                    },
-                )
-                .key("mission-delete-cancel")
-                .autofocus(),
-            ),
-    )
 }

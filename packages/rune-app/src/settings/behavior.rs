@@ -91,6 +91,7 @@ impl General {
             permissions_control,
         ));
         rows.push(toggle_row(GeneralToggle::FollowUpBehavior));
+        rows.push(toggle_row(GeneralToggle::ConfirmMissionDelete));
         if native {
             rows.push(toggle_row(GeneralToggle::KeepComputerAwake));
         }

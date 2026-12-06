@@ -283,6 +283,8 @@ export const missionMessages = {
   "missions.control.create": "יצירת משימה",
   "missions.control.edit": "עריכת משימה",
   "missions.control.delete": "מחיקת משימה",
+  "missions.control.deleteConfirm": "למחוק את המשימה \"{title}\"?",
+  "missions.control.dontAskAgain": "אל תשאל שוב",
   "missions.control.objective": "מטרה",
   "missions.control.template": "מדריך",
   "missions.control.save": "שמירה",

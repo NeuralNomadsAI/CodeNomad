@@ -35,6 +35,7 @@ pub(crate) use calendars::delete_confirmation as calendar_delete_confirmation;
 pub(crate) use directory::Panel;
 pub(crate) use lifecycle::{Gesture, Lifecycle, Source};
 pub(crate) use lifecycle_view::{confirmation, controls};
+pub(crate) use one_time_view::delete_confirmation as mission_delete_confirmation;
 #[cfg(test)]
 pub(crate) use reader::view::view as reader_view;
 pub(crate) use reader::view::view_with_open as reader_view_with_open;
