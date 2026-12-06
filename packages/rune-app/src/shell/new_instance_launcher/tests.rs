@@ -204,6 +204,8 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
         settle(&mut rt);
         thread::yield_now();
     }
+    // The list can reach the state in the update before the loop: draw it before clicking a row.
+    settle(&mut rt);
     let (entries, _) = filtered_entries(&rt.state);
     assert!(
         !entries
