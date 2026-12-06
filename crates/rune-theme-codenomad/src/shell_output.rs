@@ -3,18 +3,19 @@
 //! and `output-window.tsx`.
 
 use crate::{
-    Space, TextRole, ansi,
+    Space, TextRole, ansi, composer,
     icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
     kit,
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
 const COMPACT_ICON_BTN: f32 = 24.0;
+const COMMAND_MAX_HEIGHT: f32 = 140.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellRowState {
@@ -71,7 +72,6 @@ pub fn background_shell_row<S: 'static>(
     full_command: &str,
     status_label: &str,
     state: ShellRowState,
-    tooltip: &str,
     remove_label: &str,
     removing: bool,
     on_open: impl Fn(&mut S, &mut Tx) + 'static,
@@ -151,23 +151,10 @@ pub fn background_shell_row<S: 'static>(
         .focusable(true)
         .role("button")
         .label(accessible)
-        .description(tooltip)
         .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
+        .on_key(enter_action(open_action))
         .child(indicator)
         .child(label_row);
-    // The full command may itself contain line breaks.
-    let metadata = tooltip
-        .strip_prefix(full_command)
-        .and_then(|details| details.strip_prefix('\n'))
-        .unwrap_or(tooltip);
-    let command_btn = status_panel::overlays::row_hint(
-        &command_key,
-        command_btn,
-        full_command,
-        metadata,
-        open_action,
-        status_panel::overlays::HintKind::Command,
-    );
 
     let remove_action = Rc::new(on_remove);
     let remove_click = remove_action.clone();
@@ -195,7 +182,42 @@ pub fn background_shell_row<S: 'static>(
         .child(remove_btn)
 }
 
-/// Background shell actions and ANSI output inside the diagnostic window.
+fn header_icon_button<S: 'static>(
+    key: &'static str,
+    glyph: &'static rune::Icon,
+    label: &str,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let (w, h) = if layout::touch_controls() {
+        let side = t.length(crate::Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        )
+    };
+    let action = Rc::new(on_press);
+    let click = action.clone();
+    IconButton::new(glyph)
+        .label(label)
+        .help(label)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .disabled(disabled)
+        .on_press_tx(move |s: &mut S, tx| click(s, tx))
+        .build(&k)
+        .on_key(enter_action(action))
+        .w(w)
+        .h(h)
+        .key(key)
+}
+
+/// Background shell command pane, output pane, and icon actions inside the diagnostic window.
 #[allow(clippy::too_many_arguments)]
 pub fn shell_output_dialog<S: 'static>(
     title: &str,
@@ -220,18 +242,54 @@ pub fn shell_output_dialog<S: 'static>(
 ) {
     let t = tokens(layout::dark());
     let mut toolbar_actions = output_window::actions()
-        .child(
-            layout::button_tx(copy_label, output_text.is_empty(), on_copy).key("shell-output-copy"),
-        )
-        .child(layout::button_tx(refresh_label, loading, on_refresh).key("shell-output-refresh"));
+        .child(header_icon_button(
+            "shell-output-copy",
+            &composer::icons::COPY,
+            copy_label,
+            output_text.is_empty(),
+            on_copy,
+        ))
+        .child(header_icon_button(
+            "shell-output-refresh",
+            &REFRESH_CW,
+            refresh_label,
+            loading,
+            on_refresh,
+        ));
     if let (Some(label), Some(handler)) = (stop_label, on_stop) {
-        toolbar_actions = toolbar_actions.child(
-            layout::button_tx(label, stopping, move |s: &mut S, tx| handler(s, tx))
-                .key("shell-output-stop"),
-        );
+        toolbar_actions = toolbar_actions.child(header_icon_button(
+            "shell-output-stop",
+            &status_panel::TRASH_2,
+            label,
+            stopping,
+            move |s: &mut S, tx| handler(s, tx),
+        ));
     }
 
     let mut body = col().full_width().separate(Space::Sm);
+
+    if !command.is_empty() {
+        body = body.child(
+            col()
+                .key("shell-output-command")
+                .full_width()
+                .max_h(COMMAND_MAX_HEIGHT)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .inset_surface()
+                .border(1.0, t.color("border-base"))
+                .border_layout()
+                .pad(Space::Sm)
+                .child(
+                    text(command)
+                        .text_role(TextRole::MonoSmall)
+                        .color(t.color("text-primary"))
+                        .literal_direction()
+                        .wrap(),
+                ),
+        );
+    }
 
     if let Some(msg) = loading_notice {
         body = body.child(
@@ -277,7 +335,7 @@ pub fn shell_output_dialog<S: 'static>(
     layer.push(output_window::view(
         "shell-output-dialog",
         title,
-        Some(command),
+        None,
         close_label,
         return_focus,
         position,
@@ -294,9 +352,19 @@ mod tests {
 
     #[test]
     fn background_shell_row_and_output_dialog_expose_accessible_controls() {
+        #[derive(Default)]
+        struct State {
+            dialog_open: bool,
+            position: output_window::Position,
+            copied: usize,
+            refreshed: usize,
+            stopped: usize,
+        }
+        const MULTILINE_CMD: &str =
+            "echo line1\necho line2\necho line3\necho line4\necho line5\necho line6\necho line7";
         let mut rt = Runtime::new(
-            (false, output_window::Position::default()),
-            |(dialog_open, position), _| {
+            State::default(),
+            |s, _| {
                 layout::with_appearance(true, || {
                     let row_el = background_shell_row(
                         "sh_1",
@@ -305,17 +373,16 @@ mod tests {
                         "npm run dev --port 3000",
                         "Running",
                         ShellRowState::Running,
-                        "npm run dev --port 3000\nRunning",
                         "Stop and remove",
                         false,
-                        |_: &mut (bool, output_window::Position), _| {},
-                        |_: &mut (bool, output_window::Position), _| {},
+                        |_: &mut State, _| {},
+                        |_: &mut State, _| {},
                     );
                     let mut overlays = Vec::new();
-                    if *dialog_open {
+                    if s.dialog_open {
                         shell_output_dialog(
                             "Background Output",
-                            "npm run dev --port 3000",
+                            MULTILINE_CMD,
                             "Close",
                             "Copy",
                             "Refresh",
@@ -326,12 +393,12 @@ mod tests {
                             "\x1b[32mready\x1b[0m\n",
                             false,
                             false,
-                            position,
+                            &s.position,
                             None,
-                            |_: &mut (bool, output_window::Position), _| {},
-                            |_: &mut (bool, output_window::Position), _| {},
-                            Some(Box::new(|_: &mut (bool, output_window::Position), _| {})),
-                            |_: &mut (bool, output_window::Position)| {},
+                            |s: &mut State, _| s.copied += 1,
+                            |s: &mut State, _| s.refreshed += 1,
+                            Some(Box::new(|s: &mut State, _| s.stopped += 1)),
+                            |s: &mut State| s.dialog_open = false,
                             &mut overlays,
                         );
                     }
@@ -349,17 +416,16 @@ mod tests {
         );
         assert!(row_a11y.contains("Stop and remove"), "{row_a11y}");
 
-        rt.update(|(open, _), tx| {
-            *open = true;
+        rt.update(|s, tx| {
+            s.dialog_open = true;
             tx.instant();
         });
-        rt.frame(1.0);
+        for _ in 0..3 {
+            rt.frame(0.02);
+        }
         let dialog_a11y = rt.accessibility_json().to_string();
         assert!(dialog_a11y.contains("Background Output"), "{dialog_a11y}");
-        assert!(
-            dialog_a11y.contains("npm run dev --port 3000"),
-            "{dialog_a11y}"
-        );
+        assert!(dialog_a11y.contains("echo line1"), "{dialog_a11y}");
         assert!(
             dialog_a11y.contains("Output truncated for display."),
             "{dialog_a11y}"
@@ -369,5 +435,57 @@ mod tests {
         assert!(dialog_a11y.contains("Refresh"), "{dialog_a11y}");
         assert!(dialog_a11y.contains("Stop and remove"), "{dialog_a11y}");
         assert!(dialog_a11y.contains("Close"), "{dialog_a11y}");
+
+        let rect_of = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|entry| entry.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .visible
+        };
+        let header = rect_of(&rt, "shell-output-dialog-drag");
+        let cmd_box = rect_of(&rt, "shell-output-command");
+        let out_box = rect_of(&rt, "shell-output-content");
+        assert!(
+            header[3] < 60.0,
+            "header must stay a compact single-line drag bar: {header:?}"
+        );
+        assert!(
+            cmd_box[1] >= header[1] + header[3] - 1.0,
+            "command box must sit below the header: header={header:?} cmd={cmd_box:?}"
+        );
+        assert!(
+            out_box[1] >= cmd_box[1] + cmd_box[3] - 1.0,
+            "output box must sit below the command box: cmd={cmd_box:?} out={out_box:?}"
+        );
+
+        // Dragging the header bar moves the dialog and keeps icon buttons clickable.
+        let drag_x = header[0] + 40.0;
+        let drag_y = header[1] + header[3] * 0.5;
+        rt.pointer_down(drag_x, drag_y);
+        rt.pointer_move(drag_x + 50.0, drag_y + 35.0);
+        rt.frame(0.02);
+        rt.pointer_up(drag_x + 50.0, drag_y + 35.0);
+        rt.frame(0.02);
+        let moved = rect_of(&rt, "shell-output-dialog-drag");
+        assert!(
+            (moved[0] - (header[0] + 50.0)).abs() < 2.0
+                && (moved[1] - (header[1] + 35.0)).abs() < 2.0,
+            "header drag must move dialog: before={header:?} after={moved:?}"
+        );
+
+        for key in [
+            "shell-output-copy",
+            "shell-output-refresh",
+            "shell-output-stop",
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+        }
+        assert_eq!(rt.state.copied, 1);
+        assert_eq!(rt.state.refreshed, 1);
+        assert_eq!(rt.state.stopped, 1);
     }
 }

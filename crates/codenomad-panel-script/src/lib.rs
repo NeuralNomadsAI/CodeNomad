@@ -2,7 +2,7 @@
 //! panel with Rune's own elements and reaches the application only through `require("@codenomad")`,
 //! which holds what its manifest's permissions name and nothing else.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub use rune_psychoscript::{Completer, Data, Script, Sources};
 use rune_psychoscript::{HostCtx, HostNode, JsError, JsResult, ScriptOptions, Val};
@@ -19,11 +19,12 @@ pub enum Permission {
     OpenCodeAgents,
     PanelPreferences,
     RepositoryWorkItemsRead,
+    PanelNotes,
     IntegrationViewport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 10] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -32,6 +33,7 @@ impl Permission {
         Permission::OpenCodeAgents,
         Permission::PanelPreferences,
         Permission::RepositoryWorkItemsRead,
+        Permission::PanelNotes,
         Permission::IntegrationViewport,
     ];
 
@@ -45,6 +47,7 @@ impl Permission {
             Permission::OpenCodeAgents => "opencode.agents",
             Permission::PanelPreferences => "panel.preferences",
             Permission::RepositoryWorkItemsRead => "repository.workItems.read",
+            Permission::PanelNotes => "panel.notes",
             Permission::IntegrationViewport => "integration.viewport",
         }
     }
@@ -70,10 +73,15 @@ pub enum Method {
     ViewportState,
     ViewportFrame,
     ViewportInput,
+    NotesGet,
+    NotesSet,
+    NotesList,
+    NotesDelete,
+    NotesOpen,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 13] = [
+const METHODS: [(Permission, &str, &str, Method); 18] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -152,6 +160,16 @@ const METHODS: [(Permission, &str, &str, Method); 13] = [
         "input",
         Method::ViewportInput,
     ),
+    (Permission::PanelNotes, "notes", "get", Method::NotesGet),
+    (Permission::PanelNotes, "notes", "set", Method::NotesSet),
+    (Permission::PanelNotes, "notes", "list", Method::NotesList),
+    (
+        Permission::PanelNotes,
+        "notes",
+        "delete",
+        Method::NotesDelete,
+    ),
+    (Permission::PanelNotes, "notes", "open", Method::NotesOpen),
 ];
 
 /// What every panel reads: `codenomad.context()`.
@@ -255,6 +273,7 @@ pub trait Services {
 
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
+const NOTES_CHANGED: &str = "codenomad.notes.changed";
 const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
 const REDRAW: &str = "codenomad.redraw";
 
@@ -319,10 +338,65 @@ fn check_js_input_budget(
     Ok(())
 }
 
+/// The text fields (`ui.field`) of a window's panels, held in the application's state: rune
+/// binds a field to a `TextEdit` there. Keyed by panel and field key.
+#[derive(Default)]
+pub struct Fields(HashMap<(String, String), Field>);
+
+impl Fields {
+    fn field(&mut self, panel: &str, key: &str, given: &str) -> &mut Field {
+        let field = self
+            .0
+            .entry((panel.to_owned(), key.to_owned()))
+            .or_insert_with(|| Field::new(given));
+        field.give(given);
+        field
+    }
+
+    /// Keeps only the fields of the panels still running.
+    pub fn keep(&mut self, running: impl Fn(&str) -> bool) {
+        self.0.retain(|(panel, _), _| running(panel));
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Field {
+    /// The last `value` the script gave.
+    given: String,
+    edit: rune::TextEdit,
+}
+
+impl Field {
+    fn new(given: &str) -> Self {
+        Field {
+            given: given.to_owned(),
+            edit: rune::TextEdit::new(given),
+        }
+    }
+
+    /// A new `value` from the script replaces the text, unless it is the text already typed:
+    /// echoing an edit back keeps the caret and the undo history.
+    fn give(&mut self, given: &str) {
+        if self.given != given {
+            if self.edit.text != given {
+                let focused = self.edit.focused;
+                self.edit = rune::TextEdit::new(given);
+                self.edit.focused = focused;
+            }
+            self.given = given.to_owned();
+        }
+    }
+}
+
+/// What a panel's last render showed of each field, by key: a render cannot read the state.
+type Shown = Rc<RefCell<HashMap<String, Field>>>;
+
 /// One running panel script.
 pub struct Panel {
     script: Script,
     context: Rc<RefCell<Context>>,
+    /// With fields: the panel's name, the key of its fields in `Fields`, and what it showed.
+    fields: Option<(String, Shown)>,
 }
 
 impl Panel {
@@ -336,6 +410,31 @@ impl Panel {
         permissions: &[Permission],
         context: Context,
         services: Rc<dyn Services>,
+    ) -> Self {
+        Self::build::<S>(name, sources, permissions, context, services, None)
+    }
+
+    /// `Panel::new` with text fields (`ui.field({ key, value, label, placeholder, rows, disabled,
+    /// onChange })`), whose edits `fields` reaches in the application's state. The host calls
+    /// `sync_fields` with those `Fields` on each poll.
+    pub fn with_fields<S: 'static>(
+        name: &str,
+        sources: Sources,
+        permissions: &[Permission],
+        context: Context,
+        services: Rc<dyn Services>,
+        fields: fn(&mut S) -> &mut Fields,
+    ) -> Self {
+        Self::build::<S>(name, sources, permissions, context, services, Some(fields))
+    }
+
+    fn build<S: 'static>(
+        name: &str,
+        sources: Sources,
+        permissions: &[Permission],
+        context: Context,
+        services: Rc<dyn Services>,
+        lens: Option<fn(&mut S) -> &mut Fields>,
     ) -> Self {
         let context = Rc::new(RefCell::new(context));
         let (read, held) = (context.clone(), permissions.to_vec());
@@ -590,6 +689,57 @@ impl Panel {
                 }),
             );
         }
+        let shown: Shown = Rc::default();
+        if let Some(lens) = lens {
+            let (panel, view) = (name.to_owned(), shown.clone());
+            options = options.node(
+                HostNode::new("field", move |args| {
+                    let key = args.string("key").ok_or("ui.field needs a key")?.to_owned();
+                    let given = args.string("value").unwrap_or_default().to_owned();
+                    let edit = {
+                        let mut shown = view.borrow_mut();
+                        let field = shown
+                            .entry(key.clone())
+                            .or_insert_with(|| Field::new(&given));
+                        field.give(&given);
+                        field.edit.clone()
+                    };
+                    let rows = args
+                        .number("rows")
+                        .filter(|n| (1.0..=40.0).contains(n))
+                        .map_or(3, |n| n as usize);
+                    let press = args.press_later("onChange");
+                    let (bound, changed) = (
+                        (panel.clone(), key.clone(), given.clone()),
+                        (panel.clone(), key, given),
+                    );
+                    let view = view.clone();
+                    Ok(panel_script::field::<S>(
+                        &edit,
+                        args.string("label").unwrap_or_default(),
+                        args.string("placeholder").unwrap_or_default(),
+                        rows,
+                        args.flag("disabled"),
+                        move |s: &mut S| &mut lens(s).field(&bound.0, &bound.1, &bound.2).edit,
+                        move |s: &mut S, tx| {
+                            let (panel, key, given) = &changed;
+                            let field = lens(s).field(panel, key, given).clone();
+                            let text = field.edit.text.clone();
+                            view.borrow_mut().insert(key.clone(), field);
+                            if let Some(press) = &press {
+                                press.run(s, tx, vec![("text", Data::String(text))]);
+                            }
+                        },
+                    ))
+                })
+                .props(|name| {
+                    matches!(
+                        name,
+                        "value" | "label" | "placeholder" | "rows" | "disabled" | "onChange"
+                    )
+                }),
+            );
+        }
         let options = options.setup(move |host| {
             let context_changed = host.signal(CONTEXT_CHANGED)?;
             let redraw_signal = host.signal(REDRAW)?;
@@ -600,6 +750,10 @@ impl Panel {
             let viewport_changed = held
                 .contains(&Permission::IntegrationViewport)
                 .then(|| host.signal(VIEWPORT_CHANGED))
+                .transpose()?;
+            let notes_changed = held
+                .contains(&Permission::PanelNotes)
+                .then(|| host.signal(NOTES_CHANGED))
                 .transpose()?;
 
             let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
@@ -675,6 +829,11 @@ impl Panel {
             {
                 ctx.obj_set_str(viewport, "changed", changed);
             }
+            if let Some(changed) = notes_changed
+                && let Some(notes) = ctx.obj_get_str(module, "notes")
+            {
+                ctx.obj_set_str(notes, "changed", changed);
+            }
 
             host.register_module("@codenomad", module);
             Ok(())
@@ -682,6 +841,27 @@ impl Panel {
         Panel {
             script: Script::with_options(name, sources, options),
             context,
+            fields: lens.map(|_| (name.to_owned(), shown)),
+        }
+    }
+
+    /// Brings the fields' last render in line with their edits in `fields` (those
+    /// `Panel::with_fields` reaches), and draws again when a caret or a selection moved since.
+    /// Called on each poll.
+    pub fn sync_fields(&self, fields: &mut Fields) {
+        let Some((panel, shown)) = &self.fields else {
+            return;
+        };
+        let mut moved = false;
+        for (key, shown) in shown.borrow_mut().iter_mut() {
+            let held = fields.field(panel, key, &shown.given);
+            if held != shown {
+                *shown = held.clone();
+                moved = true;
+            }
+        }
+        if moved {
+            self.redraw();
         }
     }
 
@@ -715,6 +895,11 @@ impl Panel {
                 ("status", status.into()),
             ])],
         );
+    }
+
+    /// Tells the panel to read its notes again: one was written, possibly from another window.
+    pub fn notes_changed(&self) {
+        self.script.fire(NOTES_CHANGED, []);
     }
 
     /// Tells the panel that an attached integration viewport produced a new frame or state.
@@ -882,6 +1067,102 @@ mod tests {
         );
     }
 
+    struct Fielded {
+        panel: Panel,
+        fields: Fields,
+    }
+
+    #[test]
+    fn a_field_shows_its_value_reports_each_edit_and_keeps_the_caret_when_echoed() {
+        let panel = Panel::with_fields::<Fielded>(
+            "notes",
+            Sources::single(
+                r#"
+                const ui = require("@rune/ui");
+                let text = "Hi";
+                const seen = [];
+                module.exports = {
+                    render() {
+                        return ui.field({ key: "note", value: text, label: "Note",
+                            onChange(event) { text = event.text; seen.push(event.text); } });
+                    },
+                    seen() { return seen.join("|"); },
+                    replace() { text = "Fresh"; },
+                };
+                "#,
+            ),
+            &[Permission::SessionContext],
+            Context::default(),
+            Rc::new(Lent::default()),
+            |s: &mut Fielded| &mut s.fields,
+        );
+        let mut rt = Runtime::new(
+            Fielded {
+                panel,
+                fields: Fields::default(),
+            },
+            |s: &Fielded, cx: &mut Cx<Fielded>| {
+                rune_theme_codenomad::layout::render(cx, |cx| s.panel.script().view(cx))
+            },
+            (240.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|s, now, tx| {
+            s.panel.sync_fields(&mut s.fields);
+            s.panel.script().poll(now, tx)
+        });
+        rt.frame(0.0);
+        assert!(rt.accessibility_json().to_string().contains("Hi"));
+        let (x, y) = rt.find("input").expect("the field is drawn");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        for typed in ["!", "?"] {
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Text(typed.into()),
+                mods: rune::Mods::default(),
+            });
+            rt.frame(0.0);
+        }
+        let seen = rt.state.panel.script().query("seen", []).unwrap();
+        assert_eq!(
+            seen.as_str(),
+            Some("Hi!|Hi!?"),
+            "each edit reaches the script"
+        );
+        let held = &rt.state.fields.0[&("notes".to_owned(), "note".to_owned())];
+        assert_eq!(
+            (held.edit.text.as_str(), held.edit.focus),
+            ("Hi!?", 4),
+            "the echo keeps the caret"
+        );
+
+        rt.update(|s, _| s.panel.script().call("replace", []).unwrap());
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert!(
+            rt.accessibility_json().to_string().contains("Fresh"),
+            "a new value replaces the text"
+        );
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text("s".into()),
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.0);
+        let held = rt.state.fields.0[&("notes".to_owned(), "note".to_owned())]
+            .edit
+            .text
+            .clone();
+        assert!(held.len() == 6 && held.contains("Fresh"), "{held}");
+        let seen = rt.state.panel.script().query("seen", []).unwrap();
+        let expected = format!("Hi!|Hi!?|{held}");
+        assert_eq!(
+            seen.as_str(),
+            Some(expected.as_str()),
+            "typing goes on after a replacement"
+        );
+    }
+
     #[test]
     fn a_script_button_names_its_glyph_with_the_explicit_accessible_label() {
         let panel = Panel::new::<Panel>(
@@ -940,8 +1221,54 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images preferences viewport workItems"
+            "composer conversation images notes preferences viewport workItems"
         );
+    }
+
+    #[test]
+    fn notes_permission_exposes_the_note_calls_and_their_changed_signal() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const codenomad = require("@codenomad");
+            let told = 0;
+            codenomad.notes.changed.Connect(() => { told += 1; });
+            module.exports = {
+                async write() {
+                    await codenomad.notes.set({ text: "Plan", revision: 0 });
+                    await codenomad.notes.open("s2");
+                },
+                told() { return String(told); },
+                calls() { return Object.keys(codenomad.notes).sort().join(" "); },
+            };
+        "#;
+        let p = Panel::new::<Panel>(
+            "notes",
+            Sources::single(src),
+            &[Permission::SessionContext, Permission::PanelNotes],
+            Context::default(),
+            lent.clone(),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        let mut rt = Runtime::new(
+            p,
+            |_: &Panel, _: &mut Cx<Panel>| rune::el(),
+            (100.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        assert_eq!(text(&rt, "calls"), "changed delete get list open set");
+        rt.state.script().call("write", []).unwrap();
+        rt.state.notes_changed();
+        rt.frame(0.1);
+        assert_eq!(text(&rt, "told"), "1");
+        let calls: Vec<Method> = lent
+            .calls
+            .borrow()
+            .iter()
+            .map(|(method, _)| *method)
+            .collect();
+        assert_eq!(calls, [Method::NotesSet, Method::NotesOpen]);
     }
 
     #[test]

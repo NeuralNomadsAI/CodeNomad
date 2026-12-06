@@ -34,7 +34,18 @@ impl Default for Geometry {
 }
 
 pub fn actions() -> El {
-    row().items_center().flex_wrap().separate(Space::Sm)
+    row().items_center().separate(Space::Xs)
+}
+
+fn single_line(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for part in value.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -63,10 +74,49 @@ pub fn view<S: 'static>(
     let left = left.clamp(0.0, (w - width).max(0.0));
     let top = top.clamp(0.0, (h - height).max(0.0));
 
+    let mut heading = col().grow(1.0).min_w(0.0).child(
+        text(title)
+            .text_role(TextRole::Title)
+            .role("heading")
+            .truncate(),
+    );
+    if let Some(subtitle) = subtitle {
+        heading = heading.child(
+            text(single_line(subtitle))
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .literal_direction()
+                .truncate(),
+        );
+    }
+
+    let close_key = format!("{key}-close");
+    let return_focus = return_focus.map(str::to_owned);
+    let close = Rc::new(move |s: &mut S, tx: &mut rune::Tx| {
+        close(s);
+        if let Some(target) = &return_focus {
+            tx.return_focus(target.clone(), tx.focus_visible());
+        }
+    });
+    let press = close.clone();
+    let enter = close.clone();
+    let button = window_control::close_button(dark, false)
+        .key(close_key.clone())
+        .role("button")
+        .label(close_label)
+        .help(close_label)
+        .hover(t.color("surface-interactive-hover"))
+        .focusable(true)
+        .on_press_tx(move |s, tx| press(s, tx))
+        .on_key(layout::enter_action(enter));
     let drag_position = position.0.clone();
-    let mut heading = col()
-        .grow(1.0)
-        .min_w(0.0)
+    let header = row()
+        .key(format!("{key}-drag"))
+        .full_width()
+        .center_y()
+        .pad(Space::Sm)
+        .separate(Space::Sm)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .cursor(rune::Cursor::Grab)
         .preserve_focus_on_press(true)
         .touch_drags_at_once()
@@ -102,53 +152,9 @@ pub fn view<S: 'static>(
                 }
             }
         })
-        .key(format!("{key}-drag"))
-        .child(
-            text(title)
-                .text_role(TextRole::Title)
-                .role("heading")
-                .truncate(),
-        );
-    if let Some(subtitle) = subtitle {
-        heading = heading.child(
-            text(subtitle)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .literal_direction()
-                .truncate()
-                .help(subtitle),
-        );
-    }
-
-    let close_key = format!("{key}-close");
-    let return_focus = return_focus.map(str::to_owned);
-    let close = Rc::new(move |s: &mut S, tx: &mut rune::Tx| {
-        close(s);
-        if let Some(target) = &return_focus {
-            tx.return_focus(target.clone(), tx.focus_visible());
-        }
-    });
-    let press = close.clone();
-    let enter = close.clone();
-    let button = window_control::close_button(dark, false)
-        .key(close_key.clone())
-        .role("button")
-        .label(close_label)
-        .help(close_label)
-        .hover(t.color("surface-interactive-hover"))
-        .focusable(true)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(enter));
-    let toolbar = row()
-        .full_width()
-        .center_y()
-        .separate(Space::Sm)
-        .child(heading);
-    let (toolbar, narrow_actions) = if width >= 560.0 {
-        (toolbar.child(actions.shrink()).child(button), None)
-    } else {
-        (toolbar.child(button), Some(actions.full_width()))
-    };
+        .child(heading)
+        .child(actions.shrink())
+        .child(button);
     let window = col()
         .key(key)
         .absolute(left, top)
@@ -172,15 +178,7 @@ pub fn view<S: 'static>(
             close(s, tx);
             true
         })
-        .child(
-            col()
-                .full_width()
-                .pad(Space::Sm)
-                .separate(Space::Xs)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-                .child(toolbar)
-                .children(narrow_actions),
-        )
+        .child(header)
         .child(
             col()
                 .full_width()

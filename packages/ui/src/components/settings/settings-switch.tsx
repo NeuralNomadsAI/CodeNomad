@@ -35,10 +35,14 @@ interface SettingsChoiceRowProps {
   checked: boolean
   title: string
   caption?: string
+  /** Inline save error shown beneath the row title/caption. */
+  error?: string
   /** Secondary explanation behind an "i" beside the title instead of a caption. */
   info?: string
   help?: HelpDestination
   disabled?: boolean
+  /** Keeps focus and Tab order while refusing duplicate toggles during a save. */
+  busy?: boolean
   onChange: (checked: boolean) => void
 }
 
@@ -48,16 +52,19 @@ export const SettingsChoiceRow: Component<SettingsChoiceRowProps> = (props) => (
     <span>
       <span class="settings-toggle-title">{props.title}<Show when={props.info}>{(info) => <SettingsInfoTip text={info()} help={props.help} />}</Show></span>
       <Show when={props.caption}><span class="settings-toggle-caption">{props.caption}</span></Show>
+      <Show when={props.error}><span role="alert" class="settings-toggle-caption">{props.error}</span></Show>
     </span>
     <input
       type="checkbox"
       aria-label={props.title}
+      aria-disabled={props.busy || undefined}
       checked={props.checked}
       disabled={props.disabled}
       onChange={(event) => {
         const next = event.currentTarget.checked
         // The owner's value stays authoritative until it confirms the change.
         event.currentTarget.checked = props.checked
+        if (props.busy) return
         props.onChange(next)
       }}
     />

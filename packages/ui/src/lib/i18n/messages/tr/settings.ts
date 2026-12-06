@@ -739,8 +739,8 @@ export const settingsMessages = {
   "settings.info.diagnostics.copied": "Tanılama bilgileri kopyalandı.",
   "settings.info.actions.failed": "İşlem tamamlanamadı. Tekrar deneyin.",
 
-  "settings.behavior.newConversationPermissions.title": "Yeni konuşmaların izinleri",
-  "settings.behavior.newConversationPermissions.info": "CodeNomad’da oluşturulan yeni konuşmaların başlangıç modu.",
+  "settings.behavior.newConversationPermissions.title": "Yeni konuşmalar için özerk izinler",
+  "settings.behavior.newConversationPermissions.info": "CodeNomad’da oluşturulan yeni konuşmaları Özerk modda başlatır; Denetimli mod için işareti kaldırın.",
   "settings.behavior.newConversationPermissions.saveFailed": "Varsayılan mod kaydedilemedi. Tekrar deneyin.",
   "settings.behavior.followUpBehavior.title": "Gönderilen istemleri kuyruğa al",
   "settings.behavior.providerUsageCreditBalance.subtitle": "Kullanım panelinde ek sağlayıcı kredi bakiyelerini göster.",

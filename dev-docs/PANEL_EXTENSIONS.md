@@ -603,7 +603,7 @@ A Rune panel script ZIP contains `manifest.json` (`apiVersion: 1`, <= 4 KiB), on
 
 ### Permissions and `@codenomad` API
 
-A manifest must include `session.context` and may request any unique subset of the 7 finite permissions enforced by both `crates/codenomad-panel-script/src/lib.rs` and `packages/server-rs/src/extensions/scripts.rs`:
+A manifest must include `session.context` and may request any unique subset of the finite permissions enforced by both `crates/codenomad-panel-script/src/lib.rs` and `packages/server-rs/src/extensions/scripts.rs`:
 
 | Permission | `@codenomad` methods |
 |---|---|
@@ -615,8 +615,13 @@ A manifest must include `session.context` and may request any unique subset of t
 | `opencode.agents` | none: while enabled, the package's OpenCode agents and skills are added to OpenCode (the user's own of the same id win) |
 | `panel.preferences` | `codenomad.preferences.get`, `codenomad.preferences.set` (4 KiB limit) |
 | `repository.workItems.read` | `codenomad.workItems.list({ kind, query, page })` → `{ status, repository, items, page, total, hasMore }` or `{ status: "unavailable", reason }`; `codenomad.workItems.open({ kind, number, repository })` opens the item's page if `"host/path"` still matches the checkout's repository |
+| `panel.notes` | `codenomad.notes.get()` → `{ note }`, `note` being `{ text, revision }` or `null`; `notes.set({ text, revision, sessionID? })` → `{ status: "saved", revision }`, `{ status: "conflict", note }`, `too-large`, `full` or `no-session`; `notes.list(cursor?)` → `{ notes: [{ sessionID, title, text, revision, updated, orphan }], cursor }`; `notes.delete({ sessionID, revision })` → `deleted` or `conflict`; `notes.open(sessionID)` → `{ opened }`; `notes.changed` (a signal) |
+
+Notes (`extensions/script_notes.rs`) are one per conversation, filed by the project's [agent-memory identity](AGENT_MEMORY.md) of the displayed conversation's folder (else the workspace's), in `panel-script-notes/<id>/<project>.json` beside the store: up to 256 notes, 32 KiB per note and 9 MiB of encoded JSON per project. A missing `notes.get` response means unavailable. `notes.set` defaults to the displayed conversation; a deferred draft may name another conversation owned by the workspace with the same project identity. A write takes the store lock, checks the caller's revision and issues a greater one than any the project issued, deleted notes' included; empty text deletes. Each write publishes `storage.stateChanged` with owner `panelScriptNotes` and the package id, and Rune fires `notes.changed` in that package's docked and floating panels. `notes.open` shows a conversation only when it has a note here and still belongs to this project. Disabling or replacing the package keeps its notes; removing it deletes them.
 
 Backend calls (`POST /api/panel-scripts/{id}/call`) enforce a 19-second timeout (`CALL_TIMEOUT`), verify the installed digest and enabled state, and reject any method outside the script's declared permissions.
+
+Beside `@rune/ui`, CodeNomad adds themed elements: `ui.button(label, { onPress, disabled })`, `ui.choice({ label, options, selected, onChange })` (0-based), `ui.field({ key, value, label, placeholder, rows, disabled, onChange })`, and with their permissions `ui.image(...)` and `ui.viewport(...)`. A field shows `value` and keeps its own text, caret and undo history in the application's state (`Fields`, under the panel's id and the field's `key`); `onChange({ text })` follows each edit. A new `value` replaces the text unless it is the text already typed, so echoing an edit back keeps the caret.
 
 ### Inspection, installation and `panel.html` migration path
 
