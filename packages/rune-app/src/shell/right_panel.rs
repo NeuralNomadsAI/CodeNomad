@@ -272,11 +272,8 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         Script(String),
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-    let mut raw_entries: Vec<(String, (String, TabEntry))> = visible_tabs
-        .iter()
-        .copied()
-        .map(|tab| {
+    let raw_entries: Vec<(String, (String, TabEntry))> = {
+        let core = visible_tabs.iter().copied().map(|tab| {
             (
                 right_panel_customize::tab_id(tab).to_owned(),
                 (
@@ -284,15 +281,22 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                     TabEntry::Core(tab),
                 ),
             )
-        })
-        .collect();
-    #[cfg(not(target_arch = "wasm32"))]
-    for package in s.panel_scripts.enabled() {
-        raw_entries.push((
-            package.id.clone(),
-            (package.name.clone(), TabEntry::Script(package.id.clone())),
-        ));
-    }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            core.chain(s.panel_scripts.enabled().map(|package| {
+                (
+                    package.id.clone(),
+                    (package.name.clone(), TabEntry::Script(package.id.clone())),
+                )
+            }))
+            .collect()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            core.collect()
+        }
+    };
     let ordered_entries = config.order_tab_entries(raw_entries);
     #[cfg(not(target_arch = "wasm32"))]
     let script_view = crate::panel_scripts::view(s);
@@ -461,22 +465,16 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .customize
                         .dragging_section
                         .zip(s.status_services.customize.dragging_section_preview);
-                    let insert_before = drag_preview.and_then(|(_, (slot, _))| slot);
-                    let mut section_els = Vec::with_capacity(ordered.len() + 1);
-                    let mut rendered_count = 0usize;
+                    let mut section_els = Vec::with_capacity(ordered.len());
                     for wanted in ordered {
                         let Some(pos) = sections.iter().position(|(id, _)| *id == wanted) else {
                             continue;
                         };
-                        if insert_before == Some(rendered_count) {
-                            section_els.push(status_panel::status_section_drop_indicator());
-                        }
                         section_els.push(sections.swap_remove(pos).1);
-                        rendered_count += 1;
                     }
-                    if insert_before == Some(rendered_count) {
-                        section_els.push(status_panel::status_section_drop_indicator());
-                    }
+                    let drop_indicator = drag_preview
+                        .and_then(|(_, (indicator_y, _))| indicator_y)
+                        .map(status_panel::status_section_drop_indicator);
                     let drag_ghost = drag_preview.map(|(dragging_id, (_, ghost_y))| {
                         status_panel::status_section_drag_ghost(
                             right_panel_customize::section_label(dragging_id),
@@ -484,19 +482,22 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         )
                     });
                     col()
+                        .key("status-sections-viewport")
                         .remaining()
-                        .scroll(rune::ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .on_scroll_offset(move |at| {
-                            status_scroll.set((at.offset[1], at.max[1]));
-                        })
                         .child(
                             col()
                                 .full_width()
-                                .children(section_els)
-                                .children(drag_ghost),
+                                .full_height()
+                                .scroll(rune::ScrollSpec {
+                                    stick_bottom: false,
+                                })
+                                .on_scroll_offset(move |at| {
+                                    status_scroll.set((at.offset[1], at.max[1]));
+                                })
+                                .child(col().full_width().children(section_els)),
                         )
+                        .children(drop_indicator)
+                        .children(drag_ghost)
                 }
             })
             .children(popover),

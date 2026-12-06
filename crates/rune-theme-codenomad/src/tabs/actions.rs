@@ -39,9 +39,12 @@ impl BarAction {
         } else {
             label
         };
-        bar_action_button(self.icon(), label, help, touch, false, move |s, _| {
-            invoke(s)
-        })
+        let side = if touch {
+            TOUCH_BAR_TARGET
+        } else {
+            tokens(layout::dark()).length(Length::TouchCompact).px()
+        };
+        bar_button(self.icon(), label, help, side, move |s, _| invoke(s))
     }
 
     pub fn button_tx<S: 'static>(
@@ -52,7 +55,17 @@ impl BarAction {
         active: bool,
         invoke: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
-        bar_action_button(self.icon(), label, help, touch, active, invoke)
+        let side = if touch {
+            TOUCH_BAR_TARGET
+        } else {
+            tokens(layout::dark()).length(Length::TouchCompact).px()
+        };
+        let template = if active {
+            IconButtonTemplate::Toggle(true)
+        } else {
+            IconButtonTemplate::Action
+        };
+        bar_button_state(self.icon(), label, help, side, template, invoke)
     }
 }
 

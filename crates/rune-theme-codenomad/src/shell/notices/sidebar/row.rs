@@ -140,7 +140,7 @@ pub fn row_action<S: 'static>(
 ) -> El {
     let template = match tone {
         RowActionTone::Default => crate::icon_button::IconButtonTemplate::Action,
-        RowActionTone::Favorite => crate::icon_button::IconButtonTemplate::Toggle(true),
+        RowActionTone::Toggle(active) => crate::icon_button::IconButtonTemplate::Toggle(active),
         RowActionTone::Danger => crate::icon_button::IconButtonTemplate::Danger,
     };
     crate::icon_button::IconButton::with_template(icon, label, template)

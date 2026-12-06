@@ -149,7 +149,7 @@ pub fn permissions_toggle<S: 'static>(
 pub enum SectionDrag {
     Start,
     Move {
-        insert_before: Option<usize>,
+        indicator_y: Option<f32>,
         ghost_y: f32,
     },
     Step(i8),
@@ -368,7 +368,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                             on_drag(
                                 s,
                                 SectionDrag::Move {
-                                    insert_before: preview.insert_before,
+                                    indicator_y: preview.indicator_y,
                                     ghost_y: preview.ghost_y,
                                 },
                                 tx,
@@ -385,7 +385,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                             on_drag(
                                 s,
                                 SectionDrag::Move {
-                                    insert_before: preview.insert_before,
+                                    indicator_y: preview.indicator_y,
                                     ghost_y: preview.ghost_y,
                                 },
                                 tx,
@@ -498,13 +498,13 @@ pub fn status_section_item_dragging(
     item
 }
 
-/// Horizontal accent insertion line rendered between Status sections during pointer drag.
-pub fn status_section_drop_indicator() -> El {
+/// Out-of-flow horizontal accent insertion line pinned at `top` during Status section drag.
+pub fn status_section_drop_indicator(top: f32) -> El {
     let t = tokens(layout::dark());
     let accent = t.color("accent-primary");
     row()
         .key("status-section-drop-indicator")
-        .w_full()
+        .pin(Some(0.0), Some(top), Some(0.0), None)
         .h(2.0)
         .items_center()
         .fill(accent)

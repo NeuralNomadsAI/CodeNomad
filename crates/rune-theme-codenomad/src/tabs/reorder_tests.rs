@@ -278,11 +278,56 @@ fn rtl_overflow_scroll_and_drag_reorder_work_in_dark_and_light() {
         rtl_drag.frame(1.0 / 60.0);
         assert!(has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY));
         assert!(has_key(&rtl_drag, scroll::DRAG_GHOST_KEY));
+        let ghost_left_rect = rect(&rtl_drag, scroll::DRAG_GHOST_KEY);
+        // Move back toward the right edge and verify the RTL ghost tracks the pointer physically (not mirrored).
+        let right_x = r0[0] + r0[2] - 8.0;
+        rtl_drag.pointer_move(right_x, start.1);
+        rtl_drag.frame(1.0 / 60.0);
+        let ghost_right_rect = rect(&rtl_drag, scroll::DRAG_GHOST_KEY);
+        assert!(
+            ghost_right_rect[0] > ghost_left_rect[0] + 40.0,
+            "RTL drag ghost must move right when pointer moves right (left={:?}, right={:?})",
+            ghost_left_rect,
+            ghost_right_rect
+        );
+        // Return to the left drop slot and release to commit reorder.
+        rtl_drag.pointer_move(end.0, end.1);
+        rtl_drag.frame(1.0 / 60.0);
         rtl_drag.pointer_up(end.0, end.1);
         for _ in 0..3 {
             rtl_drag.frame(1.0 / 60.0);
         }
         assert_eq!(rtl_drag.state.order(), ["tab-1", "tab-2", "tab-0"]);
+
+        // Dragging past a valid slot then releasing outside the tab bar clears the indicator and does not reorder.
+        let before_abort: Vec<String> = rtl_drag
+            .state
+            .order()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let a_pt = center(&rtl_drag, "t-tab-1");
+        let c_rect = rect(&rtl_drag, "occurrence-tab-0");
+        rtl_drag.pointer_down(a_pt.0, a_pt.1);
+        rtl_drag.pointer_move(c_rect[0] + 4.0, a_pt.1);
+        rtl_drag.frame(1.0 / 60.0);
+        assert!(has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY));
+        // Move pointer below the tab bar into the body area.
+        rtl_drag.pointer_move(c_rect[0] + 4.0, a_pt.1 + 60.0);
+        rtl_drag.frame(1.0 / 60.0);
+        assert!(
+            !has_key(&rtl_drag, scroll::DROP_INDICATOR_KEY),
+            "drop indicator must clear when pointer leaves the tab bar"
+        );
+        rtl_drag.pointer_up(c_rect[0] + 4.0, a_pt.1 + 60.0);
+        for _ in 0..3 {
+            rtl_drag.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rtl_drag.state.order(),
+            before_abort,
+            "releasing outside the tab strip must not commit a reorder"
+        );
     }
 }
 

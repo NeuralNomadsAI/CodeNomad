@@ -355,10 +355,11 @@ impl TabStripState {
                     active.activated = true;
                 }
 
-                // Auto-scroll when dragging near the horizontal viewport edges.
+                let in_zone = self.in_drop_zone(point);
+                // Auto-scroll when dragging inside the tab strip near horizontal viewport edges.
                 let vp = self.viewport_rect.get();
                 let (offset, max_x, _) = self.effective_scroll();
-                if max_x > SCROLL_EPSILON && vp[2] > EDGE_AUTOSCROLL_ZONE * 2.0 {
+                if in_zone && max_x > SCROLL_EPSILON && vp[2] > EDGE_AUTOSCROLL_ZONE * 2.0 {
                     let delta = if point[0] < vp[0] + EDGE_AUTOSCROLL_ZONE {
                         Some(if rtl {
                             EDGE_AUTOSCROLL_STEP
@@ -386,7 +387,11 @@ impl TabStripState {
                 let prev_slot = active.drop_slot;
                 let prev_x = active.pointer_x;
                 active.pointer_x = point[0];
-                active.drop_slot = self.compute_drop_slot(point[0], from_idx, tab_ids, rtl);
+                active.drop_slot = if in_zone {
+                    self.compute_drop_slot(point[0], from_idx, tab_ids, rtl)
+                } else {
+                    None
+                };
                 let moved = (active.pointer_x - prev_x).abs() > 0.5;
                 let changed = !was_active || active.drop_slot != prev_slot || moved;
                 self.drag = Some(active);
@@ -420,8 +425,11 @@ impl TabStripState {
                     // Rune fires the trailing click handler when drag-up lands on the origin.
                     self.suppress_press = Some(active.tab_id.clone());
                 }
+                if !self.in_drop_zone(point) {
+                    return None;
+                }
                 let from_idx = tab_ids.iter().position(|id| id == &active.tab_id)?;
-                let slot = active.drop_slot?;
+                let slot = self.compute_drop_slot(point[0], from_idx, tab_ids, rtl)?;
                 if slot == from_idx || slot == from_idx + 1 {
                     return None;
                 }
@@ -464,6 +472,21 @@ impl TabStripState {
         }
         let slot = slot.min(tab_ids.len());
         (slot != from_idx && slot != from_idx + 1).then_some(slot)
+    }
+
+    fn in_drop_zone(&self, [px, py]: [f32; 2]) -> bool {
+        let bar = self.bar_rect.get();
+        let rect = if bar[2] > 0.0 && bar[3] > 0.0 {
+            bar
+        } else {
+            self.viewport_rect.get()
+        };
+        rect[2] > 0.0
+            && rect[3] > 0.0
+            && px >= rect[0] - 4.0
+            && px <= rect[0] + rect[2] + 4.0
+            && py >= rect[1]
+            && py < rect[1] + rect[3]
     }
 }
 
@@ -535,6 +558,7 @@ pub(crate) fn drag_ghost(
     let card = rune::row()
         .key(key)
         .pin(Some(left), None, None, Some(0.0))
+        .unmirrored()
         .w(width.max(48.0))
         .h(height)
         .px(t.metric("tabActive", "paddingLeft").px())

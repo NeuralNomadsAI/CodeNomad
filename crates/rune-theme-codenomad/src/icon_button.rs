@@ -86,6 +86,7 @@ pub enum ToggleAria {
 /// Shared procedural builder for icon-only buttons across CodeNomad Rune.
 pub struct IconButton<S: 'static> {
     glyph: &'static Icon,
+    custom_glyph: Option<El>,
     label: String,
     help: Option<String>,
     use_label_as_help: bool,
@@ -132,6 +133,7 @@ impl<S: 'static> IconButton<S> {
     ) -> Self {
         Self {
             glyph,
+            custom_glyph: None,
             label: label.into(),
             help: None,
             use_label_as_help: true,
@@ -259,6 +261,13 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
+    /// Uses a pre-built icon element (for example an animated disclosure chevron) while still
+    /// applying the shared template ink and hover/press coloring.
+    pub fn custom_glyph(mut self, glyph: El) -> Self {
+        self.custom_glyph = Some(glyph);
+        self
+    }
+
     pub fn on_press_tx(mut self, press: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.press = Some(Rc::new(press));
         self
@@ -344,13 +353,19 @@ impl<S: 'static> IconButton<S> {
             }
         };
 
-        let mut glyph_el = icon(self.glyph, icon_size)
-            .key("icon")
-            .color(rest_ink)
-            .a11y_hidden();
-        if self.mirror_in_rtl {
-            glyph_el = glyph_el.mirror_in_rtl();
-        }
+        let mut glyph_el = match self.custom_glyph {
+            Some(custom) => custom.color(rest_ink),
+            None => {
+                let mut el = icon(self.glyph, icon_size)
+                    .key("icon")
+                    .color(rest_ink)
+                    .a11y_hidden();
+                if self.mirror_in_rtl {
+                    el = el.mirror_in_rtl();
+                }
+                el
+            }
+        };
         if !self.disabled {
             glyph_el = glyph_el.group_color(lit_ink);
         }

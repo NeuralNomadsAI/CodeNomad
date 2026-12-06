@@ -299,7 +299,7 @@ pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
-    pub(crate) dragging_section_preview: Option<(Option<usize>, f32)>,
+    pub(crate) dragging_section_preview: Option<(Option<f32>, f32)>,
     pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     pub(crate) confirm_disable_missions: bool,
     missions_activation: Option<MissionsActivationFlight>,
@@ -353,11 +353,11 @@ impl CustomizationState {
                 self.dragging_section_preview = None;
             }
             status_panel::SectionDrag::Move {
-                insert_before,
+                indicator_y,
                 ghost_y,
             } => {
                 if self.dragging_section == Some(section_id) {
-                    self.dragging_section_preview = Some((insert_before, ghost_y));
+                    self.dragging_section_preview = Some((indicator_y, ghost_y));
                 }
             }
             status_panel::SectionDrag::Step(dir) => {

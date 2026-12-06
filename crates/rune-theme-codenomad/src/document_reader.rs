@@ -509,11 +509,11 @@ pub fn code_copy<S: 'static>(
 ) -> El {
     let copy = std::rc::Rc::new(copy);
     let enter = copy.clone();
-    rune_kit::IconButton::new(&workspace_icons::COPY)
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
-        .label(label)
+    crate::icon_button::IconButton::action(&workspace_icons::COPY, label)
+        .control_size(rune_kit::ControlSize::Regular)
+        .activate_on_space(false)
         .on_press_tx(move |s, tx| copy(s, tx))
-        .build(&kit(dark))
+        .build_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;

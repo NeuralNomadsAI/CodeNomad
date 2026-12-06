@@ -386,21 +386,17 @@ pub fn nav_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
     let glyph = if next { &CHEVRON_DOWN } else { &CHEVRON_UP };
-    rune_kit::IconButton::new(glyph)
-        .label(label)
+    crate::icon_button::IconButton::action(glyph, label)
         .help(label)
-        .variant(rune_kit::IconButtonVariant::Neutral)
-        .state(if disabled {
-            rune_kit::State::Disabled
-        } else {
-            rune_kit::State::Rest
+        .control_size(rune_kit::ControlSize::Regular)
+        .surface(crate::icon_button::IconButtonSurface::Bordered {
+            fill_role: "surface-control",
+            border_width: 1.0,
         })
+        .disabled(disabled)
         .on_press_tx(press)
-        .build(&crate::kit(dark))
-        .border(1.0, t.color("border-base"))
+        .build()
 }
 
 pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f32) -> El {

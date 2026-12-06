@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, Icon, Key, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{ControlSize, Placement, Select, SelectAppearance};
 use std::rc::Rc;
 
@@ -360,36 +360,13 @@ fn toggle_cell<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = crate::kit(dark);
-    let active_bg = t.color("border-base").alpha(0.20);
-    let (rest_ink, lit_ink) = if disabled {
-        (k.c.icon_muted, k.c.icon_muted)
-    } else if active {
-        (t.color("text-secondary"), k.c.icon_base)
-    } else {
-        (k.c.icon_muted, k.c.icon_accent)
-    };
-    let mut glyph = glyph.color(rest_ink);
-    if !disabled {
-        glyph = glyph.group_color(lit_ink);
-    }
-    let press = Rc::new(press);
-    let click = press.clone();
-    let cell = row()
-        .size(ROW_BUTTON_SIZE, ROW_BUTTON_SIZE)
-        .center()
-        .role("button")
-        .label(label)
-        .help(label)
-        .checked(active)
-        .fill(if active && !disabled {
-            active_bg
-        } else {
-            Color::TRANSPARENT
-        })
-        .child(glyph);
+    let cell = crate::icon_button::IconButton::toggle(&EYE, label, active)
+        .custom_glyph(glyph)
+        .size(ROW_BUTTON_SIZE)
+        .disabled(disabled)
+        .disabled_opacity(0.35)
+        .activate_on_space(false)
+        .on_press_tx(press);
     #[cfg(target_arch = "wasm32")]
     let cell = if disabled {
         cell.description(disabled_tag)
@@ -398,21 +375,7 @@ fn toggle_cell<S: 'static>(
     };
     #[cfg(not(target_arch = "wasm32"))]
     let _ = disabled_tag;
-    if disabled {
-        cell.disabled(true).opacity(0.35)
-    } else {
-        k.interactive_with(cell.focusable(true), k.c.hover, k.c.pressed)
-            .hover_group_pointer()
-            .press_color(lit_ink)
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(move |s, key, tx| {
-                if key.key != Key::Enter || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                press(s, tx);
-                true
-            })
-    }
+    cell.build()
 }
 
 #[cfg(test)]
