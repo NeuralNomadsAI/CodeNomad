@@ -502,7 +502,7 @@ pub fn panel_tabs_interactive<S: 'static>(
         let state_mut = ix.state_mut;
         list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
             move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_content_layout(rect, tx) {
+                if !(state_mut)(s).note_content_layout(rect, rtl, tx) {
                     tx.live_only();
                 }
             },

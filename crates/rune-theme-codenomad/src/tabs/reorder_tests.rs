@@ -432,3 +432,51 @@ fn wheel_scroll_mid_drag_refreshes_drop_indicator_in_ltr_and_rtl() {
         );
     }
 }
+
+#[test]
+fn holding_pointer_near_overflow_edge_keeps_autoscrolling_in_ltr_and_rtl() {
+    for locale in ["en", "he"] {
+        let rtl = locale == "he";
+        let mut rt = runtime(StripApp::new(locale, true, 12), 420.0);
+        assert!(
+            rt.state.strip.has_overflow(),
+            "{locale} strip must overflow"
+        );
+        let vp = rect(&rt, scroll::SCROLL_KEY);
+        let start = center(&rt, "t-tab-0");
+        let edge_x = if rtl {
+            vp[0] + 10.0
+        } else {
+            vp[0] + vp[2] - 10.0
+        };
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(edge_x, start.1);
+        // Keep the pointer completely stationary at the overflow edge across frames.
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.state.strip.scroll_offset() > 160.0,
+            "{locale}: holding pointer stationary at edge must keep auto-scrolling past 16pt (got {})",
+            rt.state.strip.scroll_offset()
+        );
+        assert!(
+            has_key(&rt, scroll::DROP_INDICATOR_KEY),
+            "{locale}: drop indicator must remain visible after continuous edge auto-scroll"
+        );
+        rt.pointer_up(edge_x, start.1);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let new_pos = rt
+            .state
+            .order()
+            .iter()
+            .position(|id| *id == "tab-0")
+            .unwrap();
+        assert!(
+            new_pos >= 4,
+            "{locale}: releasing after edge auto-scroll must drop tab-0 beyond initially visible slots (pos={new_pos})"
+        );
+    }
+}

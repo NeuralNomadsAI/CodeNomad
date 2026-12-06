@@ -3,7 +3,7 @@ use crate::{
     icon_button::{IconButton, IconButtonSurface, IconButtonTemplate},
     layout, tokens,
 };
-use rune::{Color, El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
+use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
 use std::rc::Rc;
 
 pub(crate) type TxAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -254,7 +254,6 @@ pub(crate) fn scroll_corner<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let h = crate::composer::bar_height();
     let disabled_opacity = t.metric("actionMenuDisabled", "opacity").px();
     let total_width = match corner_layout {
@@ -269,68 +268,32 @@ pub(crate) fn scroll_corner<S: 'static>(
                          disabled: bool,
                          is_first: bool,
                          action: TxAction<S>| {
-        let click = action.clone();
-        let ink = if reached {
-            t.color("text-muted")
-        } else {
-            t.color("accent-primary")
-        };
-        let glyph_el = icon(glyph, 9.0)
-            .color(ink)
-            .motion(Spring::NONE)
-            .a11y_hidden();
-        let mut button = match corner_layout {
+        let mut button = crate::icon_button::IconButton::action(glyph, label)
+            .key(key)
+            .dimensions(half, h)
+            .custom_glyph(icon(glyph, 9.0).motion(Spring::NONE).a11y_hidden())
+            .disabled(disabled)
+            .disabled_opacity(disabled_opacity)
+            .on_press_rc(action)
+            .build()
+            .motion(Spring::NONE);
+        button = match corner_layout {
             ScrollCornerLayout::Centered { .. } => {
                 let (pad_left, pad_right) = if is_first { (0.0, 2.0) } else { (2.0, 0.0) };
-                el().key(key)
-                    .role("button")
-                    .label(label)
-                    .help(label)
-                    .disabled(disabled)
-                    .focusable(!disabled)
-                    .w(half)
-                    .h(h)
-                    .center()
-                    .pl(pad_left)
-                    .pr(pad_right)
-                    .fill(Color::TRANSPARENT)
-                    .motion(Spring::NONE)
-                    .child(glyph_el)
+                button.pl(pad_left).pr(pad_right)
             }
             ScrollCornerLayout::SplitTowardCenter { .. } => {
-                let base = row()
-                    .key(key)
-                    .role("button")
-                    .label(label)
-                    .help(label)
-                    .disabled(disabled)
-                    .focusable(!disabled)
-                    .w(half)
-                    .h(h)
-                    .items_center()
-                    .fill(Color::TRANSPARENT)
-                    .motion(Spring::NONE)
-                    .child(glyph_el);
                 if is_first {
-                    base.justify_end().pr(2.0)
+                    button.justify_end().pr(2.0)
                 } else {
-                    base.justify_start().pl(2.0)
+                    button.justify_start().pl(2.0)
                 }
             }
         };
         if reached {
             button = button.opacity(0.25);
-        } else if disabled {
-            button = button.opacity(disabled_opacity);
-        } else {
-            button = button.hover(t.color("surface-hover-overlay"));
         }
-        if !disabled {
-            button = button
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(enter_or_space_action(action));
-        }
-        button.focus_ring(1.0, -1.0, kit.c.border_focus)
+        button
     };
     row()
         .key("composer-scroll-corner")

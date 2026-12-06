@@ -273,16 +273,66 @@ impl TabStripState {
         self.sync_scroll(Some(tx))
     }
 
-    pub(crate) fn note_content_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
+    pub(crate) fn note_content_layout(&mut self, rect: [f32; 4], rtl: bool, tx: &mut Tx) -> bool {
         self.content_layout_w = rect[2];
         let changed = self.sync_scroll(Some(tx));
         if self.drag.as_ref().is_some_and(|d| d.activated) {
-            // Re-run view after a scroll move so drag_preview_for recomputes against fresh rects.
+            // Continue edge auto-scrolling while the pointer stays near an overflow edge, and
+            // re-run view so drag_preview_for recomputes against fresh post-scroll tab rects.
+            let _ = self.step_edge_autoscroll(rtl, tx);
             tx.instant();
-            tx.wake_after(std::time::Duration::ZERO);
             return true;
         }
         changed
+    }
+
+    fn step_edge_autoscroll(&mut self, rtl: bool, tx: &mut Tx) -> bool {
+        let Some(active) = self.drag.as_ref().filter(|d| d.activated) else {
+            return false;
+        };
+        let point = active.pointer;
+        if !self.in_drop_zone(point) {
+            return false;
+        }
+        let vp = self.viewport_rect.get();
+        let (offset, max_x, _) = self.effective_scroll();
+        if max_x <= SCROLL_EPSILON || vp[2] <= EDGE_AUTOSCROLL_ZONE * 2.0 {
+            return false;
+        }
+        let delta = if point[0] < vp[0] + EDGE_AUTOSCROLL_ZONE {
+            Some(if rtl {
+                EDGE_AUTOSCROLL_STEP
+            } else {
+                -EDGE_AUTOSCROLL_STEP
+            })
+        } else if point[0] > vp[0] + vp[2] - EDGE_AUTOSCROLL_ZONE {
+            Some(if rtl {
+                -EDGE_AUTOSCROLL_STEP
+            } else {
+                EDGE_AUTOSCROLL_STEP
+            })
+        } else {
+            None
+        };
+        let Some(d) = delta else {
+            return false;
+        };
+        let next = (offset + d).clamp(0.0, max_x);
+        if (next - offset).abs() <= 0.1 {
+            return false;
+        }
+        tx.scroll_to_instant(self.scroll_key, next, 0.0);
+        let mut pos = self.live_scroll.get();
+        pos.offset[0] = next;
+        pos.max[0] = max_x;
+        if pos.viewport[0] <= 0.0 {
+            pos.viewport[0] = vp[2];
+        }
+        self.live_scroll.set(pos);
+        self.known_offset = next;
+        tx.instant();
+        tx.wake_after(std::time::Duration::from_millis(16));
+        true
     }
 
     fn sync_scroll(&mut self, tx: Option<&mut Tx>) -> bool {
@@ -410,37 +460,6 @@ impl TabStripState {
                     active.activated = true;
                 }
 
-                let in_zone = self.in_drop_zone(point);
-                let mut auto_scrolled = false;
-                // Auto-scroll when dragging inside the tab strip near horizontal viewport edges.
-                let vp = self.viewport_rect.get();
-                let (offset, max_x, _) = self.effective_scroll();
-                if in_zone && max_x > SCROLL_EPSILON && vp[2] > EDGE_AUTOSCROLL_ZONE * 2.0 {
-                    let delta = if point[0] < vp[0] + EDGE_AUTOSCROLL_ZONE {
-                        Some(if rtl {
-                            EDGE_AUTOSCROLL_STEP
-                        } else {
-                            -EDGE_AUTOSCROLL_STEP
-                        })
-                    } else if point[0] > vp[0] + vp[2] - EDGE_AUTOSCROLL_ZONE {
-                        Some(if rtl {
-                            -EDGE_AUTOSCROLL_STEP
-                        } else {
-                            EDGE_AUTOSCROLL_STEP
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(d) = delta {
-                        let next = (offset + d).clamp(0.0, max_x);
-                        if (next - offset).abs() > 0.1 {
-                            tx.scroll_to_instant(self.scroll_key, next, 0.0);
-                            self.known_offset = next;
-                            auto_scrolled = true;
-                        }
-                    }
-                }
-
                 let prev_slot = active.drop_slot;
                 let prev_indicator = active.drop_indicator_left;
                 let prev_pointer = active.pointer;
@@ -452,17 +471,13 @@ impl TabStripState {
                 let moved = (active.pointer[0] - prev_pointer[0]).abs() > 0.5
                     || (active.pointer[1] - prev_pointer[1]).abs() > 0.5;
                 let changed = !was_active
-                    || auto_scrolled
                     || active.drop_slot != prev_slot
                     || active.drop_indicator_left != prev_indicator
                     || moved;
                 self.drag = Some(active);
-                if changed {
+                let auto_scrolled = self.step_edge_autoscroll(rtl, tx);
+                if changed || auto_scrolled {
                     tx.instant();
-                    if auto_scrolled {
-                        // Re-evaluate preview on the next frame once Rune commits the scrolled rects.
-                        tx.wake_after(std::time::Duration::ZERO);
-                    }
                 } else {
                     tx.live_only();
                 }
