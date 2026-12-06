@@ -10,7 +10,7 @@ use rune_theme_codenomad::{
     action_menu, catalogue,
     layout::{self, Layout},
     shell::{
-        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, STAR_FILLED, TRASH},
+        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, TRASH},
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},
     },
 };
@@ -266,7 +266,7 @@ pub(super) fn session_list_items(
                 let actions = vec![
                     theme::row_action(
                         &format!("session-favorite-{id}"),
-                        if favorite { &STAR_FILLED } else { &STAR },
+                        &STAR,
                         if favorite {
                             row_labels.favorite_remove
                         } else {

@@ -6,8 +6,6 @@ use rune_kit::ScrollBar;
 use std::rc::Rc;
 
 pub const RIGHT_PANEL_TABS_SCROLL_KEY: &str = "right-panel-tabs-scroll";
-pub const RIGHT_PANEL_TABS_DROP_INDICATOR_KEY: &str = "right-panel-tabs-drop-indicator";
-pub const RIGHT_PANEL_TABS_DRAG_GHOST_KEY: &str = "right-panel-tabs-drag-ghost";
 
 /// Interactive scroll and drag-to-reorder wiring for right-panel tabs.
 pub struct PanelTabsInteraction<'a, S> {
@@ -447,8 +445,18 @@ pub fn panel_tabs_interactive<S: 'static>(
             let tab_rect = ix.state.tab_rect(&tab_id);
             tab = tab.drawn_rect_into(&tab_rect);
             let dragging = drag_preview.as_ref().is_some_and(|p| p.tab_id == tab_id);
+            let offset_x = drag_preview
+                .as_ref()
+                .map_or(0.0, |p| p.offset_for(&tab_id, index));
+            tab = tab.offset(offset_x, 0.0).offset_motion(if dragging {
+                rune::Anim::INSTANT
+            } else {
+                scroll::sibling_slide_anim()
+            });
             if dragging {
-                tab = tab.opacity(0.32);
+                tab = tab
+                    .opacity(scroll::DRAGGED_TAB_OPACITY)
+                    .paint_order(scroll::DRAGGED_TAB_PAINT_ORDER);
             }
             if ix.can_reorder && tab_count > 1 {
                 let state_mut = ix.state_mut;
@@ -479,25 +487,9 @@ pub fn panel_tabs_interactive<S: 'static>(
         items.push(tab);
     }
 
-    let drop_indicator = drag_preview
-        .as_ref()
-        .and_then(|preview| preview.drop_indicator_left)
-        .map(|left| scroll::drop_indicator(RIGHT_PANEL_TABS_DROP_INDICATOR_KEY, height, left));
-    let drag_ghost = drag_preview.as_ref().and_then(|preview| {
-        let idx = owned_ids.iter().position(|id| id == &preview.tab_id)?;
-        let label = *labels.get(idx)?;
-        Some(scroll::drag_ghost(
-            RIGHT_PANEL_TABS_DRAG_GHOST_KEY,
-            label,
-            None,
-            height,
-            preview.tab_width,
-            preview.ghost_left(),
-        ))
-    });
-
     let mut list = row().focus_group().items_end().children(items);
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
+    let scroller_height = height + scroll::scrollbar_lane(dark);
     let scroller = if let Some(ix) = interaction {
         let state_mut = ix.state_mut;
         list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
@@ -511,7 +503,8 @@ pub fn panel_tabs_interactive<S: 'static>(
             .key(scroll_key)
             .shrink()
             .min_w(0.0)
-            .h(height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
             .drawn_rect_into(ix.state.viewport_rect())
             .on_scroll_offset(scroll::observe_scroll(ix.state.live_scroll_handle(), None))
@@ -522,16 +515,17 @@ pub fn panel_tabs_interactive<S: 'static>(
             })
             .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
             .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark))
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
     } else {
         row()
             .key(scroll_key)
             .shrink()
             .min_w(0.0)
-            .h(height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
             .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark))
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
     };
 
     let mut host = row()
@@ -539,13 +533,13 @@ pub fn panel_tabs_interactive<S: 'static>(
         .label(title)
         .shrink()
         .min_w(0.0)
-        .h(height)
+        .h(scroller_height)
         .items_end()
         .child(scroller);
     if let Some(rect) = bar_rect {
         host = host.drawn_rect_into(&rect);
     }
-    host.children(drag_ghost).children(drop_indicator)
+    host
 }
 
 pub fn right_panel_header(left: bool, right: bool, touch: bool, tabs: El) -> El {
@@ -947,22 +941,42 @@ mod tests {
             .find(|el| el.key.as_deref() == Some("right-panel-tab-missions"))
             .unwrap()
             .rect;
+        let t1_before = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
+            .unwrap()
+            .rect;
         let start = (t0[0] + t0[2] * 0.5, t0[1] + t0[3] * 0.5);
         let end = (t2[0] + t2[2] - 4.0, start.1);
         rt.pointer_down(start.0, start.1);
         rt.pointer_move(end.0, end.1);
-        rt.frame(1.0 / 60.0);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
         assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some(RIGHT_PANEL_TABS_DROP_INDICATOR_KEY)),
-            "right-panel tab drop indicator must mount during drag"
+            rt.state.strip.is_dragging(),
+            "right-panel tab drag must activate"
+        );
+        let t0_drag = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
+            .unwrap()
+            .rect;
+        let t1_drag = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-files"))
+            .unwrap()
+            .rect;
+        assert!(
+            t0_drag[0] > t0[0] + 40.0,
+            "dragged right-panel tab must follow pointer horizontally (before={t0:?}, drag={t0_drag:?})"
         );
         assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some(RIGHT_PANEL_TABS_DRAG_GHOST_KEY)),
-            "right-panel tab floating drag ghost must mount during drag"
+            t1_drag[0] < t1_before[0] - 20.0,
+            "crossed right-panel sibling must slide left to open target gap (before={t1_before:?}, drag={t1_drag:?})"
         );
         rt.pointer_up(end.0, end.1);
         for _ in 0..3 {
@@ -1016,13 +1030,10 @@ mod tests {
             rt.state.chosen, 2,
             "5pt-jittered click must still activate the target right-panel tab"
         );
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some(RIGHT_PANEL_TABS_DRAG_GHOST_KEY))
-        );
+        assert!(!rt.state.strip.is_dragging());
 
-        // 2. Narrow right panel overflows horizontally without arrows and scrolls on wheel.
+        // 2. Narrow right panel overflows horizontally without arrows, places the overlay
+        // scrollbar above the tabs inside the existing header space, and scrolls via wheel + thumb.
         let mut narrow = rune::Runtime::new(
             TabApp {
                 order: vec![
@@ -1043,12 +1054,71 @@ mod tests {
             narrow.frame(1.0 / 60.0);
         }
         assert!(narrow.state.strip.has_overflow());
+        let header = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-header"))
+            .unwrap()
+            .rect;
+        let first_tab = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
+            .unwrap()
+            .rect;
+        assert_eq!(header[3], tokens(true).length(Length::PanelHeader).px());
         let vp = narrow
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some(RIGHT_PANEL_TABS_SCROLL_KEY))
             .unwrap()
             .rect;
+        narrow.pointer_move(first_tab[0] + 10.0, first_tab[1] + 10.0);
+        for _ in 0..20 {
+            narrow.frame(1.0 / 60.0);
+        }
+        let track = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("scroll-bar"))
+            .unwrap()
+            .rect;
+        let thumb = narrow
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("thumb"))
+            .unwrap()
+            .rect;
+        assert!(
+            track[1] >= header[1] && track[1] + track[3] <= first_tab[1] + 0.01,
+            "right-panel scrollbar track {track:?} must sit above tab {first_tab:?} inside header {header:?}"
+        );
+        assert!(
+            thumb[3] > 0.0 && thumb[1] >= header[1] && thumb[1] + thumb[3] <= first_tab[1] + 0.01,
+            "right-panel scrollbar thumb {thumb:?} must sit strictly above tab {first_tab:?}"
+        );
+        let tx = thumb[0] + thumb[2] * 0.5;
+        let ty = thumb[1] + thumb[3] * 0.5;
+        narrow.pointer_move(tx, ty);
+        narrow.frame(1.0 / 60.0);
+        narrow.pointer_down(tx, ty);
+        narrow.pointer_move(tx + 50.0, ty);
+        narrow.pointer_up(tx + 50.0, ty);
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(
+            narrow.state.strip.scroll_offset() > 30.0,
+            "dragging right-panel top scrollbar thumb must scroll tabs: {}",
+            narrow.state.strip.scroll_offset()
+        );
+        narrow.wheel_event(
+            rune::WheelEvent::new(0.0, 200.0).at(vp[0] + vp[2] * 0.5, vp[1] + vp[3] * 0.5),
+        );
+        for _ in 0..4 {
+            narrow.frame(1.0 / 60.0);
+        }
+        assert!(narrow.state.strip.scroll_offset() <= 0.5);
         narrow.wheel_event(
             rune::WheelEvent::new(0.0, -120.0).at(vp[0] + vp[2] * 0.5, vp[1] + vp[3] * 0.5),
         );

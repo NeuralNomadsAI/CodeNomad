@@ -199,6 +199,9 @@ pub(super) fn strip_inner<S: 'static>(
                 let dragging = drag_preview
                     .as_ref()
                     .is_some_and(|p| p.tab_id == descriptor.id);
+                let offset_x = drag_preview
+                    .as_ref()
+                    .map_or(0.0, |p| p.offset_for(descriptor.id, i));
                 let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
                     (ix.can_reorder && tabs.len() > 1).then(|| {
                         let state_mut = ix.state_mut;
@@ -227,6 +230,7 @@ pub(super) fn strip_inner<S: 'static>(
                     tab_rect,
                     close_rect,
                     dragging,
+                    offset_x,
                     on_drag,
                 }
             });
@@ -359,27 +363,9 @@ pub(super) fn strip_inner<S: 'static>(
                     .children(actions),
             )
     };
-    let drop_indicator = drag_preview
-        .as_ref()
-        .and_then(|preview| preview.drop_indicator_left)
-        .map(|left| scroll::drop_indicator(scroll::DROP_INDICATOR_KEY, strip_height, left));
-    let drag_ghost = drag_preview.as_ref().and_then(|preview| {
-        let tab = tabs.iter().find(|tab| tab.id == preview.tab_id)?;
-        let glyph = (!tab.blank).then_some(if tab.temporary {
-            &crate::shell::icons::HOURGLASS
-        } else {
-            &crate::icons::FOLDER
-        });
-        Some(scroll::drag_ghost(
-            scroll::DRAG_GHOST_KEY,
-            tab.title,
-            glyph,
-            strip_height,
-            preview.tab_width,
-            preview.ghost_left(),
-        ))
-    });
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
+    let lane = scroll::scrollbar_lane(dark);
+    let scroller_height = strip_height + lane;
     let scroller = if let Some(ix) = interaction {
         let state_mut = ix.state_mut;
         list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
@@ -393,7 +379,8 @@ pub(super) fn strip_inner<S: 'static>(
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(strip_height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
             .drawn_rect_into(ix.state.viewport_rect())
             .on_scroll_offset(scroll::observe_scroll(
@@ -407,20 +394,22 @@ pub(super) fn strip_inner<S: 'static>(
             })
             .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
             .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(layout::dark()))
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
     } else {
         rune::row()
             .key(scroll::SCROLL_KEY)
             .shrink()
             .min_w(0.0)
-            .h(strip_height)
+            .h(scroller_height)
+            .items_end()
             .scroll_x()
             .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(layout::dark()))
+            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
     };
-    // Overlay scrollbars draw in transparency over the tabs and need no reserved lane above them.
-    let bar_height = (t.length(Length::Chrome).px() + baseline)
-        .max(height + if compact { baseline } else { 0.0 });
+    // Reserve only the thin scrollbar lane above the tabs (and matching inline-start margin).
+    let bar_height = (t.length(Length::Chrome).px() + baseline + lane)
+        .max(height + if compact { baseline } else { 0.0 })
+        .max(scroller_height);
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
@@ -443,6 +432,8 @@ pub(super) fn strip_inner<S: 'static>(
     }
     if compact {
         bar = bar.px(t.space(crate::Space::Xs).px());
+    } else {
+        bar = bar.pl(lane);
     }
     let touch_margin = (bar_height - new_size + baseline) / 2.0;
     bar.child(scroller)
@@ -454,12 +445,8 @@ pub(super) fn strip_inner<S: 'static>(
         .child(rune::el().grow(1.0).shrink().min_w(0.0))
         .child(if compact {
             actions_row.mb(touch_margin)
-        } else if touch {
-            actions_row
         } else {
-            actions_row.self_center()
+            actions_row
         })
-        .children(drag_ghost)
-        .children(drop_indicator)
         .locale_direction(locale)
 }

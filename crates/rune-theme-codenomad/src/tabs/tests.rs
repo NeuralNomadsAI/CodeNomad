@@ -282,7 +282,7 @@ fn strip_keeps_css_height_in_a_phone_column() {
             .unwrap()
             .rect
     };
-    let height = 39.0;
+    let height = 47.0;
     assert_eq!(bounds("project-tabs"), [0.0, 0.0, 390.0, height]);
     assert_eq!(bounds("conversation"), [0.0, height, 390.0, 844.0 - height]);
 }
