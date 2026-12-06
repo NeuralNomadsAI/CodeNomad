@@ -128,6 +128,7 @@ impl Reader {
         self.provisional_window = None;
         self.provisional_empty = false;
         self.cached_preview = false;
+        self.unhydrated_preview = false;
         self.tail_fallback = None;
         self.installed = true;
         self.pending_placement = false;

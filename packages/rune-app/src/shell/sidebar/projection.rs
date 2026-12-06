@@ -7,6 +7,7 @@ use crate::{
     strings::t,
     workspace::{self, SessionRowStatus},
 };
+use codenomad_client::http::ChildSession;
 use std::collections::{HashMap, HashSet};
 
 const MAX_TREE_DEPTH: usize = 8;
@@ -56,8 +57,8 @@ fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn project_node(
     s: &State,
-    backend: Option<&Backend>,
-    project: Option<&Project>,
+    archived_set: &HashSet<String>,
+    children_map: &HashMap<String, Vec<ChildSession>>,
     id: String,
     title: String,
     depth: usize,
@@ -69,23 +70,20 @@ fn project_node(
     if !active_path.insert(id.clone()) {
         return None;
     }
-    let archived = inherited_archived
-        || backend
-            .zip(project)
-            .is_some_and(|(backend, project)| backend.is_session_archived(project, &id));
+    let archived = inherited_archived || archived_set.contains(&id);
     let mut branch_live = node_is_live(s, &id, selected_id);
     let mut children = Vec::new();
     let mut descendants = Vec::new();
     if depth < MAX_TREE_DEPTH
-        && let (Some(backend), Some(project)) = (backend, project)
+        && let Some(child_rows) = children_map.get(&id)
     {
-        for child in backend.session_children(project, &id) {
+        for child in child_rows {
             if let Some(projected) = project_node(
                 s,
-                Some(backend),
-                Some(project),
-                child.id,
-                child.title,
+                archived_set,
+                children_map,
+                child.id.clone(),
+                child.title.clone(),
                 depth + 1,
                 true,
                 archived,
@@ -395,14 +393,18 @@ pub(super) fn visible_rows_with_options(
                 others.push(row);
             }
         }
+        let (archived_set, children_map) = backend
+            .zip(project)
+            .map(|(backend, project)| backend.project_session_tree_snapshot(project))
+            .unwrap_or_default();
         let mut emitted = HashSet::new();
         let mut active_path = HashSet::new();
         let mut rows = Vec::with_capacity(favorites.len() + others.len());
         for row in favorites.into_iter().chain(others) {
             if let Some(projected) = project_node(
                 s,
-                backend,
-                project,
+                &archived_set,
+                &children_map,
                 row.id.clone(),
                 row.title.clone(),
                 0,

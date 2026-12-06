@@ -12,7 +12,9 @@ mod snapshot_budget;
 mod state;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod tauri_import;
+#[cfg(test)]
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
+pub(crate) use memory_budget::enforce_for_poll as enforce_memory_budget_for_poll;
 pub(crate) use persistence::finish;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use persistence::release_window_store;
@@ -71,7 +73,7 @@ pub(crate) use state::{
 };
 pub(crate) use state::{
     SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
-    session_parent_id,
+    session_parent_id, session_parent_version,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use state::{TabHoldState, inactive_tab_hold_state};

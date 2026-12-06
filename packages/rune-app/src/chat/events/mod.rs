@@ -229,30 +229,55 @@ fn drain_chat(
         }
         crate::timeline::resume_after_selection(s);
     }
-    if let Some(active) = crate::workspace::active_session(s).map(str::to_owned) {
-        let mut descendants = std::collections::HashSet::new();
-        let mut queue = std::collections::VecDeque::from([active]);
-        while let Some(cursor) = queue.pop_front() {
-            if descendants.len() >= 256 {
-                break;
-            }
-            if let Some(l) = s.screen.launcher()
-                && let (Some(conn), Some(project)) = (&l.connection, &l.project)
-            {
-                for child in conn.session_children(project, &cursor) {
-                    if descendants.insert(child.id.clone()) {
-                        queue.push_back(child.id);
+    if let Some(active) = crate::workspace::active_session(s)
+        && s.agent.is_some()
+    {
+        let (project_id, children_ver) = s
+            .screen
+            .launcher()
+            .and_then(|l| {
+                let conn = l.connection.as_ref()?;
+                let project = l.project.as_ref()?;
+                Some((project.id.as_str(), conn.session_children_version()))
+            })
+            .map_or((None, 0), |(pid, ver)| (Some(pid), ver));
+        let idle_parent_ver = crate::workspace::session_parent_version(s);
+        let up_to_date = s.agent.as_ref().is_some_and(|agent| {
+            agent.descendants_stamp_matches(active, project_id, children_ver, idle_parent_ver)
+        });
+        if !up_to_date {
+            let active_owned = active.to_owned();
+            let project_owned = project_id.map(str::to_owned);
+            let mut descendants = std::collections::HashSet::new();
+            let mut queue = std::collections::VecDeque::from([active_owned.clone()]);
+            while let Some(cursor) = queue.pop_front() {
+                if descendants.len() >= 256 {
+                    break;
+                }
+                if let Some(l) = s.screen.launcher()
+                    && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+                {
+                    for child in conn.session_children(project, &cursor) {
+                        if descendants.insert(child.id.clone()) {
+                            queue.push_back(child.id);
+                        }
+                    }
+                }
+                for child_id in crate::workspace::session_children_ids(s, &cursor) {
+                    if descendants.insert(child_id.clone()) {
+                        queue.push_back(child_id);
                     }
                 }
             }
-            for child_id in crate::workspace::session_children_ids(s, &cursor) {
-                if descendants.insert(child_id.clone()) {
-                    queue.push_back(child_id);
-                }
+            if let Some(agent) = s.agent.as_mut() {
+                changed |= agent.sync_descendants(descendants);
+                agent.record_descendants_stamp(
+                    active_owned,
+                    project_owned,
+                    children_ver,
+                    idle_parent_ver,
+                );
             }
-        }
-        if let Some(agent) = s.agent.as_mut() {
-            changed |= agent.sync_descendants(descendants);
         }
     }
     let agent_changed = s.agent.as_mut().is_some_and(|a| a.poll());
@@ -571,10 +596,14 @@ fn drain_chat(
         s.revision += 1;
         changed = true;
     }
+    let upgrading_unhydrated = s
+        .reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_unhydrated_preview);
     if visible
-        && s.messages.is_empty()
+        && (s.messages.is_empty() || upgrading_unhydrated)
         && let Some(backend) = s.transcript_display.messages.backend().cloned()
-        && let Some((rows, has_older)) = {
+        && let Some((mut rows, has_older)) = {
             let mut reader = s.reader.take();
             let taken = reader.as_mut().and_then(|reader| {
                 reader.take_fast_tail(&backend, |rows| {
@@ -588,8 +617,16 @@ fn drain_chat(
     {
         // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
         // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
+        if upgrading_unhydrated && !s.messages.is_empty() {
+            let previous_rows = std::mem::take(&mut s.messages);
+            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+            if !unchanged {
+                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+            }
+        }
         s.can_older = has_older;
         s.messages = rows;
+        s.transcript_display.note_session_candidates_changed();
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);
         }
@@ -604,8 +641,13 @@ fn drain_chat(
         .reader
         .as_ref()
         .is_some_and(chat::reader::Reader::has_fast_tail_preview);
+    let upgrading_unhydrated = s
+        .reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_unhydrated_preview);
+    let upgrading_preview = upgrading_fast_tail || upgrading_unhydrated;
     if visible
-        && (s.messages.is_empty() || upgrading_fast_tail)
+        && (s.messages.is_empty() || upgrading_preview)
         && s.transcript_display.messages.backend().is_some()
         && let Some(page) = s
             .reader
@@ -614,12 +656,12 @@ fn drain_chat(
     {
         // The broker and point read agree on placement. The live reader still owns activity,
         // attachments and settlement until its fenced sync completes.
-        let (mut rows, can_older) = if upgrading_fast_tail {
+        let (mut rows, can_older) = if upgrading_preview {
             (page.rows, page.older.is_some())
         } else {
             sync::initial_viewport(s, page.rows, page.older.is_some())
         };
-        if upgrading_fast_tail {
+        if upgrading_preview && !s.messages.is_empty() {
             let previous_rows = std::mem::take(&mut s.messages);
             let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
             if !unchanged {

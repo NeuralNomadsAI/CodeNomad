@@ -88,6 +88,46 @@ fn a_live_preview_drops_the_watch_of_the_prefetched_or_cached_preview_it_replace
     assert!(reader.provisional_window.is_none() && !reader.cached_preview);
 }
 
+#[test]
+fn take_prefetched_leaves_provisional_window_unset_and_clears_unhydrated_preview() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let page = crate::history::Page {
+        rows: vec![
+            crate::history::decode_message(&serde_json::json!({
+                "id": "prefetched-1", "type": "user", "text": "Hydrated row"
+            }))
+            .unwrap()
+            .into(),
+        ],
+        older: None,
+        newer: None,
+        running: false,
+        user_file_references: false,
+    };
+
+    let (mut reader, _lane) = Reader::open();
+    assert!(reader.mark_unhydrated_cached_preview(backend.history_fence()));
+    assert!(reader.has_unhydrated_preview());
+
+    let (tx, rx) = bounded(1);
+    tx.try_send(("stamp-1".into(), page)).unwrap();
+    reader.prefetch(
+        "stamp-1".into(),
+        rx,
+        backend.history_fence().prefetched_window_fence(),
+    );
+    let taken = reader
+        .take_prefetched()
+        .expect("prefetched window should upgrade an unhydrated disk preview");
+    assert_eq!(taken.rows.len(), 1);
+    assert!(
+        reader.provisional_window.is_none(),
+        "take_prefetched must fence only on HistoryFence so live SSE events cannot wipe the preview to black"
+    );
+    assert!(!reader.has_unhydrated_preview());
+    assert!(!reader.provisional_expired());
+}
+
 use crate::{Phase, init, poll_chat};
 use rune::{Env, Runtime};
 

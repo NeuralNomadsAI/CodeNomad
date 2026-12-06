@@ -239,7 +239,7 @@ impl Tracker {
                     .map(|(id, _)| id.clone())
             });
         if let Some(id) = victim {
-            self.sessions.remove(&id);
+            self.remove_session_marker(&id);
             true
         } else {
             false
@@ -330,7 +330,7 @@ impl Tracker {
                 }
             }
             for id in prune {
-                self.sessions.remove(&id);
+                self.remove_session_marker(&id);
             }
         }
         for id in &snapshot.ids {
@@ -351,11 +351,10 @@ impl Tracker {
             let known_parent = (!self.sessions.get(id).is_some_and(|m| m.parent_known))
                 .then(|| resolve_parent(id))
                 .flatten();
-            let entry = self.sessions.entry(id.clone()).or_default();
             if let Some(parent) = known_parent {
-                entry.parent_id = parent;
-                entry.parent_known = true;
+                self.set_known_parent(id, parent);
             }
+            let entry = self.sessions.entry(id.clone()).or_default();
             if !entry.working || entry.interrupted || entry.idle_since.is_some() {
                 changed = true;
             }
@@ -378,11 +377,12 @@ impl Tracker {
     ) -> Option<f64> {
         match outcome {
             ParentLookupOutcome::Resolved(parent_id) => {
-                if let Some(marker) = self.sessions.get_mut(session_id) {
-                    marker.parent_id = parent_id;
-                    marker.parent_known = true;
-                    marker.parent_retry_after = None;
-                    marker.parent_retry_backoff = 0.0;
+                if self.sessions.contains_key(session_id) {
+                    self.set_known_parent(session_id, parent_id);
+                    if let Some(marker) = self.sessions.get_mut(session_id) {
+                        marker.parent_retry_after = None;
+                        marker.parent_retry_backoff = 0.0;
+                    }
                 }
                 None
             }
@@ -393,7 +393,7 @@ impl Tracker {
                     session_id,
                     codenomad_client::stream::pending_observation(),
                 );
-                self.sessions.remove(session_id);
+                self.remove_session_marker(session_id);
                 self.pending_parents.retain(|id| id != session_id);
                 None
             }

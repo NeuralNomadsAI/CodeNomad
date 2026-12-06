@@ -14,6 +14,7 @@ mod tracker;
 pub(crate) use api::fixture_session_marker;
 pub(crate) use api::{
     clear_session_badge, session_badge_state, session_children_ids, session_parent_id,
+    session_parent_version,
 };
 pub(super) use poll::poll;
 
@@ -140,6 +141,8 @@ const MAX_ACTIVE_CONTINUATION_RETRIES: u8 = 4;
 #[derive(Default)]
 pub(crate) struct Tracker {
     sessions: HashMap<String, SessionMarker>,
+    children_by_parent: HashMap<String, Vec<String>>,
+    parent_version: u64,
     seen_interrupted: HashMap<String, u64>,
     /// Monotonic observation stamp per session (including untracked Idle and Deleted events)
     /// so an in-flight `/api/session/active` snapshot started earlier cannot resurrect them.

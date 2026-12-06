@@ -25,7 +25,7 @@ pub(crate) use idle_markers::Tracker;
 pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{
     SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
-    session_parent_id,
+    session_parent_id, session_parent_version,
 };
 mod lifecycle;
 mod notification;

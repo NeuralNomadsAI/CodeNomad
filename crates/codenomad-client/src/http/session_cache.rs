@@ -1,7 +1,7 @@
 use super::{Http, MAX_CHILD_SESSIONS, MAX_TRACKED_TIMESTAMPS};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 
 #[derive(Default)]
@@ -241,6 +241,9 @@ impl Http {
         for (session_id, archived) in entries {
             archive.update(read.version, project_id, session_id, archived);
         }
+        self.6
+            .archived_sessions_version
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn begin_session_archive_read(&self) -> SessionArchiveRead {
@@ -266,6 +269,41 @@ impl Http {
         let mut archive = self.6.archived_sessions.lock().unwrap();
         let version = archive.next_version();
         archive.update(version, project_id, session_id.to_owned(), archived);
+        self.6
+            .archived_sessions_version
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn archived_sessions_version(&self) -> u64 {
+        self.6.archived_sessions_version.load(Ordering::Relaxed)
+    }
+
+    pub fn session_children_version(&self) -> u64 {
+        self.6.session_children_version.load(Ordering::Relaxed)
+    }
+
+    /// Snapshot the archived-session set and parent->children map for `project_id` in one lock per
+    /// table instead of locking per session row during sidebar tree projection.
+    pub fn project_session_tree_snapshot(
+        &self,
+        project_id: &str,
+    ) -> (HashSet<String>, HashMap<String, Vec<ChildSession>>) {
+        let archived: HashSet<String> = {
+            let set = self.6.archived_sessions.lock().unwrap();
+            set.flags
+                .iter()
+                .filter_map(|(pid, sid)| (pid == project_id).then(|| sid.clone()))
+                .collect()
+        };
+        let children = self
+            .6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default();
+        (archived, children)
     }
 
     pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
@@ -351,12 +389,18 @@ impl Http {
                 touched.insert(parent_id);
             }
         }
+        let changed = !touched.is_empty();
         for parent_id in touched {
             if let Some(siblings) = by_parent.get_mut(&parent_id) {
                 siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
             }
         }
         by_parent.retain(|_, siblings| !siblings.is_empty());
+        if changed {
+            self.6
+                .session_children_version
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Replace all child sessions recorded for `project_id` with an authoritative workspace projection.
@@ -397,6 +441,9 @@ impl Http {
         } else {
             all.insert(project_id.to_owned(), next);
         }
+        self.6
+            .session_children_version
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn session_parent_id(&self, project_id: &str, session_id: &str) -> Option<String> {
@@ -467,14 +514,21 @@ impl Http {
     }
 
     pub fn rename_session_node(&self, project_id: &str, session_id: &str, title: &str) {
+        let mut changed = false;
         if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
             for siblings in by_parent.values_mut() {
                 for row in siblings.iter_mut() {
                     if row.id == session_id {
                         row.title = title.to_owned();
+                        changed = true;
                     }
                 }
             }
+        }
+        if changed {
+            self.6
+                .session_children_version
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -498,6 +552,9 @@ impl Http {
             }
             by_parent.retain(|_, siblings| !siblings.is_empty());
             removed.extend(visited);
+            self.6
+                .session_children_version
+                .fetch_add(1, Ordering::Relaxed);
         }
         let mut meta = self.6.session_meta.lock().unwrap();
         let mut interrupted = self.6.interrupted_sessions.lock().unwrap();

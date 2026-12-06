@@ -30,6 +30,15 @@ pub(super) fn session_list_items(
     menu_viewport: f32,
 ) -> El {
     let count = rows.len();
+    let row_keys_version = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        count.hash(&mut hasher);
+        for row in rows.iter() {
+            row.id.hash(&mut hasher);
+        }
+        (count, hasher.finish())
+    };
     let any_has_children = rows.iter().any(|r| r.has_children);
     let for_key = rows.clone();
     let nav_rows = rows.clone();
@@ -406,6 +415,7 @@ pub(super) fn session_list_items(
             .content_direction()
         },
     )
+    .virtual_rows_version(row_keys_version)
     .role("list")
     .label(title)
     .focus_group()
