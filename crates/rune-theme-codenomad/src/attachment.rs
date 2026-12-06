@@ -119,12 +119,19 @@ pub fn picture_preview<S: 'static>(
             .role("dialog")
             .label(label)
             .child(
-                layout::action_row()
-                    .child(text(label).text_role(crate::TextRole::Title))
+                // Same top-right × as the other transcript-covering previews.
+                row()
+                    .full_width()
+                    .center_y()
+                    .child(text(label).text_role(crate::TextRole::Title).truncate())
+                    .child(rune::el().grow(1.0))
                     .child(
-                        layout::button(close_label, false, close.clone())
-                            .key("close-attachment-preview")
-                            .autofocus(),
+                        crate::git_panel::diff_close_button(close_label, {
+                            let close = close.clone();
+                            move |s: &mut S, _| close(s)
+                        })
+                        .key("close-attachment-preview")
+                        .autofocus(),
                     ),
             )
             .child(preview)
