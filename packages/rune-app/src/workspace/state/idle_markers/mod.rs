@@ -117,6 +117,14 @@ struct ActiveHydration {
     _cancel: Sender<()>,
 }
 
+struct PendingHydration {
+    workspace_id: String,
+    generation: u64,
+    started_at: u64,
+    reply: Receiver<crate::agent_api::FormsSnapshot>,
+    _cancel: Sender<()>,
+}
+
 struct ActiveContinuation {
     started_at: u64,
     ids: HashSet<String>,
@@ -147,6 +155,11 @@ pub(crate) struct Tracker {
     active_hydration_needed: bool,
     active_retry_after: Option<f64>,
     active_retry_backoff: f64,
+    pending_hydration: Option<PendingHydration>,
+    pending_hydration_workspace: Option<String>,
+    pending_hydration_needed: bool,
+    pending_retry_after: Option<f64>,
+    pending_retry_backoff: f64,
     bound_working: Option<(String, bool)>,
     last_visible: bool,
     watch_generation: u64,

@@ -312,10 +312,10 @@ pub fn resume(s: &mut State, tx: &mut Tx) {
     }) {
         return;
     }
-    if s.workspace
-        .as_ref()
-        .is_some_and(|ui| ui.ready && ui.entries[ui.active].project.is_none())
-    {
+    if s.workspace.as_ref().is_some_and(|ui| {
+        ui.ready
+            && (ui.entries[ui.active].project.is_none() || ui.entries[ui.active].background_only)
+    }) {
         activate(s, tx);
     }
 }
@@ -506,12 +506,32 @@ pub fn opened(s: &mut State, project: &Project) {
     let item = &mut ui.entries[ui.active];
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
+    item.background_only = false;
     if cfg!(not(target_arch = "wasm32")) {
         item.catalogue.schedule(ui.clock);
     }
     ui.changed();
     s.command_palette.dismiss();
     s.tab_rename.dismiss();
+}
+
+pub(crate) fn clear_failed_background_restore(s: &mut State) {
+    let release = s.workspace.as_mut().and_then(|ui| {
+        let item = ui.entries.get_mut(ui.active)?;
+        if !item.background_only {
+            return None;
+        }
+        item.background_only = false;
+        let project = item.project.take();
+        let binding = item.binding.take();
+        binding.zip(project)
+    });
+    if let Some((backend, project)) = release {
+        crate::shell::blank_cleanup::abort_for_project(s, &project.id);
+        crate::platform::spawn(async move {
+            let _ = backend.release_project(&project.id).await;
+        });
+    }
 }
 
 pub fn schedule_catalogue(s: &mut State) {

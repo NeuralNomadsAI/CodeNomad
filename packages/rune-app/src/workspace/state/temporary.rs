@@ -123,7 +123,8 @@ pub(crate) fn temporary_tab_info(s: &State, tab_key: &str) -> Option<TemporaryTa
                     && !l.creation_uncertain
             })
         } else {
-            item.sessions.is_empty()
+            !item.background_only
+                && item.sessions.is_empty()
                 && item.listed_sessions.is_empty()
                 && item.next.is_none()
                 && !item.creation_uncertain
@@ -206,7 +207,10 @@ pub(crate) fn stash_for_discard(
         capture(s);
     }
     let ui = s.workspace.as_mut()?;
-    let removed = ui.entries.remove(index);
+    let mut removed = ui.entries.remove(index);
+    if let Some(in_flight) = removed.background_restore.take() {
+        ui.openings.revoke_intent(in_flight.intent());
+    }
     let (Some(backend), Some(project), Tab::Workspace(saved)) = (
         removed.binding.clone(),
         removed.project.clone(),
@@ -276,7 +280,7 @@ pub(crate) fn restore_stashed(
             .as_ref()
             .and_then(|ui| ui.entries.get(ui.active))
             .is_some_and(|entry| {
-                entry.project.is_some()
+                (entry.project.is_some() && !entry.background_only)
                     || !s.screen.is_launcher()
                     || !s.draft.text.is_empty()
                     || !s.composer.draft.attachments.is_empty()

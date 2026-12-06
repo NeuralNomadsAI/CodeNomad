@@ -252,6 +252,10 @@ impl Tracker {
         self.active_hydration_needed = true;
         self.active_retry_after = None;
         self.active_retry_backoff = 0.0;
+        self.pending_hydration = None;
+        self.pending_hydration_needed = true;
+        self.pending_retry_after = None;
+        self.pending_retry_backoff = 0.0;
         for marker in self.sessions.values_mut() {
             if let Some(retry) = &mut marker.retry {
                 // A reconnect cannot recover the retry payload from the active-session list.
@@ -268,6 +272,10 @@ impl Tracker {
         self.active_hydration_needed = true;
         self.active_retry_after = None;
         self.active_retry_backoff = 0.0;
+        self.pending_hydration = None;
+        self.pending_hydration_needed = true;
+        self.pending_retry_after = None;
+        self.pending_retry_backoff = 0.0;
         let mut requeue = Vec::new();
         for (id, marker) in &mut self.sessions {
             marker.working = false;

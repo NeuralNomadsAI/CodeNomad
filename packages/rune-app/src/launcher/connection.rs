@@ -25,7 +25,7 @@ pub(super) struct ManagedRenewal {
 const MAX_ATTEST_ATTEMPTS: usize = 3;
 const MAX_RENEWAL_ATTEMPTS: u8 = 2;
 
-pub(super) fn watch_catalogue(l: &mut Launcher) {
+pub(crate) fn watch_catalogue(l: &mut Launcher) {
     if l.catalogue_watch.is_none()
         && let Some(backend) = &l.connection
     {
