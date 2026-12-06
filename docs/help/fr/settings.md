@@ -8,7 +8,7 @@ Preferences utilise le serveur du projet sélectionné pour ses réglages, fourn
 2. Sélectionnez une section. Les fenêtres de bureau locales ouvrent ou focalisent une unique fenêtre native Preferences ; les vues navigateur, mobile et distantes utilisent l’écran de paramètres intégré.
 3. Vérifiez la portée du réglage et toute action **Enregistrer** avant de quitter.
 
-La plupart des choix s’appliquent immédiatement, y compris les préférences de Missions, qui enregistrent chaque changement au fur et à mesure. Les réglages des API vocales, les couleurs de palette personnalisées et les fichiers de configuration gardent un bouton **Enregistrer**. Survolez ou focalisez le **i** à côté du titre d’un réglage pour une courte explication. S’il mène à l’aide, cliquez, appuyez sur Entrée ou touchez-le pour ouvrir la section pertinente dans la langue de l’interface, dans le navigateur système ou un onglet séparé. Les icônes limitées à une infobulle affichent leur explication au toucher. **Paramètres → Info** contient aussi la carte **Soutenir CodeNomad** : **Parrainer ou contribuer** ouvre la page [Soutenir CodeNomad](sponsor.md).
+La plupart des choix s’appliquent immédiatement, y compris les préférences de Missions, qui enregistrent chaque changement au fur et à mesure. Les réglages des API vocales, les couleurs de palette personnalisées et les fichiers de configuration gardent un bouton **Enregistrer**. Cliquez, appuyez sur Entrée ou touchez le **i** à côté du titre d’un réglage pour une courte explication, et recommencez pour la fermer. Quand le réglage a sa propre section d’aide, le **i** ouvre cette section dans la langue de l’interface, dans le navigateur système ou un onglet séparé. **Paramètres → Info** contient aussi la carte **Soutenir CodeNomad** : **Parrainer ou contribuer** ouvre la page [Soutenir CodeNomad](sponsor.md).
 
 | État | Ce qu’il contrôle |
 | --- | --- |
@@ -113,7 +113,7 @@ Si le système prend en charge les actions de notification, un clic affiche la c
 
 ## Options avancées {#advanced}
 
-Placez le focus sur le **i** ou survolez-le à côté d’un réglage désactivé pour connaître la raison. L’éditeur de configuration indique la ligne des erreurs JSON/JSONC et laisse l’enregistrement disponible.
+Cliquez ou touchez le **i** à côté d’un réglage désactivé pour connaître la raison. L’éditeur de configuration indique la ligne des erreurs JSON/JSONC et laisse l’enregistrement disponible.
 
 1. Ouvrez **Avancé**.
 2. Cochez ou décochez seulement les options nécessaires ; chaque changement est enregistré via les préférences CodeNomad. Pour changer l’environnement d’exécution des sessions, dépliez le groupe replié **Variables d'environnement** à la fin.

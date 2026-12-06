@@ -8,7 +8,7 @@ Tercihler, proje ayarları, sağlayıcılar, istatistikler ve bellek düzenleme 
 2. Bir bölüm seçin. Yerel masaüstü pencereleri tek bir yerel Tercihler penceresini açar veya odaklar; tarayıcı, mobil ve uzak görünümler yerleşik ayarlar ekranını kullanır.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 
-Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesinin üzerine gelin veya odaklanın. Yardım bağlantısı varsa tıklamak, Enter'a basmak veya dokunmak ilgili bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. Yalnızca ipucu içeren simgeler dokunulduğunda açıklamayı gösterir. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
+Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 | Durum | Neyi yönetir |
 | --- | --- |
@@ -113,7 +113,7 @@ Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşm
 
 ## Gelişmiş seçenekler {#advanced}
 
-Bir anahtarın neden devre dışı olduğunu görmek için yanındaki **i** simgesine odaklanın veya üzerine gelin. Yapılandırma düzenleyicisi JSON/JSONC söz dizimi hatalarının satırını gösterir ve kaydetmeye izin verir.
+Bir anahtarın neden devre dışı olduğunu görmek için yanındaki **i** simgesine tıklayın veya dokunun. Yapılandırma düzenleyicisi JSON/JSONC söz dizimi hatalarının satırını gösterir ve kaydetmeye izin verir.
 
 1. **Gelişmiş** öğesini açın.
 2. Yalnızca ihtiyacınız olan seçenekleri işaretleyin veya işaretini kaldırın; her değişiklik CodeNomad tercihleri aracılığıyla kaydedilir. Oturum yürütme ortamını değiştirmek için sondaki katlanmış **Ortam Değişkenleri** grubunu genişletin.

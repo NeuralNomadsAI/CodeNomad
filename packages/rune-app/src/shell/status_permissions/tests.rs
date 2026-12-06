@@ -451,12 +451,13 @@ fn permission_view_uses_info_tip_status_badge_and_semantic_error_tone_in_both_th
 
             let info = find("permission-mode-info");
             assert_eq!(info.label.as_deref(), Some("About permission modes"));
+            assert_eq!(info.help, None, "the info tip shows on click only");
             assert!(
-                info.help
+                info.description
                     .as_deref()
                     .is_some_and(|help| help.contains("Autonomous") && help.contains("Supervised")),
                 "info tip must carry mode descriptions: {:?}",
-                info.help
+                info.description
             );
             assert_eq!(info.radius, 0.0, "info button must stay square");
             let badge = find("permission-mode-status");

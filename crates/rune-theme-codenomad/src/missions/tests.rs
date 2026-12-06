@@ -248,7 +248,11 @@ fn ba57_and_ba49_mission_row_tooltip_and_reader_layout() {
                         col()
                             .full_width()
                             .separate(Space::Lg)
-                            .child(reader_info_row("Mission alpha · In progress"))
+                            .child(reader_info_row::<()>(
+                                "Mission alpha · In progress",
+                                false,
+                                |_| {},
+                            ))
                             .child(reader_section_heading("Résumé").key("hdr-summary"))
                             .child(reader_section_heading("Objectif").key("hdr-objective")),
                     ))

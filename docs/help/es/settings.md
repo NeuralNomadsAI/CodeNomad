@@ -8,7 +8,7 @@ Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveed
 2. Selecciona una sección. Las ventanas de escritorio locales abren o enfocan una única ventana nativa de Preferencias; las vistas de navegador, móvil y remotas usan la pantalla de configuración integrada.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 
-La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Pasa el puntero o enfoca la **i** junto al título de un ajuste para ver una explicación breve. Cuando enlaza a la ayuda, haz clic, pulsa Intro o tócala para abrir la sección correspondiente en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. Los iconos que solo tienen una descripción la muestran al tocarlos. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
+La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Haz clic, pulsa Intro o toca la **i** junto al título de un ajuste para ver una explicación breve, y repite para cerrarla. Cuando el ajuste tiene su propia sección de ayuda, la **i** abre esa sección en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
 
 | Estado | Qué controla |
 | --- | --- |
@@ -113,7 +113,7 @@ Si el sistema admite acciones de notificación, al hacer clic en una notificaci�
 
 ## Opciones avanzadas {#advanced}
 
-Enfoca o pasa el puntero sobre la **i** junto a un interruptor desactivado para saber por qué no está disponible. El editor de configuración indica la línea de los errores de sintaxis JSON/JSONC y permite guardar.
+Haz clic o toca la **i** junto a un interruptor desactivado para saber por qué no está disponible. El editor de configuración indica la línea de los errores de sintaxis JSON/JSONC y permite guardar.
 
 1. Abre **Avanzado**.
 2. Marca o desmarca solo las opciones que necesites; cada cambio se guarda mediante las preferencias de CodeNomad. Para cambiar el entorno de ejecución de las sesiones, expande el grupo plegado **Variables de entorno** al final.

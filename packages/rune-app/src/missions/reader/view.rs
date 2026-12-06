@@ -25,6 +25,8 @@ use rune_theme_codenomad::{
 
 type PanelOwner<S> = fn(&mut S) -> Option<&mut Panel>;
 
+const READER_INFO: &str = "mission-reader-info";
+
 pub(super) struct Scoped<S> {
     owner: PanelOwner<S>,
     scope: std::rc::Rc<()>,
@@ -125,7 +127,16 @@ pub(crate) fn view_with_open<S: 'static>(
 
     let mut content = col().full_width().separate(Space::Lg);
     if let Some(tip) = info_help.as_deref() {
-        content = content.child(mtheme::reader_info_row(tip));
+        let info_owner = scoped.clone();
+        content = content.child(mtheme::reader_info_row(
+            tip,
+            panel.reader.is_disclosure_open(READER_INFO),
+            move |s: &mut S| {
+                if let Some(panel) = info_owner.get(s) {
+                    panel.reader.toggle_disclosure(READER_INFO);
+                }
+            },
+        ));
     }
     if let ReaderTarget::Playbook {
         template,
