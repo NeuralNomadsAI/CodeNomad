@@ -29,4 +29,4 @@ Native child views receive fitted bounds and optional fixed viewport dimensions 
 | Input | Native touch from mouse | Native mouse | Engine input |
 | Platform / mobile client hints | Linux armv8l / Android | Native desktop platform / engine hints | Native desktop platform / engine hints |
 
-Core viewport and user-agent behavior uses native APIs; never shim JS getters. Rune tests cover desktop geometry in `packages/rune-app/src/preview/native.rs`, Web fitting and clipping in `packages/rune-app/src/preview/viewport_picker.rs`, and selection in `packages/rune-app/src/preview/tests.rs`.
+Core viewport and user-agent behavior uses native APIs; never shim JS getters. Rune restores desktop window bounds and application zoom separately from page fitting (`packages/rune-app/src/platform/window_placement.rs`, `packages/rune-app/src/platform/titlebar.rs`). Rune tests cover desktop geometry in `packages/rune-app/src/preview/native.rs`, Web fitting and clipping in `packages/rune-app/src/preview/viewport_picker.rs`, and selection in `packages/rune-app/src/preview/tests.rs`.

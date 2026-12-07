@@ -49,15 +49,20 @@ see [WinGet release automation](../docs/guides/winget-release-automation.md).
 Android discovers `android-arm64` offers with a signed manifest and a
 release-signed APK. The app verifies the download into private cache.
 `packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/ApkInstaller.kt`
-owns the `PackageInstaller` attempt, requests unknown-app installation permission
-where needed and compares the SHA-256 of the bytes written to the session before
-commit. If the session reports the exact `INSTALL_FAILED_ABORTED: Permission denied`
+owns the process-wide `PackageInstaller` attempt. The foreground activity opens
+any required permission or confirmation UI. The installer compares the SHA-256
+of the bytes written to the session before commit and requests
+`USER_ACTION_NOT_REQUIRED` on Android 12 and later. Failures before commit
+abandon the partial session. The non-exported
+`ApkInstallReceiver` passes status to the installer, which accepts it only for the
+current session ID. If the session reports the exact `INSTALL_FAILED_ABORTED: Permission denied`
 before confirmation, the installer rechecks the staged digest and publishes a
 single-attempt URI through the non-exported `ApkUpdateProvider`
 (`packages/rune-app/android/src/main/AndroidManifest.xml`). It resolves an
 exported system installer activity and directs `ACTION_INSTALL_PACKAGE` and the
 read-only URI grant to that explicit component. Android verifies package
-signing and version compatibility. An unsuccessful attempt cleans the staged APK.
+signing and version compatibility. A failed or cancelled attempt cleans the
+staged APK; the next process start clears staging left by an interrupted attempt.
 
 ## Agent conventions
 

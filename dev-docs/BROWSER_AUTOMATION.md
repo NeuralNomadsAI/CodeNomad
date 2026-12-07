@@ -13,7 +13,7 @@ The bundled automation plugin (`packages/opencode-plugins/src/opencode/automatio
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.
 
 - While a desktop view with browser automation capability shows a session (`packages/rune-app/src/preview/native_browser_hold.rs`), it holds that session on the session's backend (`PUT/DELETE /api/native-browser/holds/:holdId`): the local backend, or a saved server through the local relay. A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) is served by its caller's window and admits local UI requests and paired servers; a hold without it is served by the host's own window and admits local UI requests only (clients behind a loopback proxy are refused). Holds renew every 15 seconds and expire after 45 seconds (`packages/server-rs/src/native_browser/mod.rs`, `MAX_SESSIONS = 16`).
-- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views, attaches through a verified owning workspace (`ownsLocation`), and rechecks ownership before every command in the preview queue. Inventory publications run one at a time and each reads the tab at its turn. Probes name verified owners so only a preview registered in one of their project tabs serves the session. Internal `rpc.experimental.browser.control` events are consumed on the server bus and omitted from UI SSE streams (`/api/events`). Cancellation and the end of an attachment abort its commands; a native request already sent is not recalled.
+- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views, attaches through a verified owning workspace (`ownsLocation`), and rechecks ownership before every command in the preview queue. Inventory publications run one at a time and each reads the tab at its turn. Probes name verified owners so only a preview registered in one of their project tabs serves the session. Internal `rpc.experimental.browser.control` events are consumed on the server bus and omitted from UI SSE streams (`/api/events`). Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
 - `packages/server-rs/src/native_browser/tab.rs` exposes the session's visible preview as a single tab whose generation advances with the document witness. Commands run one at a time (`PROBE = 5 s`, `COMMAND = 55 s`) through the hold-scoped local channel (`packages/rune-app/src/preview/native_browser_bridge.rs`) and keep the target they started on. Unsupported options and operations name a supported alternative where available.
 - `codenomad.automation` is provisioned through the connected daemon's native plugin discovery. Its definitions follow backend presence and expose `inspect`, `act`, and `screenshot` for CodeNomad's own desktop UI.
 - Provisioning uses the connected daemon's discovery root on the backend host and a sibling `.codenomad/<root-hash>/` lease. See [OpenCode compatibility](OPENCODE_COMPATIBILITY.md#agent-conventions) and [host CLI support](OPENCODE_RUNTIME_SETUP.md#shared-service-actions).
@@ -68,6 +68,10 @@ The owning local UI creates a capability with
 current `X-CodeNomad-Backend-Authority` header. The response is
 `RemotePreviewCapability`: the remote preview plus `capability` and `contentUrl`.
 Issuance retains the backend generation through remote creation and publication.
+For isolated local capabilities, issuing-principal cancellation (including
+local logout, session expiry or password replacement) revokes the capability
+and its transfers (`packages/server-rs/src/previews/remote.rs`,
+`packages/server-rs/src/auth/mod.rs`).
 `DELETE /api/backends/:id/preview-capabilities/:capability` revokes one capability
 and its HTTP/WS transfers. Collection `DELETE /api/backends/:id/preview-capabilities`
 is local-only and detaches the generation's previews across listeners. Both
@@ -105,16 +109,15 @@ PWAs) load capability content on their own host. With `multiBackend` enabled (th
 same creation route issues them a host path capability instead:
 `contentUrl` is `/previews/<capability>/…` on the page's own origin. The
 remote token accompanies the creation result as source metadata; content uses
-the host capability prefix. Creation uses the authenticated UI guard
-and binds the capability to its issuing principal, its channel (ingress
-socket or direct listener) and exact public `Host`. Logout, idle/absolute expiry,
-password replacement, device revocation or expiry, Remote Control Stop for tunnel
-devices, the host's **Web previews** switch for paired devices, server
-remove/retarget/Forget and owner deletion revoke it and close its HTTP and WS
-transfers. Admission and publication read current authority without extending
-its lifetime. Explicit invalidation is synchronous; the device expiration and
-availability check supplements it for idle transfers. Paired browsers may
-delete their own individual capability while `multiBackend` is enabled; the
+the host capability prefix. Creation binds it to the destination generation
+and the paired device's exact public HTTPS origin and channel (ingress or direct
+listener). Paired-browser logout, device revocation or expiry, disabling
+**Web previews**, and tunnel Stop for ingress devices revoke it and close its
+transfers. Destination retirement revokes all capabilities in that generation.
+The paired-device registry governs this lifetime separately from local password
+sessions. Creation checks the device's logout epoch before publishing; content
+checks current device authority without extending its lifetime. Paired browsers
+may delete their own individual capability while `multiBackend` is enabled; the
 gate checks origin and the deletion checks the original device, Host, channel
 and generation (`packages/server-rs/src/auth/remote.rs`,
 `packages/server-rs/src/previews/remote.rs`).
@@ -139,8 +142,9 @@ without a rewrite slot; WebSocket messages pass through unchanged.
 In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe sandbox without
 `allow-same-origin` and expect `null` message origins, while logical addresses and
 history mapping stay as for isolated sources. Previews sharing the public hostname
-have distinct opaque origins: they cannot script, frame or store into each other,
-reach application APIs or register workers. CodeNomad keeps remote-client bearer
+have distinct opaque origins. The iframe sandbox isolates each guest's script and
+storage, content stays within its capability, and the proxy refuses worker
+scripts. CodeNomad keeps remote-client bearer
 URLs out of its own logs and saved logical preview history. Treat these URLs as
 secrets and prefer HTTPS.
 

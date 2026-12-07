@@ -2,7 +2,7 @@
 
 ## Admission
 
-The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. It requires a loopback HTTP(S) origin and normalizes `0.0.0.0` to `127.0.0.1`. Credentialed discovery bypasses proxies and refuses redirects. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start.
+The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. It requires a loopback HTTP(S) origin and normalizes `0.0.0.0` to `127.0.0.1`. Credentialed discovery bypasses proxies and refuses redirects. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start. An authenticated registration must match the reported PID; a refused connection can establish a stale registration, whereas authentication or transport uncertainty blocks a start.
 
 On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api/status`, then to `/api/health`. A valid reply supplies the endpoint's version and PID. `packages/server-rs/src/opencode/mod.rs` compares URL, password, version and PID: when discovery finds a replacement, it retires the captured connection and qualifies the new endpoint even at the same URL. OpenCode owns its service files and database.
 
@@ -24,6 +24,8 @@ Automatic discovery follows PATH order (`opencode2` before `opencode` within eac
 
 `packages/server-rs/src/opencode/install/layout.rs` publishes the verified commands. Windows updates the user PATH while retaining the registry value type and unexpanded variables. POSIX writes idempotent shell startup entries. A PATH-registration failure can be repaired through the same install operation. Standalone commands are `codenomad-rs opencode status`, `codenomad-rs opencode install [<version>]` and `codenomad-rs opencode rollback`.
 
+The prefix lock is acquired by exclusive creation. A competing installer receives `installation_busy`; inspect the active installer before removing a crash residue. Installation rechecks the plan under the lock and keeps a newer verified version on ordinary install or repair. Rollback is explicit (`packages/server-rs/src/opencode/install/mod.rs`).
+
 `install/plan.rs` verifies launcher identity before treating an existing command as managed. A foreign command remains user-managed; if its bounded `--version` probe proves a broken or below-minimum installation, a verified side-by-side installation may take precedence. An occupied command name or unwritable user prefix blocks installation. Probe results follow file identity; a timeout remains unknown for 60 seconds and an explicit Check bypasses the cache. `install/mod.rs` confines probes to an owned process group.
 
 ### Older OpenCode installations
@@ -38,7 +40,7 @@ Rune confirms shared-service restart before dispatch. The backend checks the sel
 
 ### Global log snapshots
 
-`GET /api/opencode/logs` (`packages/server-rs/src/opencode/logs.rs`) resolves the selected host CLI, runs `debug paths log`, and reads the fixed `opencode.log` file from the reported absolute directory. Only the local host may request it. The response is `no-store`, contains at most the last 128 KiB of input (skipping the first partial line when possible), flags truncation and refuses a changed executable. Rune opens the snapshot on demand in the log output window; Refresh obtains a new snapshot. The file may contain private data.
+`GET /api/opencode/logs` (`packages/server-rs/src/opencode/logs.rs`) resolves the selected host CLI, runs `debug paths log`, and reads the fixed regular `opencode.log` file from the reported absolute directory. Only the local host may request it; callers can only request a snapshot of the selected executable's log. The response is `no-store`, contains at most the last 128 KiB of input (skipping the first partial line when possible), flags truncation and refuses a changed executable. Rune opens the snapshot on demand in the log output window; Refresh obtains a new snapshot. The file may contain private data.
 
 ## Start OpenCode at login
 

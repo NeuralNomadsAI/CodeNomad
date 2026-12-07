@@ -24,7 +24,7 @@
 
 ## Remote-server windows
 
-- A desktop window connected to a remote server reads the local `device-speech/choice.json` directly: when Hex is selected, capture and inference stay strictly on the local device and only the resulting text enters the composer draft. A local Hex attempt never falls back to the remote server's speech API.
+- A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
 ## Live voice conversation
@@ -39,7 +39,7 @@
 ## Hex
 
 - `packages/rune-app/src/platform/speech/hex/manifest.rs` pins [Hex 3.4.0](https://github.com/anomalyco/hex/releases/tag/v3.4.0), [Parakeet v3 Q8_0](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) and [Silero 6.2](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) by byte length and SHA-256. Preferences → Voice displays the preparation size.
-- Discovery (`hex/manifest.rs`) reads the versioned CodeNomad cache, checks the artifact receipts and matches the `ready.json` plan to current file identities. Preparation (`hex/prepare.rs`) verifies complete files already in that cache, or downloads into partial paths and checks SHA-256 before publication. It writes artifact receipts and the readiness plan. On macOS, the staged `Hex.app` must pass Developer ID signature (`anomaly.hex`, OU `5NZ4Q7NXJ4`) and version checks before it enters the cache.
+- Discovery (`hex/manifest.rs`) reads the versioned CodeNomad cache, checks the artifact receipts and matches the `ready.json` plan to current file identities. Preparation (`hex/prepare.rs`) verifies complete files already in that cache or downloads into partial paths. Each download hop uses an allowed HTTPS host. A resume requests `Range: bytes=<offset>-`, requires HTTP 206 with the exact remaining `Content-Range` and checks the partial's length before appending. The stream is bounded to the remaining artifact size. Preparation checks full SHA-256 before publication, then writes artifact receipts and readiness. On macOS, the staged `Hex.app` must pass Developer ID signature (`anomaly.hex`, OU `5NZ4Q7NXJ4`) and version checks before it enters the cache.
 - Runtime (`hex/service.rs`, `hex/http.rs`): at transcription time, Rune starts one verified `service --embedded` child via `codenomad_host_process::OwnedProcess` with a file-stamp integrity snapshot (`file_stamp::check_plain_directory`), authenticated IPv4 loopback, private support directory, and a rejecting local proxy (`RejectProxy`). Timeouts are `STARTUP_TIMEOUT = 10 s`, `TRANSCRIBE_TIMEOUT = 120 s`, and `IDLE_TIMEOUT = 180 s` (3 minutes idle retirement, also stopped on engine deselection or app exit). A missing or tampered component fails closed without calling any model-installation endpoint.
 - The Hex artifact matrix covers Windows x64/arm64, Apple Silicon on macOS 15+ (Darwin major >= 24), and Linux x64/arm64 with glibc 2.36+ (`ldd --version`) and the upstream executable's runtime libraries. This matrix is separate from [the published CodeNomad download targets](../docs/help/downloads.json). Intel macOS, older macOS, musl, older glibc and Android have no eligible Hex release.
 
