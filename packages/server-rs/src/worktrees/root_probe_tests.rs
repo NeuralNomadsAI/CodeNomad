@@ -161,6 +161,10 @@ impl Harness {
                 git_fixture(&root, &["worktree", "add", "--quiet", "--detach", checkout.to_str().unwrap()]).await;
             }
         }
+        Self::attach(dir, root, linked).await
+    }
+
+    async fn attach(dir: TempDir, root: PathBuf, linked: Option<PathBuf>) -> Self {
         let session_dir = linked.clone().unwrap_or_else(|| root.clone());
         let trace = Arc::new(Mutex::new(Vec::new()));
         let fixture = Arc::new(Fixture {
@@ -239,6 +243,33 @@ impl Harness {
     fn native_calls(&self, needle: &str) -> usize {
         self.trace.lock().unwrap().iter().filter(|line| line.as_str() == needle).count()
     }
+}
+
+pub(super) async fn assert_warm_git_fallback(scope: &Path, opened: &Path, inside: &Path, linked: &Path) {
+    let h = Harness::attach(TempDir(scope.to_path_buf()), opened.to_path_buf(), Some(linked.to_path_buf())).await;
+    let response = list(State(h.app.clone()), Path(h.id.to_string()), Ok(Query(Input { fresh: None }))).await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({"isGitRepo": false, "worktrees": [
+            {"slug": "root", "kind": "root", "directory": opened, "serviceDirectory": opened}
+        ]}),
+        "display uses the root fallback"
+    );
+    assert!(is_inventory_warm(&h.app, &h.ws));
+
+    let (opened, inside, linked) = (opened.to_str().unwrap(), inside.to_str().unwrap(), linked.to_str().unwrap());
+    let resolve = |directory, strict| ownership::resolve_checked(&h.app, &h.ws, directory, strict);
+    assert!(resolve(opened, true).await.unwrap().is_some(), "the exact opened root remains owned");
+    assert!(resolve(inside, false).await.unwrap().is_some(), "the display fallback keeps descendant browsing usable");
+    assert!(resolve(inside, true).await.is_err(), "strict ownership must distrust the warm fallback");
+    assert!(
+        resolve(linked, false).await.unwrap().is_none(),
+        "display fallback must not confer cross-checkout ownership"
+    );
+    assert!(resolve(linked, true).await.is_err());
 }
 
 #[tokio::test]

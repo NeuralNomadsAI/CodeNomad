@@ -205,7 +205,7 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   return { password, env, configuration }
 }
 
-async function runProductRuntime(root, cli, run, { service = false, respond, quota, cleanup, noGit }, { password, env, configuration }) {
+async function runProductRuntime(root, cli, run, { service = false, respond, quota, cleanup, noGit, loopbackProviders = [] }, { password, env, configuration }) {
   const requests = []
   let providerError
   const provider = createServer(async (req, res) => {
@@ -251,11 +251,15 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
       provider.listen(0, "127.0.0.1", resolve)
     })
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
-    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-      ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
-        package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" }, models: { fixture: {} },
-      } },
-    })
+    const baseURL = `http://127.0.0.1:${provider.address().port}/v1`
+    const providers = { ...configuration?.providers, fixture: {
+      package: "@opencode/ai/providers/openai-compatible", settings: { baseURL, apiKey: "fixture-only" }, models: { fixture: {} },
+    } }
+    for (const id of loopbackProviders) {
+      assert(Object.hasOwn(providers, id), `Missing synthetic provider: ${id}`)
+      providers[id] = { ...providers[id], settings: { ...providers[id].settings, baseURL } }
+    }
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...configuration, model: "fixture/fixture", providers })
     child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, noGit, windowsHide: true })
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())

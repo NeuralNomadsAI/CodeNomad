@@ -7,13 +7,16 @@ import { request } from "./fixtures/workspaces-native.mjs"
 const access = "synthetic-access"
 const refresh = "synthetic-refresh"
 let quotaCalls = 0, redirected = 0, redirect = true
+const quotaPayload = JSON.stringify({ rate_limit: {
+  primary_window: { limit_window_seconds: 18_000, used_percent: 25, reset_at: Math.floor(Date.now() / 1000) + 3600 },
+} })
 await withCodenomadRs({
   cli: process.argv[2],
   prepare: () => ({ providers: { openai: { package: "@opencode/ai/providers/openai", models: { fixture: {} } } } }),
   quota(req, res) {
     if (req.url === "/redirected") {
       redirected++
-      res.writeHead(500).end()
+      res.writeHead(200, { "content-type": "application/json" }).end(quotaPayload)
       return
     }
     assert.equal(req.url, "/chatgpt.com/backend-api/wham/usage")
@@ -25,9 +28,7 @@ await withCodenomadRs({
       return
     }
     res.setHeader("content-type", "application/json")
-    res.end(JSON.stringify({ rate_limit: {
-      primary_window: { limit_window_seconds: 18_000, used_percent: 25, reset_at: Math.floor(Date.now() / 1000) + 3600 },
-    } }))
+    res.end(quotaPayload)
   },
 }, async ({ client, openWorkspace, fetch, env, requests, signal }) => {
   const { id, location } = await openWorkspace()

@@ -1,13 +1,27 @@
 import assert from "node:assert/strict"
-import { mkdir } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { request } from "./fixtures/workspaces-native.mjs"
+import { git, request } from "./fixtures/workspaces-native.mjs"
 
 const calls = []
 await withCodenomadRs({
   cli: process.argv[2], plugins: "session-pruning",
-  prepare: () => ({ experimental: { media_blob: true, part_rows: process.argv.includes("--part-rows") } }),
+  async prepare({ root, env }) {
+    const panel = path.join(root, "fixture-panel")
+    await mkdir(panel)
+    git(env, panel, "init", "--quiet", "--template=")
+    await writeFile(path.join(panel, "init.js"), "module.exports = {};")
+    await writeFile(path.join(panel, "manifest.json"), JSON.stringify({
+      id: "fixture.images", name: "Fixture Images", version: "1.0.0", apiVersion: 1,
+      author: "Fixture", license: "MIT", repository: "https://github.com/fixture/fixture-images",
+      permissions: ["session.context", "images.conversation"],
+    }))
+    git(env, panel, "add", "init.js", "manifest.json")
+    git(env, panel, "commit", "-m", "Images conversation permission")
+    git(env, panel, "archive", "--format=zip", "--output", path.join(root, "fixture-panel.zip"), "HEAD")
+    return { experimental: { media_blob: true, part_rows: process.argv.includes("--part-rows") } }
+  },
   onNativeRequest(req, _res, url) {
     const prefix = "/api/rpc/codenomad.session-pruning/"
     if (req.method === "POST" && url.pathname.startsWith(prefix)) {
@@ -51,6 +65,28 @@ await withCodenomadRs({
   const history = await send("session-history/query", { sessionID: session.id, purpose: "search", query: "conclusion", includeTechnical: false })
   assert.equal(history.status, "page", JSON.stringify(history))
   assert.equal(history.hits.length, 1, JSON.stringify(history))
+
+  const archiveBase64 = (await readFile(path.join(root, "fixture-panel.zip"))).toString("base64")
+  const { manifest, digest } = await request(fetch, "/api/panel-scripts/inspect", {
+    method: "POST", body: { archiveBase64 },
+  })
+  await request(fetch, "/api/panel-scripts", {
+    method: "POST", body: { archiveBase64, digest, acknowledged: true },
+  })
+  const panel = `/api/panel-scripts/${manifest.id}`
+  await request(fetch, panel, { method: "PATCH", body: { digest, enabled: true } })
+  const images = path.join(root, "cold-images")
+  await mkdir(images)
+  const imagesWorkspace = await openWorkspace(images)
+  const lookup = await request(fetch, `${panel}/call`, {
+    method: "POST", body: { instanceId: imagesWorkspace.id, digest, method: "conversation.status" },
+  })
+  assert.deepEqual(lookup, {
+    lookup: "absent", imageCount: null, lastUsed: null, displayedIsImages: false, gitExclusion: null,
+  })
+  assert.deepEqual(calls.filter(call => call.method === "imagesConversation"),
+    [{ method: "imagesConversation", directory: imagesWorkspace.location.directory }])
+
   await restartServer()
   assert.equal((await client.server.info(native)).pid, pid)
   workspace = await openWorkspace()
@@ -61,4 +97,4 @@ await withCodenomadRs({
   assert.ok(requests.length > 0)
 })
 
-console.log("PASS cold Location preview/prune/history, one native prune and a fresh backend lease on the same daemon")
+console.log("PASS cold Location preview/prune/history and absent Images lookup, one native prune and a fresh backend lease")

@@ -20,7 +20,12 @@ await withCodenomadRs({
     await writeFile(configPath, JSON.stringify({ permissions: config }))
   },
   async onNativeRequest(req, _res, url) {
-    if (gate && req.method === "PATCH" && url.pathname === `/api/session/${gate.sessionID}`) {
+    if (!gate || url.pathname !== `/api/session/${gate.sessionID}`) return
+    if (req.method === "GET" && gate.waitingForAdmission) {
+      gate.waitingForAdmission = false
+      gate.admitted.resolve()
+    }
+    if (req.method === "PATCH") {
       gate.dispatched++
       if (gate.dispatched === 1) {
         gate.arrived.resolve()
@@ -108,6 +113,9 @@ await withCodenomadRs({
   await assertEffect(created, "read", "fixture.txt", "allow")
 
   const localDeny = rule("shell", "echo blocked", "deny")
+  await request(fetch, `${a.proxyPath}/api/session`, {
+    method: "POST", body: { location, permissions: [localDeny] }, status: 501,
+  })
   const seeded = await client.session.create({ location, permissions: [localDeny] }, native)
   assert.equal(await setMode(a, seeded, "supervised"), "supervised")
   await assertEffect(seeded, "shell", localDeny.resource, "deny")
@@ -149,15 +157,21 @@ await withCodenomadRs({
   await reply(original, pending.id, "reject")
   assert.equal(await setMode(b, copied, "autonomous"), "autonomous", "Native fork copy is recorded before the proxy responds")
 
-  gate = { sessionID: original.id, arrived: Promise.withResolvers(), release: Promise.withResolvers(), dispatched: 0 }
-  const changing = setMode(a, original, "supervised")
+  // Use a fresh root with no earlier permission events that could trigger a second native read.
+  const raceSession = await client.session.create({ location, permissions: [initial, appended] }, native)
+  gate = { sessionID: raceSession.id, arrived: Promise.withResolvers(), admitted: Promise.withResolvers(),
+    release: Promise.withResolvers(), dispatched: 0, waitingForAdmission: false }
+  const changing = setMode(a, raceSession, "supervised")
   const proxyDeny = rule("shell", "echo proxy-race", "deny")
   let patch
   try {
     await Promise.race([gate.arrived.promise, changing.then(() => assert.fail("Mode write did not reach native dispatch"))])
-    patch = request(fetch, `${b.proxyPath}/api/session/${original.id}`, {
+    // The proxy reads the native session during PATCH admission, before it takes the write lock.
+    gate.waitingForAdmission = true
+    patch = request(fetch, `${b.proxyPath}/api/session/${raceSession.id}`, {
       method: "PATCH", body: { permissions: [initial, appended, proxyDeny] }, status: 204,
     })
+    await Promise.race([gate.admitted.promise, patch.then(() => assert.fail("PATCH finished before native admission was observed"))])
     assert.equal(await Promise.race([patch.then(() => "answered"), delay(350, "waiting")]), "waiting")
     assert.equal(gate.dispatched, 1)
   } finally {
@@ -167,8 +181,8 @@ await withCodenomadRs({
   }
   assert.equal(await changing, "supervised")
   await patch
-  assert.deepEqual(await perms(original), [initial, appended, proxyDeny])
-  await assertEffect(original, "shell", proxyDeny.resource, "deny")
+  assert.deepEqual(await perms(raceSession), [initial, appended, proxyDeny])
+  await assertEffect(raceSession, "shell", proxyDeny.resource, "deny")
 
   let start = events.length
   const inherited = await childOf(created)

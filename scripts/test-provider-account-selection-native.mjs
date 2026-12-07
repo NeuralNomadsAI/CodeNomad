@@ -6,12 +6,24 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { request } from "./fixtures/workspaces-native.mjs"
 
 const quotas = { one: 100, two: 25 }
-const calls = [], activations = []
+const calls = [], activations = [], commands = []
 await withCodenomadRs({
   cli: process.argv[2],
-  onNativeRequest(req, _res, url) {
+  loopbackProviders: ["openai"],
+  prepare: () => ({ providers: {
+    openai: { package: "@opencode/ai/providers/openai-compatible", models: { "gpt-5": {} } },
+  } }),
+  onNativeRequest(req, res, url) {
     if (req.method === "POST" && /^\/api\/credential\/[^/]+\/activate$/.test(url.pathname)) {
       activations.push(url.pathname.split("/")[3])
+    }
+    if (req.method === "POST" && /^\/api\/session\/[^/]+\/command$/.test(url.pathname)) {
+      // Exercise preflight with real native accounts, then terminate command delivery at the relay.
+      // Native OAuth model code never runs in this test, regardless of command behavior.
+      commands.push(url.pathname)
+      req.resume()
+      res.writeHead(204).end()
+      return false
     }
   },
   quota(req, res) {
@@ -39,6 +51,8 @@ await withCodenomadRs({
   }, native)
   const first = await addOAuth("one", "default", true)
   const second = await addOAuth("two", "Team alias", false)
+  const { data: provider } = await client.provider.get({ providerID: "openai", location }, native)
+  assert.match(provider.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
   const selected = async () => (await client.integration.get({ integrationID: "openai", location }, native)).data.connections[0]
   const route = () => `/api/workspaces/${workspace.id}/provider-accounts/openai?${new URLSearchParams(location)}`
   const display = () => request(fetch, route())
@@ -47,15 +61,9 @@ await withCodenomadRs({
   const sessions = []
   for (let index = 0; index < 2; index++) sessions.push(await client.session.create({ location, model }, native))
 
-  // An admitted native Goal command with no goal does not invoke model generation.
-  const send = async session => {
-    const response = await fetch(`${workspace.proxyPath}/api/session/${session.id}/command`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "goal", text: "pause", delivery: "steer" }),
-    })
-    assert.equal(response.ok, false)
-    assert.match(await response.text(), /No active goal to pause/)
-  }
+  const send = session => request(fetch, `${workspace.proxyPath}/api/session/${session.id}/command`, {
+    method: "POST", body: { name: "goal", text: "pause", delivery: "steer" }, status: 204,
+  })
 
   const snapshot = await display()
   assert.deepEqual(snapshot.logins, { [first.id]: "one@example.com" })
@@ -87,6 +95,7 @@ await withCodenomadRs({
   workspace = await openWorkspace()
   assert.equal((await display()).enabled, false)
   assert.equal((await client.credential.list(native)).find(entry => entry.id === first.id).label, "default")
+  assert.equal(commands.length, 4)
   assert.equal(requests.length, 0)
 })
 

@@ -180,22 +180,19 @@ async fn git_fallback_dubious_ownership_keeps_filesystem_linked_identity() {
     let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
         run_fallback_child(
             "git_fallback_dubious_ownership_keeps_filesystem_linked_identity",
-            "GIT_TEST_ASSUME_DIFFERENT_OWNER",
-            |_| "1".into(),
+            "CNRS_TEST_DUBIOUS_CHECKOUT_ROOT",
+            Path::to_path_buf,
         )
         .await;
         return;
     };
     let repo = root.join("repo");
     let linked = root.join("linked");
-    let output = fixture_git(&root, &linked, &["rev-parse", "--show-toplevel"])
-        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-        .output()
-        .await
-        .unwrap();
+    let output = crate::git::command(&repo, &["rev-parse", "--show-toplevel"]).output().await.unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("dubious ownership"));
     assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
+    crate::worktrees::root_probe_tests::assert_warm_git_fallback(&root, &repo, &repo.join("nested"), &linked).await;
 }
 
 #[tokio::test]
@@ -214,7 +211,11 @@ async fn git_fallback_custom_ceiling_refuses_a_filesystem_ownership_proof() {
     let output = crate::git::run(&nested, &["rev-parse", "--show-toplevel"], 4096).await.unwrap();
     assert!(output.not_a_repository(), "Git discovery must stop before reaching the parent checkout");
     assert_eq!(strict_common_directory(&nested).await, Err(()));
-    assert_eq!(shares_common_directory_strict(&repo, &root.join("linked")).await, Err(()));
+    let linked = root.join("linked");
+    assert_eq!(shares_common_directory_strict(&repo, &linked).await, Err(()));
+    let inside = nested.join("child");
+    std::fs::create_dir(&inside).unwrap();
+    crate::worktrees::root_probe_tests::assert_warm_git_fallback(&root, &nested, &inside, &linked).await;
 }
 
 #[tokio::test]

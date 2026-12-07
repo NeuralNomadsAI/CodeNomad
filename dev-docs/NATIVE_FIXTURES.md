@@ -68,7 +68,9 @@ discarding the profile and exiting.
   processes an empty private PATH. Fixture setup may still use the isolated Git
   environment supplied to `prepare`.
 - `quota(req, res)` answers loopback quota reads from the Rust backend. The Rust
-  transport maps upstream provider hosts and paths to the fixture's HTTP server.
+  transport maps upstream provider hosts and paths to the fixture's HTTP server;
+  any allowed redirect stays on that loopback origin. `loopbackProviders` points
+  additional configured model providers at the synthetic model endpoint.
   `onNativeRequest(req, res, url)` observes or gates an already attested relay
   request. `restartServer()` renews the Rust backend and its subscriptions in the
   same profile while the private OpenCode process stays up.
@@ -119,6 +121,6 @@ Build the bundled plugin assets before running `pruning-location-ready`. Pass
 `--part-rows` after the executable to check the split-part storage format.
 
 Run `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml git_fallback_`
-alongside `test:native:git-degraded`. These worktree ownership tests cover Git's
-dubious-ownership refusal, a custom discovery ceiling, and filesystem-only
-linked-checkout identity with Git missing.
+alongside `test:native:git-degraded`. The Rust tests check warm display fallback
+and strict ownership under Git's dubious-ownership refusal and a custom discovery
+ceiling, plus filesystem-only linked-checkout identity with Git missing.
