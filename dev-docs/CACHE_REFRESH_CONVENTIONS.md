@@ -14,11 +14,12 @@
 - A collection update preserves the user's selection, open state, keyboard
   target and inline actions by stable identity.
 - Rune Preferences keeps optimistic choices and write settlement separate from
-  owner snapshots. On same-address reattachment, an admitted write becomes a
-  barrier: replacement reads and edits for that document wait for settlement,
-  then a fresh read precedes queued edits. Reconcile uncertain choices against
-  the admitted server and document
-  (`packages/rune-app/src/settings/preferences/document/`).
+  owner snapshots. Reattachment preserves an admitted write as a barrier only
+  at the same address with a matching nonempty attested server identity and
+  unrevoked attestation on the replacement client. Otherwise the document
+  resets. Reads and edits wait for the barrier to settle, then a fresh read
+  precedes queued edits. Reconcile uncertain choices against the admitted
+  server and document (`packages/rune-app/src/settings/preferences/`).
 
 ## Implementations and limits
 
@@ -42,8 +43,9 @@ Keep those refreshes with the visible Status owner.
 
 Rune's window snapshot waits for 250 ms of quiet. Explicit flush captures the
 live eligible state. Native file drafts save independently with a 250 ms
-debounce and two-second maximum wait from the first dirty change. The
-WebAssembly branch attempts eligible file-draft persistence when polled.
+debounce capped at two seconds from the first dirty change when the writer is
+free. An in-flight save or a write error awaiting retry defers the next write.
+The WebAssembly branch attempts eligible file-draft persistence when polled.
 Failed writes leave the data available for recovery.
 See `packages/rune-app/src/workspace/persistence.rs` and
 `packages/rune-app/src/workspace/save_snapshot.rs`.

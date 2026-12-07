@@ -57,8 +57,11 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 - Each tab owns its selection, draft and view state. New tabs start at Browse;
   opening a folder or SideCar fills the selected empty slot. Closing the active
   tab selects the last visited surviving tab, then an adjacent tab if needed.
-  Tab rename is stored with its project view
-  (`packages/rune-app/src/workspace/state/tabs.rs`, `packages/rune-app/src/workspace/mod.rs`).
+  Renaming a tab updates the project name on open and closed occurrences
+  that match its folder and backend scope, including the saved server
+  identity when applicable. It saves the name to matching recent entries
+  (`packages/rune-app/src/workspace/state/tabs.rs`,
+  `packages/rune-app/src/shell/tab_rename/mod.rs`).
 - Ordinary close detaches the tab and asks its backend to release the logical
   workspace. On native exit, cleanup of unattached openings can proceed
   independently. Rune releases attached records only if the snapshot and
@@ -88,10 +91,12 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
 
 The backend registers CodeNomad-created direct children of the
 `temporary-workspaces` directory. **Keep** unregisters the folder and makes it
-an ordinary recent project. **Discard** deletes only a registered child, checks
-for other open tabs and running conversations, removes sessions deepest-first,
-and retains registry ownership if folder removal fails
-(`packages/server-rs/src/temporary_workspaces/`).
+an ordinary recent project. Explicit **Discard** targets only a registered
+child and checks for other open tabs and running conversations. It removes
+sessions deepest-first and closes the workspace record before attempting
+folder removal. If that fails, the registry entry remains and the sessions
+and workspace record are already gone
+(`packages/server-rs/src/temporary_workspaces/handlers.rs`).
 
 If opening a new temporary project fails or is cancelled, Rune asks the
 owning backend to abandon the allocated folder. When the backend supports

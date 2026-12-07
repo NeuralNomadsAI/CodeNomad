@@ -84,3 +84,10 @@ can claim eligible bundles after loading its own snapshot. An exact saved
 workspace ID establishes precedence for that occurrence; folder-only
 fallback fills untouched slots. A failed or early close returns undelivered
 bundles, and a delivered bundle follows the receiving occurrence.
+
+Clearing or sending a draft derived from a restored copy retires matching
+copies, preserving independently edited sibling drafts. The snapshot keeps a
+clear marker or omits the matching copies directly when the marker would
+exceed snapshot limits or a sibling has independent edits
+(`packages/rune-app/src/workspace/state/drafts/capture.rs`,
+`packages/rune-app/src/workspace/state/snapshot.rs`).
