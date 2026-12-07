@@ -172,12 +172,18 @@ verifies a signed, exact agent command and fresh caller scope before dispatch.
 coordinator or report recovery, and a briefing request. `configure` edits objective
 and notes. `delete` freezes the managed-session option into the request.
 
-Every write retains its `requestID` and `expectedRevision`. Read an uncertain
-request by its original ID, including cleanup after the map disappears. Only
-explicit `retry: true` continues a positively read partial lifecycle/cleanup
-receipt, retaining the action, revision and options (including graceful Pause).
-Stop may supersede a saved partial lifecycle action; that action's receipt then
-shows the supersession. Never resend from a passive read.
+Every write retains its `requestID` and `expectedRevision`. For an uncertain
+write, Rust holds the checkout permit and request fingerprint in memory. A changed
+payload under the same ID returns `request-conflict`; a replacement request
+normally returns `control-pending` until the original settles. The hold allows
+Stop through to normal admission when the original receipt is retryable or its
+command is outside lifecycle and deletion. Stop can supersede a saved partial
+lifecycle action, whose receipt then records the supersession.
+
+Read an uncertain request by its original ID, including cleanup after the map
+disappears. Only explicit `retry: true` continues a positively read partial
+lifecycle or cleanup receipt, retaining the action, revision and options
+(including graceful Pause). Never resend from a passive read.
 
 ## Native execution and new-mission policy
 
@@ -396,9 +402,13 @@ native subagent deliveries. A root now serving another active Mission settles
 as `target-reused`, preserving that root and its inbox.
 Native resumption uses stored actor selection and exact receipts; it can tell the
 coordinator which descendants the preceding Pause interrupted and which of
-those are still natively interrupted. Graceful Pause persists without native
-targets and constrains future model turns in the owned family. It can be
-followed by immediate Pause while current work is finishing.
+those are still natively interrupted. Play sends a lifecycle resume input. Its
+prompt asks the coordinator to resume existing queued assignments without
+duplicating them, and to re-delegate or continue interrupted descendants'
+unfinished tasks as needed. Any re-delegation is a separate coordinator action.
+Graceful Pause persists without native targets and constrains future model
+turns in the owned family. It can be followed by immediate Pause while current
+work is finishing.
 
 [`lifecycle.ts`](../packages/opencode-plugins/src/missions/lifecycle.ts) reserves
 the desired state and exact root targets before side effects. It controls up to
@@ -417,16 +427,19 @@ The 32-descendant display reader is a different bound. Partial controls keep
 the original receipt and pending targets for explicit reconciliation.
 
 Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
-one admitted actor for its missing report. It checks project scope and exact
-revision, and reads current activity, family inboxes, Forms, permissions and
-Shells ([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). Native
+one admitted actor for its missing report. Admission requires a running Mission
+at the exact revision with no pending lifecycle control. Failed-coordinator
+recovery checks the original revision, eligible run state and exclusive
+membership before reopening the Mission and sending the nudge at its new
+revision. The backend checks project scope and reads current activity, family
+inboxes, Forms, permissions and Shells
+([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). Native
 admission acknowledges the nudge. The native input ID is derived from Mission,
 revision and target, and the prompt asks for existing evidence. Report recovery
 on the bridge targets an admitted independent root. An applicable global
 request, active descendant or running Shell with unknown owner blocks a nudge.
 An oversized inventory can establish busy from positive active ancestry;
-incomplete coverage otherwise remains unknown. Coordinator recovery can reopen
-a failed Mission after checking its exact revision and exclusive membership.
+incomplete coverage otherwise remains unknown.
 
 Deletion tombstones the map, retaining conversations by default.
 [`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) uses authoritative
@@ -614,8 +627,10 @@ first: no change returns `idle`; with news, a recovered active launch returns
 and preserves the checkpoint.
 
 Automations for one calendar serialize their occurrences under that slot.
-Each run is identified by its Automation ID and run number; an exact repeated
-run reuses its recorded launch and can settle the same Start.
+When the Automation ID and run number match the slot's current launch and
+its Mission still exists, a repeated run reuses that launch and can settle
+the same Start. An older occurrence can return `waiting` for a newer active
+launch.
 
 The runner can finish a saved Start. Eligible first runs start the prepared
 Mission. For replacements, the runner tries the configured coordinator, then
@@ -647,9 +662,12 @@ identity and uses its recorded criteria and profiles as the draft source.
   Each actor belongs to at most one active Mission.
 - [`journal.ts`](../packages/opencode-plugins/src/missions/journal.ts) caps
   distinct actor IDs and terminal targets at 2,000. The generic scanner caps
-  each Mission at 2,000 events and reserves space for Stop and deletion receipts.
-  Qualified native range storage bounds reads in batches and applies the actor
-  and terminal-target caps independently of history length.
+  each Mission at 2,000 events, counting pending receipt reservations.
+  Ordinary writes reserve capacity for one Stop and its receipts, followed by
+  deletion and its cleanup receipts, including document compaction when needed.
+  Stop preserves deletion's share. Both operations still fit at the ordinary
+  write limit. Qualified native range storage bounds reads in batches and
+  applies the actor and terminal-target caps independently of history length.
 - Managed roots use time-prefixed `ses_` identities with a deterministic
   Mission/task suffix. Stored deterministic IDs retain their meaning for
   ownership and cleanup. See

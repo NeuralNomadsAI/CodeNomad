@@ -97,9 +97,12 @@ input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.
 
 Stored schedule documents are read by the
-[calendar operation](../packages/server-rs/src/missions/calendars.rs). Eligible
-configurations save under the same ID: the backend creates the native Automations
-and sends separate Pause requests. Unsupported criteria retain a prepared
-one-time Mission. After processing the stored schedule's Automation IDs and
-tombstone, an eligible running schedule's calendar resumes. Busy schedules wait
-for a later operation. Native calendars own their own checkpoints and run history.
+[calendar operation](../packages/server-rs/src/missions/calendars.rs). A native
+`SessionNotFoundError` with HTTP 404 drops the coordinator selection from the
+configuration used for preparation. Eligible configurations save under the
+same ID: the backend creates the native Automations and sends separate Pause
+requests. Unsupported
+criteria produce a new prepared one-time Mission. After processing the stored
+schedule's Automation IDs and tombstone, an eligible running schedule's
+calendar resumes. Busy schedules wait for a later operation. Native calendars
+own their own checkpoints and run history.
