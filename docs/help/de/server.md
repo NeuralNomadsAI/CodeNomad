@@ -35,9 +35,9 @@ Browser-Schließen stoppt kein separat laufendes eigenständiges Backend. Das Sc
 
 ## Adressen und Ports {#addresses}
 
-Beim Start werden **Local Connection URL** und **Remote Connection URL** ausgegeben. Verwenden Sie ausgegebenes Schema und Port, keine geratene Adresse. Eine Loopback-URL (`127.0.0.1` / `localhost`) ist nur auf diesem Rechner erreichbar; eine ausgegebene LAN-Adresse benötigt weiterhin Routing und Firewallzugriff.
+Beim Start werden **Local Connection URL** und **Remote Connection URL** ausgegeben. Im reinen HTTP-Betrieb ist **Remote Connection URL** ein `localhost`-Alias für den Loopback-Listener. Verwenden Sie das ausgegebene Schema und den Port. Loopback-Adressen sind nur auf dem Host erreichbar; LAN-Adressen benötigen Routing und Firewallzugriff.
 
-HTTPS bevorzugt Port **9898**, HTTP **9899**. Ohne Portüberschreibung wird bei belegtem bevorzugtem Port ein OS-zugewiesener Port verwendet. Ein expliziter Nichtnull-Port weicht nicht aus; `0` fordert einen OS-zugewiesenen Port. Ports akzeptieren Ganzzahlen von 0 bis 65535.
+HTTPS bevorzugt Port **9898**. Der private HTTP-Listener verwendet standardmäßig einen vom Betriebssystem zugewiesenen Port und bevorzugt **9899** nur, wenn HTTP ausdrücklich aktiviert ist. Ohne Portvorgabe weist das Betriebssystem einen anderen Port zu, wenn der bevorzugte belegt ist. Ein ausdrücklich angegebener Port ungleich null hat keinen Ersatz; `0` fordert einen vom Betriebssystem zugewiesenen Port an. Zulässig sind Ganzzahlen von 0 bis 65535.
 
 Listenerfreigabe, Zertifikate, VPN/SSH und Reverse-Proxys erläutert [Direkter Fernzugriff](remote-access.md). Für Zugriff ohne eingehenden Port verwenden Sie [Fernsteuerung](remote-control.md).
 
@@ -55,9 +55,9 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `-v, --version` | — | Serverversion ausgeben und beenden. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` wird auf IPv4-Loopback normalisiert. Muss eine IP-Adresse sein; IPv6-Zonenkennungen werden abgelehnt. HTTP bindet immer nur an `127.0.0.1`. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS-Listener. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; Loopback-HTTP-Listener (nur `127.0.0.1`). Mindestens ein Listener muss aktiviert sein. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; mit `true` lässt sich der Loopback-HTTP-Port wählen. Andernfalls weist das Betriebssystem dem privaten Listener einen Port zu. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` bevorzugt; `0` automatisch. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` bevorzugt; `0` automatisch. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Gilt nur bei ausdrücklich aktiviertem HTTP; `9899` bevorzugt, `0` automatisch. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Nicht gesetzt; privater PEM-Schlüssel, benötigt `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Nicht gesetzt; PEM-Zertifikat, benötigt `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Nicht gesetzt; optionale PEM-CA-Kette für bereitgestellte Zertifikate. |
@@ -65,8 +65,8 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Prozessarbeitsverzeichnis; lokales absolutes Verzeichnis als Wurzel zum Öffnen von Arbeitsbereichen. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; erlaubt das Durchsuchen des gesamten Dateisystems. Keine Agenten-Sandbox-Einstellung. |
 | `--config <path>` | `CLI_CONFIG` | Aufgelöster aktiver Standard: `~/.config/codenomad/config.yaml`. Akzeptiert Verzeichnis oder YAML-Datei für expliziten Speicherort. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | Aus CLI-Kompatibilitätsgründen akzeptiert (`trace`, `debug`, `info`, `warn`, `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Aus CLI-Kompatibilitätsgründen akzeptiert. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | Mindeststufe für das Serverprotokoll: `trace`, `debug`, `info` (Standard), `warn`, `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Serverprotokolldatei; standardmäßig `logs/server.log` im Konfigurationsverzeichnis. `stdout` deaktiviert die Dateiprotokollierung. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; Laufzeit-Authentifizierungsbenutzername. Eine gespeicherte Auth-Datei behält ihren Benutzernamen ohne Laufzeit-Passwortüberschreibung. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Nicht gesetzt; reines Laufzeitpasswort mit Vorrang vor der verwalteten Auth-Datei. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; Zeichen außer Buchstaben, Ziffern, `_` und `-` werden `_`. |
@@ -104,7 +104,7 @@ Die folgenden Standardpfade verwenden das Home des Backend-Benutzers. Ein expliz
 | Erzeugte TLS-Zertifikate und private Schlüssel | `tls/` unter der Konfigurationsbasis. |
 | Fernsteuerungsroute, Aktivierungsauswahl und Geräte-Hashes | `remote-control-devices.json` unter der Konfigurationsbasis. |
 | Register und Ordner temporärer Arbeitsbereiche | `temporary-workspaces.json` und `temporary-workspaces/` unter dieser Basis. |
-| Installierte Panel-Erweiterungen und Berechtigungsbelege | `panel-extensions/` und `permission-receipts/` unter dieser Basis. |
+| Installierte HTML-Panel-Erweiterungen und Berechtigungsbelege | `panel-extensions.json` und `permission-receipts/` unter dieser Basis. |
 | OpenCode-Unterhaltungen, Nachrichten, Dienstregistrierung und Anbieterverbindungen | OpenCodes eigener globaler Speicher auf dem Ausführungshost, nicht das CodeNomad-Instanzverzeichnis. |
 | Desktop-Wiederherstellungszustand | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` unter Windows, `~/Library/Application Support/CodeNomad/rune` unter macOS, `~/.local/share/CodeNomad/rune` unter Linux); Profil-/Fensterumfang siehe [Desktop](desktop.md). |
 

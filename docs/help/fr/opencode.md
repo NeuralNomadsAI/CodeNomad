@@ -18,18 +18,18 @@ La carte **Version d’OpenCode** affiche **Service en cours** séparément quan
 | Classification | Exigence actuelle | Signification |
 | --- | --- | --- |
 | Minimum | OpenCode **2.4.2** | Requis pour cette version de CodeNomad. Les conversations enregistrées par les versions antérieures restent lisibles après la mise à jour. |
-| Recommandée | OpenCode **2.4.5** | Pour CodeNomad **1.2.1**. |
+| Recommandée | Voir **Détails des versions**. | Recommandation du serveur CodeNomad connecté. |
 | Non vérifiée | Version plus récente ou personnalisée non entièrement validée | Non rejetée simplement parce que non testée ; les contrats API réels du service connecté sont vérifiés. |
 
 ## Hôte, WSL et portée du service partagé {#execution-host}
 
-Sous Windows, choisissez un exécutable OpenCode pour Windows afin d’utiliser le service partagé. Seule l’option **Lancer au démarrage** accepte les chemins d’exécutables WSL et lance l’exécutable dans sa distribution.
+Sous Windows, le service partagé exige un exécutable Windows et la carte **Binaire OpenCode** refuse les chemins WSL. **Lancer au démarrage** peut exécuter un binaire WSL dans sa distribution si son chemin est déjà renseigné dans `server.opencodeBinary`.
 
 Fermer un onglet de projet ferme ce projet dans CodeNomad ; les sessions continuent dans OpenCode et réapparaissent quand vous rouvrez le projet. Fermer une fenêtre entière, quitter ou recharger conserve les connexions de projet pour la restauration ; ni ces actions ni l’arrêt du backend n’arrêtent le démon partagé. Voir [Projets](projects.md).
 
 ## Lancer au démarrage {#login-start}
 
-Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l'activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l'ordinateur qui exécute le serveur CodeNomad. Il lance l'exécutable choisi dans la carte **Binaire OpenCode** ; choisir un autre exécutable natif le met à jour, sinon il continue de lancer le précédent.
+Dans **Paramètres → OpenCode**, **Lancer au démarrage** demande au système de lancer le service OpenCode en arrière-plan quand vous ouvrez votre session, même CodeNomad fermé. Le réglage reste désactivé tant que vous ne l’activez pas, prend effet à la prochaine ouverture de session et concerne votre compte sur l’ordinateur qui exécute le serveur CodeNomad. La tâche lance l’exécutable configuré et se met à jour si vous choisissez un autre exécutable natif pris en charge.
 
 | Système | Ce qui lance OpenCode | Après un plantage |
 | --- | --- | --- |

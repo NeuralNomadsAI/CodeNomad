@@ -203,7 +203,7 @@ cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. Copy `codenomad-rs` beside `codenomad-rune` for desktop autolaunch, or set `RUNE_BACKEND` to the URL printed by a separately launched server. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
+By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. For desktop autolaunch, copy `codenomad-rs` beside `codenomad-rune` and set `CLI_CONFIG` to the absolute path of a separate directory such as `target/codenomad-dev-desktop` before starting Rune. For a separately launched server, set `RUNE_BACKEND` to its printed **Local Connection URL**. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
 
 Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 

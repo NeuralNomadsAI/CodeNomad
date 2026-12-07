@@ -35,9 +35,9 @@ codenomad-rs serve --generate-token
 
 ## כתובות ויציאות {#addresses}
 
-בהפעלה מודפסים **Local Connection URL** ו־**Remote Connection URL**. השתמשו בסכמה וביציאה המודפסות, לא בכתובת מנוחשת. כתובת loopback (`127.0.0.1` / `localhost`) נגישה רק באותו מחשב; כתובת LAN מודפסת עדיין דורשת ניתוב וגישה דרך חומת האש.
+בהפעלה מודפסים **Local Connection URL** ו־**Remote Connection URL**. במצב HTTP בלבד, **Remote Connection URL** היא כתובת `localhost` חלופית למאזין הלולאה המקומית. השתמשו בסכמה וביציאה המודפסות. כתובות לולאה מקומית נגישות רק במארח; כתובות LAN דורשות ניתוב וגישה דרך חומת האש.
 
-HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דריסת יציאה, אם היציאה המועדפת תפוסה נבחרת יציאה שמערכת ההפעלה מקצה. יציאה מפורשת שאינה אפס אינה עוברת לחלופה; `0` מבקש יציאה בהקצאת מערכת ההפעלה. יציאות מקבלות מספרים שלמים מ־0 עד 65535.
+היציאה המועדפת ל־HTTPS היא **9898**. כברירת מחדל מערכת ההפעלה מקצה יציאה למאזין HTTP הפרטי; רק כאשר מפעילים HTTP במפורש, היציאה המועדפת היא **9899**. אם לא צוינה יציאה והיציאה המועדפת תפוסה, מערכת ההפעלה מקצה יציאה אחרת. יציאה מפורשת שאינה אפס אינה מוחלפת; `0` מבקש הקצאה ממערכת ההפעלה. יציאות מקבלות מספרים שלמים מ־0 עד 65535.
 
 לחשיפת מאזין, תעודות, VPN/SSH ומתווכים הפוכים, ראו [גישה ישירה מרחוק](remote-access.md). לגישה ללא יציאה נכנסת, השתמשו ב־[שליטה מרחוק](remote-control.md).
 
@@ -55,9 +55,9 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `-v, --version` | — | הדפסת גרסת השרת ויציאה. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` מנורמל ל־loopback של IPv4. חייב להיות כתובת IP; מזהי אזור IPv6 נדחים. HTTP מאזין תמיד ל־`127.0.0.1` בלבד. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; מאזין HTTPS. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; מאזין HTTP ל־loopback (`127.0.0.1` בלבד). חייב להיות לפחות מאזין פעיל אחד. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; השתמשו ב־`true` כדי לבחור את יציאת HTTP בלולאה המקומית. אחרת מערכת ההפעלה מקצה יציאה למאזין הפרטי. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` מועדפת; `0` אוטומטית. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` מועדפת; `0` אוטומטית. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | חל רק כאשר HTTP מופעל במפורש; `9899` מועדפת, `0` אוטומטית. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | לא מוגדר; מפתח PEM פרטי, דורש `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | לא מוגדר; תעודת PEM, דורשת `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | לא מוגדר; שרשרת CA ב־PEM אופציונלית לתעודות שסופקו. |
@@ -65,8 +65,8 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | תיקיית העבודה של התהליך; תיקייה מקומית מוחלטת המשמשת כשורש לפתיחת סביבות עבודה. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; מאפשר עיון בכל מערכת הקבצים. אינו הגדרת ארגז חול לסוכן. |
 | `--config <path>` | `CLI_CONFIG` | ברירת מחדל פעילה פתורה: `~/.config/codenomad/config.yaml`. מקבל תיקייה או קובץ YAML למיקום מפורש. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | מתקבל לצורך תאימות CLI (`trace`,‏ `debug`,‏ `info`,‏ `warn`,‏ `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | מתקבל לצורך תאימות CLI. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | הרמה המזערית ליומן השרת: `trace`,‏ `debug`,‏ `info` (ברירת מחדל), `warn`,‏ `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | קובץ יומן השרת; ברירת המחדל היא `logs/server.log` בתיקיית התצורה. `stdout` מבטל כתיבה לקובץ יומן. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; שם משתמש לאימות בזמן ריצה. קובץ אימות שמור שומר את שם המשתמש שלו כשאין סיסמת זמן ריצה שדורסת אותו. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | לא מוגדר; סיסמה לזמן ריצה בלבד, גוברת על קובץ האימות המנוהל. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; תווים שאינם אותיות, ספרות, `_` ו־`-` הופכים ל־`_`. |
@@ -104,7 +104,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | תעודות TLS ומפתחות פרטיים שנוצרו | `tls/` תחת בסיס התצורה. |
 | נתיב שליטה מרחוק, בחירת הפעלה וגיבובי מכשירים | `remote-control-devices.json` תחת בסיס התצורה. |
 | מרשם ותיקיות של סביבות עבודה זמניות | `temporary-workspaces.json` ו־`temporary-workspaces/` תחת אותו בסיס. |
-| הרחבות לוח מותקנות וקבלות הרשאה | `panel-extensions/` ו־`permission-receipts/` תחת אותו בסיס. |
+| הרחבות לוח HTML מותקנות וקבלות הרשאה | `panel-extensions.json` ו־`permission-receipts/` תחת אותו בסיס. |
 | שיחות OpenCode, הודעות, רישום שירות וחיבורי ספקים | האחסון הגלובלי של OpenCode עצמו במארח ההרצה, לא תיקיית מופע CodeNomad. |
 | מצב שחזור שולחן עבודה | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` ב־Windows,‏ `~/Library/Application Support/CodeNomad/rune` ב־macOS,‏ `~/.local/share/CodeNomad/rune` ב־Linux); ראו [שולחן עבודה](desktop.md) להיקף פרופיל/חלון. |
 

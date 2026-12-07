@@ -18,18 +18,18 @@ PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğ
 | Sınıflandırma | Mevcut gereksinim | Anlamı |
 | --- | --- | --- |
 | Asgari | OpenCode **2.4.2** | Bu CodeNomad sürümü için gereklidir. Önceki sürümlerle kaydedilen konuşmalar güncellemeden sonra da okunabilir. |
-| Önerilen | OpenCode **2.4.5** | CodeNomad **1.2.1** için. |
+| Önerilen | **Sürüm ayrıntıları** bölümüne bakın. | Bağlı CodeNomad sunucusu için önerilen sürüm. |
 | Doğrulanmamış | Tam olarak doğrulanmamış daha yeni veya özel bir sürüm | Yalnızca denenmemiş olduğu için reddedilmez; bağlı hizmetin gerçek API sözleşmeleri kontrol edilir. |
 
 ## Ana bilgisayar, WSL ve paylaşılan hizmet kapsamı {#execution-host}
 
-Windows'ta paylaşılan hizmet için Windows'a uygun bir OpenCode yürütülebilir dosyası seçin. WSL yürütülebilir dosya yollarını yalnızca **Başlangıçta başlat** destekler ve dosyayı kendi dağıtımında çalıştırır.
+Windows'ta paylaşılan hizmet bir Windows yürütülebilir dosyası gerektirir ve **OpenCode İkili Dosyası** kartı WSL yollarını reddeder. Bir WSL yürütülebilir dosyasının yolu `server.opencodeBinary` içinde önceden ayarlanmışsa **Başlangıçta başlat** bu dosyayı kendi dağıtımında çalıştırabilir.
 
 Proje sekmesini kapatmak projeyi CodeNomad'de kapatır; oturumlar OpenCode'da devam eder ve projeyi yeniden açtığınızda yeniden görünür. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur; ne bu eylemler ne de arka ucun kapanması paylaşılan arka plan programını durdurur. Bkz. [Projeler](projects.md).
 
 ## Başlangıçta başlat {#login-start}
 
-**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. **OpenCode İkili Dosyası** kartında seçilen yürütülebilir dosyayı başlatır; başka bir yerel yürütülebilir dosya seçmek onu günceller, aksi halde öncekini başlatmaya devam eder.
+**Ayarlar → OpenCode** içindeki **Başlangıçta başlat**, oturum açtığınızda işletim sisteminin OpenCode hizmetini arka planda başlatmasını sağlar; CodeNomad kapalıyken de çalışır. Siz açana kadar kapalı kalır, bir sonraki oturum açılışınızda etkinleşir ve CodeNomad sunucusunu çalıştıran bilgisayardaki hesabınız için geçerlidir. Yapılandırılmış yürütülebilir dosyayı başlatır; desteklenen başka bir yerel yürütülebilir dosya seçtiğinizde görev güncellenir.
 
 | Sistem | OpenCode'u ne başlatır | Çökmeden sonra |
 | --- | --- | --- |

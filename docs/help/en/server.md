@@ -35,9 +35,9 @@ Closing a browser does not stop a separately running standalone backend. Closing
 
 ## Addresses and ports {#addresses}
 
-Startup prints **Local Connection URL** and **Remote Connection URL**. Use the printed scheme and port, not a guessed address. A loopback URL (`127.0.0.1` / `localhost`) is reachable only on that machine; a printed LAN address still requires routing and firewall access.
+Startup prints **Local Connection URL** and **Remote Connection URL**. In HTTP-only mode, **Remote Connection URL** is a `localhost` alias for the loopback listener. Use the printed scheme and port. Loopback addresses are reachable only on the host; LAN addresses require routing and firewall access.
 
-HTTPS prefers port **9898** and HTTP prefers **9899**. With no port override, an occupied preferred port falls back to an OS-assigned port. An explicit nonzero port does not fall back; `0` requests an OS-assigned port. Ports accept integers from 0 through 65535.
+HTTPS prefers port **9898**. The private HTTP listener uses an OS-assigned port by default and prefers **9899** only when HTTP is explicitly enabled. With no port override, an occupied preferred port falls back to an OS-assigned port. An explicit nonzero port does not fall back; `0` requests an OS-assigned port. Ports accept integers from 0 through 65535.
 
 For listener exposure, certificates, VPN/SSH and reverse proxies, use [Direct remote access](remote-access.md). For access without an inbound port, use [Remote Control](remote-control.md).
 
@@ -55,9 +55,9 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `-v, --version` | — | Print the server version and exit. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` normalizes to IPv4 loopback. Must be an IP address; IPv6 zone identifiers are rejected. HTTP always binds to `127.0.0.1` only. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP listener (`127.0.0.1` only). At least one listener must be enabled. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; use `true` to enable selection of the loopback HTTP port. Otherwise the private listener uses an OS-assigned port. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` preferred; `0` automatic. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Applies only with HTTP explicitly enabled; `9899` preferred, `0` automatic. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Unset; PEM private key, requires `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Unset; PEM certificate, requires `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Unset; optional PEM CA chain for supplied certificates. |
@@ -65,8 +65,8 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Process working directory; local absolute directory used as the root for opening workspaces. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; allow full-filesystem browsing. Not an agent sandbox setting. |
 | `--config <path>` | `CLI_CONFIG` | Resolved active default: `~/.config/codenomad/config.yaml`. Accepts a directory or YAML file for explicit placement. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | Accepted for CLI compatibility (`trace`, `debug`, `info`, `warn`, `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Accepted for CLI compatibility. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | Minimum level for the server log: `trace`, `debug`, `info` (default), `warn`, `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Server log file; defaults to `logs/server.log` under the configuration directory. `stdout` disables file logging. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; runtime auth username. A stored auth file retains its stored username when no runtime password overrides it. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Unset; runtime-only password, takes precedence over the managed auth file. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; characters outside letters, digits, `_` and `-` become `_`. |
@@ -104,7 +104,7 @@ Default paths below use the backend user's home. An explicit `--config` director
 | Generated TLS certificates and private keys | `tls/` under the configuration base. |
 | Remote Control route, enabled choice and device hashes | `remote-control-devices.json` under the configuration base. |
 | Temporary workspace registry and folders | `temporary-workspaces.json` and `temporary-workspaces/` under that base. |
-| Installed panel extensions and permission receipts | `panel-extensions/` and `permission-receipts/` under that base. |
+| Installed HTML panel extensions and permission receipts | `panel-extensions.json` and `permission-receipts/` under that base. |
 | OpenCode conversations, messages, service registration and provider connections | OpenCode's own global storage on the execution host, not the CodeNomad instance directory. |
 | Desktop restore state | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` on Windows, `~/Library/Application Support/CodeNomad/rune` on macOS, `~/.local/share/CodeNomad/rune` on Linux); see [Desktop](desktop.md) for profile/window scope. |
 

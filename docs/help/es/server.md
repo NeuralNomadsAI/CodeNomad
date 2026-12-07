@@ -35,9 +35,9 @@ Cerrar un navegador no detiene un backend independiente que se ejecuta por separ
 
 ## Direcciones y puertos {#addresses}
 
-Al iniciar se indican **Local Connection URL** y **Remote Connection URL**. Usa el esquema y el puerto indicados, no una dirección adivinada. Una URL loopback (`127.0.0.1` / `localhost`) solo es accesible en ese equipo; una dirección LAN indicada sigue requiriendo enrutamiento y acceso del cortafuegos.
+Al iniciar se indican **Local Connection URL** y **Remote Connection URL**. En modo solo HTTP, **Remote Connection URL** es un alias `localhost` para el listener de bucle local. Usa el esquema y el puerto indicados. Las direcciones de bucle local solo son accesibles en el anfitrión; las direcciones LAN requieren enrutamiento y acceso a través del cortafuegos.
 
-HTTPS prefiere el puerto **9898** y HTTP, **9899**. Sin un valor de puerto explícito, un puerto preferido ocupado se sustituye por uno asignado por el sistema operativo. Un puerto explícito distinto de cero no cambia a otro; `0` solicita un puerto asignado por el sistema operativo. Los puertos aceptan enteros de 0 a 65535.
+HTTPS prefiere el puerto **9898**. El listener HTTP privado usa un puerto asignado por el sistema operativo de forma predeterminada y solo prefiere **9899** si activas HTTP explícitamente. Si el puerto preferido está ocupado y no has indicado otro, el sistema operativo asigna uno. Si indicas un puerto distinto de cero, no se usa otro como alternativa; `0` solicita un puerto asignado por el sistema operativo. Los puertos aceptan enteros de 0 a 65535.
 
 Para exposición de listeners, certificados, VPN/SSH y proxies inversos, usa [Acceso remoto directo](remote-access.md). Para acceso sin puerto entrante, usa [Control remoto](remote-control.md).
 
@@ -55,9 +55,9 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `-v, --version` | — | Mostrar la versión del servidor y salir. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` se normaliza a loopback IPv4. Debe ser una dirección IP; se rechazan los identificadores de zona IPv6. HTTP siempre escucha solo en `127.0.0.1`. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; listener HTTPS. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; listener HTTP de loopback (solo `127.0.0.1`). Debe activarse al menos un listener. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; usa `true` para poder elegir el puerto HTTP de bucle local. De lo contrario, el sistema operativo asigna un puerto al listener privado. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferido; `0` automático. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` preferido; `0` automático. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Solo se aplica si activas HTTP explícitamente; `9899` preferido, `0` automático. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Sin definir; clave privada PEM, requiere `--tls-cert`. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Sin definir; certificado PEM, requiere `--tls-key`. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Sin definir; cadena CA PEM opcional para certificados proporcionados. |
@@ -65,8 +65,8 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | Directorio de trabajo del proceso; directorio absoluto local usado como raíz para abrir espacios de trabajo. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; permite explorar todo el sistema de archivos. No es un ajuste de aislamiento del agente. |
 | `--config <path>` | `CLI_CONFIG` | Predeterminado activo resuelto: `~/.config/codenomad/config.yaml`. Acepta un directorio o archivo YAML para una ubicación explícita. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | Aceptada por compatibilidad de CLI (`trace`, `debug`, `info`, `warn`, `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Aceptada por compatibilidad de CLI. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | Nivel mínimo del registro del servidor: `trace`, `debug`, `info` (predeterminado), `warn`, `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Archivo de registro del servidor; por defecto, `logs/server.log` dentro del directorio de configuración. `stdout` desactiva el registro en archivo. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; usuario de autenticación de ejecución. Un archivo de autenticación almacenado conserva su usuario guardado si ninguna contraseña de ejecución lo sustituye. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Sin definir; contraseña solo de ejecución, prevalece sobre el archivo de autenticación gestionado. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; los caracteres distintos de letras, dígitos, `_` y `-` se convierten en `_`. |
@@ -104,7 +104,7 @@ Las rutas predeterminadas siguientes usan el directorio personal del usuario del
 | Certificados TLS generados y claves privadas | `tls/` bajo la base de configuración. |
 | Ruta de Control remoto, elección de activación y hashes de dispositivos | `remote-control-devices.json` bajo la base de configuración. |
 | Registro y carpetas de espacios de trabajo temporales | `temporary-workspaces.json` y `temporary-workspaces/` bajo esa base. |
-| Extensiones de panel instaladas y comprobantes de permisos | `panel-extensions/` y `permission-receipts/` bajo esa base. |
+| Extensiones de panel HTML instaladas y comprobantes de permisos | `panel-extensions.json` y `permission-receipts/` bajo esa base. |
 | Conversaciones OpenCode, mensajes, registro de servicio y conexiones de proveedores | Almacenamiento global propio de OpenCode en el equipo de ejecución, no el directorio de instancias de CodeNomad. |
 | Estado de restauración de escritorio | `<localData>/CodeNomad/rune/` (`%LOCALAPPDATA%\CodeNomad\rune` en Windows, `~/Library/Application Support/CodeNomad/rune` en macOS, `~/.local/share/CodeNomad/rune` en Linux); consulta [Escritorio](desktop.md) para el ámbito de perfil/ventana. |
 

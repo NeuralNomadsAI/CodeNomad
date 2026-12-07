@@ -35,9 +35,9 @@ browser बन्द गर्दा छुट्टै चलिरहेको
 
 ## ठेगाना र port {#addresses}
 
-startup ले **Local Connection URL** र **Remote Connection URL** छाप्छ। अनुमान होइन छापिएको scheme र port प्रयोग गर्नुहोस्। loopback URL (`127.0.0.1` / `localhost`) त्यही machine बाट मात्र पुगिन्छ; छापिएको LAN ठेगानालाई अझै routing र firewall पहुँच चाहिन्छ।
+सुरु हुँदा **Local Connection URL** र **Remote Connection URL** छापिन्छन्। HTTP मात्र चलाउँदा **Remote Connection URL** loopback listener को `localhost` उपनाम हो। छापिएको scheme र port प्रयोग गर्नुहोस्। Loopback ठेगाना होस्टबाट मात्र खुल्छ; LAN ठेगानाका लागि routing र firewall पहुँच चाहिन्छ।
 
-HTTPS ले **9898** र HTTP ले **9899** प्राथमिकता दिन्छ। port override नहुँदा व्यस्त preferred port OS-assigned port मा फर्कन्छ। स्पष्ट nonzero port fallback हुँदैन; `0` ले OS-assigned माग्छ। port 0 देखि 65535 सम्म integer हुन्छन्।
+HTTPS ले port **9898** लाई प्राथमिकता दिन्छ। निजी HTTP listener ले पूर्वनिर्धारित रूपमा अपरेटिङ सिस्टमले तोकेको port प्रयोग गर्छ; HTTP स्पष्ट रूपमा सक्रिय गर्दा मात्र **9899** लाई प्राथमिकता दिन्छ। अर्को port नतोकिएको र प्राथमिक port व्यस्त भएको अवस्थामा अपरेटिङ सिस्टमले अर्को port तोक्छ। स्पष्ट रूपमा तोकिएको शून्यबाहेकको port बदलिँदैन; `0` ले अपरेटिङ सिस्टमलाई port तोक्न दिन्छ। Port का मान 0 देखि 65535 सम्मका पूर्णाङ्क हुन्।
 
 listener exposure, certificate, VPN/SSH र reverse proxy का लागि [प्रत्यक्ष रिमोट पहुँच](remote-access.md) हेर्नुहोस्। inbound port बिनाको पहुँचका लागि [Remote Control](remote-control.md) प्रयोग गर्नुहोस्।
 
@@ -55,9 +55,9 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `-v, --version` | — | सर्भर संस्करण छापेर बाहिरिने। |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost` IPv4 loopback मा normalize हुन्छ। IP ठेगाना हुनैपर्छ; IPv6 zone identifier अस्वीकार हुन्छन्। HTTP सधैँ `127.0.0.1` मा मात्र bind हुन्छ। |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS listener। |
-| `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP listener (`127.0.0.1` मात्र)। कम्तीमा एउटा listener enabled हुनुपर्छ। |
+| `--http <enabled>` | `CLI_HTTP` | `false`; loopback HTTP port छान्न `true` प्रयोग गर्नुहोस्। अन्यथा अपरेटिङ सिस्टमले निजी listener का लागि port तोक्छ। |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` preferred; `0` automatic। |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` preferred; `0` automatic। |
+| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP स्पष्ट रूपमा सक्रिय गर्दा मात्र लागू हुन्छ; `9899` प्राथमिक, `0` स्वतः। |
 | `--tls-key <path>` | `CLI_TLS_KEY` | unset; PEM private key, `--tls-cert` चाहिन्छ। |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | unset; PEM certificate, `--tls-key` चाहिन्छ। |
 | `--tls-ca <path>` | `CLI_TLS_CA` | unset; supplied certificate को ऐच्छिक PEM CA chain। |
@@ -65,8 +65,8 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | process working directory; workspace खोल्न root का रूपमा प्रयोग हुने स्थानीय पूर्ण डाइरेक्टरी। |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; full-filesystem browsing अनुमति। agent sandbox सेटिङ होइन। |
 | `--config <path>` | `CLI_CONFIG` | resolved active default: `~/.config/codenomad/config.yaml`। स्पष्ट स्थानका लागि directory वा YAML file स्वीकार्छ। |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ (`trace`, `debug`, `info`, `warn`, `error`)। |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | CLI अनुकूलताका लागि स्वीकार गरिन्छ। |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | सर्भर लगको न्यूनतम स्तर: `trace`, `debug`, `info` (पूर्वनिर्धारित), `warn`, `error`। |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | सर्भर लग फाइल; पूर्वनिर्धारित रूपमा कन्फिगरेसन डाइरेक्टरीमुनि `logs/server.log`। `stdout` ले फाइलमा लग लेख्न बन्द गर्छ। |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; runtime auth username। runtime password override नभए stored auth file ले आफ्नै username राख्छ। |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | unset; runtime-only password, managed auth file भन्दा अघि पर्छ। |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; अक्षर, अङ्क, `_` र `-` बाहेक character `_` बन्छन्। |
@@ -104,7 +104,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | generated TLS certificate र private key | configuration base मुनि `tls/`। |
 | Remote Control route, enabled चयन र device hash | configuration base मुनि `remote-control-devices.json`। |
 | temporary workspace registry र folder | त्यही base मुनि `temporary-workspaces.json` र `temporary-workspaces/`। |
-| स्थापित panel extension र permission receipt | त्यही base मुनि `panel-extensions/` र `permission-receipts/`। |
+| स्थापित HTML panel extension र permission receipt | त्यही base मुनि `panel-extensions.json` र `permission-receipts/`। |
 | OpenCode कुराकानी, message, service registration र provider connection | execution host को OpenCode global storage, CodeNomad instance directory होइन। |
 | desktop restore state | `<localData>/CodeNomad/rune/` (Windows मा `%LOCALAPPDATA%\CodeNomad\rune`, macOS मा `~/Library/Application Support/CodeNomad/rune`, Linux मा `~/.local/share/CodeNomad/rune`); profile/window दायराका लागि [डेस्कटप](desktop.md) हेर्नुहोस्। |
 

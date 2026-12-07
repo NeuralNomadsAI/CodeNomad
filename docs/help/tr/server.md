@@ -35,9 +35,9 @@ Tarayıcıyı kapatmak ayrı çalışan bağımsız arka ucu durdurmaz. Proje se
 
 ## Adresler ve bağlantı noktaları {#addresses}
 
-Başlangıç, **Local Connection URL** ve **Remote Connection URL** adreslerini yazdırır. Tahmin edilen bir adresi değil, yazdırılan şemayı ve bağlantı noktasını kullanın. Geri döngü URL'sine (`127.0.0.1` / `localhost`) yalnızca söz konusu makinede erişilebilir; yazdırılan bir LAN adresi yine de yönlendirme ve güvenlik duvarı erişimi gerektirir.
+Başlangıçta **Local Connection URL** ve **Remote Connection URL** adresleri yazdırılır. Yalnızca HTTP kullanıldığında **Remote Connection URL**, geri döngü dinleyicisinin `localhost` takma adıdır. Yazdırılan şemayı ve bağlantı noktasını kullanın. Geri döngü adreslerine yalnızca ana bilgisayardan erişilebilir; LAN adresleri yönlendirme ve güvenlik duvarı erişimi gerektirir.
 
-HTTPS **9898**, HTTP **9899** portunu tercih eder. Port belirtilmemişse tercih edilen port doluyken işletim sisteminin atadığı porta geçilir. Açıkça belirtilmiş sıfır olmayan port başka porta geçmez; `0` işletim sisteminin port atamasını ister. Portlar 0 ile 65535 arasında tam sayı kabul eder.
+HTTPS için **9898** portu tercih edilir. Özel HTTP dinleyicisi varsayılan olarak işletim sisteminin atadığı bir portu kullanır; yalnızca HTTP açıkça etkinleştirilirse **9899** tercih edilir. Port belirtilmemişse ve tercih edilen port doluysa işletim sistemi başka bir port atar. Açıkça belirtilen sıfır dışındaki port değiştirilmez; `0` port atamasını işletim sistemine bırakır. Geçerli port numaraları 0 ile 65535 arasındaki tam sayılardır.
 
 Dinleyicinin erişimi, sertifikalar, VPN/SSH ve ters proxy'ler için [Doğrudan uzaktan erişim](remote-access.md) kullanın. Gelen bağlantı noktası olmadan erişim için [Uzaktan Kontrol](remote-control.md) kullanın.
 
@@ -55,9 +55,9 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `-v, --version` | — | Sunucu sürümünü yazdırın ve çıkın. |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`; `localhost`, IPv4 geri döngüsüne normalleşir. Bir IP adresi olmalıdır; IPv6 bölge tanımlayıcıları reddedilir. HTTP her zaman yalnızca `127.0.0.1` adresine bağlanır. |
 | `--https <enabled>` | `CLI_HTTPS` | `true`; HTTPS dinleyici. |
-| `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP dinleyicisi (yalnızca `127.0.0.1`). En az bir dinleyicinin etkinleştirilmesi gerekir. |
+| `--http <enabled>` | `CLI_HTTP` | `false`; geri döngü HTTP portunu seçebilmek için `true` kullanın. Aksi halde özel dinleyiciye işletim sistemi bir port atar. |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` tercih edilir; `0` otomatik. |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` tercih edilir; `0` otomatik. |
+| `--http-port <number>` | `CLI_HTTP_PORT` | Yalnızca HTTP açıkça etkinleştirildiğinde geçerlidir; `9899` tercih edilir, `0` otomatik atamadır. |
 | `--tls-key <path>` | `CLI_TLS_KEY` | Ayarlanmadı; PEM özel anahtarı, `--tls-cert` gerektirir. |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | Ayarlanmadı; PEM sertifikası, `--tls-key` gerektirir. |
 | `--tls-ca <path>` | `CLI_TLS_CA` | Ayarlanmadı; sağlanan sertifikalar için isteğe bağlı PEM CA zinciri. |
@@ -65,8 +65,8 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | İşlem çalışma dizini; çalışma alanlarını açmak için kök olarak kullanılan yerel mutlak dizin. |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`; tam dosya sistemi taramasına izin ver. Ajan korumalı alan ayarı değil. |
 | `--config <path>` | `CLI_CONFIG` | Çözülmüş etkin varsayılan: `~/.config/codenomad/config.yaml`. Açık yerleştirme için bir dizini veya YAML dosyasını kabul eder. |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | CLI uyumluluğu için kabul edilir (`trace`, `debug`, `info`, `warn`, `error`). |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | CLI uyumluluğu için kabul edilir. |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | Sunucu günlüğünün en düşük seviyesi: `trace`, `debug`, `info` (varsayılan), `warn`, `error`. |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | Sunucu günlük dosyası; varsayılan olarak yapılandırma dizininde `logs/server.log`. `stdout` dosyaya günlük yazmayı kapatır. |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`; çalışma zamanı kimlik doğrulama kullanıcı adı. Saklanan bir kimlik doğrulama dosyası, hiçbir çalışma zamanı parolası onu geçersiz kılmadığında saklanan kullanıcı adını korur. |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | Ayarlanmadı; yalnızca çalışma zamanı parolası, yönetilen kimlik doğrulama dosyasına göre önceliklidir. |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`; harfler, rakamlar, `_` ve `-` dışındaki karakterler `_` olur. |
@@ -104,7 +104,7 @@ Aşağıdaki varsayılan yollar arka uç kullanıcısının ana dizinine göredi
 | Oluşturulan TLS sertifikaları ve özel anahtarlar | Yapılandırma tabanı altında `tls/`. |
 | Uzaktan Kontrol rotası, etkin seçim ve cihaz karmaları | Yapılandırma tabanı altında `remote-control-devices.json`. |
 | Geçici çalışma alanı kayıt defteri ve klasörleri | Bu tabanın altında `temporary-workspaces.json` ve `temporary-workspaces/`. |
-| Kurulu panel uzantıları ve izin makbuzları | Bu tabanın altında `panel-extensions/` ve `permission-receipts/`. |
+| Kurulu HTML panel uzantıları ve izin makbuzları | Bu tabanın altında `panel-extensions.json` ve `permission-receipts/`. |
 | OpenCode konuşmalar, mesajlar, hizmet kaydı ve sağlayıcı bağlantıları | CodeNomad instance dizini değil, OpenCode'un yürütme ana bilgisayarındaki kendi genel depolama alanı. |
 | Masaüstü geri yükleme durumu | `<localData>/CodeNomad/rune/` (Windows'ta `%LOCALAPPDATA%\CodeNomad\rune`, macOS'ta `~/Library/Application Support/CodeNomad/rune`, Linux'ta `~/.local/share/CodeNomad/rune`); profil/pencere kapsamı için [Masaüstü](desktop.md) sayfasına bakın. |
 

@@ -18,18 +18,18 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 | Classification | Current requirement | Meaning |
 | --- | --- | --- |
 | Minimum | OpenCode **2.4.2** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
-| Recommended | OpenCode **2.4.5** | For CodeNomad **1.2.1**. |
+| Recommended | See **Version details**. | Recommendation for the connected CodeNomad server. |
 | Unverified | A newer or custom version not fully validated | Not rejected merely for being untested; the connected service's actual API contracts are checked. |
 
 ## Host, WSL and shared-service scope {#execution-host}
 
-On Windows, select a Windows OpenCode executable for the shared service. WSL executable paths are supported only by **Launch at startup**, which runs the executable in its distribution.
+On Windows, the shared service needs a Windows executable, and the **OpenCode Binary** card rejects WSL paths. **Launch at startup** can run a WSL executable in its distribution if its path is already set in `server.opencodeBinary`.
 
 Closing a project tab closes that project in CodeNomad; sessions continue in OpenCode and reappear when you reopen the project. Closing a whole window, quitting or reloading preserves project connections for restoration; neither those actions nor backend shutdown stops the shared daemon. See [Projects](projects.md).
 
 ## Launch at startup {#login-start}
 
-In **Settings → OpenCode**, **Launch at startup** has your operating system start the OpenCode service in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. It starts the executable selected in the **OpenCode Binary** card; selecting another native executable updates it, otherwise it keeps starting the previous one.
+In **Settings → OpenCode**, **Launch at startup** has your operating system start the OpenCode service in the background when you sign in, even with CodeNomad closed. It is off until you turn it on, takes effect at your next sign-in and applies to your account on the computer running the CodeNomad server. It starts the configured executable; selecting another supported native executable updates the task.
 
 | System | What starts OpenCode | After a crash |
 | --- | --- | --- |

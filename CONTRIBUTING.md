@@ -23,6 +23,8 @@ cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 
 Copy the built `codenomad-rs` from `packages/server-rs/target/debug/` into `target/debug/` beside `codenomad-rune`. Build the [OpenCode plugin assets](BUILD.md#generated-sources-and-bundled-opencode-plugins) and copy `packages/opencode-plugins/dist/plugins` to `target/debug/plugins/`. Desktop autolaunch and the separate server command below use this same staged binary and its plugins.
 
+For desktop autolaunch, set `CLI_CONFIG` to the absolute path of `target/codenomad-dev-desktop` in this checkout before starting `target/debug/codenomad-rune` (`codenomad-rune.exe` on Windows). Rune passes this config to its child server.
+
 To run the server separately, set `CODENOMAD_SERVER_PASSWORD` to a development password and run `./target/debug/codenomad-rs serve --config ./target/codenomad-dev --https=false --http=true` from the repository root (use `codenomad-rs.exe` at that path on Windows). The separate config directory keeps the installed profile's Remote Control state out of the development server. Launch `target/debug/codenomad-rune` with `RUNE_BACKEND` set to the printed **Local Connection URL**, and sign in with that password.
 
 ## Finding Issues to Work On

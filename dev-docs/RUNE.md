@@ -105,6 +105,8 @@ Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Aut
 
 An SSE drop alone keeps the bound session's HTTP send authority. Preserve the original attempt across a lost response: exact native confirmation takes precedence over its HTTP receipt, and startup restore preserves pending prompt IDs and draft ownership, including closed tabs. A lost slash-command receipt holds its input; settlement requires a receipt for that exact command. Shell requires the native `204` acknowledgement, rejects redirects, and rechecks uncertain attempts against native Shell history. A `401` without `x-codenomad-before-dispatch: 1` leaves delivery uncertain.
 
+Rune exposes session Shell and workspace Background Shells. The server proxy separately allowlists OpenCode's interactive `/api/pty` operations for API clients.
+
 ## Workspace and qualification
 
 The root `Cargo.toml` pins Rune and the platform patches; `Cargo.lock` records resolved dependencies. Packaging scripts resolve Rune assets from locked Cargo metadata. Use [the qualification commands](../scripts/rune/QUALIFICATION.md) for native builds and [the web harness](../scripts/rune/web-README.md) for browser and Android runs. Keep physical-device focus, IME, accessibility and performance observations distinct from automated scenes.

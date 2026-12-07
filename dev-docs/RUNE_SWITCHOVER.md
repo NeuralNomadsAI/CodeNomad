@@ -16,6 +16,8 @@ The separate [**Rune Stable Release** workflow](../.github/workflows/rune-releas
 
 ## Pre-Release Gates
 
+Have an author listed in the repository variable `ALLOWED_NON_DEV_PR_ACTORS` open every promotion, revert and corrective PR to `main`. [Restrict Non-Dev PRs](../.github/workflows/restrict-non-dev-prs.yml) closes PRs from other authors.
+
 Before promoting changes to `main`:
 
 1. Check the `dev` preview contains all five desktop packages, all five standalone server archives, the enabled mobile assets and `latest-rune.json` with its signature.

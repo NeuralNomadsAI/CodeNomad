@@ -18,18 +18,18 @@ Die Karte **OpenCode-Version** zeigt **Laufender Dienst** separat an, wenn seine
 | Einstufung | Aktuelle Anforderung | Bedeutung |
 | --- | --- | --- |
 | Minimum | OpenCode **2.4.2** | Für diese CodeNomad-Version erforderlich. Mit früheren Versionen gespeicherte Unterhaltungen bleiben nach dem Update lesbar. |
-| Empfohlen | OpenCode **2.4.5** | Für CodeNomad **1.2.1**. |
+| Empfohlen | Siehe **Versionsdetails**. | Empfehlung für den verbundenen CodeNomad-Server. |
 | Ungeprüft | Neuere oder angepasste, nicht vollständig validierte Version | Nicht allein wegen fehlender Tests abgelehnt; geprüft werden die tatsächlichen API-Verträge des verbundenen Dienstes. |
 
 ## Host, WSL und gemeinsamer Dienst {#execution-host}
 
-Wählen Sie unter Windows für den gemeinsamen Dienst eine OpenCode-Programmdatei für Windows. Pfade zu WSL-Programmdateien werden nur von **Beim Systemstart starten** unterstützt; die Funktion führt die Programmdatei in ihrer Distribution aus.
+Unter Windows benötigt der gemeinsame Dienst eine Windows-Programmdatei, und die Karte **OpenCode-Binärdatei** lehnt WSL-Pfade ab. **Beim Systemstart starten** kann eine WSL-Programmdatei in ihrer Distribution ausführen, wenn ihr Pfad bereits in `server.opencodeBinary` hinterlegt ist.
 
 Das Schließen eines Projekt-Tabs schließt das Projekt in CodeNomad; Sitzungen laufen in OpenCode weiter und erscheinen wieder, wenn Sie das Projekt erneut öffnen. Das Schließen eines ganzen Fensters, Beenden oder Neuladen bewahrt Projektverbindungen für die Wiederherstellung; weder diese Aktionen noch das Herunterfahren des Backends beenden den gemeinsamen Daemon. Siehe [Projekte](projects.md).
 
 ## Beim Systemstart starten {#login-start}
 
-Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Sie startet die auf der Karte **OpenCode-Binärdatei** gewählte Programmdatei; die Auswahl einer anderen nativen Programmdatei aktualisiert sie, sonst startet sie weiter die bisherige.
+Unter **Einstellungen → OpenCode** lässt **Beim Systemstart starten** das Betriebssystem den OpenCode-Dienst bei Ihrer Anmeldung im Hintergrund starten, auch wenn CodeNomad geschlossen ist. Die Einstellung bleibt aus, bis Sie sie einschalten, wirkt ab Ihrer nächsten Anmeldung und gilt für Ihr Konto auf dem Computer, auf dem der CodeNomad-Server läuft. Die konfigurierte Programmdatei wird gestartet; die Auswahl einer anderen unterstützten nativen Programmdatei aktualisiert die Startaufgabe.
 
 | System | Was OpenCode startet | Nach einem Absturz |
 | --- | --- | --- |

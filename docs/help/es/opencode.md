@@ -18,18 +18,18 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 | Clasificación | Requisito actual | Significado |
 | --- | --- | --- |
 | Mínima | OpenCode **2.4.2** | Necesaria para esta versión de CodeNomad. Las conversaciones guardadas con versiones anteriores siguen siendo legibles tras actualizar. |
-| Recomendada | OpenCode **2.4.5** | Para CodeNomad **1.2.1**. |
+| Recomendada | Consulta **Detalles de versiones**. | Recomendación para el servidor CodeNomad conectado. |
 | No verificada | Una versión más nueva o personalizada no validada por completo | No se rechaza simplemente por no estar probada; se comprueban los contratos API reales del servicio conectado. |
 
 ## Equipo, WSL y ámbito del servicio compartido {#execution-host}
 
-En Windows, elige un ejecutable de OpenCode para Windows para el servicio compartido. Solo **Iniciar al arrancar** admite rutas a ejecutables de WSL y los inicia en su distribución.
+En Windows, el servicio compartido requiere un ejecutable de Windows y la tarjeta **Binario de OpenCode** rechaza las rutas de WSL. **Iniciar al arrancar** puede ejecutar un binario de WSL en su distribución si su ruta ya está configurada en `server.opencodeBinary`.
 
 Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad; las sesiones siguen ejecutándose en OpenCode y vuelven a aparecer al reabrir el proyecto. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; ni esas acciones ni el apagado del backend detienen el daemon compartido. Consulta [Proyectos](projects.md).
 
 ## Iniciar al arrancar {#login-start}
 
-En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema inicie el servicio OpenCode en segundo plano cuando inicias sesión, incluso con CodeNomad cerrado. Permanece desactivado hasta que lo actives, se aplica desde tu próximo inicio de sesión y afecta a tu cuenta en el equipo que ejecuta el servidor CodeNomad. Inicia el ejecutable elegido en la tarjeta **Binario de OpenCode**; elegir otro ejecutable nativo lo actualiza; si no, sigue iniciando el anterior.
+En **Configuración → OpenCode**, **Iniciar al arrancar** hace que el sistema inicie el servicio OpenCode en segundo plano cuando inicias sesión, incluso con CodeNomad cerrado. Permanece desactivado hasta que lo actives, se aplica desde tu próximo inicio de sesión y afecta a tu cuenta en el equipo que ejecuta el servidor CodeNomad. Inicia el ejecutable configurado; elegir otro ejecutable nativo compatible actualiza la tarea.
 
 | Sistema | Qué inicia OpenCode | Tras un fallo |
 | --- | --- | --- |

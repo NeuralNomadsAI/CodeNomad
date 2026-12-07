@@ -35,9 +35,9 @@ codenomad-rs serve --generate-token
 
 ## 地址与端口 {#addresses}
 
-启动时打印 **Local Connection URL** 和 **Remote Connection URL**。请使用打印的协议和端口，不要猜地址。回环 URL（`127.0.0.1` / `localhost`）仅在该机器可达；打印的局域网地址仍需要路由和防火墙访问。
+启动时打印 **Local Connection URL** 和 **Remote Connection URL**。仅启用 HTTP 时，**Remote Connection URL** 是同一个回环监听器的 `localhost` 别名。请使用输出中的协议和端口。回环地址只能从主机访问；局域网地址需要路由和防火墙放行。
 
-HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首选端口被占用会回退到操作系统分配端口。显式非零端口不回退；`0` 请求操作系统分配。端口接受 0 至 65535 的整数。
+HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分配的端口，只有显式启用 HTTP 时才首选 **9899**。若未指定端口且首选端口已被占用，则由操作系统分配其他端口。显式指定非零端口时不会回退；`0` 表示由操作系统分配。端口接受 0 至 65535 的整数。
 
 监听器暴露、证书、VPN/SSH 和反向代理请参阅[直接远程访问](remote-access.md)。无需入站端口的访问请使用[远程控制](remote-control.md)。
 
@@ -55,9 +55,9 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `-v, --version` | — | 打印服务器版本并退出。 |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`；`localhost` 规范化为 IPv4 回环。必须是 IP 地址；拒绝 IPv6 区域标识符。HTTP 始终仅绑定到 `127.0.0.1`。 |
 | `--https <enabled>` | `CLI_HTTPS` | `true`；HTTPS 监听器。 |
-| `--http <enabled>` | `CLI_HTTP` | `false`；回环 HTTP 监听器（仅 `127.0.0.1`）。至少启用一个监听器。 |
+| `--http <enabled>` | `CLI_HTTP` | `false`；设为 `true` 后可选择回环 HTTP 端口。否则由操作系统为专用监听器分配端口。 |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | 首选 `9898`；`0` 自动。 |
-| `--http-port <number>` | `CLI_HTTP_PORT` | 首选 `9899`；`0` 自动。 |
+| `--http-port <number>` | `CLI_HTTP_PORT` | 仅在显式启用 HTTP 时生效；首选 `9899`，`0` 表示自动分配。 |
 | `--tls-key <path>` | `CLI_TLS_KEY` | 未设置；PEM 私钥，要求 `--tls-cert`。 |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | 未设置；PEM 证书，要求 `--tls-key`。 |
 | `--tls-ca <path>` | `CLI_TLS_CA` | 未设置；所提供证书的可选 PEM CA 链。 |
@@ -65,8 +65,8 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | 进程工作目录；用作打开工作区根目录的本地绝对目录。 |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`；允许浏览整个文件系统。不是智能体沙箱设置。 |
 | `--config <path>` | `CLI_CONFIG` | 解析后的活动默认值：`~/.config/codenomad/config.yaml`。接受目录或 YAML 文件以显式指定位置。 |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | 为 CLI 兼容性而接受（`trace`、`debug`、`info`、`warn`、`error`）。 |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | 为 CLI 兼容性而接受。 |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | 服务器日志的最低级别：`trace`、`debug`、`info`（默认）、`warn`、`error`。 |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | 服务器日志文件，默认为配置目录下的 `logs/server.log`。`stdout` 会关闭文件日志。 |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`；运行时认证用户名。没有运行时密码覆盖时，已存储认证文件保留其用户名。 |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 未设置；仅运行时密码，优先于受管理认证文件。 |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`；字母、数字、`_` 和 `-` 之外的字符变为 `_`。 |
@@ -104,7 +104,7 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | 生成的 TLS 证书和私钥 | 配置根目录下的 `tls/`。 |
 | 远程控制路由、启用选择和设备哈希 | 配置根目录下的 `remote-control-devices.json`。 |
 | 临时工作区注册表和文件夹 | 该根目录下的 `temporary-workspaces.json` 和 `temporary-workspaces/`。 |
-| 已安装面板扩展和权限回执 | 该根目录下的 `panel-extensions/` 和 `permission-receipts/`。 |
+| 已安装的 HTML 面板扩展和权限回执 | 该根目录下的 `panel-extensions.json` 和 `permission-receipts/`。 |
 | OpenCode 对话、消息、服务注册和提供商连接 | 执行主机上 OpenCode 自身的全局存储，而非 CodeNomad 实例目录。 |
 | 桌面恢复状态 | `<localData>/CodeNomad/rune/`（Windows 为 `%LOCALAPPDATA%\CodeNomad\rune`，macOS 为 `~/Library/Application Support/CodeNomad/rune`，Linux 为 `~/.local/share/CodeNomad/rune`）；配置文件/窗口范围参阅[桌面](desktop.md)。 |
 

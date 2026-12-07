@@ -35,9 +35,9 @@ codenomad-rs serve --generate-token
 
 ## アドレスとポート {#addresses}
 
-起動時に **Local Connection URL** と **Remote Connection URL** を表示します。推測したアドレスではなく、表示されたスキームとポートを使用してください。ループバック URL（`127.0.0.1` / `localhost`）はそのマシンからしか到達できず、表示された LAN アドレスも経路とファイアウォールの許可が必要です。
+起動時に **Local Connection URL** と **Remote Connection URL** を表示します。HTTP のみの場合、**Remote Connection URL** はループバックリスナーの `localhost` 別名です。表示されたスキームとポートを使用してください。ループバックアドレスにはホスト上からのみ接続でき、LAN アドレスには経路とファイアウォールの許可が必要です。
 
-HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定がなく優先ポートが使用中なら、OS 割り当てポートにフォールバックします。ゼロ以外のポートを明示した場合はフォールバックせず、`0` は OS 割り当てを要求します。ポートは 0〜65535 の整数を受け付けます。
+HTTPS はポート **9898** を優先します。非公開の HTTP リスナーには既定で OS がポートを割り当てます。HTTP を明示的に有効にした場合のみ **9899** が優先されます。ポートを指定せず優先ポートが使用中の場合は、OS が別のポートを割り当てます。ゼロ以外のポートを明示した場合はフォールバックせず、`0` は OS に割り当てを任せます。ポートは 0〜65535 の整数を受け付けます。
 
 リスナー公開、証明書、VPN/SSH、リバースプロキシは、[直接リモートアクセス](remote-access.md)を参照してください。受信ポートなしのアクセスには、[リモートコントロール](remote-control.md)を使用します。
 
@@ -55,9 +55,9 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `-v, --version` | — | サーバーバージョンを表示して終了。 |
 | `--host <host>` | `CLI_HOST` | `127.0.0.1`。`localhost` は IPv4 ループバックに正規化。IP アドレスである必要があり、IPv6 ゾーン識別子は拒否。HTTP は常に `127.0.0.1` のみにバインド。 |
 | `--https <enabled>` | `CLI_HTTPS` | `true`。HTTPS リスナー。 |
-| `--http <enabled>` | `CLI_HTTP` | `false`。ループバック HTTP リスナー（`127.0.0.1` のみ）。最低 1 つのリスナーを有効にする必要があります。 |
+| `--http <enabled>` | `CLI_HTTP` | `false`。`true` にするとループバック HTTP ポートを選べます。それ以外は OS が非公開リスナーのポートを割り当てます。 |
 | `--https-port <number>` | `CLI_HTTPS_PORT` | `9898` を優先。`0` は自動。 |
-| `--http-port <number>` | `CLI_HTTP_PORT` | `9899` を優先。`0` は自動。 |
+| `--http-port <number>` | `CLI_HTTP_PORT` | HTTP を明示的に有効にした場合のみ適用。`9899` を優先し、`0` は自動割り当てです。 |
 | `--tls-key <path>` | `CLI_TLS_KEY` | 未設定。PEM 秘密鍵。`--tls-cert` が必要。 |
 | `--tls-cert <path>` | `CLI_TLS_CERT` | 未設定。PEM 証明書。`--tls-key` が必要。 |
 | `--tls-ca <path>` | `CLI_TLS_CA` | 未設定。指定証明書用の任意の PEM CA チェーン。 |
@@ -65,8 +65,8 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `--workspace-root <path>` | `CLI_WORKSPACE_ROOT` | プロセスの作業ディレクトリ。ワークスペースを開くルートとして使うローカルの絶対ディレクトリ。 |
 | `--unrestricted-root` | `CLI_UNRESTRICTED_ROOT` | `false`。ファイルシステム全体の参照を許可。エージェントのサンドボックス設定ではありません。 |
 | `--config <path>` | `CLI_CONFIG` | 解決される有効な既定値は `~/.config/codenomad/config.yaml`。明示配置にはディレクトリまたは YAML ファイルを指定可能。 |
-| `--log-level <level>` | `CLI_LOG_LEVEL` | CLI 互換性のために受け付け（`trace`、`debug`、`info`、`warn`、`error`）。 |
-| `--log-destination <path>` | `CLI_LOG_DESTINATION` | CLI 互換性のために受け付け。 |
+| `--log-level <level>` | `CLI_LOG_LEVEL` | サーバーログの最低レベル。`trace`、`debug`、`info`（既定）、`warn`、`error`。 |
+| `--log-destination <path>` | `CLI_LOG_DESTINATION` | サーバーのログファイル。既定は設定ディレクトリ配下の `logs/server.log`。`stdout` を指定するとファイルへの記録が無効になります。 |
 | `--username <username>` | `CODENOMAD_SERVER_USERNAME` | `codenomad`。実行時認証ユーザー名。実行時パスワードで上書きされなければ、保存済み認証ファイルは保存済みユーザー名を保持。 |
 | `--password <password>` | `CODENOMAD_SERVER_PASSWORD` | 未設定。実行時のみのパスワード。管理対象の認証ファイルより優先。 |
 | `--auth-cookie-name <name>` | `CODENOMAD_AUTH_COOKIE_NAME` | `codenomad_session`。英数字、`_`、`-` 以外の文字は `_` に置換。 |
@@ -104,7 +104,7 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | 生成 TLS 証明書と秘密鍵 | 設定ベース配下の `tls/`。 |
 | リモートコントロールのルート、有効化の選択、端末ハッシュ | 設定ベース配下の `remote-control-devices.json`。 |
 | 一時ワークスペースの登録簿とフォルダー | 同ベース配下の `temporary-workspaces.json` と `temporary-workspaces/`。 |
-| インストール済みパネル拡張機能と権限の記録 | 同ベース配下の `panel-extensions/` と `permission-receipts/`。 |
+| インストール済みの HTML パネル拡張機能と権限の記録 | 同ベース配下の `panel-extensions.json` と `permission-receipts/`。 |
 | OpenCode の会話、メッセージ、サービス登録、プロバイダー接続 | CodeNomad インスタンスディレクトリではなく、実行ホスト上の OpenCode 自身のグローバルストレージ。 |
 | デスクトップの復元状態 | `<localData>/CodeNomad/rune/`（Windows では `%LOCALAPPDATA%\CodeNomad\rune`、macOS では `~/Library/Application Support/CodeNomad/rune`、Linux では `~/.local/share/CodeNomad/rune`）。プロファイル／ウィンドウの範囲は[デスクトップ](desktop.md)を参照。 |
 

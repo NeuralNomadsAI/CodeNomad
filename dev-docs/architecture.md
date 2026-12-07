@@ -81,7 +81,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 | Sessions, messages, Forms, permission evaluation and settlement | OpenCode V2 |
 | Session Shell and conversation instructions | Native session Shell and instructions entry APIs |
 | Background Shells | `packages/server-rs/src/opencode/proxy/shells.rs` joins running native shell jobs to Location-scoped shell records. Tool shells use the originating session Location; direct shells use `cwd`. Output preserves native cursors and removal revalidates ownership. Status refreshes on shell events, tool completion and reconnect. |
-| Interactive PTY | Separate native `pty.*` API |
+| Interactive PTY | OpenCode's native `/api/pty` operations are on the server proxy allowlist (`packages/server-rs/src/opencode/allowlist.txt`). Rune's shell UI uses session Shell and Background Shells. |
 | Workspace, files, Git and permission block ownership | `packages/server-rs/src/{workspaces.rs,worktrees/,files/,git/,sessions/permission_mode/}` |
 | Remote Control | `packages/server-rs/src/{remote_control/,auth/}` with OpenTunnel and direct HTTPS |
 | Bundled native tools and execution | `packages/opencode-plugins/src/`; desktop operation handling remains in the server and Rune host |
