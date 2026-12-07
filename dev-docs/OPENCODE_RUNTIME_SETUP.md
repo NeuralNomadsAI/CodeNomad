@@ -2,7 +2,9 @@
 
 ## Admission
 
-The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start. On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api/status`, then to `/api/health`. A valid reply supplies the endpoint's version and PID; `packages/server-rs/src/opencode/mod.rs` then applies API admission. OpenCode owns its service files and database.
+The backend authenticates the running service before admitting its API or provisioning plugins. `packages/server-rs/src/opencode/daemon.rs` uses the selected host CLI's `service status`, `service get password` and `/api/info`. It requires a loopback HTTP(S) origin and normalizes `0.0.0.0` to `127.0.0.1`. Credentialed discovery bypasses proxies and refuses redirects. A stopped status can fall back to bounded, read-only registration/configuration discovery before any start.
+
+On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api/status`, then to `/api/health`. A valid reply supplies the endpoint's version and PID. `packages/server-rs/src/opencode/mod.rs` compares URL, password, version and PID: when discovery finds a replacement, it retires the captured connection and qualifies the new endpoint even at the same URL. OpenCode owns its service files and database.
 
 `packages/server-rs/src/opencode/admission.rs` rejects plain releases below **2.4.2** and numbered `0.0.0-beta-*` builds (`426`, `opencode_update_required`). The exact minimum uses the known contract. Every other label goes through authenticated, read-only recognition of `/openapi.json`: session, permission, Form and inbox shapes; the session environment PUT; and assistant and compaction replay fields. Recognition also records optional configuration-reload and on-demand automation capabilities. See [qualification policy](OPENCODE_COMPATIBILITY.md#qualification-policy) for the plugin pins and required behaviours.
 

@@ -38,7 +38,7 @@ Native instrumentation prepares the current Rune desktop process at startup in `
 
 - **Desktop window inspection (`packages/rune-app/src/platform/automation/snapshot.rs`, `actions.rs`, `keys.rs`)**: renders an indented accessibility outline with document-scoped refs (`e<n>-<document_id>`), sharing a 32,000-character default budget (`DEFAULT_SNAPSHOT_BUDGET`) across siblings and collapsing large subtrees with `(+N hidden)` / `(+N more)`. `ref` expands one subtree and `query` filters by name, value, description or exact role. Supported actions (`click`, `type`, `select`, `hover`, `drag`, `scroll`, `press`, `wait`, `screenshot`, `restart`) check hit testing, modal occlusion, writability and live ref presence before dispatch and never expose arbitrary script evaluation.
 - **Session preview snapshots (`packages/rune-app/src/preview/native_browser_bridge.rs`, `native_browser_snapshot.rs`)**: read the visible native guest's accessibility tree (`TREE_BYTES = 8 MiB`, `MAX_NODES = 20_000`) with monotonic host-issued `e<n>` refs that never reuse numeric node IDs from a retired document. Each read rechecks the active project, conversation, preview registration, document revision/token and deadline before returning the result. A load may redirect within the same registration; hiding, closing, replacing or navigating the preview invalidates its previous refs and document witness.
-- **File input uploads (Windows Rune / WebView2)**: `browser.files.upload` submits a live file input ref and one to eight files, at most 5 MiB total. OpenCode authorizes and reads the requested paths; the Rust server checks the returned file count, names, base64 and decoded size and forwards only names and bytes on the authenticated hold channel (`packages/server-rs/src/native_browser/tab.rs`). Rune receives no agent-supplied source paths. It checks input multiplicity and Windows filename rules, stages the bytes under their original basenames and passes the local staging paths to WebView2 without opening a picker (`packages/rune-app/src/preview/native_browser_page.rs`, `native_browser_upload.rs`). The WebView retains up to 16 batches so Chromium can read files lazily. Other engines and `browser.files.drop` report `unsupported`.
+- **File input uploads (Windows Rune / WebView2)**: `browser.files.upload` submits a live file input ref and one to eight files, at most 5 MiB total. OpenCode authorizes and reads the requested paths. The Rust server checks the returned file count, names, base64 and decoded size and forwards a names-and-bytes payload on the authenticated hold channel (`packages/server-rs/src/native_browser/tab.rs`). Rune checks input multiplicity and Windows filename rules, stages the bytes under their original basenames and sets the WebView2 input from those staging paths (`packages/rune-app/src/preview/native_browser_page.rs`, `native_browser_upload.rs`). The WebView retains up to 16 batches so Chromium can read files lazily. Other engines and `browser.files.drop` report `unsupported`.
 
 ### Guarded preview channel
 
@@ -68,10 +68,11 @@ The owning local UI creates a capability with
 current `X-CodeNomad-Backend-Authority` header. The response is
 `RemotePreviewCapability`: the remote preview plus `capability` and `contentUrl`.
 Issuance retains the backend generation through remote creation and publication.
-`DELETE /api/backends/:id/preview-capabilities/:capability` jointly revokes the
-capability and its HTTP/WS transfers; deleting the collection detaches that
-generation's previews across listeners. Both operations retain the original
-authority header. Retargeting, removal, Forget, observed identity change and
+`DELETE /api/backends/:id/preview-capabilities/:capability` revokes one capability
+and its HTTP/WS transfers. Collection `DELETE /api/backends/:id/preview-capabilities`
+is local-only and detaches the generation's previews across listeners. Both
+operations require its current authority header (`packages/server-rs/src/previews/remote.rs`).
+Retargeting, removal, Forget, observed identity change and
 backend shutdown also revoke transfers. Remote token deletion is best-effort
 under that original generation.
 
@@ -112,8 +113,11 @@ devices, the host's **Web previews** switch for paired devices, server
 remove/retarget/Forget and owner deletion revoke it and close its HTTP and WS
 transfers. Admission and publication read current authority without extending
 its lifetime. Explicit invalidation is synchronous; the device expiration and
-availability check supplements it for idle transfers. Deletion on a remote
-channel checks the issuing device, Host and channel.
+availability check supplements it for idle transfers. Paired browsers may
+delete their own individual capability while `multiBackend` is enabled; the
+gate checks origin and the deletion checks the original device, Host, channel
+and generation (`packages/server-rs/src/auth/remote.rs`,
+`packages/server-rs/src/previews/remote.rs`).
 
 Content is cookie-free. `/previews/:token` routes and the preview upgrade handler
 reuse the generation owner's pinned transport and the isolated listener's header

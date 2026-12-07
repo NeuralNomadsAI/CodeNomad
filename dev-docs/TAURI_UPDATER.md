@@ -33,9 +33,10 @@ installed tag is known, looking up that tag if necessary, with SemVer as the
 fallback for an unknown installed release. The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 
-The native updater verifies `latest-rune.json.sig` for stable releases and every
-Android offer, with the selected version bound to the embedded public key. It
-checks the artifact's minisign signature and its manifest SHA-256 when specified
+Stable releases and all Android offers require a detached `latest-rune.json.sig`
+verified against the embedded key and selected version, plus a SHA-256 in the
+target entry before an install can be offered. Staging verifies the artifact's
+minisign signature and any SHA-256 declared in the manifest
 (`crates/codenomad-desktop-updater/src/lib.rs`, `stage.rs`). On eligible desktop
 installations, Rune stages a verified update before gracefully closing its
 windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
@@ -51,10 +52,12 @@ release-signed APK. The app verifies the download into private cache.
 owns the `PackageInstaller` attempt, requests unknown-app installation permission
 where needed and compares the SHA-256 of the bytes written to the session before
 commit. If the session reports the exact `INSTALL_FAILED_ABORTED: Permission denied`
-before confirmation, the installer rechecks the staged digest and hands a
-read-only, single-attempt URI to the system installer. Android verifies package
-signing and version compatibility. An unsuccessful attempt cleans the staged
-APK.
+before confirmation, the installer rechecks the staged digest and publishes a
+single-attempt URI through the non-exported `ApkUpdateProvider`
+(`packages/rune-app/android/src/main/AndroidManifest.xml`). It resolves an
+exported system installer activity and directs `ACTION_INSTALL_PACKAGE` and the
+read-only URI grant to that explicit component. Android verifies package
+signing and version compatibility. An unsuccessful attempt cleans the staged APK.
 
 ## Agent conventions
 

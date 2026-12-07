@@ -40,17 +40,19 @@ Readers that use effective `baseURL` or `apiKey` consume location-scoped `provid
 
 The relative Rust filenames in this table are under `packages/server-rs/src/provider_usage/`.
 
+The Go selection quota reader (`packages/server-rs/src/provider_usage/special.rs`, `go_selection`) checks the projected server scope of both OAuth tokens and API keys before querying a public endpoint. A declared `server` must parse to the origin `https://opencode.ai`; a missing field is allowed. A failed scope check yields unknown quota for the selection policy.
+
 ## Google usage
 
 `packages/server-rs/src/provider_usage/google.rs` uses the active native `google` credential with its `gemini-cli` or `antigravity` OAuth method. Gemini CLI prefers the saved project then the managed project, and can read existing Code Assist context when neither is recorded; Antigravity prefers the managed project and requires a recorded project. The installed-application client can refresh an expired token in a bounded in-memory cache. Credential identities fence reuse; projected quota labels exclude token material. Gemini CLI displays per-model limits, and Antigravity separates five-hour and weekly windows by recognised family. Both stay display-only.
 
 ## OpenCode Console usage display
 
-`packages/server-rs/src/provider_usage/special.rs` reads the fixed public Console API for paid `opencode` sessions. Native OpenCode OAuth takes precedence over a key and requires the public Console server, an `org_` or `wrk_` ID and an unexpired access token. `Usage › Read` covers the required 24-hour, 7-day and 30-day summaries and checked 30-day model pages (up to 20 pages and 1,000 model rows). The concurrent billing request has a three-second bound and can delay a settled usage result by at most 250 ms. It converts 100,000,000 micro-cents to one USD and adds the optional credit balance. Budget status is unavailable. Invalid credentials, denied access, malformed responses and transport failures have distinct public reasons.
+`packages/server-rs/src/provider_usage/special.rs` reads the fixed public Console API for paid `opencode` sessions. Native OpenCode OAuth takes precedence over a key and requires `server` exactly `https://opencode.ai/console`, an `org_` or `wrk_` ID and an unexpired access token. Keys may omit `server` or declare that same exact URL. `Usage › Read` covers the required 24-hour, 7-day and 30-day summaries and checked 30-day model pages (up to 20 pages and 1,000 model rows). The concurrent billing request has a three-second bound and can delay a settled usage result by at most 250 ms. It converts 100,000,000 micro-cents to one USD and adds the optional credit balance. Budget status is unavailable. Invalid credentials, denied access, malformed responses and transport failures have distinct public reasons.
 
 ## OpenCode free-model display
 
-Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's free-model counts over its 24-hour range against an observed 800-request reference, plus the optional balance. `freeEstimate` carries the count or null and the reference. The gauge has no reset timestamp or exhaustion decision. Native activity stats stay separate.
+Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's free-model counts over its 24-hour range against an observed 800-request reference, plus the optional balance. The display-only `freeEstimate` carries the count or null and the reference; the `daily` gauge reports `resetAt: null`. Native activity stats stay separate.
 
 ## Auto-select account
 
