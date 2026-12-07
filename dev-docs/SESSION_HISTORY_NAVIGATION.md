@@ -48,7 +48,9 @@ The bundled plugin implements these operations in
 - `X-CodeNomad-User-Files: reference-v1` selects attachment labels and
   SHA-256 references. The 64 MiB raw-input budget can shorten the page before
   projection; if the required rows cannot fit, the read returns
-  `blocked: unsupported_storage`. `/api/events?userFiles=reference-v1`
+  `blocked: unsupported_storage`. With filtering active, assistant rows count
+  as zero bytes toward that raw budget; their projected bytes count toward
+  the output limits. `/api/events?userFiles=reference-v1`
   selects references for queued input. The relay projects queued frames over
   16 Mi UTF-16 units before routing, within the 32 MiB routing budget.
   For streams without the opt-in, the hub skips the projected frame and
@@ -101,6 +103,8 @@ encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
 live scan. The active scan waits for the first drawn
 conversation and uses its own request lane. Hiding cancels in-flight scans;
 history mutation or a move revokes the outline and excerpt scope.
+Fork and revert require settled history; a provisional reader keeps both
+actions unavailable (`packages/rune-app/src/chat/message_actions.rs`).
 
 Disabling restoration clears the saved outline cache. **Clear** freezes
 saved-outline reads and writes and captures a cache version. A successful

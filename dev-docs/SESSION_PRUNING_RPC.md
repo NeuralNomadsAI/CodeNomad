@@ -158,8 +158,10 @@ a missing boundary row leaves the full sequence visible.
   channel.
 - `imageReference({ sessionID, target })` takes an image target or a generation
   target `{ messageID, part, call?, digest }` (`call` indexes `metadata.toolCalls`
-  on an `execute` part; `digest` is `SHA-256(part id, [call,] NUL, jobID)`) and returns
-  `{ path }` relative to the location, or `refused` with `unverifiable`, `outside`,
+  on an `execute` part). The generation digest is SHA-256 of
+  `partID + NUL + callIndex + NUL + jobID` for Code Mode or
+  `partID + NUL + jobID` for direct calls. The method returns `{ path }`
+  relative to the location, or `refused` with `unverifiable`, `outside`,
   `changed`, `not-gallery` or `missing`. A returned path belongs to the exact
   target.
 

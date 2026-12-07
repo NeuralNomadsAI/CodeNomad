@@ -53,9 +53,11 @@ against the local repository/worktree ownership rules, including independent
 clones that share a native project ID. This provenance is stripped from HTTP output.
 
 Content counts and pruning pages examine at most 32 rows. Search and message-only
-counts examine up to 1024 rows, stopping at 32 matching messages or 32 contributing
-sessions. All scans yield to the native event loop between rows and end the page
-after roughly 40 ms of processing; a running SQLite statement or JSON parse
+counts examine up to 1,024 rows; search stops at 32 matching messages. Once 32
+sessions contribute, the page still counts their rows until the next row
+would add a 33rd session or another page limit is reached. All scans yield to
+the native event loop between rows and end the page after roughly 40 ms of
+processing; a running SQLite statement or JSON parse
 finishes first. JSON is materialized one message at a time, limited to 16 MiB.
 Oversized or unsupported content is counted as skipped and reported to the UI.
 Never add an index, trigger, FTS table or persistent transcript copy.

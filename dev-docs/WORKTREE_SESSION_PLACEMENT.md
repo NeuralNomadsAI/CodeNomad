@@ -25,8 +25,10 @@ attaches the named branch with Git while the permits remain held. It uses the
 repository-local `info/exclude` for the default worktree parent and preserves
 Git's refusal for a branch checked out elsewhere.
 If branch attachment fails, the server requests non-forced native deletion of
-the new checkout. Cleanup uses the native acknowledgement: HTTP 204 or a
-successful status with parseable JSON (`packages/server-rs/src/worktrees/linked.rs`).
+the new checkout. HTTP 204 acknowledges deletion without a body. Any other
+successful status requires parseable JSON within 16 KiB; an oversized or
+invalid body leaves deletion uncertain
+(`packages/server-rs/src/worktrees/linked.rs`).
 
 Ordinary removal checks for other open workspaces and session-family blockers,
 keeps the branch and conversation history, and verifies absence from the
