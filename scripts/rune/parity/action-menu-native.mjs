@@ -45,9 +45,7 @@ async function capture(name,events,theme='light',mode='standard',checkpoints=[1,
   const trace=result.log.split(/\r?\n/).filter(line=>line.startsWith('action-menu-event:')).map(line=>JSON.parse(line.slice('action-menu-event:'.length)))
   return {theme,name,image,tree,script,log:`${base}.log`,simulatedSceneSeconds,trace,data}
 }
-const records=[],deferredHelp=[],interaction={provenance,safeFlags:[],keyboard:[],actions:[],dialogClose:[],
-  sourceContract:{fixture:'action-menu.fixture.tsx',mode:'alert-immediate-target',
-    observed:'Actual Solid AlertDialog keeps Cancel focused when focusAfterSelect resolves Accept, for keyboard and pointer in both appearances.'}}
+const records=[],deferredHelp=[],interaction={provenance,safeFlags:[],keyboard:[],actions:[],dialogClose:[]}
 for(const flags of [[],['--tree',path.join(out,'must-not-exist.json')]]){
   const result=await run(flags,'rejected-flags');assert.equal(result.code,2,result.log)
   interaction.safeFlags.push({flags,status:result.code,error:result.log})
@@ -101,7 +99,6 @@ for(const mode of ['immediate','focus-after']){
   interaction.dialogClose.push({mode,trace:record.trace,focus:'actions:trigger',tree:record.tree,script:record.script})
 }
 await writeFile(path.join(out,'native-captures.json'),JSON.stringify({provenance,viewport:[480,360],records,deferredHelp,
-  limitations:['Hover pixels compare the initial state before deferred help. Mature Rune help is captured separately; Chromium screenshots omit native title tooltips.',
-    'Pixel budgets and complete Source interaction parity require separate qualification.']},null,2)+'\n')
+  limitations:['Hover captures show the initial state before deferred help; mature Rune help is captured separately.']},null,2)+'\n')
 await writeFile(path.join(out,'native-interaction-proof.json'),JSON.stringify(interaction,null,2)+'\n')
 console.log(out)

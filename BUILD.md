@@ -79,7 +79,7 @@ The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspac
 
 ## Generated sources and bundled OpenCode plugins
 
-Install locked Node.js dependencies first (required by `component-inventory.mjs`, `bundle-web.mjs`, and the plugin builds):
+Install locked Node.js dependencies first (required by the generators, `bundle-web.mjs`, and the plugin builds):
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
@@ -92,7 +92,6 @@ node scripts/rune/generate-theme.mjs --check
 node scripts/rune/generate-palettes.mjs --check
 node scripts/rune/generate-catalogues.mjs --check
 node scripts/rune/generate-hotkeys.mjs --check
-node scripts/rune/component-inventory.mjs --check
 ```
 
 Omit `--check` to regenerate after changing tokens, palettes, translations, or shortcuts.

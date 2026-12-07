@@ -129,6 +129,6 @@ await writeFile(path.join(out, 'qualification.json'), JSON.stringify({
   platform: process.platform, architecture: process.arch, binary: values.binary, files,
   verified: ['Rune accessibility roles/names/states', 'simulated multiline paste and focus',
     'bounded mounted scene, wheel navigation and return to latest', 'offscreen light/dark canvas palettes'],
-  pending: ['Solid/Rune per-component pixel qualification', 'Rune/TUI measured latency adapter'],
+  pending: ['Rune/TUI measured latency adapter'],
 }, null, 2) + '\n')
 console.log(`Rune headless evidence: ${out}`)

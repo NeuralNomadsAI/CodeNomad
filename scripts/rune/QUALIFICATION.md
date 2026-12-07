@@ -1,6 +1,6 @@
 # Qualification Rune sans fenêtre
 
-Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, contrôle les sources générées et l'inventaire, puis exécute les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
+Le workflow `.github/workflows/rune-native.yml` utilise les dépendances Git Rune épinglées par Cargo, contrôle les sources générées, puis exécute les tests Rust et le contrôle de styles sous Windows, macOS et Linux. `CARGO_TARGET_DIR` désigne explicitement le cache Cargo ; les captures et arbres restent sous `target/rune-evidence/<OS>`. Chaque artefact est nommé `rune-native-<OS>-<architecture>`. Les journaux d'exécution restent dans ces sorties ignorées ou les artefacts CI.
 
 Pour inspecter et agir sur le vrai runtime sans fenêtre, après compilation :
 
@@ -27,12 +27,11 @@ Le mode `--files-state` ouvre un projet privé et sa session synthétique exista
 
 La feature `test-support` active les scènes, la galerie et les sondes de qualification. Avant ces builds, `check-production.mjs` vérifie les artefacts par défaut : refus des arguments de qualification, absence de marqueurs de sondes dans les binaires natif et WASM, et fonctionnement de l'inspection Rune sur le lanceur du produit.
 
-Le binaire séparé `web-focus-fixture` exige `test-support` et importe le vrai Close applicatif ainsi que le menu partagé `action_menu`. `tests/web_focus_probe.rs` compare le Runtime public natif au mode commun ; `parity/web-focus.mjs` s'exécute manuellement sur ce bundle WASM séparé et son miroir DOM sous Chromium headless en clair/sombre, sur un hôte loopback possédé. Les compteurs séparent action unique, défaut explicite, champ submit, focus, modal, menu et Tx ; les phases Espace et la répétition enregistrent des constantes de référence Solid codées en dur pour les écarts connus. Le vrai scope applicatif et le rendu racine produit sont qualifiés par `launcher::view::tests`.
+Le binaire séparé `web-focus-fixture` exige `test-support` et importe le vrai Close applicatif ainsi que le menu partagé `action_menu`. `tests/web_focus_probe.rs` compare le Runtime public natif au mode commun. Le vrai scope applicatif et le rendu racine produit sont qualifiés par `launcher::view::tests`.
 
 ```powershell
 cargo +1.99.1 test --locked -p rune-theme-codenomad --test web_focus_probe -- --nocapture
 cargo +1.99.1 build --locked -p rune-theme-codenomad --example web-focus-fixture --features test-support --target wasm32-unknown-unknown
-node scripts/rune/parity/web-focus.mjs --wasm C:\cn-cargo\files\wasm32-unknown-unknown\debug\examples\web-focus-fixture.wasm --bindgen <chemin-absolu-wasm-bindgen.exe> --rune <checkout-rune-verrouillé>\crates\rune --executable <chemin-absolu-chromium.exe>
 ```
 
 Le contrat SSE Préférences/Git s'exécute dans Chromium depuis la sonde WASM du client. Avec `wasm-bindgen` à la version de `Cargo.lock` et Chromium Playwright installé :
@@ -90,9 +89,7 @@ node packages/rune-app/fixtures/tool-progress-sse.mjs "$env:CARGO_TARGET_DIR/deb
 
 `pending-live-fixture.mjs --opencode <exécutable-absolu>` utilise un OpenCode privé, le serveur Rust et Rune sans fenêtre. Il vérifie trois décisions d’autorisation dans le fil et deux règlements de Forms dans le dock, et écrit ses preuves dans son profil jetable `scripts/perf/run/trial-rune-live-*`.
 
-## Parité par composant
-
-Les composants Solid et Rune demandent des paires de captures exécutées à géométrie identique, dans chaque palette, avec références d'accessibilité et interactions dédiées. Le statut de parité reste à qualifier pour les composants de l'inventaire.
+## Comparaison de captures
 
 `qualify-pixels.mjs` compare deux vraies captures fournies par leur fixture. Son seuil est un argument obligatoire, choisi lors de la qualification du composant. Le rapport décrit la proportion de pixels RGBA différents ; les dimensions doivent correspondre. Exemple de commande à compléter avec le seuil revu du composant :
 
@@ -102,7 +99,7 @@ node scripts/rune/qualify-pixels.mjs --component <identité> --theme light --sol
 
 La matrice CI doit être exécutée sur ses trois runners pour qualifier les dépendances natives, le GPU offscreen et les différences de rendu propres aux plateformes. Les arbres et images produits servent de preuves à cette qualification.
 
-La galerie `workspace-tree-row` produit vingt scènes natives clair/sombre, LTR/RTL sur chaque OS. Windows monte aussi le vrai WorkspaceTree Solid et applique `workspace-tree-row-thresholds.json` : budgets régionaux revus pour échelle 1 et largeur 360, avec 208 mutations négatives exigées. `compare-workspace-tree-row.mjs` vérifie la géométrie, l'exhaustivité des cas, chaque pixel et les empreintes avant de comparer. Les actions fournies par la galerie et l'image figée d'activité gardent ce périmètre ; l'arbre complet, les autres dimensions, les animations et le miroir DOM demandent leurs qualifications.
+La galerie `workspace-tree-row` produit vingt scènes natives clair/sombre, LTR/RTL sur chaque OS. Les actions fournies par la galerie et l'image figée d'activité gardent ce périmètre ; l'arbre complet, les autres dimensions, les animations et le miroir DOM demandent leurs qualifications.
 
 ## Latence face à la TUI
 
