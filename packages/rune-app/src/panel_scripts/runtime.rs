@@ -65,6 +65,8 @@ pub(super) struct Shared {
     pub(super) viewport_states: Mutex<HashMap<String, serde_json::Value>>,
     /// Newest `viewport.state` request per integration.
     pub(super) viewport_epochs: Mutex<HashMap<String, u64>>,
+    /// Conversation the viewport streams, pictures and states above belong to.
+    viewport_session: Mutex<Option<String>>,
     /// State updates waiting to be delivered to the panel script via `viewport.changed`.
     pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
     requests: Mutex<Vec<Request>>,
@@ -98,6 +100,7 @@ fn name(method: Method) -> &'static str {
 
 impl Services for Lent {
     fn call(&self, method: Method, input: Data, done: Completer) {
+        self.follow_session();
         let (backend, id, digest, shared) = (
             self.backend.clone(),
             self.id.clone(),
@@ -298,20 +301,27 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
-            if let (Some((key, epoch)), Some(ans)) = (integration_key, answer.as_ref())
-                && shared.viewport_epochs.lock().unwrap().get(&key) == Some(&epoch)
-            {
-                match super::viewport_stream::DirectEndpoint::from_state(ans) {
-                    Some(endpoint) => super::viewport_stream::ensure_connected(
-                        &shared,
-                        &key,
-                        endpoint,
-                        stream_session,
-                        wake.clone(),
-                    ),
-                    // The integration no longer offers this conversation a stream: close the previous one so
-                    // inputs go through the integration's checks instead of a host it may have detached.
-                    None => super::viewport_stream::close(&shared, &key),
+            let mut answer = answer;
+            if let Some((key, epoch)) = integration_key {
+                if shared.viewport_epochs.lock().unwrap().get(&key) == Some(&epoch) {
+                    match answer
+                        .as_ref()
+                        .and_then(super::viewport_stream::DirectEndpoint::from_state)
+                    {
+                        Some(endpoint) => super::viewport_stream::ensure_connected(
+                            &shared,
+                            &key,
+                            endpoint,
+                            stream_session,
+                            wake.clone(),
+                        ),
+                        // No stream for this conversation (or no answer): close the previous one so inputs go
+                        // through the integration's checks instead of a host it may have detached.
+                        None => super::viewport_stream::close(&shared, &key),
+                    }
+                } else {
+                    // A newer request or a conversation switch superseded this answer.
+                    answer = Some(serde_json::json!({ "status": "unavailable" }));
                 }
             }
             if shows
@@ -447,6 +457,7 @@ impl Services for Lent {
     }
 
     fn viewport_frame(&self, integration: &str) -> Option<ViewportSurface> {
+        self.follow_session();
         if let Some((buffer, dims, _)) = self.shared.viewport_rgba.lock().unwrap().get(integration)
         {
             return Some(ViewportSurface::Live(buffer.clone(), *dims));
@@ -496,7 +507,24 @@ impl Lent {
     }
 
     pub(super) fn drain_pushed_states(&self) -> Vec<(String, serde_json::Value)> {
+        self.follow_session();
         std::mem::take(&mut *self.shared.pushed_states.lock().unwrap())
+    }
+
+    /// On a conversation switch, drops the previous conversation's viewport streams, pictures and states and
+    /// supersedes its in-flight state requests, so nothing of its host shows or acts in the new one.
+    fn follow_session(&self) {
+        let session = self.session.borrow().clone();
+        let mut current = self.shared.viewport_session.lock().unwrap();
+        if *current == session {
+            return;
+        }
+        *current = session;
+        drop(current);
+        for epoch in self.shared.viewport_epochs.lock().unwrap().values_mut() {
+            *epoch += 1;
+        }
+        super::viewport_stream::reset(&self.shared);
     }
 }
 

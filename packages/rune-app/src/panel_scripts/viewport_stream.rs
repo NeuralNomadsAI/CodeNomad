@@ -112,6 +112,19 @@ pub(super) fn close(shared: &Shared, integration: &str) {
     forget_pictures(shared, integration);
 }
 
+/// Drops every stream and every picture and state they or the integration's RPC left.
+pub(super) fn reset(shared: &Shared) {
+    let streams = std::mem::take(&mut *shared.direct_streams.lock().unwrap());
+    drop(streams);
+    shared.viewport_rgba.lock().unwrap().clear();
+    shared.viewport_frames.lock().unwrap().clear();
+    let mut pushed = shared.pushed_states.lock().unwrap();
+    pushed.clear();
+    shared.viewport_states.lock().unwrap().clear();
+    drop(pushed);
+    *shared.arrived.lock().unwrap() = true;
+}
+
 fn forget_pictures(shared: &Shared, integration: &str) {
     shared.viewport_rgba.lock().unwrap().remove(integration);
     shared.viewport_frames.lock().unwrap().remove(integration);
@@ -137,6 +150,14 @@ pub(super) fn ensure_connected(
         return;
     }
 
+    // Clear the previous stream's pictures before the new one can push its first frame and state.
+    let previous = map.remove(integration);
+    drop(map);
+    if let Some(previous) = previous {
+        drop(previous);
+        forget_pictures(shared, integration);
+    }
+
     let (tx, rx) = mpsc::unbounded_channel::<String>();
     let live = Arc::new(AtomicBool::new(true));
     let task = tokio::spawn(run_stream(
@@ -147,7 +168,7 @@ pub(super) fn ensure_connected(
         rx,
         wake,
     ));
-    let replaced = map.insert(
+    shared.direct_streams.lock().unwrap().insert(
         integration.to_owned(),
         DirectStream {
             endpoint,
@@ -157,11 +178,6 @@ pub(super) fn ensure_connected(
             task: task.abort_handle(),
         },
     );
-    drop(map);
-    if let Some(previous) = replaced {
-        drop(previous);
-        forget_pictures(shared, integration);
-    }
 
     let shared_ref = shared.clone();
     let key = integration.to_owned();
