@@ -82,11 +82,8 @@ cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Generated design/hotkey sources and public help (install locked Node modules first)
+# Public help (install locked Node modules first)
 npm ci --ignore-scripts --no-audit --no-fund
-node scripts/rune/generate-theme.mjs --check
-node scripts/rune/generate-palettes.mjs --check
-node scripts/rune/generate-hotkeys.mjs --check
 npm run test:help
 ```
 
@@ -175,7 +172,7 @@ Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-do
 
 ### Styling and Theme Policy
 
-- Source tokens live in `packages/ui/src/styles/tokens.css` and are generated into `crates/rune-theme-codenomad` via `node scripts/rune/generate-theme.mjs` and `generate-palettes.mjs`.
+- Design tokens, palettes and hotkeys live in `crates/rune-theme-codenomad/assets/` (`theme.json`, `palettes.json`, `hotkeys.json`) and are edited there.
 - Keep style literals out of application code in `packages/rune-app`; `cargo +1.99.1 run --locked -p rune-style-policy` enforces this in CI.
 - Build screens from `rune-kit` and shared components in `crates/rune-theme-codenomad` / `packages/rune-app/src/components/`.
 

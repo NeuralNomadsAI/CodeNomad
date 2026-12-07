@@ -17,7 +17,7 @@ Desktop / WebAssembly / Android client (codenomad-rune)
 | `packages/rune-app` (`codenomad-rune-app`) | Native desktop (`codenomad-rune`), `wasm32-unknown-unknown` web, and Android (`--example android --features android`) client |
 | `packages/server-rs` (`codenomad-rs`) | Axum/Tokio/rustls backend server: workspaces, allowlisted OpenCode proxy and installer, Git/worktrees, files, history search, Missions, auth/TLS, OpenTunnel Remote Control, speech, previews, SideCars |
 | `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket client for native and WebAssembly targets |
-| `crates/rune-theme-codenomad` | Generated design tokens, palettes, shared UI controls, Markdown/code/diff/Mermaid renderers, ten-locale catalogues |
+| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff/Mermaid renderers, ten-locale catalogues |
 | `crates/codenomad-desktop-webview` | Native embedded child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView); `crates/codenomad-windows-webview` re-exports the Windows integration |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`, native builds) |
 | `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + `latest-rune.json.sig`, minisign Ed25519 + SHA-256) |

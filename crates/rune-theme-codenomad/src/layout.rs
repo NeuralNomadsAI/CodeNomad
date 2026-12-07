@@ -1342,12 +1342,7 @@ mod tests {
         }
     }
     #[test]
-    fn native_geometry_tracks_the_shared_sources() {
-        let composer = include_str!("../../../packages/ui/src/styles/messaging/prompt-input.css");
-        assert!(composer.contains("min-height: 104px;"));
-        assert!(composer.contains("max-height: 320px;"));
-        let host = include_str!("../../../packages/tauri-app/src-tauri/src/local_windows.rs");
-        assert!(host.contains(".inner_size(1400.0, 900.0)"));
+    fn initial_window_is_1400_by_900() {
         assert_eq!(initial_window(), (1400.0, 900.0));
     }
     #[test]

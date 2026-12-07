@@ -1,7 +1,6 @@
 //! Shared SVG icon catalogue for `rune-theme-codenomad`.
 //!
-//! Icons generated from `lucide-solid` by `scripts/rune/generate-theme.mjs` are re-exported
-//! directly from their generated modules so each SVG glyph has one canonical definition.
+//! Lucide icons are re-exported directly from their modules so each SVG glyph has one canonical definition.
 use rune::Icon;
 
 pub use crate::file_row_actions::icons::{EXTERNAL_LINK, TERMINAL_SQUARE, TRASH};

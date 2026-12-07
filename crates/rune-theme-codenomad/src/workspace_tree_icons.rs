@@ -1,4 +1,4 @@
-//! Generated from the installed Source Lucide dependency by generate-theme.mjs.
+//! Lucide icons (ISC licence) as SVG paths; add a glyph by copying its paths from lucide.dev.
 use rune::Icon;
 #[rustfmt::skip]
 pub static CHEVRON_RIGHT: Icon = Icon { name: "lucide-chevron-right", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></g>"# };

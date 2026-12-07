@@ -1060,24 +1060,4 @@ mod tests {
             assert_eq!(button.get("dis") == Some(&serde_json::json!(true)), busy);
         }
     }
-
-    #[test]
-    fn panel_breakpoints_follow_solid() {
-        let storage = include_str!("../../../packages/ui/src/components/instance/shell/storage.ts");
-        let shell =
-            include_str!("../../../packages/ui/src/components/instance/instance-shell2.tsx");
-        assert!(shell.contains(&format!("MIN_SESSION_CENTER_WIDTH = {CENTER_MIN}")));
-        for (key, value) in [
-            ("DEFAULT_SESSION_SIDEBAR_WIDTH", PANEL_DEFAULT[0]),
-            ("MIN_SESSION_SIDEBAR_WIDTH", PANEL_MIN[0]),
-            ("RIGHT_DRAWER_WIDTH", PANEL_DEFAULT[1]),
-            ("MIN_RIGHT_DRAWER_WIDTH", PANEL_MIN[1]),
-        ] {
-            assert!(
-                storage
-                    .lines()
-                    .any(|line| line == format!("export const {key} = {value}"))
-            );
-        }
-    }
 }
