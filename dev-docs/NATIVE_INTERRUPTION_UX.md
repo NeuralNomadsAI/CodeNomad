@@ -2,7 +2,7 @@
 
 Rune's non-modal dock is owned by `packages/rune-app/src/agent/`. It shows
 the selected permission or native Form with its source and uses previous/next
-controls only for multiple requests. Request editors retain partial answers
+controls only for multiple requests, clamped at either end. Request editors retain partial answers
 while collapsed. The composer keeps its draft; a short session stack scrolls
 to leave the dock's controls reachable.
 
@@ -13,6 +13,9 @@ to leave the dock's controls reachable.
   provenance and start as compact previews. Expanding one stays in place;
   conversation-owned requests offer explicit source navigation. Opening a
   project badge selects the dock request without moving to its source.
+- Explicit request selection stays in place while the request is pending.
+  Automatic selection prefers the active conversation and its family over
+  unrelated requests (`packages/rune-app/src/agent/actions.rs`).
 - Collapse keeps the request open. Reply and cancel use the captured owning
   session or a global Form's exact native Location. Per-kind generations
   and settlement tombstones guard refreshes; a failed submission reads its
@@ -26,6 +29,10 @@ to leave the dock's controls reachable.
   units. Interruption validates the optional boolean `resume`. Permission
   receipt preparation reuses the admitted snapshot; publication rechecks
   ownership. Pending queues, rather than transcript content, authorize replies.
+- For a paged permission diff, reaching the last page or successfully copying
+  the full diff satisfies review. A change to the diff fingerprint resets review;
+  asynchronous copy completion stays with its original review identity
+  (`packages/rune-app/src/agent/permission_diff.rs`).
 
 ## Pending recovery
 
@@ -38,7 +45,9 @@ It verifies registered-only checkout ownership, connection and deletion
 scope before and after native I/O. Optional historical candidates can be
 excluded with fresh filesystem proof; an exclusion supplies no queue coverage.
 Missing required candidates, unverified placements and partial reads preserve
-uncertainty.
+uncertainty. For its inventory-derived global Form scan, the client uses the
+service directory where supplied and skips worktrees marked `nestedFolderMissing`
+(`crates/codenomad-client/src/agent_api/forms.rs`).
 
 `crates/codenomad-client/src/agent_api/pending_scan.rs` batches and rotates
 worktree coverage, subdividing failed batches within time and concurrency
@@ -61,7 +70,9 @@ are separate read-only annotations in `packages/rune-app/src/chat/receipts/`:
 a source message anchors its receipts, and session-level disclosure holds
 unanchored ones. Receipt-change events dirty the affected cached pages and
 reconnect dirties all receipt pages. A completion overtaken by invalidation
-is discarded; an on-screen entry rereads when its pending request settles.
+is discarded; an on-screen entry rereads when its in-flight read settles.
+The client uses the shared background lane and retains up to 128 receipts
+across at most eight pages per entry.
 Other Forms are presented through the request dock.
 
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and confirmed

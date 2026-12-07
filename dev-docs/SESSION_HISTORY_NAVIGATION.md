@@ -24,8 +24,9 @@ The bundled plugin implements these operations in
   Deletions preserve earlier range boundaries. Each page has its own read
   transaction; a cold scan costs work proportional to the session history.
 - `outline-preview.ts` reads up to 12 IDs in priority order, with up to 4,096
-  UTF-16 units each of prose and tool excerpt per message. Bodies over 16 MiB
-  return empty excerpts.
+  UTF-16 units each of prose and tool excerpt per message. Missing rows are
+  skipped; a requested body over 16 MiB blocks the request with
+  `unsupported_storage`. The reader yields between projected messages.
 - `navigation-store.ts` reconstructs up to 200 native messages by `seq` for
   `around`, `before`, `after`, `oldest` or `latest`. An around window can
   contain 80 predecessors and 120 rows starting at the target. Neighbor
@@ -66,6 +67,9 @@ anchor path and centers its selected match.
 Historical windows keep their reading anchor while live work continues.
 First/latest and edge paging use bounded reads; a local endpoint uses the
 current window when it already contains that endpoint.
+When a saved reading anchor is missing, automatic recovery tries the latest
+window. Explicit jumps retain the requested destination for retry
+(`crates/codenomad-client/src/backend.rs`, `packages/rune-app/src/timeline/navigation.rs`).
 
 ### Restoration of structural indexes
 
@@ -87,13 +91,14 @@ in native order. Text and reasoning runs, tools, compaction and system context
 use stable message/kind/ordinal keys. Message content controls visibility;
 tools awaiting input can remain visible, and collapsed groups land on their
 header. A jump can reveal omitted parts before landing. The rail renders
-visible fixed-height bands through `crates/rune-theme-codenomad/src/timeline/`;
+visible fixed-height bands of 64 markers through `crates/rune-theme-codenomad/src/timeline/`;
 previews and transcript measurements leave its extent unchanged.
 
 A click holds the active marker until a transcript gesture. Otherwise the
 reading line selects from drawn blocks. Manual rail browsing suspends
-automatic reveals until a transcript gesture. The conversation width and
-saved timeline preference govern rail visibility; the optional scroll corner
+automatic reveals until a transcript gesture. A conversation narrower than
+420 layout units hides the rail. The saved timeline preference governs
+visibility on wider conversations; the optional scroll corner
 hosts First/Latest while the rail is shown.
 
 ### Transcript scroll ownership
@@ -107,6 +112,13 @@ The hover/focus excerpt owner (`packages/rune-app/src/timeline/preview.rs`)
 uses a resident block or a nearby batch of 12, prioritizing the current
 target. Up to 512 cached entries revalidate after 30 seconds on demand.
 Obsolete demand cancels; excerpt reads leave transcript windows untouched.
+
+## Validation
+
+The isolated pruning fixture calls `scripts/test-session-navigation-native.mjs`
+for distant windows, overlap, missing anchors and checkpoint reuse. Rune's
+`packages/rune-app/src/timeline/tests/` exercises rail landing, viewport
+reflow, paging and wheel/touch handoff.
 
 ## Agent conventions
 

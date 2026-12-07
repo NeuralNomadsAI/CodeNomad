@@ -22,15 +22,19 @@ The status may also count content beyond the retained source.
 Markdown highlights code up to 100,000 units when settled and 10,000 while
 streaming. Larger streaming Markdown and reasoning renders use the 200 ms
 render clock in `packages/rune-app/src/chat/actions.rs`; completion renders
-with the settled budget. Multi-file patch panes share a 10,000-unit initial
-budget in `packages/rune-app/src/chat/tools/apply_patch.rs`.
+with the settled budget. Diff panes use the bounded text fallback when the
+patch is over 10,000 units; multi-file patch panes share a 10,000-unit initial
+budget (`packages/rune-app/src/chat/tool_diff/view.rs`,
+`packages/rune-app/src/chat/tools/apply_patch.rs`).
 
 ## Reveal state and rendering
 
 - `packages/rune-app/src/chat/transcript.rs` initially shows at most 1,000
   parts per message, using the first and last 500 around the omission. Each
-  reveal adds up to 1,000 parts at the gap. This initial shape matches the
-  plugin's structural outline.
+  reveal adds up to 1,000 parts at the gap, scrolling to the revealed parts
+  and focusing them for keyboard activation. The gap splits technical groups
+  (`packages/rune-app/src/chat/tool_groups.rs`). This initial shape matches
+  the plugin's structural outline.
 - Text reveals stay with the display key. The reveal keeps the content on
   screen; the final keyboard reveal moves focus to the content. Search landing
   can reveal the target part and grant its text an extra reveal step.

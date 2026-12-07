@@ -32,7 +32,10 @@ again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 Automatic cleanup and confirmed **Scrub Sessions** share
 `POST /api/workspaces/:id/session-cleanup/:sessionId`. Rune protects local
 drafts, attachments and pending generation; it skips candidates with
-incomplete native preflight. The server verifies exact placement and a
+incomplete native preflight. Capturing a newly protected draft aborts that
+session's pending cleanup preflight. Rune waits for the outcome of an already
+dispatched delete (`packages/rune-app/src/workspace/state/drafts/capture.rs`).
+The server verifies exact placement and a
 worktree deletion permit. It excludes favorites, archived sessions, forks,
 schedule carriers and staged reverts, and requires complete empty child and
 message pages, empty Form/permission queues and inbox, and inactive native
@@ -44,10 +47,13 @@ The backend reserves a session across workspace occurrences and checks
 addressed proxy mutations against that reservation. Favorites in every stored
 scope protect the favorited sessions and their recorded ancestors. Adding a
 favorite holds cleanup mutation guards for the target and each ancestor
-through the saved write (`packages/server-rs/src/sessions/favorites.rs`).
+through the saved write. An unreadable or changing protection store fails
+closed; the backend verifies the state-file identity, length and timestamps
+around the read (`packages/server-rs/src/sessions/favorites.rs`).
 Client disconnect cancels preflight; after dispatch the reservation outlives
-the observer. An uncertain reply retains a hold until exact native absence
-or a deletion event proves settlement. The native delete accepts the session
+the observer. The native delete has a 60-second response deadline; expiry
+leaves the result uncertain. That hold remains until exact native absence or
+a deletion event proves settlement. The native delete accepts the session
 ID, so other native clients can still write between proof and removal.
 Keep explicit row deletion on its own confirmed mutation path.
 

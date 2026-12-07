@@ -7,14 +7,19 @@ Rune's `packages/rune-app/src/files/` and `packages/rune-app/src/git/` retain
 their display state with the occurrence. Switching modes leaves the central
 reader open.
 
+Explicit commits use the host Git hooks and signing configuration within
+the Git mutation deadline (`packages/server-rs/src/git/user_command.rs`,
+`packages/server-rs/src/git/mod.rs`).
+
 ## Large inventories
 
 The tree caches eight departed checkout snapshots. A read belongs to its
 occurrence, directory, request identity and version. Passive invalidations use
 a short quiet delay and coalesce during sustained activity; visible stale
-directories reread, and hidden/collapsed listings wait for demand. Directory
-identity changes invalidate that subtree. Sorting finishes before publication
-and uses the platform collator (`packages/rune-app/src/files/state.rs`,
+directories reread, and hidden/collapsed listings wait for demand. If the
+per-directory invalidation map exceeds its bound, the entire checkout snapshot
+becomes stale. Directory identity changes invalidate that subtree. Sorting
+finishes before publication and uses the platform collator (`packages/rune-app/src/files/state.rs`,
 `packages/rune-app/src/files/ui.rs`).
 
 Changes has separate staged and unstaged disclosures, with commit actions in
@@ -22,8 +27,10 @@ the staged section. Identical status inventories preserve the projection;
 changed inventories reuse equal rows. Each section shows 200 rows initially,
 plus pinned selection/preview rows. Show more reveals the next 200 hidden
 rows and focuses the first. Range selection follows the visible window, while
-counts cover the entire filtered inventory. Row focus follows the file or a
-surviving row after a mutation (`packages/rune-app/src/git/changes.rs`,
+counts cover the entire filtered inventory. Pins survive selection and preview
+changes while their row remains in the inventory. After removal, row focus
+prefers the same file, a following row or Show more, then a preceding row or
+the section header (`packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
 
 ## Folders without a repository
@@ -93,9 +100,10 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
   Both selectors, repeated `If-Match` headers, an empty body selector or a
-  blank header return 400. The route holds the checkout deletion permit and
-  serializes writes by resolved path and, for an existing file, by physical
-  file identity. It rechecks both under the locks; a conditional save
+  blank header return 400. The route admits both the browsing checkout and
+  the resolved write target against deletion and holds that admission through
+  the blocking write. It serializes by resolved path and, for an existing
+  file, by physical file identity. It rechecks both under the locks; a conditional save
   compares the supplied version with bytes from the current file handle, so
   hard-link aliases share the version check. It returns 409 on conflict and
   204 with the new `ETag` on success. Rune sends the exact directory, path
@@ -104,9 +112,12 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
 - The server stages and flushes data alongside the resolved target before
   replacement. New files publish without clobbering a concurrently created
   target, using an exclusive publication operation or exclusive create when
-  the filesystem requires that fallback. Symlinks retain their target. Hard
-  links or supported replacement limitations use a verified in-place write. That path requires a
-  synced private backup and restores the original on error. A failed
+  the filesystem requires that fallback. Symlinks retain their target. Replace
+  retains Unix ownership and ordinary permission bits, copies supported ACLs
+  and extended attributes on Linux/macOS, and uses `ReplaceFileW` on Windows
+  to preserve the DACL and named streams. Hard links or supported replacement
+  limitations use a verified in-place write. That path requires a synced
+  private backup and restores the original on error. A failed
   restoration retains the backup and its `original-path.json`
   (`packages/server-rs/src/files/save.rs`).
 - Git history pages carry up to 50 commits and pin subsequent pages to the

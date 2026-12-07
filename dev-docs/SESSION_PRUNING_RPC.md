@@ -20,7 +20,12 @@ generic RPC access closed.
 - `revision.ts`: browser-safe canonical content hashing.
 - `planner.ts`: completed-assistant checks and technical-part-only selection.
 - `preview-store.ts`: explicit read-only database access, including history before compaction.
-- `media-blob.ts`: the native read form of rows stored with OpenCode's optional media storage (`experimental.media_blob`: `media:<sha256>` refs into `blob`, owned through `blob_ref`). Preview, pruning, prune candidates, navigation windows and assets inline refs, or give the native unavailable placeholder, exactly as native reads do, within the same byte budgets measured on that form. Rows naming no ref pass through untouched; ref-backed rows whose blob tables are missing or unrecognized fail closed as `unsupported_storage`.
+- `media-blob.ts`: the native read form of rows stored with OpenCode's optional
+  media storage (`experimental.media_blob`: `media:<sha256>` refs into `blob`,
+  owned through `blob_ref`). Pruning preview, revision checks and history windows
+  inline available blobs or use the native unavailable placeholder, with byte
+  budgets measured on that form. Ref-backed rows with unknown blob storage
+  fail closed as `unsupported_storage`.
 - `database-path.ts`: daemon-side OpenCode data-directory/environment conventions, with an optional path override.
 - `transaction.ts`: synchronous content-only CAS and atomic idempotency receipt.
 - `message-storage.ts`: bounded native message relation for inline content and ordinal `session_part` rows followed by any inline tail; schema inspection selects the stored representation. Headers account for both stores before JSON materialization. Invalid part ownership, type or call identity is refused. Metadata-only rowid/sequence seeks retain their native tables.
@@ -28,7 +33,12 @@ generic RPC access closed.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
 - `isolated-store.ts`: in-memory-only test adapter; never a live write bypass.
 - `plugin.ts`: native RPC registration and post-commit notifications.
-- `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
+- `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
+  assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
+  `assets` lists references from blob sizes and omits missing blobs. `assetRead`
+  validates the digest-bound target, inlines available bytes within its data URI
+  limit and returns `blocked: unavailable` when the selected file cannot be
+  returned as an embedded asset.
 - `history-ranked-service.ts`: the presence-owned Code Mode `codenomad.session_search` tool and versioned ranked-history RPC; ranking, scope and bounds are specified in [full-history queries](SESSION_HISTORY_QUERIES.md).
 - `desktop-plugin.ts` / `presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. The entry also registers backend-requested agents and skills at load (`packages/opencode-plugins/src/opencode/extension-agents.ts`).
   The initial effect awaits registration reconciliation before native activation completes. Each successful presence registration acquires a fresh scope incarnation for the Location's `ctx.location.directory`. Targeted preparation observes that incarnation through a nonce-correlated ACK, a live owned backend lease and the scope's presence record. The wire format, quantitative bounds and cleanup ownership are specified in the compatibility contract; `packages/opencode-plugins/src/opencode/desktop-plugin-readiness.test.ts` exercises that protocol.
@@ -244,14 +254,18 @@ restart) and gallery membership on that stored tool file. Unit tests cover rollb
 and client projection/read races; the gallery tests replay proof mutations on
 Images transcripts with and without media blobs
 (`assets-gallery-fixture.json`).
-The design fixture uses scripted chat and image providers to exercise gallery
-lineage and reference reads through the shipped plugin.
+`scripts/test-design-companion-native.mjs` uses scripted chat and image
+providers to exercise gallery lineage and reference reads through the shipped
+plugin.
 
 ## Checks
 
+Run from the repository root with the npm workspace dependencies installed.
+The native fixture consumes the built pruning bundle and an isolated CLI.
+
 ```powershell
 node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'
-cargo +1.99.1 test -p codenomad-rs sessions::pruning
+cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
 npm run build:pruning --workspace @codenomad/opencode-plugins
 node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 ```

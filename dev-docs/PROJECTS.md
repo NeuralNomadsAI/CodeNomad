@@ -6,11 +6,13 @@
 
 **Settings → Servers → Open** hands the saved profile and its binding to the
 owning Rune window. That window checks that `multiBackend` and the saved
-destination still allow it, opens Browse in an empty tab, and acknowledges
-the handoff. Reselecting the same profile keeps its opening; changing the
+destination still allow it and acknowledges the handoff. Browse uses the
+active empty tab, the first available empty tab in strip order, or a fresh
+tab. Reselecting the same profile keeps its opening; changing the
 address, TLS or SSH policy revokes the old browsing connection
 (`packages/rune-app/src/settings/servers.rs`,
-`packages/rune-app/src/launcher/saved_server.rs`).
+`packages/rune-app/src/launcher/saved_server.rs`,
+`packages/rune-app/src/workspace/state/tabs.rs`).
 
 Restoration keeps the original descriptor, drafts and tab position until it
 can validate the saved backend and installation. Retry repeats that admission.
@@ -36,9 +38,10 @@ launcher; with **+** focused, Down, Menu and Shift+F10 also open it. It offers
 exclude registered temporary folders (`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
-Eligible explicit local/direct opens update `ui.recentFolders` with timestamps.
-Saved-server Browse reads that server's recent folders. Keep history and live
-tab bindings scoped to the selected backend
+Eligible explicit local/direct opens update `ui.recentFolders` with timestamps;
+the oldest access times are evicted above 200 entries. Restoring a saved tab
+preserves recency order. Saved-server Browse reads that server's recent folders.
+Keep history and live tab bindings scoped to the selected backend
 (`packages/rune-app/src/launcher/recent.rs`, `packages/rune-app/src/launcher/menus.rs`).
 The clone dialog suggests the repository name under the chosen parent, else
 the saved `lastCloneParent` or the parent of the most recent project folder.
@@ -65,7 +68,9 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
   remote state retain their originating tab/backend scope.
 - Missing Git allows directory-only conversations. Authority stays with the
   explicitly opened physical folder, and Git actions report their missing
-  prerequisite (`packages/server-rs/src/worktrees/`).
+  prerequisite. Only an absent executable selects this fallback; other
+  failed probes report unavailable ownership
+  (`packages/server-rs/src/worktrees/mod.rs`).
 
 ### Temporary projects
 

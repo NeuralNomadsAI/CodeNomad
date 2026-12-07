@@ -65,8 +65,9 @@ inventory. A rowid horizon excludes new rows appended during each location scan.
 Rune publishes incremental literal results and scanned counts for the current
 page, resetting on pagination or a new query. The technical switch changes the
 query; the UI admits search reads only for a valid query.
-The separate stats RPC serves explicit callers; message-only stats read metadata
-without decoding JSON. A traversal spans many reads: concurrent
+Explicit counts use `history` with `purpose: "stats"`. With
+`includeTechnical: false`, the query counts from message metadata without
+decoding JSON. A traversal spans many reads: concurrent
 edits/deletes/moves can affect later pages, and different locations start at
 different times.
 
@@ -87,8 +88,9 @@ changing query/scope or leaving the session cancels obsolete UI work. Resident m
 Ranked rows keep broker order. Consecutive hits share a session header, with
 title and worktree from the catalogue or an owned placement read. Labels keep
 at most four reads in flight and follow the current result IDs. Selecting a
-match in another session reads a single owned message and shows up to 4,096
-bytes in up to 32 preview blocks. **Open conversation** resolves the
+match in another session displays its matched excerpt separately from the
+fetched message body, capped at 4,096 bytes and 32 blocks.
+**Open in session** resolves the
 destination placement and a bounded anchor window before selecting it,
 retaining highlights and respecting the message-content filters.
 

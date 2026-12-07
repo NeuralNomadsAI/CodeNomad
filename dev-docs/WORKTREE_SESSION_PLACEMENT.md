@@ -19,7 +19,8 @@ requires that folder to exist at the starting commit.
 
 `packages/server-rs/src/worktrees/linked/create.rs` calls native creation
 with the explicit source, commit and parent, then attaches the named branch
-with Git. It preserves Git's refusal for a branch checked out elsewhere and
+with Git. It uses the repository-local `info/exclude` for the default
+worktree parent. It preserves Git's refusal for a branch checked out elsewhere and
 verifies cleanup of a newly created checkout after a branch-attachment
 failure. Removal uses the native worktree API, checks for other open
 workspaces and session-family blockers, and keeps the branch and conversation
@@ -48,6 +49,15 @@ project subfolder stays in the inventory with `nestedFolderMissing` but is
 unavailable as a new placement. Missing roots and invalid Git identities
 are distinguished during ownership verification.
 
+One NUL-delimited Git worktree listing supplies the branch and HEAD
+annotations; intersect it with native registrations and physical Git
+identity. Normal linked checkout validation checks Git administrative files.
+Effective root overrides, conditional includes and applicable
+`config.worktree` files require Git verification. Recheck layout and config
+before publication; a changed configuration invalidates the scan
+(`packages/server-rs/src/worktrees/inventory.rs`,
+`packages/server-rs/src/worktrees/inventory/scan.rs`).
+
 The display inventory retains the last good snapshot and revalidates on
 demand or after invalidation. When ordinary prompts or transcript reads
 need checkout inventory to prove ownership, they try a scoped registered
@@ -60,10 +70,12 @@ late results. Strict session-media reads keep their private directory proof
 
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed
-ownership probe stays an error. Rune combines the owned catalogue with
-ancestry and exact placement reads. A partial page keeps known worktree rows;
-an authoritative departure clears its display projection and preserves
-drafts. See `crates/codenomad-client/src/catalog/` and
+ownership probe stays an error. For catalogue projection, Rune uses the
+opened folder and exact host or service worktree paths to find family roots.
+An explicitly selected session can also establish its family's root.
+Served or selected children retain their ancestor chain in the projected
+family. A partial page keeps known worktree rows; an authoritative departure
+clears its display projection and preserves drafts. See `crates/codenomad-client/src/catalog/` and
 `packages/rune-app/src/workspace/state/catalogue/`.
 
 The relay verifies the move payload independently of the event envelope
@@ -76,9 +88,13 @@ fenced by stream generation (`packages/server-rs/src/events/bridge/`).
 `packages/server-rs/src/worktrees/linked/placement.rs` checks the complete
 family and inactivity, then moves same-location subtrees as units. It
 verifies resulting locations and guards rollback against concurrent changes.
-Removal rechecks and evacuates affected sessions to the project root before
-deleting the checkout. An ambiguous deletion leaves evacuated sessions at that
-safe destination. A confirmed failure allows rollback only after revalidating
+Removal blocks and drains the checkout being deleted, the evacuation
+destination, and the checkouts implicated by the affected families. The
+server rereads the family inventory under those fences and refuses evacuation
+if it now requires a checkout outside the fenced set. It evacuates affected
+sessions to the project root before deleting the checkout. An ambiguous
+deletion leaves evacuated sessions at that safe destination. A confirmed
+failure allows rollback only after revalidating
 the checkout and checking each session's project, placement and inactivity
 before moving it back. The server verifies each restored placement
 (`packages/server-rs/src/worktrees/linked/remove.rs`).

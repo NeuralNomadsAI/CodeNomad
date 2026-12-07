@@ -47,9 +47,9 @@ daemon restart.
    split rows and selected inline entries; retained split ordinals and bytes stay intact.
    Update only envelope `$.content`, with CAS against its exact stored row data.
 5. Insert a content-free receipt in the same transaction; commit or roll back both.
-   Identical requests cannot accidentally delete the next block after indices shift.
-   Receipts are retained indefinitely.
-6. Emit the custom event after commit. A failed notification cannot undo the write.
+   An identical retry that passes authorization returns its stored receipt before
+   interpreting part indexes again. Receipts are retained indefinitely.
+6. Emit the custom event on a best-effort basis after commit.
    The caller re-reads via the native API; reconnect reconciles authoritative data.
 
 The write path lives in `packages/opencode-plugins/src/opencode/session-pruning/service.ts`

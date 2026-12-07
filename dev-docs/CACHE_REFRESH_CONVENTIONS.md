@@ -28,15 +28,23 @@
 | Recent transcript | The warm cache retains up to 12 sessions and 120 rows each, with 4 MiB/session and 24 MiB overall on native, 2 MiB/session and 8 MiB overall on web. A current history fence qualifies reuse. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; a fresh point read verifies the saved identity. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
 | Timeline | One outline scan lane, separate from transcript and previews. Saved geometry revalidates by checkpoint after the first drawn conversation. The excerpt cache revalidates on demand. | `packages/rune-app/src/timeline/`; [navigation](SESSION_HISTORY_NAVIGATION.md) |
 | Files and Git | Physical checkout snapshots and scoped invalidations; one in-flight request plus coalesced demand per read lane. Hiding or changing scope cancels obsolete reads. Local readers can stay demanded even with the panel hidden. | `packages/rune-app/src/files/`, `packages/rune-app/src/git/`; [Files panel](FILES_PANEL.md) |
-| Worktree display and authority | Ten-second server display freshness, separate registered-only/event and discovery flights. Validated reads retain authority checks; private session-media reads and deletion transactions have separate fences. | `packages/server-rs/src/worktrees/inventory/cache.rs`, `packages/server-rs/src/worktrees/ownership/` |
+| Worktree display and authority | Display freshness is ten seconds; lazy revalidation can serve the last good snapshot while scanning. Initial reads and blocking invalidations await a current scan. Validated reads await stale data revalidation; explicit fresh callers join a fresh scan. Registered-only admission and event reads have separate flights. | `packages/server-rs/src/worktrees/inventory/cache.rs`, `packages/server-rs/src/worktrees/ownership/` |
 | Status services | Background Shells and Automations read on visible demand, with dirty state for trailing invalidations. Automations also refresh around due times. The goal waits for a settled conversation display. Permissions uses confirmed readback for edits; provider Usage has its own visibility and scope. | `packages/rune-app/src/shell/status_background_shells/`, `packages/rune-app/src/shell/status_automations.rs`, `packages/rune-app/src/shell/status_goal.rs`, `packages/rune-app/src/shell/status_permissions.rs`, `packages/rune-app/src/shell/status_usage.rs` |
+| Integration binding | The Integrations owner scopes detail reads to the current session and connection. Catalogue event hints coalesce over 300 ms with one trailing refresh; session epochs qualify binding and host-offer responses. | `packages/rune-app/src/settings/integrations/state.rs` |
 | Missions | The directory and selected detail use separate read lanes. Detail transfers keep a bounded logical read budget; activity and further pages follow their own demand. See [Missions](MISSIONS.md). | `packages/rune-app/src/missions/directory/`, `packages/rune-app/src/missions/detail/` |
+
+The goal accepts a scoped native change snapshot in place, cancelling an older
+read; an incomplete hint dirties the entry. Automations coalesces shell-exit
+hints and can read again after 1.5 seconds if settlement output is still pending.
+Keep those refreshes with the visible Status owner.
 
 ### Client-state capture checkpoints
 
 Rune's window snapshot waits for 250 ms of quiet. Explicit flush captures the
-live eligible state; file drafts save independently with a 250 ms delay and
-two-second maximum wait. Failed writes leave the data available for recovery.
+live eligible state. Native file drafts save independently with a 250 ms
+debounce and two-second maximum wait from the first dirty change. The
+WebAssembly branch attempts eligible file-draft persistence when polled.
+Failed writes leave the data available for recovery.
 See `packages/rune-app/src/workspace/persistence.rs` and
 `packages/rune-app/src/workspace/save_snapshot.rs`.
 
@@ -47,6 +55,11 @@ See `packages/rune-app/src/workspace/persistence.rs` and
 and opened folder for period selection; restoring metrics also requires the
 authenticated native discovery identity. Period and timezone qualify the
 snapshot; malformed or oversized entries are misses.
+
+The client attaches a late discovery identity only to a snapshot with the
+same owner and live connection token. A conflicting owner or identity
+invalidates the display; a token change also invalidates a snapshot whose
+discovery identity is still unknown (`crates/codenomad-client/src/settings/stats.rs`).
 
 The route aggregates native `session.stats` with `tools: none`. Receipt order
 is assigned before connection acquisition and uses a bounded 64-entry
