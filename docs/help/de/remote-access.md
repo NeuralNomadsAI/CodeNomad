@@ -17,8 +17,8 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie in den Einstellungen des Hosts **Remote-Zugriff** und **Direktzugriff (lokales Netzwerk, erweitert)**.
 2. Aktivieren Sie unter **Abhörmodus (Listening mode)** den Schalter **Verbindungen von anderen IPs zulassen**, wählen Sie **Bestätigen**, schließen Sie alle Profilfenster und starten Sie CodeNomad erneut.
-3. Prüfen Sie **Erreichbare Adressen** und richten Sie [Zertifikatsvertrauen](#tls) auf dem anderen Gerät ein.
-4. Wählen Sie auf dem Host unter **Fernsteuerung → Direkte HTTPS-Kopplung** die Aktion **HTTPS-Kopplungslink erstellen** und öffnen Sie den Link auf diesem Gerät.
+3. Prüfen Sie **Erreichbare Adressen** und richten Sie [Zertifikatsvertrauen](#tls) für den gewünschten Client ein.
+4. Wählen Sie auf dem Host unter **Fernsteuerung → Direkte HTTPS-Kopplung** die Aktion **HTTPS-Kopplungslink erstellen** und öffnen Sie den Link auf diesem Gerät. Siehe [Über direktes HTTPS koppeln](remote-control.md#direct-https).
 
 Dieser Schalter gilt für den Desktop-Server. Setzen Sie beim eigenständigen Server `--host` beim Start. Für Loopback den Schalter ausschalten und neu starten oder `--host 127.0.0.1` setzen.
 
@@ -35,7 +35,7 @@ Dieser Schalter gilt für den Desktop-Server. Setzen Sie beim eigenständigen Se
 
 `0.0.0.0` bindet alle IPv4-Schnittstellen. `::` bindet IPv6 und, falls das System Dual Stack erlaubt, auch IPv4. Verwenden Sie die angezeigte erreichbare Adresse.
 
-Setzen Sie für eine eigenständige HTTPS-Bereitstellung ein Passwort über die [Ersteinrichtung](security.md) und führen Sie dann aus:
+Setzen Sie für eine eigenständige HTTPS-Bereitstellung ein Passwort über die [Ersteinrichtung](security.md#bootstrap) und führen Sie dann aus:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -57,7 +57,7 @@ Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeb
 
 Verwenden Sie die angezeigte HTTPS-Adresse einschließlich Port. Der Server leitet zulässige Adressen aus seiner Bindung ab. Zertifikatsnamen allein ergeben keine Kopplungsadresse. Browser-Schreibzugriffe müssen vom passenden Origin kommen.
 
-Verwenden Sie Loopback-HTTP für Kennwörter, Starttoken, Fernsteuerungsverwaltung und direkte [SideCar-Inhalte](browser-sidecars.md#register-sidecar).
+Verwenden Sie Loopback-HTTP für Kennwörter, Starttoken, Fernsteuerungsverwaltung und direkte [SideCar-Inhalte](browser-sidecars.md#register-sidecar). Siehe [Verfügbare und nicht verfügbare Oberflächen](remote-control.md#remote-surface).
 
 ## Vertrauenswürdiges TLS konfigurieren {#tls}
 
@@ -82,9 +82,11 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 
 1. Nehmen Sie die angegebenen IP-Adressen ins Zertifikat auf, z. B. mit `--tlsSANs "192.168.1.10,192.168.1.11"`.
 2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
-3. Prüfen Sie Host und CA über einen vertrauenswürdigen Kanal und importieren Sie nur das CA-Zertifikat in den Truststore des Clients.
+3. Prüfen Sie Host und CA über einen vertrauenswürdigen Kanal und importieren Sie **nur das CA-Zertifikat** in den Truststore der gewünschten Browser.
 
-Das erzeugte Serverzertifikat gilt 30 Tage. Beim Start wird es innerhalb von drei Tagen vor Ablauf, bei fehlenden erforderlichen SANs, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei erneuert. Die erzeugte CA gilt 365 Tage und wird bei Ablauf, fehlgeschlagenen Zertifikatsprüfungen oder fehlender privater Schlüsseldatei ersetzt; dabei wird auch das Serverzertifikat neu ausgestellt. Clients müssen der Ersatz-CA vertrauen. Es gibt keine kontinuierliche Erneuerung im laufenden Prozess: Planen Sie für Langzeitbereitstellungen einen bewussten Neustart vor Ablauf.
+Die nativen Apps verwenden integrierte WebPKI-Wurzeln und ignorieren Geräte-CAs. Verwenden Sie die erzeugte CA zur Kopplung im Browser. Nutzen Sie in einer nativen App ein öffentlich vertrauenswürdiges Zertifikat für die angezeigte Adresse oder koppeln Sie über die [Fernsteuerung](remote-control.md#start-and-pair).
+
+Das generierte Serverzertifikat gilt 30 Tage. Der Server erneuert es beim Start innerhalb von drei Tagen vor Ablauf, bei fehlenden SANs, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei. Die CA gilt 365 Tage und wird beim Start bei Ablauf, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei ersetzt. Dabei wird auch das Serverzertifikat neu ausgestellt. Browser müssen der neuen CA vertrauen. Planen Sie vor Ablauf einen Neustart.
 
 Prüfen Sie bei einer Zertifikatswarnung Hostname, SANs, Truststore und Ablaufdatum. Nutzen Sie vertrauenswürdiges HTTPS für Browserzugriff und [Mikrofon](mobile.md#secure-context).
 

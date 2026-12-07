@@ -33,7 +33,7 @@ Cihazı, sunucunun gösterdiği döngüsel olmayan HTTPS adreslerinden biriyle e
 
 Bağlantı beş dakika geçerlidir, bir kez kullanılır ve kullanılmamış bağlantının yerini alır. Tekrarlanan başarısız denemeler sınırlandırılır.
 
-Cihaz, tünelden bağımsız olarak **Eşleştirilmiş cihazlar** altında adının yanındaki HTTPS adresini kullanır. Erişim süresi dolarsa, erişim iptal edilirse veya adres değişirse tekrar eşleştirin.
+Cihaz, tünelden bağımsız olarak **Eşleştirilmiş cihazlar** altında adının yanındaki HTTPS adresini kullanır. Erişim süresi dolarsa, erişim iptal edilirse veya adres değişirse tekrar eşleştirin. Bkz. [Mevcut ve mevcut olmayan yüzeyler](#remote-surface).
 
 ## Eşleştirilmiş cihazları yönetin {#paired-devices}
 
@@ -74,7 +74,7 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Yüzey | Uzaktan Kontrol üzerinden |
 | --- | --- |
 | Normal kimlik doğrulamalı kullanıcı arayüzü, çalışma alanları, konuşmalar ve SSE | Eşleştirilmiş bir cihazda kullanılabilir. |
-| Oturum açma ve kapatma | Oturum açmak için eşleştirin. Tarayıcıda oturumu kapatmak kimlik bilgisini temizler; cihazı kaldırmak için ana makinede **İptal et** seçeneğini kullanın. |
+| Cihaz erişimi | Bağlanmak için eşleştirin. Erişimi kaldırmak için ana makinede **İptal et** kullanın. Yerel eşleştirme kimliğini silmek için bu tarayıcıdaki site verilerini temizleyin. Parola yönetimi ve ilk kurulum belirteci döngüsel HTTP kullanır. |
 | Uzaktan Kontrol durumu | Eşleştirilmiş bir cihaz tarafından okunabilir; yönetim mevcut değildir. Başlat/Durdur, eşleştirme oluşturma, cihaz listesi ve iptal etme, ana bilgisayar erişim yolunda kalır. |
 | Kayıtlı sunucular ve aktarma | Ana makine izin verirse eşleştirilmiş tarayıcılar [kayıtlı sunucuları](remote-access.md#saved-servers) kullanıp yönetebilir. |
 | SideCar içeriği ve WebSocket’ler | Döngüsel HTTP kullanın. Destekleniyorsa kayıtlı bir sunucunun SideCar’ı [web önizlemesi](browser-sidecars.md#register-sidecar) olarak açılabilir. |

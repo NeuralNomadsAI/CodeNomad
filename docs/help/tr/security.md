@@ -31,11 +31,11 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa uygulama, süresi dolan oturumu pencereyi kapatmadan yeniler. Taslaklar korunur ve başarısız işlemler tekrarlanmaz. Çıkış yapmak veya oturumu iptal etmek yenilemeyi engeller.
 
-Yerel parolayla giriş bellekte bir oturum ve `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Sunucuyu yeniden başlatmak bu oturumları geçersiz kılar. İstendiğinde yerinde yeniden oturum açın.
+Yerel parolayla giriş bellekte bir oturum ve `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Sunucuyu yeniden başlatmak bu oturumları geçersiz kılar. İstendiğinde yerinde yeniden oturum açın. Çerez yedi gün geçerlidir ve tarayıcı yeniden başlatıldığında korunur.
 
 Çıkış, mevcut doğrudan oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm doğrudan oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
 
-LAN HTTPS ve tünel, ilgili adrese eşleştirilmiş cihaz gerektirir. Parolaları ve Uzaktan Denetimi yönetmek, SideCar içeriğini doğrudan açmak için döngüsel HTTP kullanın. Bkz. [kabul edilen HTTPS adresleri](remote-access.md#upgrading).
+LAN HTTPS ve tünel, ilgili adrese eşleştirilmiş cihaz gerektirir. Parolaları ve Uzaktan Denetimi yönetmek, SideCar içeriğini doğrudan açmak için döngüsel HTTP kullanın. Bkz. [kabul edilen HTTPS adresleri](remote-access.md#upgrading). Bkz. [Mevcut ve mevcut olmayan yüzeyler](remote-control.md#remote-surface).
 
 Yetkisiz erişimden şüpheleniyorsanız:
 
@@ -50,7 +50,7 @@ Yetkisiz erişimden şüpheleniyorsanız:
 
 Uzak erişimde güvenilir HTTPS kullanın. HTTP `127.0.0.1` üzerinde dinler; yerel tutun veya kimliği doğrulanmış şifreli bir tünel kullanın.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` yerel istekleri doğrulanmış sayar. Bağlantı noktasına ulaşabilen herkes kimlik bilgisi olmadan kullanabilir. Her iki HTTPS yolu da eşleştirme gerektirir.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` yerel istekleri doğrulanmış sayar. Bağlantı noktasına ulaşabilen herkes kimlik bilgisi olmadan kullanabilir. Her iki HTTPS yolu da eşleştirme gerektirir. Bkz. [Dinleyici bağlama matrisi](remote-access.md#binding-matrix).
 
 **`CODENOMAD_SKIP_AUTH=false`, `--dangerously-skip-auth` verilmedikçe kimlik doğrulamayı açık tutar.** `1`, `true`, `yes` veya `on`, büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak kimlik doğrulama atlamasını etkinleştirir; `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişken bu atlamayı kapalı bırakır. Diğer tüm değerler, CLI bayrağı verilse bile sunucunun başlamasını engeller. Bayrak, geçerli bir kapalı değerine göre önceliklidir; bkz. [CLI başvurusu](server.md#cli-reference).
 

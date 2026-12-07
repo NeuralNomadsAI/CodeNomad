@@ -29,7 +29,7 @@ CodeNomad kontrolleri yerine yerel OpenCode yapılandırmasıyla ilgili sorunlar
 
 ## Kaynaktan derleyin {#build-from-source}
 
-Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
+Windows’ta MSVC C++ araç zinciriyle Visual Studio Build Tools’u kurun. Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

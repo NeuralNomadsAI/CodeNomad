@@ -8,7 +8,7 @@
 
 Akış yalnızca sunulan sürümleri değiştirir. Masaüstü veri profilleri, taslaklar, pencereler, OpenCode oturumları ve hizmet yapılandırması değişmeden kalır. Açık bir seçim olmadan `-alpha` derlemeleri varsayılan olarak alfa akışını, `-dev` derlemeleri önizleme akışını, diğer derlemeler ise kararlı akışı kullanır.
 
-Kararlı akış `latest-rune.json` içeren en son nihai sürümü seçer. Önizleme derlemeleri aynı temel sürüm numarasını paylaşabildiğinden önizleme ve alfa akışları yayımlanma sırasını izler; sürüm düşürmeler reddedilir. Önizleme paketleri test içindir; yeniden başlatmadan önce sürüm notlarını inceleyin ve önemli taslakları koruyun.
+Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha düşük anlamsal sürümü reddeder. Önizleme ve alfa akışları varsa yayın zamanını kullanır; daha sonra yayımlanmış bir sürümün numarası daha düşük olsa bile önerilebilir. Yeniden başlatmadan önce sürüm notlarını okuyun ve önemli taslakları koruyun.
 
 ## Masaüstü veya Android kurulumunu güncelleme {#desktop-update}
 
@@ -42,7 +42,7 @@ Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` çalıştırılabi
 
 ## OpenCode bakımını ayrı tutun {#opencode-separate}
 
-CodeNomad'in güncellenmesi, seçilen OpenCode CLI'nin güncellenmesi anlamına gelmez. Bu CLI'nin güncellenmesi, çalışan paylaşılan arka plan programını yeniden başlatmaz. Yerel yapılandırmanın yeniden yüklenmesi, yüklenen Konumlar ve istekler üzerinde kendi etkileri olan başka bir açık işlemdir.
+CodeNomad güncellemesi, OpenCode CLI güncellemesi, ortak hizmeti yeniden başlatma ve yerel yapılandırmayı yeniden yükleme ayrı işlemlerdir. Yapılandırmayı yeniden yüklemek, yüklenmiş konumları ve istekleri etkiler.
 
 Masaüstü derlemeleri `codenomad-rune`, yerel `codenomad-rs` arka ucu ve WebAssembly arayüz paketini birlikte içerir; yerleşik bir Node.js veya npm çalışma zamanı gönderilmez ve gerekmez. Sistem araçları, platform WebView bileşeni (WebView2, WKWebView veya WebKitGTK) ve OpenCode hizmeti bağımsız yönetilir.
 

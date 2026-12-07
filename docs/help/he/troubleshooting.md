@@ -25,13 +25,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-יישום שולחן העבודה (`codenomad-rune`) מעבד את הממשק שלו על ה־GPU באמצעות `wgpu` (Vulkan/OpenGL). אם החלון אינו נפתח או מוצג ריק במארח Linux ללא מנהלי התקן תקינים של Vulkan, התקינו מנהלי התקן של Vulkan/Mesa (`libvulkan1`,‏ `mesa-vulkan-drivers`) או כפו מנוע חלופי בהפעלה מהמסוף:
+אם חלון Linux לא נפתח או נשאר ריק, בדקו את מנהלי ההתקן הגרפיים. ב־Debian או Ubuntu התקינו את טוען Vulkan ואת מנהלי Mesa המתאימים (`libvulkan1`, ‏`mesa-vulkan-drivers`). לאבחון הפעלת ה־GPU, הפעילו את Rune במצב שמעדיף להתחיל ב־CPU:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-במערכות ללא צג או במערכות וירטואליות ללא האצת GPU בחומרה, אפשר לשלב את OpenGL עם עיבוד תוכנה של Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). אם שרת הקצה המקומי `codenomad-rs` אינו עולה לצד `codenomad-rune`, הריצו את ה־AppImage מהמסוף כדי לקרוא את שגיאות ההפעלה ולוודא שהקובץ הבינארי תואם לארכיטקטורה ולגרסת glibc של המערכת שלכם.
+חלונות אטומים מתאימים משתמשים ב־CPU עד שמסגרת דורשת תכונה של GPU. חלונות שקופים עדיין עשויים להשתמש ב־GPU. אם `codenomad-rs` המקומי לא עולה, הפעילו את ה־AppImage במסוף כדי לראות שגיאות הפעלה ולבדוק ארכיטקטורה וגרסת glibc.
 
 ## זמינות Git וסביבת עבודה {#git-and-workspaces}
 

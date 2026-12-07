@@ -25,13 +25,13 @@ FUSE kullanılamadığı için AppImage bağlanamıyorsa çıkarma ve çalışt�
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Masaüstü uygulaması (`codenomad-rune`), arayüzünü GPU üzerinde `wgpu` (Vulkan/OpenGL) ile işler. Çalışan Vulkan sürücüleri olmayan bir Linux ana bilgisayarında pencere açılmıyor veya boş görünüyorsa Vulkan/Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) yükleyin ya da terminalden başlatırken yedek bir arka ucu zorlayın:
+Linux penceresi açılmıyor veya boş kalıyorsa grafik sürücülerini kontrol edin. Debian ya da Ubuntu’da uygun Vulkan yükleyicisini ve Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) kurun. GPU başlangıcını teşhis etmek için Rune’u CPU önceliğiyle başlatın:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-Donanım GPU hızlandırması olmayan başsız veya sanallaştırılmış sistemlerde OpenGL'yi Mesa yazılım işleme ile birlikte kullanabilirsiniz (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Yerel `codenomad-rs` arka ucu `codenomad-rune` ile birlikte başlamıyorsa, başlangıç hatalarını okumak ve ikili dosyanın sisteminizin mimarisiyle ve glibc sürümüyle eşleştiğini doğrulamak için AppImage'ı terminalden çalıştırın.
+Uygun opak pencereler, bir kare GPU’ya özgü özellik gerektirene kadar CPU’da çizilir. Saydam pencereler GPU kullanabilir. Yerel `codenomad-rs` başlamıyorsa AppImage’ı terminalden çalıştırın, hataları okuyun ve mimari ile glibc sürümünü kontrol edin.
 
 ## Git ve çalışma alanı kullanılabilirliği {#git-and-workspaces}
 

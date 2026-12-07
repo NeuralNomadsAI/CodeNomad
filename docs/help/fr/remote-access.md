@@ -17,8 +17,8 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 1. Sur l’hôte, ouvrez **Accès distant** dans les réglages, puis **Accès direct (réseau local, avancé)**.
 2. Sous **Mode d'écoute**, activez **Autoriser les connexions depuis d'autres IP**, choisissez **Confirmer**, fermez toutes les fenêtres du profil et relancez CodeNomad.
-3. Vérifiez **Adresses accessibles** et établissez la [confiance du certificat](#tls) sur l’autre appareil.
-4. Sur l’hôte, choisissez **Créer un lien d’appairage HTTPS** sous **Contrôle à distance → Appairage HTTPS direct**, puis ouvrez le lien sur cet appareil.
+3. Vérifiez **Adresses accessibles** et configurez la [confiance du certificat](#tls) pour le client que vous allez utiliser.
+4. Sur l’hôte, choisissez **Créer un lien d’appairage HTTPS** sous **Contrôle à distance → Appairage HTTPS direct**, puis ouvrez le lien sur cet appareil. Voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
 Ce réglage concerne le serveur de l’application de bureau. Pour un serveur autonome, indiquez `--host` au lancement. Revenez au bouclage en désactivant le réglage puis en relançant l’application, ou en utilisant `--host 127.0.0.1`.
 
@@ -35,7 +35,7 @@ Ce réglage concerne le serveur de l’application de bureau. Pour un serveur au
 
 `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute en IPv6 et aussi en IPv4 si le système autorise la double pile. Utilisez l’adresse joignable affichée.
 
-Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md), puis exécutez :
+Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procédure d’initialisation](security.md#bootstrap), puis exécutez :
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -57,7 +57,7 @@ Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST
 
 Utilisez l’adresse HTTPS affichée, port compris. Le serveur détermine les adresses acceptées d’après ses interfaces d’écoute. Un nom ajouté au certificat ne devient pas une adresse d’appairage. Les écritures du navigateur doivent provenir de l’origine correspondante.
 
-Utilisez HTTP sur le bouclage pour les mots de passe, le jeton d’initialisation, l’administration du contrôle à distance et le contenu direct des [SideCars](browser-sidecars.md#register-sidecar).
+Utilisez HTTP sur le bouclage pour les mots de passe, le jeton d’initialisation, l’administration du contrôle à distance et le contenu direct des [SideCars](browser-sidecars.md#register-sidecar). Voir [Surfaces disponibles et indisponibles](remote-control.md#remote-surface).
 
 ## Configurer un TLS de confiance {#tls}
 
@@ -82,9 +82,11 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 
 1. Incluez les adresses IP annoncées dans le certificat, par exemple `--tlsSANs "192.168.1.10,192.168.1.11"`.
 2. Redémarrez le backend pour générer/revérifier le certificat.
-3. Vérifiez l’hôte et l’autorité par un canal de confiance, puis importez uniquement le certificat de l’autorité dans le magasin de confiance du client.
+3. Vérifiez l’hôte et l’autorité par un canal de confiance, puis importez **uniquement le certificat de l’autorité** dans le magasin de confiance utilisé par chaque navigateur concerné.
 
-Le certificat serveur généré dure 30 jours. Le démarrage le renouvelle à moins de trois jours de l’expiration, si des SAN requis manquent, s’il échoue aux contrôles ou si son fichier de clé privée manque. L’AC générée dure 365 jours et est remplacée lorsqu’elle expire, échoue aux contrôles ou que son fichier de clé privée manque ; cela réémet aussi le certificat serveur. Les clients doivent faire confiance à l’AC de remplacement. Aucun renouvellement continu n’a lieu dans le processus : prévoyez un redémarrage délibéré avant expiration pour les déploiements de longue durée.
+Les applications natives utilisent les racines WebPKI intégrées et ignorent les autorités de l’appareil. Utilisez l’autorité générée pour l’appairage dans le navigateur. Dans une application native, utilisez un certificat publiquement reconnu pour l’adresse annoncée ou appairez via le [contrôle à distance](remote-control.md#start-and-pair).
+
+Le certificat serveur généré dure 30 jours et est renouvelé au démarrage dans les trois jours avant expiration, si des SAN manquent, si les vérifications échouent ou si la clé manque. L’autorité dure 365 jours. Le serveur la remplace au démarrage si elle expire, si elle échoue aux vérifications ou si sa clé manque, et recrée alors le certificat serveur. Les navigateurs doivent faire confiance à la nouvelle autorité. Planifiez un redémarrage avant l’expiration.
 
 En cas d’alerte de certificat, vérifiez le nom d’hôte, les SAN, le magasin de confiance et l’expiration. Utilisez un HTTPS de confiance pour l’accès distant et le [microphone](mobile.md#secure-context).
 

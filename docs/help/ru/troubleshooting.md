@@ -25,13 +25,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Настольное приложение (`codenomad-rune`) отрисовывает интерфейс на GPU с помощью `wgpu` (Vulkan/OpenGL). Если окно не открывается или отображается пустым на хосте Linux без рабочих драйверов Vulkan, установите драйверы Vulkan/Mesa (`libvulkan1`, `mesa-vulkan-drivers`) или принудительно выберите резервный бэкенд при запуске из терминала:
+Если окно Linux не открывается или остаётся пустым, проверьте драйверы графики. В Debian или Ubuntu установите загрузчик Vulkan и подходящие драйверы Mesa (`libvulkan1`, `mesa-vulkan-drivers`). Для диагностики запуска GPU включите в Rune режим с приоритетом CPU:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-На системах без дисплея или в виртуальных машинах без аппаратного ускорения GPU можно сочетать OpenGL с программным рендерингом Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Если локальная серверная часть `codenomad-rs` не запускается вместе с `codenomad-rune`, запустите AppImage из терминала, чтобы прочитать ошибки запуска и проверить, что бинарный файл соответствует архитектуре вашей системы и версии glibc.
+Подходящие непрозрачные окна рисуются на CPU, пока кадру не потребуется функция GPU. Прозрачные окна по-прежнему могут использовать GPU. Если локальный `codenomad-rs` не запускается, запустите AppImage из терминала, прочтите ошибки и проверьте архитектуру и версию glibc.
 
 ## Доступность Git и рабочего пространства {#git-and-workspaces}
 

@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | Authentication | Managed local session or password | Password/bootstrap on loopback HTTP; pairing on HTTPS | Pairing link; Android also scans the pairing QR code |
 | Installation and updates | Native app with signed in-app updates | Web app served by `codenomad-rs` | Android `arm64` APK with in-app updates, sideloaded iPhone/iPad app, or mobile browser |
 
-For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile access](mobile.md). Connecting from another device does not turn that device's filesystem into the server workspace.
+For precise limits, see [browser previews and SideCars](browser-sidecars.md), [Remote Control](remote-control.md) and [mobile access](mobile.md). Project paths resolve on the connected host.
 
 ## Know what owns the state {#state-and-scope}
 

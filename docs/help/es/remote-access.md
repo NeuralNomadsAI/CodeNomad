@@ -17,8 +17,8 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 1. En los ajustes del host, abre **Acceso remoto** y despliega **Acceso directo (red local, avanzado)**.
 2. En **Modo de escucha**, activa **Permitir conexiones desde otras IP**, pulsa **Confirmar**, cierra todas las ventanas del perfil y vuelve a abrir CodeNomad.
-3. Revisa **Direcciones accesibles** y establece la [confianza del certificado](#tls) en el otro dispositivo.
-4. En el host, pulsa **Crear enlace de emparejamiento HTTPS** en **Control remoto → Emparejamiento HTTPS directo** y abre el enlace en ese dispositivo.
+3. Comprueba **Direcciones accesibles** y configura la [confianza del certificado](#tls) para el cliente que usarás.
+4. En el host, pulsa **Crear enlace de emparejamiento HTTPS** en **Control remoto → Emparejamiento HTTPS directo** y abre el enlace en ese dispositivo. Consulta [Emparejar por HTTPS directo](remote-control.md#direct-https).
 
 El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host` al arrancar. Para volver al bucle local, desactiva el ajuste y reinicia, o usa `--host 127.0.0.1`.
 
@@ -35,7 +35,7 @@ El ajuste se aplica al servidor de escritorio. En uno autónomo, indica `--host`
 
 `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
 
-Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md) y ejecuta:
+Para un despliegue HTTPS independiente, establece una contraseña mediante el [procedimiento de inicialización](security.md#bootstrap) y ejecuta:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -57,7 +57,7 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 Usa la dirección HTTPS indicada, incluido el puerto. El servidor obtiene las direcciones aceptadas de su enlace de escucha. Añadir un nombre al certificado no lo habilita para emparejar. Las escrituras del navegador deben proceder del origen correspondiente.
 
-Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota y el contenido directo de [SideCars](browser-sidecars.md#register-sidecar).
+Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota y el contenido directo de [SideCars](browser-sidecars.md#register-sidecar). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
 
 ## Configurar TLS de confianza {#tls}
 
@@ -82,9 +82,11 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 
 1. Incluye las IP anunciadas en el certificado, por ejemplo con `--tlsSANs "192.168.1.10,192.168.1.11"`.
 2. Reinicia el backend para generar/volver a comprobar el certificado.
-3. Verifica el host y la CA por un canal de confianza e importa solo el certificado de la CA en el almacén de confianza del cliente.
+3. Verifica el host y la CA por un canal de confianza e importa **solo el certificado de la CA** en el almacén que usa cada navegador previsto.
 
-El certificado de servidor generado dura 30 días. El inicio lo renueva si faltan tres días o menos para caducar, si faltan SAN requeridos, si el certificado falla sus comprobaciones o si falta su archivo de clave privada. La CA generada dura 365 días y se reemplaza al caducar, si su certificado falla las comprobaciones o si falta su archivo de clave privada; reemplazarla también reemite el certificado del servidor. Los clientes deben confiar en la CA de reemplazo. No hay renovación continua dentro del proceso: organiza un reinicio deliberado antes de la caducidad en despliegues de larga duración.
+Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Usa la CA generada para emparejar en el navegador. En la aplicación nativa, usa un certificado de confianza pública para la dirección anunciada o empareja mediante el [Control remoto](remote-control.md#start-and-pair).
+
+El certificado generado dura 30 días. Se renueva al arrancar en los tres días anteriores al vencimiento, si faltan SAN, si falla la comprobación o si no está la clave. La CA dura 365 días. Se sustituye al arrancar si caduca, no pasa las comprobaciones o falta su clave; se emite otro certificado de servidor. Los navegadores deben confiar en la nueva CA. Programa un reinicio antes de que caduque.
 
 Si hay una advertencia de certificado, comprueba el nombre del host, los SAN, el almacén de confianza y la caducidad. Usa HTTPS de confianza para el acceso remoto y el [micrófono](mobile.md#secure-context).
 

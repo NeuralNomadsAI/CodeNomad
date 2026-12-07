@@ -8,7 +8,7 @@
 
 Der Kanal ändert nur die angebotenen Releases. Desktop-Datenprofile, Entwürfe, Fenster, OpenCode-Sitzungen und Dienstkonfiguration bleiben unverändert. Ohne explizite Auswahl verwenden `-alpha`-Builds standardmäßig Alpha, `-dev`-Builds Vorschauen und andere Builds stabile Releases.
 
-Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- und Alpha-Kanäle folgen der Veröffentlichungsreihenfolge, da Vorab-Builds eine Basisversionsnummer teilen können; Downgrades werden abgelehnt. Vorabpakete dienen zum Testen; lesen Sie die Release-Hinweise und schützen Sie wichtige Entwürfe vor einem Neustart.
+Der stabile Kanal wählt das neueste finale Release mit `latest-rune.json` und lehnt kleinere semantische Versionen ab. Vorschau und Alpha verwenden nach Möglichkeit den Veröffentlichungszeitpunkt: Auch eine spätere Veröffentlichung mit niedrigerer Versionsnummer kann angeboten werden. Lesen Sie die Versionshinweise und sichern Sie Entwürfe vor dem Neustart.
 
 ## Desktop- oder Android-Installation aktualisieren {#desktop-update}
 
@@ -42,7 +42,7 @@ Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --up
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 
-CodeNomad zu aktualisieren aktualisiert nicht die ausgewählte OpenCode-CLI. Diese CLI zu aktualisieren startet nicht den laufenden gemeinsamen Daemon neu. Native Konfiguration neu zu laden ist ein weiterer expliziter Vorgang mit eigenen Auswirkungen auf geladene Locations und Anfragen.
+CodeNomad-Updates, OpenCode-CLI-Updates, Neustarts des gemeinsamen Dienstes und das Neuladen der nativen Konfiguration sind getrennte Vorgänge. Das Neuladen wirkt sich auf geladene Locations und Anfragen aus.
 
 Desktop-Builds enthalten `codenomad-rune`, das native `codenomad-rs`-Backend und das WebAssembly-UI-Bundle; eine gebündelte Node.js- oder npm-Laufzeit wird weder mitgeliefert noch benötigt. Systemwerkzeuge, die Plattform-WebView (WebView2, WKWebView oder WebKitGTK) und der OpenCode-Dienst werden unabhängig verwaltet.
 

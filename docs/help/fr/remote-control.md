@@ -33,7 +33,7 @@ Appairez l’appareil sur une adresse HTTPS hors bouclage annoncée par le serve
 
 Le lien est valable cinq minutes, utilisable une fois et remplace le lien inutilisé. Les essais erronés répétés sont limités.
 
-L’appareil utilise l’adresse HTTPS affichée sous son nom dans **Appareils appairés**, indépendamment du tunnel. Si le droit expire ou est révoqué, ou si cette adresse change, appairez de nouveau.
+L’appareil utilise l’adresse HTTPS affichée sous son nom dans **Appareils appairés**, indépendamment du tunnel. Si le droit expire ou est révoqué, ou si cette adresse change, appairez de nouveau. Voir [Surfaces disponibles et indisponibles](#remote-surface).
 
 ## Gérer les appareils appairés {#paired-devices}
 
@@ -74,7 +74,7 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Surface | Via le Contrôle à distance |
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
-| Connexion et déconnexion | Appairez l’appareil pour vous connecter. La déconnexion du navigateur efface son identifiant ; utilisez **Révoquer** sur l’hôte pour retirer l’appareil. |
+| Accès de l’appareil | Appairez l’appareil pour vous connecter. Sur l’hôte, utilisez **Révoquer** pour retirer son accès. Effacez les données du site dans ce navigateur pour retirer l’identifiant local. L’administration des mots de passe et l’initialisation par jeton utilisent le bouclage HTTP. |
 | État du Contrôle à distance | Lisible par un appareil appairé ; la gestion est indisponible. Démarrage/arrêt, création d’appairage, liste et révocation des appareils restent sur le chemin d’accès de l’hôte. |
 | Serveurs enregistrés et relais | Les navigateurs appairés peuvent utiliser et gérer les [serveurs enregistrés](remote-access.md#saved-servers) lorsque l’hôte l’autorise. |
 | Contenu et WebSockets SideCar | Utilisez le bouclage HTTP. Les SideCars de serveurs enregistrés peuvent s’ouvrir en [aperçu web](browser-sidecars.md#register-sidecar) si la connexion le permet. |

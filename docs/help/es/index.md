@@ -8,7 +8,7 @@ Un espacio de trabajo OpenCode para escritorio, navegador y móvil, con `codenom
 
 ## Delega el trabajo largo a las Misiones {#missions}
 
-Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md).
+Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
 
 ## Sigue trabajando desde tu teléfono {#phone-access}
 
@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | Autenticación | Sesión local gestionada o contraseña | Contraseña o token en HTTP de bucle local; emparejamiento en HTTPS | Enlace de emparejamiento; Android también escanea el código QR |
 | Instalación y actualizaciones | App nativa con actualizaciones firmadas | Aplicación web servida por `codenomad-rs` | APK Android `arm64` con actualización integrada, app iPhone/iPad instalada manualmente o navegador móvil |
 
-Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [Acceso móvil](mobile.md). Conectarte desde otro dispositivo no convierte el sistema de archivos de ese dispositivo en el espacio de trabajo del servidor.
+Consulta las limitaciones en [Vistas previas y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [Acceso móvil](mobile.md). Las rutas de los proyectos se resuelven en el anfitrión conectado.
 
 ## Comprende quién conserva cada estado {#state-and-scope}
 

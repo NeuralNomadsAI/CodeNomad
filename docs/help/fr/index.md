@@ -8,7 +8,7 @@ Un espace de travail OpenCode pour ordinateur, navigateur et mobile, avec `coden
 
 ## Confier le travail de longue haleine aux Missions {#missions}
 
-Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md).
+Décrivez le résultat. Le coordinateur planifie les tâches, les confie à des conversations OpenCode et présente les résultats. Choisissez un lancement unique, planifié ou déclenché par un événement. La mission naît en pause par défaut ; cochez **Démarrer automatiquement** pour la lancer après création. Voir [Missions](missions.md). Voir [Scénarios](playbooks.md).
 
 ## Continuer à travailler depuis votre téléphone {#phone-access}
 
@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | Authentification | Session locale gérée ou mot de passe | Mot de passe ou jeton sur HTTP de bouclage ; appairage en HTTPS | Lien d’appairage ; Android peut aussi scanner le QR code |
 | Installation et mises à jour | Application native avec mises à jour signées | Application web servie par `codenomad-rs` | APK Android `arm64` avec mises à jour intégrées, app iPhone/iPad installée manuellement ou navigateur mobile |
 
-Pour les limites précises, consultez [aperçus navigateur et SideCars](browser-sidecars.md), [Contrôle à distance](remote-control.md) et [Accès mobile](mobile.md). Vous connecter depuis un autre appareil ne transforme pas le système de fichiers de cet appareil en espace de travail du serveur.
+Pour connaître les limites, voir les [aperçus et SideCars](browser-sidecars.md), le [contrôle à distance](remote-control.md) et l’[accès mobile](mobile.md). Les chemins des projets sont résolus sur l’hôte connecté.
 
 ## Savoir à qui appartient l’état {#state-and-scope}
 

@@ -49,7 +49,7 @@ Bir tarayıcı sekmesini çoğaltmak, o sekmeye ait ayrı proje bağlantıları 
 
 ## Uzak sekmeleri geri yükleme {#restore-remote-tabs}
 
-Geri yükleme açıkken yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Kullanılamayan sunucu bekleyen bir sekme bırakır: sunucu döndüğünde **Yeniden dene**, ya da kullanıcı adı/parola veya **Yeni eşleştirme bağlantısı** alanındaki bağlantıyla **Bağlan** seçin. Diğer sunucular kullanılabilir kalır. **Sunucu bulunamadı**, kayıtlı sunucunun eksik olduğunu gösterir.
+Geri yükleme açıksa uzak sekmeler sıralarını, seçimlerini ve taslaklarını korur. Sunucu geri geldiğinde **Yeniden dene** seçeneğini kullanın. HTTPS veya tünel üzerinden yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bağlantı yapıştırıp **Bağlan** düğmesini seçin. Kullanıcı adı ve parolayı yalnızca döngüsel HTTP için kullanın. Diğer sunucular çalışır. **Sunucu bulunamadı** kayıtlı sunucunun bulunamadığını belirtir.
 
 **Yeniden dene**, kayıtlı sunucudaki projeye yeniden bağlanır ve gerekirse bağlantıyı yeniden oluşturur.
 

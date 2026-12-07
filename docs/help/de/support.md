@@ -29,7 +29,7 @@ Bei Problemen mit nativer OpenCode-Konfiguration statt CodeNomad-Steuerung beach
 
 ## Aus Quellcode bauen {#build-from-source}
 
-Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie die in `.node-version` festgelegte Node.js-Version (für Paketierungs- und Hilfe-Skripte). Installieren Sie auf x86_64-Desktop-Hosts und Linux `nasm` für die AVIF-Assemblierung; Linux benötigt zudem Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
+Installieren Sie unter Windows Visual Studio Build Tools mit der MSVC-C++-Toolchain. Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie die in `.node-version` festgelegte Node.js-Version (für Paketierungs- und Hilfe-Skripte). Installieren Sie auf x86_64-Desktop-Hosts und Linux `nasm` für die AVIF-Assemblierung; Linux benötigt zudem Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

@@ -8,7 +8,7 @@
 
 El canal solo cambia las versiones ofrecidas. Los perfiles de datos de escritorio, borradores, ventanas, sesiones OpenCode y la configuración del servicio se mantienen sin cambios. Sin una selección explícita, las compilaciones `-alpha` usan alfa por defecto, las compilaciones `-dev` usan preliminares y las demás usan estables.
 
-Estable selecciona la última versión final con `latest-rune.json`. Los canales preliminar y alfa siguen el orden de publicación porque las compilaciones preliminares pueden compartir número de versión base; se rechazan las degradaciones a versiones anteriores. Los paquetes preliminares son para pruebas; revisa las notas de la versión y protege los borradores importantes antes de reiniciar.
+El canal estable selecciona la última versión final con `latest-rune.json` y rechaza una versión semántica inferior. Vista previa y alfa usan la fecha de publicación si está disponible, así que pueden ofrecer una publicación posterior con un número inferior. Revisa las notas y guarda los borradores antes de reiniciar.
 
 ## Actualizar una instalación de escritorio o Android {#desktop-update}
 
@@ -42,7 +42,7 @@ En instalaciones autónomas compatibles, `codenomad-rs --upgrade` sustituye el b
 
 ## Mantener separado el mantenimiento de OpenCode {#opencode-separate}
 
-Actualizar CodeNomad no actualiza la CLI OpenCode seleccionada. Actualizar esa CLI no reinicia el daemon compartido en ejecución. Recargar la configuración nativa es otra operación explícita con sus propios efectos sobre Locations cargadas y solicitudes.
+Actualizar CodeNomad, actualizar la CLI de OpenCode, reiniciar el servicio compartido y recargar la configuración nativa son operaciones independientes. La recarga afecta a las ubicaciones cargadas y a las solicitudes.
 
 Las compilaciones de escritorio incluyen `codenomad-rune`, el backend nativo `codenomad-rs` y el paquete de interfaz WebAssembly; no se incluye ni se requiere un entorno Node.js o npm. Las herramientas del sistema, el WebView de la plataforma (WebView2, WKWebView o WebKitGTK) y el servicio OpenCode se gestionan de forma independiente.
 

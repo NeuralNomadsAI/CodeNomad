@@ -29,7 +29,7 @@
 
 ## בנייה מקוד מקור {#build-from-source}
 
-השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
+ב־Windows התקינו Visual Studio Build Tools עם ערכת MSVC C++. השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

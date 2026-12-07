@@ -24,7 +24,7 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 
 1. On the host, open **Settings → Remote Access → Remote Control**, then choose **Start Remote Control**.
 2. In the Android app, tap the QR scanner button beside **Server address or link** to scan the pairing QR code. In a mobile browser, scan the QR code with your device and open the link in the browser you intend to keep using.
-3. If you connect over your own network instead, configure [direct access](remote-access.md) and use a [direct HTTPS pairing link](remote-control.md#direct-https).
+3. If you connect over your own network instead, configure [direct access](remote-access.md) and use a [direct HTTPS pairing link](remote-control.md#direct-https). With a generated local CA, pair in a browser that trusts it. In the native apps, use a certificate for the advertised address that chains to a built-in trusted root, or pair through the Remote Control tunnel.
 
 Direct HTTPS also needs a reachable address and a trusted certificate. After pairing, reopen the saved server or use the same HTTPS address to reconnect with the saved credential. If that credential is gone or expired, [pair again](remote-control.md#re-pair).
 

@@ -48,7 +48,7 @@ Duplicating a browser tab opens its own project connections. Only resuming the s
 
 ## Restore remote tabs {#restore-remote-tabs}
 
-When you reload with restoration enabled, remote tabs keep their order, selection and drafts. An unavailable server leaves a waiting tab: choose **Retry** when it returns, or **Connect** with its username/password or a fresh link in **New pairing link**. Other servers remain usable. **Server not found** means the saved server is missing.
+When you reload with restoration enabled, remote tabs keep their order, selection and drafts. Choose **Retry** when a waiting tab's server returns. To re-pair over HTTPS or the tunnel, paste a fresh link in **New pairing link**, then choose **Connect**. Use username and password for loopback HTTP connections only. Other servers remain usable. **Server not found** means the saved server is missing.
 
 **Retry** reconnects the project on the saved server and recreates its connection if needed.
 

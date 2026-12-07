@@ -25,13 +25,13 @@ FUSE が利用できず AppImage をマウントできない場合は、展開�
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-デスクトップアプリ（`codenomad-rune`）は `wgpu`（Vulkan/OpenGL）を使って GPU でインターフェースを描画します。動作する Vulkan ドライバーがない Linux ホストでウィンドウが開かない、または真っ白に描画される場合は、Vulkan/Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）をインストールするか、ターミナルから起動するときにフォールバックのバックエンドを強制します。
+Linux でウィンドウが開かないか空白になる場合は、グラフィックスドライバーを確認します。Debian や Ubuntu では、必要に応じて Vulkan ローダーと Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）を入れます。GPU の起動を調べるには、Rune の CPU 優先設定を指定して起動します。
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-ハードウェア GPU アクセラレーションのないヘッドレス環境や仮想化環境では、OpenGL と Mesa のソフトウェアレンダリング（`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`）を組み合わせられます。`codenomad-rune` と一緒にローカルの `codenomad-rs` バックエンドが起動しない場合は、ターミナルから AppImage を実行して起動エラーを読み取り、バイナリがお使いのシステムのアーキテクチャと glibc バージョンに一致しているか確認してください。
+対象となる不透明ウィンドウは、GPU 専用の機能が必要になるまで CPU で描画します。透明ウィンドウは GPU を使う場合があります。ローカルの `codenomad-rs` が起動しない場合は、端末で AppImage を起動してエラーを読み、アーキテクチャと glibc のバージョンを確認します。
 
 ## Git とワークスペースの利用可否 {#git-and-workspaces}
 

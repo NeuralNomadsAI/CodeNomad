@@ -31,11 +31,11 @@ La inicialización se acepta solo desde el listener loopback del propio anfitri�
 
 Si la aplicación de escritorio inició el servidor local sin contraseña, la aplicación renueva la sesión caducada sin cerrar la ventana. Los borradores se conservan y las acciones fallidas no se repiten. Cerrar o revocar la sesión impide renovarla.
 
-El acceso local con contraseña crea una sesión en memoria y una cookie `codenomad_session` (o el nombre configurado). Reiniciar el servidor invalida esas sesiones. Vuelve a iniciar sesión cuando se solicite.
+El acceso local con contraseña crea una sesión en memoria y una cookie `codenomad_session` (o el nombre configurado). Reiniciar el servidor invalida esas sesiones. Vuelve a iniciar sesión cuando se solicite. La cookie dura siete días y se conserva al reiniciar el navegador.
 
 Cerrar sesión revoca la sesión directa actual. Cambiar correctamente la contraseña en el anfitrión revoca todas las sesiones directas de ese usuario, incluida la actual; vuelve a iniciar sesión. Las sesiones caducan tras 24 horas sin solicitudes autenticadas o siete días desde su creación. Ajusta estos límites con `CODENOMAD_SESSION_IDLE_SECONDS` y `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en segundos enteros positivos antes de iniciar el backend. Los dispositivos de Control remoto se revocan por separado.
 
-Tanto HTTPS en la LAN como el túnel requieren un dispositivo emparejado con su dirección. Usa el bucle HTTP para los cambios de contraseña, la gestión remota y el contenido directo de SideCar. Consulta las [direcciones HTTPS aceptadas](remote-access.md#upgrading).
+Tanto HTTPS en la LAN como el túnel requieren un dispositivo emparejado con su dirección. Usa el bucle HTTP para los cambios de contraseña, la gestión remota y el contenido directo de SideCar. Consulta las [direcciones HTTPS aceptadas](remote-access.md#upgrading). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
 
 Si sospechas una intrusión:
 
@@ -50,7 +50,7 @@ Consulta [Control remoto](remote-control.md) para su caducidad independiente de 
 
 Usa HTTPS de confianza para el acceso remoto. HTTP escucha en `127.0.0.1`; mantenlo local o usa un túnel cifrado y autenticado.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` da por autenticadas las solicitudes locales. Quien pueda llegar al puerto podrá usarlo sin credenciales. Ambas vías HTTPS siguen requiriendo emparejamiento.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` da por autenticadas las solicitudes locales. Quien pueda llegar al puerto podrá usarlo sin credenciales. Ambas vías HTTPS siguen requiriendo emparejamiento. Consulta [Matriz de direcciones de escucha](remote-access.md#binding-matrix).
 
 **`CODENOMAD_SKIP_AUTH=false` mantiene la autenticación activada salvo que se pase `--dangerously-skip-auth`.** `1`, `true`, `yes` u `on` activan la omisión de autenticación, sin distinguir mayúsculas y minúsculas e ignorando los espacios alrededor; `0`, `false`, `no`, `off`, un valor vacío o solo con espacios o una variable sin definir la dejan desactivada. Cualquier otro valor impide que el servidor arranque, incluso con la opción CLI. La opción prevalece sobre un valor válido de desactivación; consulta la [referencia CLI](server.md#cli-reference).
 

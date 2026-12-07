@@ -74,7 +74,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Surface | Through Remote Control |
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
-| Sign-in and sign-out | Pair to sign in. Browser sign-out clears this browser's device credential; use **Revoke** on the host to remove the device. Password administration and token bootstrap require the loopback HTTP listener. |
+| Device access | Pair to connect. Use **Revoke** on the host to remove the device's access. Clear this browser's site data to remove its local pairing credential. Password administration and token bootstrap use the loopback HTTP listener. |
 | Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
 | Saved servers and backend relay | Paired browsers can use or manage host-saved servers when enabled. See [saved servers](remote-access.md#saved-servers). |
 | SideCar content and WebSockets (`/sidecars/`) | Require the host's loopback HTTP listener. A saved server's SideCar can open as a [web preview](browser-sidecars.md#register-sidecar) when supported. |

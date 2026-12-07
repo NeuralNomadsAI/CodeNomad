@@ -33,7 +33,7 @@ Koppeln Sie das Gerät über eine angezeigte HTTPS-Adresse außerhalb von Loopba
 
 Der Link gilt fünf Minuten, funktioniert einmal und ersetzt einen ungenutzten Link. Wiederholte Fehlversuche werden begrenzt.
 
-Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in **Gekoppelte Geräte**. Bei Ablauf, Widerruf oder einem Adresswechsel koppeln Sie es erneut.
+Das Gerät nutzt unabhängig vom Tunnel die HTTPS-Adresse unter seinem Namen in **Gekoppelte Geräte**. Bei Ablauf, Widerruf oder einem Adresswechsel koppeln Sie es erneut. Siehe [Verfügbare und nicht verfügbare Oberflächen](#remote-surface).
 
 ## Gekoppelte Geräte verwalten {#paired-devices}
 
@@ -74,7 +74,7 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| An- und Abmeldung | Koppeln Sie das Gerät zur Anmeldung. Die Browser-Abmeldung entfernt dessen Gerätekennung; auf dem Host entfernt **Widerrufen** das Gerät. |
+| Gerätezugriff | Koppeln Sie das Gerät, um eine Verbindung herzustellen. Mit **Widerrufen** auf dem Host entziehen Sie den Zugriff. Löschen Sie in diesem Browser die Websitedaten, um die lokale Gerätekennung zu entfernen. Kennwortverwaltung und Starttoken verwenden Loopback-HTTP. |
 | Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
 | Gespeicherte Server und Relay | Gekoppelte Browser können [gespeicherte Server](remote-access.md#saved-servers) nutzen und verwalten, wenn der Host dies erlaubt. |
 | SideCar-Inhalte und WebSockets | Verwenden Sie Loopback-HTTP. SideCars gespeicherter Server können, sofern unterstützt, als [Webvorschau](browser-sidecars.md#register-sidecar) geöffnet werden. |

@@ -13,7 +13,7 @@
 | Windows | インストーラー（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 以降。埋め込みプレビューは WebView2 を使用します。 |
 | macOS | アーカイブ（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon（`arm64`）、Intel（`x64`） | `CodeNomad Rune.app` を展開します。埋め込みプレビューは WKWebView を使用します（macOS 14 以降ではプロファイル単位のストア）。 |
 | Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | Ubuntu 22.04（`x64`、glibc 2.35 以降）および Ubuntu 24.04（`arm64`、glibc 2.39 以降）でビルド。Vulkan/OpenGL ドライバーと、埋め込みプレビュー用の WebKitGTK 4.1 が必要です。 |
-| Android | 署名済み APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md)を参照）。 |
+| Android | 署名済み APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md#android-app)を参照）。 |
 | iPhone、iPad | 未署名アプリ(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 以降。Apple アカウントで署名するサイドロードツールでインストールします。リモートクライアントです([モバイルアクセス](mobile.md#ios-app)を参照)。 |
 
 デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。

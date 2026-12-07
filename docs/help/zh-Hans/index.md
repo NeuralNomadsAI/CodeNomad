@@ -8,7 +8,7 @@
 
 ## 将长时间工作交给任务 {#missions}
 
-描述预期结果，协调员会规划任务、委派给 OpenCode 对话并报告结果。可选择一次性、定时或按事件启动。任务默认以暂停状态创建；启用 **自动启动** 可在创建后启动。参阅[任务](missions.md)。
+描述预期结果，协调员会规划任务、委派给 OpenCode 对话并报告结果。可选择一次性、定时或按事件启动。任务默认以暂停状态创建；启用 **自动启动** 可在创建后启动。参阅[任务](missions.md)。参阅[剧本](playbooks.md)。
 
 ## 用手机继续工作 {#phone-access}
 
@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | 身份验证 | 托管本地会话或密码 | 环回 HTTP 使用密码或初始化令牌；HTTPS 使用设备配对 | 配对链接；Android 也可扫描配对二维码 |
 | 安装和更新 | 支持签名应用内更新的原生应用 | 由 `codenomad-rs` 提供的网页应用 | 支持应用内更新的 Android `arm64` APK、侧载的 iPhone/iPad 应用或移动浏览器 |
 
-具体限制请参阅[浏览器预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动访问](mobile.md)。从另一台设备连接不会将该设备的文件系统变成服务器工作区。
+有关具体限制，请参阅[网页预览与 SideCar](browser-sidecars.md)、[远程控制](remote-control.md)和[移动访问](mobile.md)。项目路径在连接的主机上解析。
 
 ## 了解状态的归属 {#state-and-scope}
 

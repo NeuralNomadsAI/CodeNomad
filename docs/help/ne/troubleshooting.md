@@ -25,13 +25,13 @@ FUSE उपलब्ध नभएकाले AppImage mount हुन नसक
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-डेस्कटप एप (`codenomad-rune`) ले आफ्नो इन्टरफेस `wgpu` (Vulkan/OpenGL) प्रयोग गरी GPU मा रेन्डर गर्छ। चल्ने Vulkan ड्राइभर नभएको Linux होस्टमा विन्डो खुल्न नसके वा खाली देखिए, Vulkan/Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) स्थापना गर्नुहोस् वा टर्मिनलबाट सुरु गर्दा फलब्याक ब्याकएन्ड बाध्य पार्नुहोस्:
+Linux विन्डो नखुले वा खाली देखिए ग्राफिक्स ड्राइभर जाँच्नुहोस्। Debian वा Ubuntu मा उपयुक्त Vulkan लोडर र Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) राख्नुहोस्। GPU सुरुवात जाँच्न Rune को CPU-प्राथमिक सेटिङबाट चलाउनुहोस्:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-हार्डवेयर GPU एक्सेलेरेसन नभएका headless वा भर्चुअलाइज्ड प्रणालीमा, तपाईं OpenGL लाई Mesa सफ्टवेयर रेन्डरिङ (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`) सँग जोड्न सक्नुहुन्छ। यदि `codenomad-rune` सँगै स्थानीय `codenomad-rs` ब्याकएन्ड सुरु हुन असफल भयो भने, सुरुवाती त्रुटि पढ्न टर्मिनलबाट AppImage चलाउनुहोस् र बाइनरी तपाईंको प्रणालीको आर्किटेक्चर र glibc संस्करणसँग मिल्छ कि भनेर जाँच्नुहोस्।
+मिल्ने अपारदर्शी विन्डो GPU मात्र चाहिने फ्रेम नआएसम्म CPU मा रहन्छन्। पारदर्शी विन्डोले अझै GPU चलाउन सक्छन्। स्थानीय `codenomad-rs` सुरु नभए त्रुटि पढ्न र आर्किटेक्चर तथा glibc संस्करण मिलेको जाँच्न टर्मिनलबाट AppImage चलाउनुहोस्।
 
 ## Git र workspace उपलब्धता {#git-and-workspaces}
 

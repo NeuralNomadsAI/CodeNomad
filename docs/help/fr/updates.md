@@ -8,7 +8,7 @@
 
 Le flux change seulement les versions proposées. Les profils de données de bureau, brouillons, fenêtres, sessions OpenCode et la configuration du service restent inchangés. Sans sélection explicite, les builds `-alpha` utilisent alpha par défaut, les builds `-dev` utilisent les préversions et les autres builds utilisent les versions stables.
 
-Stable sélectionne la dernière version finale portant `latest-rune.json`. Les flux préversion et alpha suivent l’ordre de publication car les préversions peuvent partager un numéro de version de base ; les rétrogradations sont refusées. Les paquets de préversion sont destinés aux tests ; lisez les notes de version et protégez les brouillons importants avant de redémarrer.
+Le canal stable sélectionne la dernière version finale avec `latest-rune.json` et refuse une version sémantique inférieure. Les canaux de préversion et alpha utilisent l’heure de publication si elle est connue ; une publication plus récente peut donc proposer un numéro de version inférieur. Consultez les notes de version et protégez les brouillons importants avant de redémarrer.
 
 ## Mettre à jour une installation de bureau ou Android {#desktop-update}
 
@@ -42,7 +42,7 @@ Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le b
 
 ## Garder la maintenance OpenCode séparée {#opencode-separate}
 
-Mettre à jour CodeNomad n’est pas mettre à jour la CLI OpenCode sélectionnée. Mettre à jour cette CLI n’est pas redémarrer le démon partagé actif. Recharger la configuration native est une autre opération explicite, avec ses propres effets sur les Locations chargées et les demandes.
+La mise à jour de CodeNomad, celle de la CLI OpenCode, le redémarrage du service partagé et le rechargement de la configuration native sont des opérations distinctes. Le rechargement affecte les emplacements et les demandes en cours.
 
 Les builds de bureau intègrent `codenomad-rune`, le backend natif `codenomad-rs` et le paquet d’interface WebAssembly ; aucun environnement Node.js ou npm n’est embarqué ni requis. Les outils système, la WebView de plateforme (WebView2, WKWebView ou WebKitGTK) et le service OpenCode sont gérés indépendamment.
 

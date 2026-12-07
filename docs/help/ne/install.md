@@ -13,7 +13,7 @@
 | Windows | इन्स्टलर (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 वा पछिको; एम्बेडेड पूर्वावलोकनले WebView2 प्रयोग गर्छ। |
 | macOS | अर्काइभ (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड पूर्वावलोकनले WKWebView प्रयोग गर्छ (macOS 14+ मा प्रति-प्रोफाइल स्टोर)। |
 | Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) र Ubuntu 24.04 (`arm64`, glibc 2.39+) मा build गरिएको; Vulkan/OpenGL ड्राइभर र एम्बेडेड पूर्वावलोकनका लागि WebKitGTK 4.1 चाहिन्छ। |
-| Android | हस्ताक्षरित APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) वा पछिको; चलिरहेको CodeNomad होस्टसँग जोडिने रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md) हेर्नुहोस्)। |
+| Android | हस्ताक्षरित APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) वा पछिको; चलिरहेको CodeNomad होस्टसँग जोडिने रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्)। |
 | iPhone, iPad | हस्ताक्षर नगरिएको एप (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 वा पछिको; तपाईंको Apple खाताले हस्ताक्षर गर्ने साइडलोडिङ उपकरणबाट स्थापना हुन्छ; रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#ios-app) हेर्नुहोस्)। |
 
 डेस्कटप रिलिजमा नेटिभ डेस्कटप एप, नेटिभ `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल समावेश हुन्छन्, त्यसैले तिनलाई चलाउन Node.js वा npm स्थापना चाहिँदैन। Git समावेश छैन। एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन Windows, macOS र Linux डेस्कटपमा समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit पूर्वावलोकन प्रयोग गर्छन्; [ब्राउजर पूर्वावलोकन](browser-sidecars.md#signins-automation) हेर्नुहोस्।

@@ -8,7 +8,7 @@
 
 The feed changes offered releases only. Desktop data profiles, drafts, windows, OpenCode sessions and service configuration stay unchanged. Without an explicit selection, `-alpha` builds default to alpha, `-dev` builds default to previews, and other builds default to stable.
 
-Stable selects the latest final release carrying `latest-rune.json`. Preview and alpha feeds follow publication order because prerelease builds can share a base version number; downgrades are refused. Prerelease packages are for testing; inspect release notes and protect important drafts before restarting.
+Stable selects the latest final release carrying `latest-rune.json` and refuses a lower semantic version. Preview and alpha feeds use publication time when available, so a later publication can be offered even with a lower version number. Prerelease packages are for testing; inspect release notes and protect important drafts before restarting.
 
 ## Update a desktop or Android installation {#desktop-update}
 
@@ -42,7 +42,7 @@ For a supported standalone installation, `codenomad-rs --upgrade` can replace th
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 
-Updating CodeNomad is not updating the selected OpenCode CLI. Updating that CLI is not restarting the running shared daemon. Reloading native configuration is another explicit operation with its own effects on loaded Locations and requests.
+CodeNomad updates, OpenCode CLI updates, shared service restarts and native configuration reloads are separate operations. Configuration reloads affect loaded Locations and requests.
 
 Desktop builds bundle `codenomad-rune`, the native `codenomad-rs` backend, and the WebAssembly UI bundle; no bundled Node.js or npm runtime is shipped or required. System tools, the platform WebView (WebView2, WKWebView or WebKitGTK) and the OpenCode service are managed independently.
 

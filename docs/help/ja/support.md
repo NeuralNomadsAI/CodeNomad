@@ -29,7 +29,7 @@ CodeNomad の操作ではなく、OpenCode ネイティブ設定の問題は、[
 
 ## ソースからビルドする {#build-from-source}
 
-Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
+Windows では Visual Studio Build Tools と MSVC C++ ツールチェーンをインストールします。Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

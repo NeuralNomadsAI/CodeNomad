@@ -8,7 +8,7 @@ Ein OpenCode-Arbeitsbereich für Desktop, Browser und Mobilgeräte mit `codenoma
 
 ## Lange Arbeit an Missionen übergeben {#missions}
 
-Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md).
+Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
 
 ## Vom Smartphone aus weiterarbeiten {#phone-access}
 
@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | Authentifizierung | Verwaltete lokale Sitzung oder Kennwort | Kennwort oder Starttoken über Loopback-HTTP; Kopplung über HTTPS | Kopplungslink; Android scannt auch den QR-Code |
 | Installation und Updates | Native App mit signierten In-App-Updates | Von `codenomad-rs` bereitgestellte Web-App | Android-APK (`arm64`) mit In-App-Updates, per Sideload installierte iPhone/iPad-App oder mobiler Browser |
 
-Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobiler Zugriff](mobile.md). Das Verbinden von einem anderen Gerät macht dessen Dateisystem nicht zum Server-Arbeitsbereich.
+Einzelheiten zu den Grenzen finden Sie unter [Webvorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [mobilem Zugriff](mobile.md). Projektpfade werden auf dem verbundenen Host aufgelöst.
 
 ## Zuständigkeit für den Zustand verstehen {#state-and-scope}
 

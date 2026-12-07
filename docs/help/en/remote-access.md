@@ -17,7 +17,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Check **Reachable addresses** and establish [certificate trust](#tls) on the other device.
+3. Check **Reachable addresses** and [set up certificate trust](#tls) for the client you plan to use.
 4. On the host, choose **Create HTTPS pairing link** under **Remote Control → Direct HTTPS pairing** and open the link on that device. See [Pair over direct HTTPS](remote-control.md#direct-https).
 
 The switch applies to the desktop backend. For a standalone server, set `--host` at launch. To return to loopback binding, turn the switch off and restart the app, or relaunch the standalone server with `--host 127.0.0.1`. Manage tunnel access and paired devices separately in [Remote Control](remote-control.md).
@@ -82,9 +82,11 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 
 1. Include the advertised IP addresses clients use in the certificate. For example, `--tlsSANs "192.168.1.10,192.168.1.11"` adds SANs explicitly.
 2. Restart the backend to generate/recheck the certificate.
-3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store.
+3. Verify the host and CA through a trusted channel, then import **only the CA certificate** into the trust store used by each intended browser.
 
-The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Clients must trust the replacement CA. There is no continuous in-process renewal: arrange a deliberate restart before expiry in long-running deployments.
+The native apps use bundled WebPKI roots and ignore device CAs. Use the generated CA for browser pairing. For a native app, use a publicly trusted certificate matching an advertised address, or pair through [Remote Control](remote-control.md#start-and-pair).
+
+The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
 
 If a client reports a certificate warning, check the hostname, SANs, trust store and expiry. Use trusted HTTPS for remote browser access, including [microphone access](mobile.md#secure-context).
 

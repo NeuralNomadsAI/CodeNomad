@@ -31,11 +31,11 @@ L’initialisation n’est acceptée que depuis l’écoute de boucle locale de 
 
 Si l’application de bureau a lancé le serveur local sans mot de passe, l’application renouvelle la session expirée sur place. Les brouillons restent ouverts et les actions en échec ne sont pas rejouées. La déconnexion ou la révocation empêche le renouvellement.
 
-La connexion locale par mot de passe crée une session en mémoire et un cookie `codenomad_session` (ou le nom configuré). Un redémarrage du serveur invalide ces sessions. Reconnectez-vous sur place lorsqu’on vous le demande.
+La connexion locale par mot de passe crée une session en mémoire et un cookie `codenomad_session` (ou le nom configuré). Un redémarrage du serveur invalide ces sessions. Reconnectez-vous sur place lorsqu’on vous le demande. Le cookie reste valable sept jours, même si vous fermez et rouvrez le navigateur.
 
 La déconnexion révoque la session directe courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions directes de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
 
-Le HTTPS sur le LAN et le tunnel exigent un appareil appairé à son adresse. Utilisez le bouclage HTTP pour gérer les mots de passe, le contrôle à distance et ouvrir directement les SideCars. Voir les [adresses HTTPS acceptées](remote-access.md#upgrading).
+Le HTTPS sur le LAN et le tunnel exigent un appareil appairé à son adresse. Utilisez le bouclage HTTP pour gérer les mots de passe, le contrôle à distance et ouvrir directement les SideCars. Voir les [adresses HTTPS acceptées](remote-access.md#upgrading). Voir [Surfaces disponibles et indisponibles](remote-control.md#remote-surface).
 
 En cas de compromission suspectée :
 
@@ -50,7 +50,7 @@ Voir [Contrôle à distance](remote-control.md) pour son expiration distincte de
 
 Utilisez HTTPS de confiance pour l’accès distant. HTTP écoute sur `127.0.0.1` ; gardez-le local ou passez par un tunnel chiffré et authentifié.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` considère les requêtes locales comme authentifiées. Quiconque peut joindre ce port peut l’utiliser sans identifiant. Les deux accès HTTPS exigent toujours un appairage.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` considère les requêtes locales comme authentifiées. Quiconque peut joindre ce port peut l’utiliser sans identifiant. Les deux accès HTTPS exigent toujours un appairage. Voir [Matrice des adresses d’écoute](remote-access.md#binding-matrix).
 
 **`CODENOMAD_SKIP_AUTH=false` maintient l’authentification activée, sauf si `--dangerously-skip-auth` est passé.** `1`, `true`, `yes` ou `on` activent le contournement de l’authentification, sans tenir compte de la casse ni des espaces autour ; `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie le laissent désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI. L’option prévaut sur une valeur valide de désactivation ; voir la [référence CLI](server.md#cli-reference).
 

@@ -25,13 +25,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-桌面应用（`codenomad-rune`）使用 `wgpu`（Vulkan/OpenGL）在 GPU 上渲染界面。如果在没有可用 Vulkan 驱动的 Linux 主机上窗口无法打开或显示空白，请安装 Vulkan/Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`），或在从终端启动时强制指定备用后端：
+若 Linux 窗口无法打开或显示空白，请检查显卡驱动。Debian 或 Ubuntu 上可按需安装 Vulkan 加载器和 Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`）。若要排查 GPU 启动问题，可用 Rune 的 CPU 优先设置启动：
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-在没有硬件 GPU 加速的无头或虚拟化系统上，可将 OpenGL 与 Mesa 软件渲染结合使用（`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`）。如果本地 `codenomad-rs` 后端无法随 `codenomad-rune` 一起启动，请从终端运行 AppImage 以查看启动错误，并确认二进制文件与系统的架构和 glibc 版本匹配。
+符合条件的不透明窗口会使用 CPU 渲染，直到某帧需要 GPU 专属功能。透明窗口仍可能使用 GPU。若本地 `codenomad-rs` 无法启动，请在终端运行 AppImage，查看错误并检查系统架构及 glibc 版本。
 
 ## Git 与工作区可用性 {#git-and-workspaces}
 

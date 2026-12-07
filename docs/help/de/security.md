@@ -31,11 +31,11 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, erneuert die App eine abgelaufene Sitzung direkt. Entwürfe bleiben geöffnet und fehlgeschlagene Aktionen werden nicht wiederholt. Abmelden oder Widerrufen verhindert die Erneuerung.
 
-Die lokale Kennwortanmeldung erstellt eine Sitzung im Arbeitsspeicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen). Ein Serverneustart macht diese Sitzungen ungültig. Melden Sie sich bei Aufforderung an Ort und Stelle neu an.
+Die lokale Kennwortanmeldung erstellt eine Sitzung im Arbeitsspeicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen). Ein Serverneustart macht diese Sitzungen ungültig. Melden Sie sich bei Aufforderung an Ort und Stelle neu an. Das Cookie gilt sieben Tage lang und bleibt bei einem Browserneustart erhalten.
 
 Abmelden widerruft die aktuelle direkte Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle direkten Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
 
-LAN-HTTPS und der Tunnel erfordern ein an die Adresse gekoppeltes Gerät. Nutzen Sie Loopback-HTTP für Kennwörter, Fernsteuerungsverwaltung und direkte SideCar-Inhalte. Siehe [akzeptierte HTTPS-Adressen](remote-access.md#upgrading).
+LAN-HTTPS und der Tunnel erfordern ein an die Adresse gekoppeltes Gerät. Nutzen Sie Loopback-HTTP für Kennwörter, Fernsteuerungsverwaltung und direkte SideCar-Inhalte. Siehe [akzeptierte HTTPS-Adressen](remote-access.md#upgrading). Siehe [Verfügbare und nicht verfügbare Oberflächen](remote-control.md#remote-surface).
 
 Bei Kompromittierungsverdacht:
 
@@ -50,7 +50,7 @@ Die separate 30-Tage-Inaktivitätsgrenze und Fünf-Minuten-Kopplungslinks erläu
 
 Verwenden Sie vertrauenswürdiges HTTPS für Fernzugriff. HTTP bindet an `127.0.0.1`; halten Sie es lokal oder nutzen Sie einen authentifizierten verschlüsselten Tunnel.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` behandelt lokale Anfragen als authentifiziert. Wer den Port erreicht, erhält ohne Zugangsdaten Zugriff. Beide HTTPS-Wege erfordern weiterhin eine Kopplung.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` behandelt lokale Anfragen als authentifiziert. Wer den Port erreicht, erhält ohne Zugangsdaten Zugriff. Beide HTTPS-Wege erfordern weiterhin eine Kopplung. Siehe [Listener-Bindungsmatrix](remote-access.md#binding-matrix).
 
 **`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
 

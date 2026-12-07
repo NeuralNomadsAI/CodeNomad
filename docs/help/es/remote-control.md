@@ -33,7 +33,7 @@ Empareja el dispositivo en una dirección HTTPS anunciada fuera del bucle local.
 
 El enlace dura cinco minutos, se usa una vez y sustituye al enlace sin usar. Se limitan los intentos fallidos repetidos.
 
-El dispositivo usa la dirección HTTPS que figura bajo su nombre en **Dispositivos emparejados**, de forma independiente del túnel. Vuelve a emparejarlo si se revoca o caduca el acceso, o si cambia la dirección.
+El dispositivo usa la dirección HTTPS que figura bajo su nombre en **Dispositivos emparejados**, de forma independiente del túnel. Vuelve a emparejarlo si se revoca o caduca el acceso, o si cambia la dirección. Consulta [Superficies disponibles y no disponibles](#remote-surface).
 
 ## Gestionar dispositivos emparejados {#paired-devices}
 
@@ -74,7 +74,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Superficie | Mediante Control remoto |
 | --- | --- |
 | Interfaz autenticada normal, espacios de trabajo, conversaciones y SSE | Disponible para un dispositivo emparejado. |
-| Inicio y cierre de sesión | Empareja el dispositivo para entrar. Salir en el navegador borra su credencial; usa **Revocar** en el host para retirar el dispositivo. |
+| Acceso del dispositivo | Empareja para conectarte. Usa **Revocar** en el host para retirar el acceso. Borra los datos del sitio en este navegador para quitar su credencial local. Las contraseñas y el token inicial usan HTTP de bucle local. |
 | Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
 | Servidores guardados y retransmisión | Los navegadores emparejados pueden usar y gestionar [servidores guardados](remote-access.md#saved-servers) si el host lo permite. |
 | Contenido y WebSockets de SideCars | Usa HTTP de bucle local. Si se admite, un SideCar guardado se abre como [vista previa web](browser-sidecars.md#register-sidecar). |

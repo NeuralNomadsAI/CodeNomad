@@ -22,6 +22,8 @@ Los agentes pueden consultar todas las Misiones del proyecto, incluidas las tuya
 
 También pueden diagnosticar la programación, preparar sus ajustes conservando un OFF explícito y reanudar una edición parcial confirmada con la solicitud original.
 
+En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemente, interrumpir de inmediato, detener, editar, eliminar, recuperar la coordinación tras un fallo y pedir un informe pendiente o una actualización. Esto incluye las Missions que usted creó, con las mismas comprobaciones de admisión y revisión del panel. La eliminación sigue su preferencia para las sesiones administradas salvo indicación expresa. Las acciones y limpiezas sin confirmar conservan su identidad original; los agentes leen el estado guardado antes de continuar explícitamente una acción parcial confirmada.
+
 **Configuración** carga opcionalmente objetivo, notas, guion, perfiles y sesiones guardados. Su nombre proporciona el título editable. Revisa los campos.
 
 Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles y las sesiones predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
@@ -32,9 +34,9 @@ Para sustituir una configuración guardada, usa su nombre y elige **Reemplazar**
 
 ### Objetivo, Título y Notas {#mission-instructions}
 
-En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemente, interrumpir de inmediato, detener, editar, eliminar, recuperar la coordinación tras un fallo y pedir un informe pendiente o una actualización. Esto incluye las Missions que usted creó, con las mismas comprobaciones de admisión y revisión del panel. La eliminación sigue su preferencia para las sesiones administradas salvo indicación expresa. Las acciones y limpiezas sin confirmar conservan su identidad original; los agentes leen el estado guardado antes de continuar explícitamente una acción parcial confirmada.
-
-**Objetivo** describe el resultado y cómo comprobarlo. **Título** nombra la entrada; inicialmente sigue la primera frase del objetivo, hasta 60 caracteres, y es editable. **Notas** aporta contexto, restricciones o instrucciones adicionales opcionales para los agentes.
+- **Objetivo**: El resultado que buscas y cómo comprobarlo.
+- **Título**: Nombre en el árbol. En una misión vacía, se toma de la primera frase del objetivo, hasta 60 caracteres; puedes editarlo.
+- **Notas**: Contexto, restricciones o instrucciones adicionales opcionales para los agentes.
 
 ### Opciones y guion {#playbooks}
 
@@ -90,7 +92,8 @@ Las comprobaciones usan `gh`, `glab` o `tea` en el host OpenCode, incluso con Co
 
 Los eventos siguen commits locales o archivos explícitos del proyecto. Elige la fuente dentro del criterio. La búsqueda ignora mayúsculas y minúsculas, también en letras acentuadas. Durante una búsqueda, usa **Cargar más fuentes** en el selector para continuar, aunque la página ya tenga coincidencias. Cambiar el tipo de criterio borra su fuente.
 
-**o** une horarios vecinos o eventos vecinos. **si** convierte eventos después de horarios en condiciones: alguno debe haber cambiado desde la última pasada exitosa.
+- **o**: Combina horarios adyacentes o eventos adyacentes.
+- **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde la última ejecución correcta.
 
 Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la referencia; el éxito la avanza y el fallo la conserva. Las pasadas no se solapan.
 
@@ -118,11 +121,22 @@ Más entradas y tareas se cargan automáticamente al acercarse al final. Si fall
 
 ### Colores y estados {#status-colours}
 
-La bandera muestra la Misión y el chevrón la atención de sus tareas; las recurrentes usan repetición. Rojo pide respuesta y amarillo indica trabajo observado. Un símbolo de pausa naranja indica pausa: nada continúa ni se lanza hasta que la reanude; un triángulo de advertencia naranja, interrupción. Verde indica una Misión, tarea o ejecución correcta pendiente de revisión.
+La bandera muestra el estado de la misión; el chevrón indica si sus tareas requieren atención. Las entradas recurrentes tienen un icono de repetición.
 
-Un reloj de arena en el color de acento significa **Esperando ejecución programada**: la próxima activación está confirmada. El acento sigue la paleta. El icono de acento solo indica preparación o una tarea sin iniciar. Los resultados revisados y las programaciones detenidas son neutros; consulta el texto de estado.
+| Color y forma | Significado |
+| --- | --- |
+| Rojo | Una pregunta o permiso necesita tu respuesta. Selecciona la misión o tarea para abrir el panel de solicitudes. |
+| Amarillo | Se ha observado trabajo nativo en curso. |
+| Símbolo de pausa naranja | En pausa hasta que reanudes. |
+| Triángulo de advertencia naranja | Interrumpido, con una acción para continuar. |
+| Verde | Una misión, tarea o ejecución programada correcta está pendiente de revisión en esta ventana. |
+| Reloj de arena de acento | **Esperando ejecución programada**: la próxima activación está confirmada. El color sigue la paleta. |
+| Solo el icono de acento | Misión preparada o tarea sin iniciar. |
+| Neutro | Resultado revisado o programación detenida. Consulta el texto de estado. |
 
-Seleccionar o pulsar/barrer iconos verdes confirma resultados; el menú del chevrón ofrece **Marcar como leído**. Para **Ejecución correcta por revisar**, selecciona explícitamente la fila recurrente en la ventana activa o usa **Marcar como leído**. El icono vuelve a espera si la programación sigue activa; en caso contrario, a neutro. Los resultados nuevos que llegan a una fila ya seleccionada permanecen sin leer. Las tareas retiradas conservan historial.
+Seleccionar o pulsar/barrer iconos verdes confirma resultados; el menú del chevrón ofrece **Marcar como leído**. Para **Ejecución correcta por revisar**, selecciona explícitamente la fila recurrente en la ventana activa o usa **Marcar como leído**. El icono vuelve a espera si la programación sigue activa; en caso contrario, a neutro. Los resultados nuevos que llegan a una fila ya seleccionada permanecen sin leer.
+
+Las tareas retiradas conservan historial.
 
 ### Preguntas y decisiones {#questions}
 

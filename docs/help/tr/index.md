@@ -8,7 +8,7 @@ Birçok ajan, proje, uzun konuşma ve Git çalışma ağacını yöneten gelişt
 
 ## Uzun işleri Görevlere devredin {#missions}
 
-Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md).
+Sonucu açıklayın. Koordinatör görevleri planlar, OpenCode konuşmalarına devreder ve sonuçları bildirir. Bir kez, zamanlamayla veya olayla başlatın. Görev varsayılan olarak duraklatılmış oluşturulur; oluşturulduktan sonra çalışması için **Otomatik başlat** seçeneğini açın. Bkz. [Görevler](missions.md). Bkz. [İş akışı rehberleri](playbooks.md).
 
 ## Telefonunuzdan çalışmaya devam edin {#phone-access}
 
@@ -47,7 +47,7 @@ codenomad-rs serve --generate-token
 | Kimlik doğrulama | Yönetilen yerel oturum veya parola | Döngüsel HTTP’de parola veya ilk kurulum belirteci; HTTPS’de eşleştirme | Eşleştirme bağlantısı; Android QR kodunu da tarar |
 | Kurulum ve güncellemeler | İmzalı uygulama içi güncellemeleri olan yerel uygulama | `codenomad-rs` tarafından sunulan web uygulaması | Uygulama içi güncellemeli Android `arm64` APK, elle yüklenen iPhone/iPad uygulaması veya mobil tarayıcı |
 
-Kesin sınırlar için bkz. [tarayıcı önizlemeleri ve SideCars](browser-sidecars.md), [Uzaktan Kontrol](remote-control.md) ve [Mobil erişim](mobile.md). Başka bir cihazdan bağlanmak, o cihazın dosya sistemini sunucu çalışma alanına dönüştürmez.
+Sınırlar için [web önizlemeleri ve SideCar’lar](browser-sidecars.md), [Uzaktan Denetim](remote-control.md) ve [mobil erişim](mobile.md) konularına bakın. Proje yolları bağlı ana makinede çözümlenir.
 
 ## Durumun kime ait olduğunu bilin {#state-and-scope}
 

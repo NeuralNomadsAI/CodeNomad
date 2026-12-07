@@ -24,7 +24,7 @@ Los servidores guardados están disponibles en **Explorar** en una pestaña vac�
 
 1. En el anfitrión, abre **Configuración → Acceso remoto → Control remoto** y elige **Iniciar control remoto**.
 2. En la aplicación de Android, toca el botón del escáner QR junto a **Dirección o enlace del servidor** para escanear el código QR de emparejamiento. En un navegador móvil, escanea el QR con tu dispositivo y abre el enlace en el navegador que quieras seguir usando.
-3. En tu red, configura el [acceso directo](remote-access.md) y abre en el dispositivo un [enlace de emparejamiento HTTPS directo](remote-control.md#direct-https).
+3. En tu red, configura el [acceso directo](remote-access.md) y usa un [enlace de emparejamiento HTTPS directo](remote-control.md#direct-https). Con una CA local generada, empareja en un navegador que confíe en ella. Para la aplicación nativa, usa un certificado para la dirección anunciada que encadene a una raíz de confianza integrada, o empareja a través del túnel.
 
 HTTPS directo requiere una dirección accesible y un certificado de confianza. Tras emparejar, abre el servidor guardado o la misma dirección HTTPS para reutilizar la credencial guardada. Si falta o caducó, [empareja de nuevo](remote-control.md#re-pair).
 

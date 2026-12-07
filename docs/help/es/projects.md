@@ -48,7 +48,7 @@ Al duplicar una pestaña del navegador, se abren conexiones de proyecto propias.
 
 ## Restaurar pestañas remotas {#restore-remote-tabs}
 
-Al recargar con la restauración activada, las pestañas remotas conservan su orden, selección y borradores. Un servidor no disponible deja una pestaña en espera: elige **Reintentar** cuando vuelva, o **Conectar** con su usuario/contraseña o un enlace en **Nuevo enlace de emparejamiento**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
+Con la restauración activada, se mantienen el orden, la selección y los borradores de las pestañas remotas al recargar. Pulsa **Reintentar** cuando vuelva el servidor. Para volver a emparejar por HTTPS o por el túnel, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Usa nombre de usuario y contraseña solo en HTTP de bucle local. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
 
 **Reintentar** vuelve a conectar el proyecto en el servidor guardado y recrea su conexión si hace falta.
 

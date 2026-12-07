@@ -17,8 +17,8 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 1. Ana makinenin ayarlarında **Uzak Erişim** bölümünü açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** bölümünü genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın, **Onayla** düğmesini seçin, profilin tüm pencerelerini kapatıp CodeNomad’ı yeniden açın.
-3. **Erişilebilir adresler** listesini kontrol edin ve diğer cihazda [sertifika güvenini](#tls) kurun.
-4. Ana makinede **Uzaktan Kontrol → Doğrudan HTTPS eşleştirme** altında **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin ve bağlantıyı o cihazda açın.
+3. **Erişilebilir adresler** listesini kontrol edin ve kullanacağınız istemci için [sertifika güvenini](#tls) ayarlayın.
+4. Ana makinede **Uzaktan Kontrol → Doğrudan HTTPS eşleştirme** altında **HTTPS eşleştirme bağlantısı oluştur** seçeneğini seçin ve bağlantıyı o cihazda açın. Bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
 Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--host` ayarlayın. Döngüye dönmek için anahtarı kapatıp yeniden başlatın veya `--host 127.0.0.1` kullanın.
 
@@ -35,7 +35,7 @@ Bu anahtar masaüstü sunucusu içindir. Bağımsız sunucuyu başlatırken `--h
 
 `0.0.0.0` tüm IPv4 arayüzlerini dinler; `::` IPv6’yı ve işletim sistemi çift yığını destekliyorsa IPv4’ü de dinler. Gösterilen erişilebilir adresi kullanın.
 
-Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
+Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md#bootstrap) aracılığıyla bir parola ayarlayın ve ardından şunu çalıştırın:
 
 ```sh
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
@@ -57,7 +57,7 @@ Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeN
 
 Bağlantı noktası dahil, sunucunun gösterdiği HTTPS adresini kullanın. Sunucu adresleri dinleyicinin bağlandığı arayüzlerden belirler. Sertifikaya ad eklemek tek başına eşleştirme adresi oluşturmaz. Tarayıcı yazmaları eşleşen kaynaktan gelmelidir.
 
-Parolalar, ilk kurulum belirteci, uzaktan denetim yönetimi ve doğrudan [SideCar](browser-sidecars.md#register-sidecar) içeriği için döngüsel HTTP kullanın.
+Parolalar, ilk kurulum belirteci, uzaktan denetim yönetimi ve doğrudan [SideCar](browser-sidecars.md#register-sidecar) içeriği için döngüsel HTTP kullanın. Bkz. [Mevcut ve mevcut olmayan yüzeyler](remote-control.md#remote-surface).
 
 ## Güvenilir TLS'yi yapılandırın {#tls}
 
@@ -82,9 +82,11 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 
 1. Gösterilen IP adreslerini sertifikaya ekleyin; örneğin `--tlsSANs "192.168.1.10,192.168.1.11"`.
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
-3. Ana makineyi ve CA’yı güvenilir bir kanaldan doğrulayın, istemcinin güven deposuna yalnızca CA sertifikasını alın.
+3. Ana makineyi ve CA’yı güvenilir bir kanaldan doğrulayın. Kullanacağınız her tarayıcının güven deposuna **yalnızca CA sertifikasını** alın.
 
-Oluşturulan sunucu sertifikası 30 gün geçerlidir. Başlangıçta, bitimine üç gün veya daha az kaldığında, gerekli SANs eksikse, sertifika kontrolleri başarısızsa veya özel anahtar dosyası yoksa yenilenir. Oluşturulan CA 365 gün geçerlidir; süresi dolunca, sertifika kontrolleri başarısızsa veya özel anahtarı yoksa değiştirilir; değiştirilmesi sunucu sertifikasını da yeniden üretir. İstemciler yeni CA'ya güvenmelidir. Süreç içinde sürekli yenileme yoktur: uzun süre çalışan kurulumlarda süre dolmadan bilinçli yeniden başlatma planlayın.
+Yerel uygulamalar yerleşik WebPKI köklerini kullanır ve cihaz CA’larını yok sayar. Oluşturulan CA ile tarayıcıda eşleştirin. Yerel uygulamada duyurulan adresle eşleşen genel olarak güvenilir bir sertifika kullanın veya [Uzaktan Denetim](remote-control.md#start-and-pair) üzerinden eşleştirin.
+
+Oluşturulan sunucu sertifikası 30 gün geçerlidir. Sona ermesine üç gün kalmışsa, SAN veya anahtar eksikse ya da denetim başarısızsa açılışta yenilenir. CA 365 gün geçerlidir; süresi dolarsa, denetim başarısızsa veya anahtarı yoksa açılışta değiştirilir ve sunucu sertifikası yeniden çıkarılır. Tarayıcıların yeni CA’ya güvenmesi gerekir. Süre dolmadan yeniden başlatmayı planlayın.
 
 Sertifika uyarısında ana makine adını, SAN’ları, güven deposunu ve süreyi denetleyin. Uzak tarayıcı erişimi ve [mikrofon](mobile.md#secure-context) için güvenilir HTTPS kullanın.
 

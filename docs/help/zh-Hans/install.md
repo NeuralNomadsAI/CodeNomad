@@ -13,7 +13,7 @@
 | Windows | 安装程序（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 或更高版本；内嵌预览使用 WebView2。 |
 | macOS | 压缩包（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon (`arm64`)、Intel (`x64`) | 解压得到 `CodeNomad Rune.app`；内嵌预览使用 WKWebView（macOS 14+ 支持按配置文件隔离存储）。 |
 | Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | 在 Ubuntu 22.04（`x64`，glibc 2.35+）和 Ubuntu 24.04（`arm64`，glibc 2.39+）上构建；需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1 以支持内嵌预览。 |
-| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动访问](mobile.md)）。 |
+| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动访问](mobile.md#android-app)）。 |
 | iPhone、iPad | 未签名应用(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动访问](mobile.md#ios-app))。 |
 
 桌面发行版捆绑了原生桌面应用、原生 `codenomad-rs` 后端和 WebAssembly 浏览器包，因此运行它们无需安装 Node.js 或 npm。不附带 Git。Windows、macOS 和 Linux 桌面端均支持智能体原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎限制；参阅[浏览器预览](browser-sidecars.md#signins-automation)。

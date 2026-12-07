@@ -22,6 +22,8 @@ Ajanlar, projeye ait her konuşmadan sizin oluşturduklarınız dahil tüm Göre
 
 Ajanlar ayrıca zamanlamayı tanılayabilir, açık OFF durumunu koruyarak ayarları hazırlayabilir ve doğrulanmış kısmi düzenlemeyi özgün istekle sürdürebilir.
 
+Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımdan sonra duraklatabilir, hemen kesebilir, durdurabilir, düzenleyebilir, silebilir, hata sonrası koordinasyonu sürdürebilir ve eksik rapor veya güncelleme isteyebilir. Sizin oluşturduğunuz Missions da panelle aynı kabul ve revizyon kontrollerine tabidir. Açıkça başka bir seçenek belirtilmedikçe silme işlemi, yönetilen oturumları silme tercihinizi kullanır. Onaylanmamış kontroller ve temizlik özgün kimliklerini korur; ajanlar, doğrulanmış kısmi bir işlemi açıkça sürdürmeden önce kayıtlı durumu okur.
+
 **Yapılandırma**, kayıtlı hedefi, notları, rehberi, profilleri ve görev oturumlarını yükler; adı düzenlenebilir başlık olur. Alanları kontrol edin.
 
 Ajanlar yapılandırmaları okuyabilir, kaydedebilir, değiştirebilir veya yeniden adlandırabilir, kaldırabilir ve onarabilir; mevcut bir Görevin talimatlarını da kaydedebilir. Ayrıca genel veya rehbere özel profil ve görev oturumu varsayılanlarını değiştirebilir, devralmayı geri getirebilir, geçersiz tercihleri sıfırlayabilir ve görev konuşmalarını silme tercihini değiştirebilir. Kitaplık ve bu tercihler CodeNomad profilinin tüm projelerinde geçerlidir. Projenin alt ajan derinliği, boş yapılandırma bloğunun onarımı dahil 1–10 veya **Devral** seçeneğini destekler. Her değişiklik son okunan değeri denetler ve sonradan yapılan insan düzenlemelerini korur.
@@ -32,9 +34,9 @@ Kayıtlı bir yapılandırmayı değiştirmek için adını kullanıp **Değişt
 
 ### Hedef, Başlık ve Notlar {#mission-instructions}
 
-Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımdan sonra duraklatabilir, hemen kesebilir, durdurabilir, düzenleyebilir, silebilir, hata sonrası koordinasyonu sürdürebilir ve eksik rapor veya güncelleme isteyebilir. Sizin oluşturduğunuz Missions da panelle aynı kabul ve revizyon kontrollerine tabidir. Açıkça başka bir seçenek belirtilmedikçe silme işlemi, yönetilen oturumları silme tercihinizi kullanır. Onaylanmamış kontroller ve temizlik özgün kimliklerini korur; ajanlar, doğrulanmış kısmi bir işlemi açıkça sürdürmeden önce kayıtlı durumu okur.
-
-**Hedef**, istenen sonucu ve doğrulamasını anlatır. **Başlık**, ağaçtaki addır; boş görevde hedefin ilk cümlesinden en çok 60 karakter alır ve değiştirilebilir. **Notlar**, ajanlara iletilen isteğe bağlı bağlam, kısıtlar veya ek talimatlardır.
+- **Hedef**: İstenen sonuç ve nasıl doğrulanacağı.
+- **Başlık**: Ağaçta görünen ad. Boş bir görevde hedefin ilk cümlesinden en çok 60 karakter alınır; değiştirilebilir.
+- **Notlar**: Ajanlar için isteğe bağlı bağlam, kısıtlar veya ek talimatlar.
 
 ### Seçenekler ve rehber {#playbooks}
 
@@ -90,7 +92,8 @@ Kontroller OpenCode makinesindeki `gh`, `glab` veya `tea` kullanır, CodeNomad k
 
 Olaylar; yerel commitleri veya açık proje dosyalarını izler. Kaynağı ilgili ölçütün içinde seçin. Arama, aksanlı harfler dâhil büyük ve küçük harfleri ayırt etmez. Arama sırasında sayfada eşleşme olsa bile seçicide **Daha fazla kaynak yükle** ile devam edin. Ölçüt türünü değiştirmek kaynağını temizler.
 
-**veya**, bitişik zamanları veya olayları birleştirir. **eğer**, zamanlardan sonraki olayları koşul yapar: son başarılı geçişten beri biri değişmiş olmalıdır.
+- **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
+- **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, son başarılı geçişten beri bu olaylardan biri değişmiş olmalıdır.
 
 Baştaki tetikleyiciler 15 dakikada bir kontrol edilir. İlk Başlat referansı kurar; başarı ilerletir, başarısızlık korur. Geçişler çakışmaz.
 
@@ -118,11 +121,22 @@ Liste sonuna yaklaşınca yeni kayıtlar ve işler otomatik yüklenir. İşler y
 
 ### Renkler ve durumlar {#status-colours}
 
-Bayrak Görevin durumunu, şevron işlerinin dikkat durumunu gösterir; tekrarlanan kayıtta tekrar simgesi vardır. Kırmızı yanıt bekler, sarı gözlenen çalışmayı gösterir. Turuncu duraklatma simgesi duraklamayı belirtir: siz sürdürene kadar hiçbir şey devam etmez veya başlamaz; turuncu uyarı üçgeni kesintiyi belirtir. Yeşil, incelenmeyi bekleyen bir Görevi, işi veya başarılı çalıştırmayı gösterir.
+Bayrak görevin durumunu, şevron işlerin dikkat durumunu gösterir. Yinelenen kayıtta tekrar simgesi bulunur.
 
-Vurgu renkli kum saati **Zamanlanmış çalıştırma bekleniyor** demektir: sonraki uyanma doğrulanmıştır. Vurgu rengi palete bağlıdır. Vurgu renkli olağan simge hazırlığı veya başlamamış işi belirtir. İncelenmiş tamamlanmalar ve durdurulmuş zamanlamalar nötrdür; durum metnini okuyun.
+| Renk ve şekil | Anlamı |
+| --- | --- |
+| Kırmızı | Bir soru veya izin isteği yanıtınızı bekliyor. İstek panelini açmak için ilgili görevi veya işi seçin. |
+| Sarı | OpenCode’da çalışmanın sürdüğü gözlendi. |
+| Turuncu duraklatma simgesi | Siz sürdürünceye kadar duraklatıldı. |
+| Turuncu uyarı üçgeni | Kesintiye uğradı; devam etme eylemi kullanılabilir. |
+| Yeşil | Bir görev, iş veya başarılı zamanlanmış çalıştırma bu pencerede incelenmeyi bekliyor. |
+| Vurgu renkli kum saati | **Zamanlanmış çalıştırma bekleniyor**: sonraki uyandırma doğrulandı. Renk palete bağlıdır. |
+| Yalnız vurgu renkli simge | Hazır görev veya henüz başlamamış iş. |
+| Nötr | Tamamlanan çalışma incelendi veya zamanlama durdu. Durum metnini okuyun. |
 
-Seçim veya yeşil iş simgesine tıklama/süpürme sonuçları onaylar; şevron menüsünde **Okundu olarak işaretle** bulunur. **İncelenecek başarılı çalıştırma** için etkin pencerede tekrarlanan satırı açıkça seçin veya **Okundu olarak işaretle** kullanın. Zamanlama etkinse simge beklemeye, aksi durumda nötre döner. Zaten seçili satıra gelen yeni sonuçlar okunmamış kalır. Geri çekilen işin geçmişi tutulur.
+Seçim veya yeşil iş simgesine tıklama/süpürme sonuçları onaylar; şevron menüsünde **Okundu olarak işaretle** bulunur. **İncelenecek başarılı çalıştırma** için etkin pencerede tekrarlanan satırı açıkça seçin veya **Okundu olarak işaretle** kullanın. Zamanlama etkinse simge beklemeye, aksi durumda nötre döner. Zaten seçili satıra gelen yeni sonuçlar okunmamış kalır.
+
+Geri çekilen işin geçmişi tutulur.
 
 ### Sorular ve kararlar {#questions}
 

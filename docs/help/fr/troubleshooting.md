@@ -25,13 +25,13 @@ Si l’AppImage ne peut pas être montée faute de FUSE, utilisez le mode extrac
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-L’application de bureau (`codenomad-rune`) affiche son interface sur le GPU avec `wgpu` (Vulkan/OpenGL). Si la fenêtre ne s’ouvre pas ou reste vide sur un hôte Linux sans pilotes Vulkan fonctionnels, installez les pilotes Vulkan/Mesa (`libvulkan1`, `mesa-vulkan-drivers`) ou forcez un backend de repli lors du lancement depuis un terminal :
+Si la fenêtre Linux ne s’ouvre pas ou reste vide, vérifiez les pilotes graphiques. Sous Debian ou Ubuntu, installez le chargeur Vulkan et les pilotes Mesa adaptés (`libvulkan1`, `mesa-vulkan-drivers`). Pour diagnostiquer le démarrage du GPU, lancez Rune en mode CPU prioritaire :
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-Sur les systèmes sans écran ou virtualisés sans accélération GPU matérielle, vous pouvez combiner OpenGL avec le rendu logiciel Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Si le backend local `codenomad-rs` ne démarre pas en même temps que `codenomad-rune`, lancez l’AppImage depuis un terminal pour lire les erreurs de démarrage et vérifiez que le binaire correspond à l’architecture et à la version glibc de votre système.
+Les fenêtres opaques compatibles restent sur le rendu CPU jusqu’à ce qu’une image exige une fonction GPU. Les fenêtres transparentes peuvent encore utiliser le GPU. Si le serveur local `codenomad-rs` ne démarre pas, lancez l’AppImage dans un terminal pour lire les erreurs et vérifier l’architecture et la version de glibc.
 
 ## Git et disponibilité des espaces de travail {#git-and-workspaces}
 

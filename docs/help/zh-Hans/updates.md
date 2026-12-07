@@ -8,7 +8,7 @@
 
 通道只改变提供的版本。桌面数据配置文件、草稿、窗口、OpenCode 会话和服务配置保持不变。未显式选择时，`-alpha` 构建默认使用 Alpha 通道，`-dev` 构建默认使用预览版通道，其他构建默认使用稳定版通道。
 
-稳定版通道选择附带 `latest-rune.json` 的最新正式版本。预览版和 Alpha 通道按发布顺序选择，因为预发布构建可能共用同一个基础版本号；系统会拒绝降级。预发布包用于测试；重启前请检查发行说明并保护重要草稿。
+稳定渠道选择带 `latest-rune.json` 的最新正式版本，并拒绝更低的语义版本。预览和 Alpha 渠道在有发布时间时按发布时间排序，即使版本号较低，只要发布得更晚，也可能被推荐。重启前请查看发布说明并保存重要草稿。
 
 ## 更新桌面或 Android 安装 {#desktop-update}
 
@@ -42,7 +42,7 @@
 
 ## 单独维护 OpenCode {#opencode-separate}
 
-更新 CodeNomad 不等于更新所选 OpenCode CLI。更新该 CLI 不等于重启运行中的共享守护进程。重新加载原生配置又是独立的显式操作，对已加载 Location 和请求有自身影响。
+更新 CodeNomad、更新 OpenCode CLI、重启共享服务和重新加载原生配置是独立的操作。重新加载配置会影响已加载的位置及请求。
 
 桌面构建捆绑了 `codenomad-rune`、原生 `codenomad-rs` 后端和 WebAssembly 界面包；不附带也不需要内置 Node.js 或 npm 运行时。系统工具、平台 WebView（WebView2、WKWebView 或 WebKitGTK）和 OpenCode 服务各自独立管理。
 
