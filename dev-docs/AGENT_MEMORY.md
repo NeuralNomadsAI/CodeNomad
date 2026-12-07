@@ -8,9 +8,9 @@ The revision is SHA-256 over all fields. Human review includes `flagged` and, fo
 
 ## Project identity
 
-`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: the host is lowercased, credentials are discarded, explicit ports and path case are retained, and segments are decoded and re-encoded as UTF-8. Invalid or absent remote URLs fall back to the canonical shared repository root (the parent of `.git`, or the Git common directory for other layouts). A verified non-Git folder uses its canonical path; other discovery failures remain errors. Git runs on the backend host with inherited `GIT_*` redirections cleared. Windows local identities are case-folded.
+`packages/server-rs/src/memory/identity.rs` starts with the server-authorized directory. It selects `origin`, otherwise the lexically first Git remote. Network remotes (HTTP(S), SSH, Git and SCP-style) normalize to `authority/repository-path`: lowercase the host, discard credentials and URL query/fragment, strip the terminal `.git`, preserve explicit ports and path case, and decode and re-encode path segments as UTF-8. Equivalent HTTPS and SSH/SCP addresses without an explicit port share an identity. Invalid or absent remote URLs fall back to the canonical shared repository root (the parent of `.git`, or the Git common directory for other layouts). A verified non-Git folder uses its canonical path; other discovery failures remain errors. Git runs on the backend host with inherited `GIT_*` redirections cleared. Windows local identities are case-folded.
 
-The namespace is SHA-256 of `remote:<normalized-remote>` or `local:<canonical-path>`. Linked worktrees share it, and clones with the same normalized network remote share it. The namespace exposes neither credentials nor local path. Re-resolve on authoritative operations so moves and remote changes take effect.
+The resolver returns only the SHA-256 of `remote:<normalized-remote>` or `local:<canonical-path>` as the namespace. Linked worktrees share it, and clones with the same normalized network remote share it. Re-resolve on authoritative operations so moves and remote changes take effect.
 
 ## Local storage and Git transactions
 
@@ -26,7 +26,7 @@ The repository lock covers recovery, the fresh scope read and the write decision
 
 `packages/server-rs/src/memory/rules.rs` resolves duplicates under the repository lock. Exact titles after NFKC, lowercase and whitespace normalization win. Otherwise distinct significant words compare by Jaccard similarity (at least four words on each side, threshold 0.75); closest wins, ties by ID. `packages/server-rs/src/memory/text.rs` applies Unicode word boundaries and ten locales' stopwords; a comparison requiring unsupported word segmentation returns `invalid`. A save replaces at most one entry and keeps its ID and creation time. An explicit edit whose duplicate is a different entry conflicts. Flagged entries count toward capacity; replacements remain possible at capacity.
 
-The server recomputes injection flags from title and text, including external file edits. Flagged content stays visible in human review and is withheld from agent results and capacity titles. Treat all entries as untrusted; never discover or import another agent's memory automatically. Reference entries carry literal text, and their targets are never resolved by the memory service.
+The server recomputes injection flags from title and text, including external file edits. Flagged content stays visible in human review and is withheld from agent results and capacity titles. Treat all entries as untrusted; never discover or import another agent's memory automatically. The memory service treats reference values as literal text.
 
 ## Authorized HTTP operations
 
@@ -74,4 +74,4 @@ Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `p
 - `cargo +1.99.1 test --manifest-path packages/rune-app/Cargo.toml memory` covers Preferences state, write fencing and consultation marks.
 - `npm run build:memory --workspace @codenomad/opencode-plugins` builds the memory payload.
 - `node --import tsx --test packages/opencode-plugins/src/opencode/memory/desktop-plugin.test.ts` exercises tool registration, native prompt hooks and stale-key cleanup.
-- `node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-cli>` uses an isolated daemon and loopback provider to verify native instruction delivery, including a child's first request and synthetic inputs.
+- `node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-cli>` uses an isolated daemon, a loopback provider and a stand-in memory hook to verify native instruction delivery on a child's first and resumed prompts. The synthetic-turn check covers the browser guide.

@@ -35,11 +35,11 @@ Native host routes below share `/api/workspaces/{id}/integrations/{integrationId
 | Route | Request | Response |
 |---|---|---|
 | `GET /hosts` | — | `{ offers }` (at most 16) |
-| `GET /binding` | `sessionID` query | `{ state: "attached", label }`, `{ state: "none" }` or `{ state: "unknown" }` |
+| `GET /binding` | `sessionID` query | `{ state: "attached", label }`, `{ state: "none" }` or `{ state: "unknown" }`; request refusals below |
 | `POST /attach` | `{ offerID, sessionID }` | `{ outcome: "attached" \| "busy" \| "gone" \| "refused" }` |
 | `POST /detach` | `{ sessionID }` | `{ outcome: "detached" \| "none" }` |
 
-`packages/server-rs/src/integrations/attachments.rs` uses one eight-second deadline per operation. Session-scoped calls recheck the exact native session and its canonical Location around RPC and metadata operations, including connection, principal and workspace ownership. Hosts and attach verify the status marker. Attach re-reads offers and requires a compatible match; detach can run after the application closes. Binding reads use exact native session lookup, validate complete authority for `attached`/`none`, and project only the state and safe label. An unconfirmed binding is `unknown`.
+`packages/server-rs/src/integrations/attachments.rs` uses one eight-second deadline per operation. Session-scoped calls recheck the exact native session and its canonical Location around RPC and metadata operations, including connection, principal and workspace ownership. Hosts and attach verify the status marker. Attach re-reads offers and requires a compatible match; detach can run after the application closes. Binding reads use exact native session lookup, validate complete authority for `attached`/`none`, and project only the state and safe label. Inconclusive reads return `unknown`; invalid, unauthenticated and forbidden requests return HTTP 400, 401 and 403 respectively. A Location ownership refusal is forbidden.
 
 Attach and detach serialize per session. Attach writes `metadata["codenomad.integrationAttachment"] = { integration, label, attachedAt }` after a successful attachment; detach removes it for `detached` or `none`. The backend reads the current metadata before replacing the native metadata object to preserve its other keys. Live plugin bindings own attachment state.
 
@@ -55,7 +55,7 @@ The route refuses WSL before catalog or installer IO, including a Linux backend 
 
 ## UI read model
 
-Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plugins_view.rs`) presents the integration name, installed version, scope switches and one application/connection state line. Native integrations have a locked Project switch. The row menu offers the reviewed documentation link and, when supported, the application install/update/reinstall action alongside ordinary plugin actions. Integration dialogs use the active backend and Location. The application confirmation captures the package version and names the OpenCode machine; navigation, reconnect and relevant invalidations revoke unsent consent.
+Rune's **Status → Plugins** (`packages/rune-app/src/shell/status_services/plugins_view.rs`) presents the integration name, installed package version, scope switches and one application/connection state line. Native integrations have a locked Project switch. The row menu offers the reviewed documentation link and, when supported, the application install/update/reinstall action alongside ordinary plugin actions. Integration dialogs use the active backend and Location. Application confirmation (`packages/rune-app/src/settings/integrations/installation.rs`) displays the integration version from its `status` RPC and names the OpenCode machine. Navigation, reconnect and relevant invalidations revoke unsent consent.
 
 **Add an integration…** opens the reviewed catalog with family, scope and catalog availability. Its install and host actions live in `packages/rune-app/src/shell/status_services/plugins/integration_actions.rs`; shared catalog UI lives in `packages/rune-app/src/settings/integrations/`. Plugin, integration and catalog events dirty the view. `packages/rune-app/src/shell/status_services/plugins.rs` reads only when visible and expanded, holds back refresh while a write is unresolved and discards results superseded by navigation or invalidation.
 
