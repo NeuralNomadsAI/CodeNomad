@@ -43,7 +43,7 @@ Uzantı verileri seçili CodeNomad yapılandırmasının yanında saklanır (`pa
 3. Yalnızca yeni sürüme güvenmeye karar verdikten sonra normal onay kutusunu kullanarak yeniden etkinleştirin.
 4. Kaldırmak için hedefi inceledikten sonra **Kaldır…** ve **Kaldırmayı onayla** öğesini kullanın.
 
-Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etkinleştirmeyi iptal eder ve panelin kaydedilmiş kendi ayarlarını temizler. Sessiz uzantı güncellemesi yok, tek bir istisna dışında: etkin bir OpenCode entegrasyonuyla gelen panel, yeni sürüm daha yeniyse, aynı entegrasyondan, yazardan ve depodan geliyorsa ve yeni bir izin istemiyorsa o entegrasyonun güncellemelerini izler; etkin kalır ve ayarlarını korur. Kaldırma işlemi, OpenCode oturumlarını veya proje dosyalarını değil, paketi, etkinleştirme ayarlarını ve kaydedilmiş panel ayarlarını siler. İstenmeyen koddan kurtulmak için önce onu devre dışı bırakın; yalnızca doğrulanmış güvenilir bir paketi yeniden yükleyin.
+Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etkinleştirmeyi iptal eder ve panelin kaydedilmiş kendi ayarlarını temizler. Sessiz uzantı güncellemesi yok, tek bir istisna dışında: etkin bir OpenCode entegrasyonuyla gelen panel, yeni sürüm daha yeniyse, aynı entegrasyondan, yazardan ve depodan geliyorsa ve yeni bir izin istemiyorsa o entegrasyonun güncellemelerini izler; etkinlik durumunu (açık veya kapalı) ve ayarlarını korur. Kaldırma işlemi, OpenCode oturumlarını veya proje dosyalarını değil, paketi, etkinleştirme ayarlarını ve kaydedilmiş panel ayarlarını siler. İstenmeyen koddan kurtulmak için önce onu devre dışı bırakın; yalnızca doğrulanmış güvenilir bir paketi yeniden yükleyin.
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
