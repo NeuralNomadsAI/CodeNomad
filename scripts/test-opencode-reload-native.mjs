@@ -5,10 +5,12 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { probeProcessIdentity } from "./native-fixture-http.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 
 const ids = ["codenomad.automation", "codenomad-session-pruning", "codenomad.memory"]
-const answer = "Original prompt completed after reload."
+const head = "Original prompt started. "
+const tail = "Original prompt completed after reload."
 const released = Promise.withResolvers()
 const setupLog = root => path.join(root, "fixture-setup.log")
 const activePlugins = async (client, location, signal) =>
@@ -37,9 +39,10 @@ await withCodenomadRs({
     }, "probe active before Rust provisions plugins", 20_000, signal)
     for (const id of ids) assert.ok(!active.includes(id), `${id} is initially absent`)
   },
-  async respond() {
+  async *respond() {
+    yield { role: "assistant", content: head }
     await released.promise
-    return { role: "assistant", content: answer }
+    yield { content: tail }
   },
 }, async ({ root, client, fetch, openWorkspace, requests, signal }) => {
   const wait = (check, label, timeout) => until(check, label, timeout, signal)
@@ -78,13 +81,22 @@ await withCodenomadRs({
       return events.some(event => event.type === "server.connected")
     }, "native event stream ready")
     await client.session.prompt({ sessionID: promptSession.id, text: "Complete one answer." })
-    await wait(() => requests.length === 1, "provider request held")
+    const text = events => events.filter(event => event.type === "session.text.delta" &&
+      event.data.sessionID === promptSession.id)
+    await wait(() => text(events).map(event => event.data.delta).join("") === head, "first delta reaches the conversation")
+    const message = text(events)[0].data.assistantMessageID
+    assert.equal(requests.length, 1)
     const form = await client.session.form.create({
       sessionID: resourceSession.id, title: "Pending Form", fields: [{ key: "answer", type: "string", required: true }],
     })
     const windows = process.platform === "win32"
+    const marker = path.join(other, "reload-shell-heartbeat")
+    const pidFile = path.join(other, "reload-shell-pid")
+    const literal = file => `'${file.replaceAll("'", "''")}'`
     const shell = (await client.shell.create({
-      location: resourceLocation, command: windows ? "Start-Sleep -Seconds 600" : "sleep 600",
+      location: resourceLocation, command: windows
+        ? `[IO.File]::WriteAllText(${literal(pidFile)}, "$PID"); while ($true) { [IO.File]::AppendAllText(${literal(marker)}, 'x'); Start-Sleep -Milliseconds 250 }`
+        : "printf '%s' \"$$\" > reload-shell-pid; while :; do printf x >> reload-shell-heartbeat; sleep 0.25; done",
     })).data
     shellArgs = { location: resourceLocation, id: shell.id }
     const pty = (await client.pty.create({
@@ -97,6 +109,15 @@ await withCodenomadRs({
     assert.ok((await client.session.form.list({ sessionID: resourceSession.id })).some(item => item.id === form.id))
     assert.equal((await client.shell.get(shellArgs)).data.status, "running")
     assert.equal((await client.pty.get(ptyArgs)).data.status, "running")
+    const beats = () => stat(marker).then(info => info.size, error => {
+      if (error.code !== "ENOENT") throw error
+      return 0
+    })
+    await wait(async () => await beats() >= 2, "the running Shell writes heartbeats")
+    const shellPid = Number(await readFile(pidFile, "utf8"))
+    assert.ok(Number.isSafeInteger(shellPid) && shellPid > 0)
+    const shellIdentity = await probeProcessIdentity(shellPid, { refresh: true })
+    assert.equal(shellIdentity.status, "ok", "the fixture Shell has a verifiable process identity")
 
     const control = await fetch("/api/opencode/service", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reload: true }),
@@ -109,13 +130,25 @@ await withCodenomadRs({
     await assert.rejects(client.session.form.reply({
       sessionID: resourceSession.id, formID: form.id, answer: { answer: "late" },
     }), { _tag: "FormNotFoundError" })
-    const resources = await Promise.allSettled([client.shell.get(shellArgs), client.pty.get(ptyArgs)])
+    const shellAfter = (async () => {
+      await delay(4_000, undefined, { signal })
+      const before = await beats()
+      await delay(1_000, undefined, { signal })
+      const after = await beats()
+      const process = await probeProcessIdentity(shellPid, { refresh: true })
+      assert.notEqual(process.status, "unknown", "the OS reports whether the original Shell is still alive")
+      return { before, after, alive: process.identity?.startId === shellIdentity.identity.startId }
+    })()
+    void shellAfter.catch(() => {})
+    await assert.rejects(client.pty.get(ptyArgs), { _tag: "PtyNotFoundError" })
     await wait(() => events.some(event => event.type === "form.cancelled" && event.data.id === form.id), "native Form cancelled")
     released.resolve()
     await client.session.wait({ sessionID: promptSession.id }, { signal: AbortSignal.timeout(25_000) })
+    await wait(() => text(events).map(event => event.data.delta).join("") === head + tail, "same stream delivers its final delta")
+    assert.ok(text(events).every(event => event.data.assistantMessageID === message))
     const history = await client.session.context({ sessionID: promptSession.id })
     assert.ok(history.some(message => message.type === "assistant" &&
-      message.content.some(part => part.type === "text" && part.text === answer)))
+      message.content.some(part => part.type === "text" && part.text === head + tail)))
     assert.ok(history.some(message => message.type === "idle" && message.outcome === "succeeded"))
     assert.equal(requests.length, 1, "the admitted model call is never replayed")
 
@@ -135,12 +168,13 @@ await withCodenomadRs({
       assert.equal(await readFile(setupLog(root), "utf8"), setups, "heartbeats preserve loaded plugin instances")
       assert.equal((await client.server.info()).pid, initial.pid)
     } finally { watcher.close() }
-    const problems = []
-    for (const [result, tag] of [[resources[0], "ShellNotFoundError"], [resources[1], "PtyNotFoundError"]]) {
-      if (result.status === "fulfilled") problems.push(`Expected ${tag}; resource is ${result.value.data.status}`)
-      else if (result.reason._tag !== tag) problems.push(`Expected ${tag}; got ${result.reason._tag ?? result.reason.message}`)
-    }
-    assert.deepEqual(problems, [])
+    const heartbeat = await shellAfter
+    const state = await client.shell.get(shellArgs).then(result => result.data.status, error => {
+      if (error._tag !== "ShellNotFoundError") throw error
+      return error._tag
+    })
+    console.log(`Shell after reload: ${state}, original process alive: ${heartbeat.alive}, heartbeat bytes at +4s and +5s: ${heartbeat.before}, ${heartbeat.after}`)
+    assert.equal(heartbeat.alive, false, "Reload left the original Shell process alive after 5 seconds")
   } finally {
     released.resolve()
     subscription.abort()

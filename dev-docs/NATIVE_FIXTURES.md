@@ -131,6 +131,25 @@ Replacement seeds the OpenCode 1.x package using npm with scripts disabled;
 `CODENOMAD_FIXTURE_NPM_CLI` selects `npm-cli.js` if it is installed separately from Node.
 
 The injected daemon supports explicit in-process configuration reload through its attested
-connection. Testing service restart requires an owned CLI lifecycle and replacement process
-attestation. The login-start cases require a disposable host account and a native scheduler;
-see [OpenCode runtime setup](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login).
+connection. The upgrade fixture uses the normal CLI lifecycle with a private home and service
+port, and attests each native client against its own daemon process.
+
+### Login-start
+
+Run only in a disposable VM, as a fresh `cn-native-fixture` account (an optional
+`-<suffix>` is allowed), with the account name in `~/.codenomad-login-fixture`.
+Start with an absent task/unit and a stopped service:
+
+```sh
+npm run test:native:login-start-windows -- <absolute-cli>
+npm run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
+npm run test:native:login-start-linux -- install <absolute-cli>
+npm run test:native:login-start-linux -- run <absolute-cli>
+```
+
+On Windows, run from the disposable account's interactive session. For WSL,
+prepare the dedicated stopped distro with the same marked default user and the
+native CLI under that user's home. On Linux, disable linger before the test and
+end the account's last login session between `install` and `run`. If interrupted
+between phases, use `cleanup` in place of `run` to remove the test unit and
+restore the service port.

@@ -27,7 +27,7 @@ await withPublishedRegistry(async registry => {
       { path: path.join(commands, commandName), source: "path" })
     assert.equal(await readTerminalVersion(), target)
     if (!windows) {
-      const profile = path.join(root, process.platform === "darwin" ? ".zprofile" : ".profile")
+      const profile = path.join(root, ".profile")
       assert.match(await readFile(profile, "utf8"), /export PATH=/)
       assert.equal(reportedVersion(await command("/bin/sh", ["-c",
         '. "$HOME/' + path.basename(profile) + '"; opencode2 --version'], root, env)), target,

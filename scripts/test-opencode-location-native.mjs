@@ -85,20 +85,19 @@ await withCodenomadRs({
   const held = list("?fresh=true")
   void held.catch(() => {})
   let cloneSession
+  const renames = id => events.filter(event => event.instanceId === workspace.id &&
+    event.type === "instance.event" && event.event.type === "session.renamed" &&
+    event.event.data.sessionID === id).map(event => event.event.data.title)
   try {
     await until(() => entered, "fresh native refresh held", 10_000, signal)
     const linkedSession = await client.session.create({ location: { directory: linked } })
     cloneSession = await client.session.create({ location: { directory: clone } })
-    const renames = id => events.filter(event => event.instanceId === workspace.id &&
-      event.type === "instance.event" && event.event.type === "session.renamed" &&
-      event.event.data.sessionID === id).map(event => event.event.data.title)
     const titles = ["linked rename 1", "linked rename 2"]
     await client.session.update({ sessionID: linkedSession.id, title: titles[0] })
     await client.session.update({ sessionID: cloneSession.id, title: "foreign clone rename" })
     await client.session.update({ sessionID: linkedSession.id, title: titles[1] })
     await until(() => renames(linkedSession.id).length >= 2, "ordered renames during held discovery", 15_000, signal)
     assert.deepEqual(renames(linkedSession.id), titles)
-    assert.deepEqual(renames(cloneSession.id), [])
     assert.equal(events.some(event => event.instanceId === workspace.id &&
       event.type === "instance.eventStatus" && event.status === "error"), false)
   } finally {
@@ -108,6 +107,12 @@ await withCodenomadRs({
   }
   const foreign = await fetch(`${api}/session/${cloneSession.id}`)
   assert.equal(foreign.status, 403, await foreign.text())
+  // A move into the owned checkout follows the foreign rename in this session's delivery lane.
+  await client.session.move({ sessionID: cloneSession.id, directory: linked })
+  await until(() => events.some(event => event.instanceId === workspace.id &&
+    event.type === "instance.event" && event.event.type === "session.moved" &&
+    event.event.data.sessionID === cloneSession.id), "foreign session's routing barrier", 20_000, signal)
+  assert.deepEqual(renames(cloneSession.id), [])
 
   const created = await json(fetch(worktrees, post({ slug: "feature/ui", fromSlug: source.slug })), 201)
   const checkout = created.registeredDirectory

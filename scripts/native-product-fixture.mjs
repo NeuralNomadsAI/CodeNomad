@@ -210,11 +210,17 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       requests.push(request)
       res.setHeader("Content-Type", "text/event-stream")
       const scripted = await respond?.(request)
-      const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
-      for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
+      const deltas = scripted?.[Symbol.asyncIterator] ? scripted : [scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }]
+      const write = (delta, finish_reason) => {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
       }
+      let tools = false
+      for await (const delta of deltas) {
+        tools ||= !!delta.tool_calls
+        write(delta, null)
+      }
+      write({}, tools ? "tool_calls" : "stop")
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError = error; res.destroy(error) }
   })

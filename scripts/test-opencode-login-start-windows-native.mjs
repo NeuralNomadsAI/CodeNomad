@@ -2,10 +2,9 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
-import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { onFixtureSignal, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { command } from "./fixtures/opencode-installation.mjs"
-import { disposableAccount, reservePort, serviceInfo, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -54,7 +53,7 @@ const visibleWindows = async () => JSON.parse(await ps(`
 // The registered task name is machine-wide. Even a fresh account needs a fresh VM.
 assert.equal(await readTask(), null, "Refusing to touch an existing login task")
 const wsl = path.join(system, "wsl.exe")
-const runWsl = passed => command(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
+const runWsl = passed => loginCommand(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
 const linux = passed => runWsl(["--distribution", distro, "--exec", ...passed])
 const hostRegistration = path.join(account.home, ".local/state/opencode/service.json")
 const fingerprint = async () => {
@@ -68,7 +67,7 @@ const fingerprint = async () => {
 const shared = await fingerprint()
 assert.equal(shared, null, "The disposable Windows profile must start without a service registration")
 
-let cli, selected, runCli, readRegistration, listenerProof, terminate
+let cli, selected, runCli, readRegistration, listenerProof, terminate, untrackDistro, cleanup
 try {
   if (distro) {
     assert.match(distro, /^CodeNomad-Native-Fixture(?:-[a-z\d]+)?$/)
@@ -76,17 +75,21 @@ try {
     assert.match(cli, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?\/[a-zA-Z0-9._/-]+$/)
     const distros = (await runWsl(["--list", "--running", "--quiet"])).replaceAll("\0", "").split(/\r?\n/).map(s => s.trim())
     assert.ok(!distros.includes(distro), "The test owns the full lifetime of its disposable distro")
-    terminate = () => runWsl(["--terminate", distro])
     const user = await linux(["/usr/bin/id", "-un"])
     assert.match(user, /^cn-native-fixture(?:-[a-z\d]+)?$/)
     const home = `/home/${user}`
     assert.ok(cli.startsWith(`${home}/`) && !cli.split("/").includes(".."))
     assert.equal(await linux(["/bin/cat", `${home}/.codenomad-login-fixture`]), user)
+    let terminated
+    terminate = () => terminated ??= runWsl(["--terminate", distro])
+    untrackDistro = onFixtureSignal(async () => {
+      try { await cleanup?.cleanup() } finally { await terminate() }
+    }, undefined, { untilSettled: true })
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
     readRegistration = async state => {
       assert.ok(state.startsWith(`${home}/`) && !state.split("/").includes(".."))
-      return linux(["/bin/cat", `${state}/opencode/service.json`])
+      return linux(["/bin/cat", `${state}/service.json`])
     }
     listenerProof = async pid => {
       assert.equal(await linux(["/usr/bin/readlink", `/proc/${pid}/exe`]), cli)
@@ -102,7 +105,7 @@ try {
     readRegistration = state => {
       const relative = path.relative(account.home, state)
       assert.ok(relative && !path.isAbsolute(relative) && !relative.split(path.sep).includes(".."))
-      return readFile(path.join(state, "opencode", "service.json"), "utf8")
+      return readFile(path.join(state, "service.json"), "utf8")
     }
   }
   const service = (...passed) => runCli(["service", ...passed])
@@ -110,16 +113,60 @@ try {
   const reservation = await reservePort()
   await reservation.close()
   const port = reservation.port
-  await service("set", "port", String(port))
+  const previousPort = await service("get", "port")
   const proof = () => serviceInfo(runCli, readRegistration, port, { listenerProof, anonymous: !!distro })
   const launcher = path.join(account.env.LOCALAPPDATA, "CodeNomadOpenCodeLogin", "opencode-login-launcher.exe")
 
   await withLoginStartRoutes(account, selected, async route => {
-    let started = false
+    assert.equal(await route(), "off")
+    let armedAt
+    cleanup = serviceFixtureCleanup(async () => {
+      try {
+        // Quiesce the task first so it cannot launch after the final process check.
+        await ps(`
+          try { $row=Get-ScheduledTask ${task} } catch {
+            if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }; exit 0
+          }
+          if ($row.Description -cne 'CodeNomad: start OpenCode at login') { throw 'Foreign login task' }
+          Disable-ScheduledTask ${task} | Out-Null
+          if ($row.State -eq 'Running') { Stop-ScheduledTask ${task} }
+        `)
+      } finally {
+        try { assert.equal(await route(false), "off") } finally {
+          try {
+            await service("stop").catch(() => {})
+            if (armedAt && !distro) {
+              const selectedImage = `'${cli.replaceAll("'", "''")}'`
+              // Catch a detached startup before it has published a listener.
+              await ps(`
+                $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                $after=[DateTime]::Parse('${armedAt.toISOString()}').ToUniversalTime()
+                foreach ($row in Get-CimInstance Win32_Process) {
+                  if ($row.ExecutablePath -ine ${selectedImage} -or $row.CommandLine -notmatch ' serve --service$' -or
+                      $row.CreationDate.ToUniversalTime() -lt $after) { continue }
+                  if ((Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid).Sid -ne $sid) { continue }
+                  $p=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+                  if (!$p) { continue }
+                  try {
+                    $null=$p.Handle
+                    if ($p.Path -ieq ${selectedImage} -and
+                        [Math]::Abs(($p.StartTime.ToUniversalTime()-$row.CreationDate.ToUniversalTime()).TotalMilliseconds) -lt 2) {
+                      $p.Kill()
+                      if (!$p.WaitForExit(3000)) { throw 'Fixture process did not exit' }
+                    }
+                  } finally { $p.Dispose() }
+                }
+              `)
+            }
+          } finally { await restoreServicePort(service, previousPort) }
+        }
+      }
+    })
     try {
-      assert.equal(await route(), "off")
-      assert.equal(await route(true), "on")
-      assert.equal(await route(true), "on")
+      await cleanup.mutate(() => service("set", "port", String(port)))
+      armedAt = new Date()
+      assert.equal(await cleanup.mutate(() => route(true)), "on")
+      assert.equal(await cleanup.mutate(() => route(true)), "on")
       const registered = await readTask()
       assert.deepEqual(registered.triggers, ["LogonTrigger"])
       assert.equal(registered.trigger, registered.sid)
@@ -136,8 +183,7 @@ try {
       assert.equal(await service("status"), "stopped", "enable waits for a logon trigger")
 
       const visibleBefore = new Set(await visibleWindows())
-      started = true
-      await ps(`Start-ScheduledTask ${task}`)
+      await cleanup.mutate(() => ps(`Start-ScheduledTask ${task}`))
       const info = await proof()
       assert.equal(info.version, (await runCli(["--version"])).split(/\s+/).at(-1).replace(/^v/, ""))
       await until(async () => {
@@ -170,22 +216,15 @@ try {
         !visibleBefore.has(window) && testedWindows.has(window.split(":")[1])), [],
       "the launch creates no visible daemon, WSL or console window")
 
-      assert.equal(await route(false), "off")
-      assert.equal(await route(false), "off")
+      assert.equal(await cleanup.mutate(() => route(false)), "off")
+      assert.equal(await cleanup.mutate(() => route(false)), "off")
       assert.equal(await readTask(), null)
       assert.deepEqual(await proof(), info, "disabling login start does not stop or replace the daemon")
-    } finally {
-      try { assert.equal(await route(false), "off") } finally {
-        if (started && await service("status") === `http://127.0.0.1:${port}`) {
-          await proof()
-          await service("stop")
-        }
-      }
-    }
+    } finally { await cleanup.cleanup() }
   })
   assert.equal(await service("status"), "stopped")
 } finally {
-  await terminate?.()
+  try { await terminate?.() } finally { untrackDistro?.() }
   assert.deepEqual(await fingerprint(), shared, "the fixture leaves the Windows profile without a service registration")
 }
 

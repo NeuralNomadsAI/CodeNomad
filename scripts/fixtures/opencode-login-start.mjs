@@ -1,14 +1,48 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { launchFixture, rustOrigin, signInFixture, until } from "../../packages/rune-app/fixtures/fixture-host.mjs"
+import { promisify } from "node:util"
+import { launchFixture, onFixtureSignal, rustOrigin, signInFixture, until } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, fixtureFetch, verifyLoopbackListenerOwner } from "../native-fixture-http.mjs"
 import { assertNoSystemOpenCodeConfig, setFixtureToolPath } from "../native-fixture-environment.mjs"
 import { fixtureSystemEnvironment } from "../native-fixture-root.mjs"
-import { command, rustServer, windows } from "./opencode-installation.mjs"
+import { rustServer, windows } from "./opencode-installation.mjs"
+
+const exec = promisify(execFile)
+export async function loginCommand(exe, args, cwd, env) {
+  const { stdout } = await exec(exe, args, { cwd, env, windowsHide: true, timeout: 15_000 })
+  return stdout.trim()
+}
+
+export function serviceFixtureCleanup(dispose) {
+  let pending, closing
+  const cleanup = () => closing ??= (async () => {
+    await pending?.catch(() => {})
+    await dispose()
+  })()
+  // Start before the backend stops; also join the same cleanup if signal teardown times out.
+  const unregisterEarly = onFixtureSignal(cleanup, undefined, { beforeChildren: true })
+  const unregisterLate = onFixtureSignal(cleanup, undefined, { untilSettled: true })
+  const disarm = () => { unregisterEarly(); unregisterLate() }
+  return {
+    mutate(action) {
+      assert(!closing, "Login fixture is shutting down")
+      pending = Promise.resolve(pending).catch(() => {}).then(action)
+      return pending
+    },
+    disarm,
+    async cleanup() { try { await cleanup() } finally { disarm() } },
+  }
+}
+
+export function restoreServicePort(service, port) {
+  assert.match(port, /^(?:[1-9]\d{0,4})?$/)
+  return port ? service("set", "port", port) : service("unset", "port")
+}
 
 export async function disposableAccount() {
   const { username, homedir } = os.userInfo()
@@ -37,7 +71,7 @@ export async function disposableAccount() {
     assert.ok(process.getuid() > 0, "Use an unprivileged systemd user")
     env.XDG_RUNTIME_DIR = `/run/user/${process.getuid()}`
   }
-  return { home, env, run: (exe, args) => command(exe, args, home, env) }
+  return { home, env, run: (exe, args) => loginCommand(exe, args, home, env) }
 }
 
 export async function withLoginStartRoutes(account, cli, run) {
