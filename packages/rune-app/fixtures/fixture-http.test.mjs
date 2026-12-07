@@ -593,10 +593,10 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   const metaBadBacklink=path.join(fakeGitCommon,'worktrees','wt-bad-backlink')
   const metaOutside=path.join(fakeGitCommon,'other-dir','wt-outside')
   for(const dir of [wtA,wtB,wtSpoof,wtBadBacklink,wtOutsideMeta]){
-    await mkdir(path.join(dir,'packages','server'),{recursive:true})
+    await mkdir(path.join(dir,'packages','opencode-plugins'),{recursive:true})
     await writeFile(path.join(dir,'package-lock.json'),'{"lockfileVersion":3}\n')
     await writeFile(path.join(dir,'package.json'),'{"name":"root"}\n')
-    await writeFile(path.join(dir,'packages','server','package.json'),'{"name":"server"}\n')
+    await writeFile(path.join(dir,'packages','opencode-plugins','package.json'),'{"name":"opencode-plugins"}\n')
   }
   for(const meta of [metaA,metaB,metaBadBacklink,metaOutside])await mkdir(meta,{recursive:true})
   await writeFile(path.join(wtA,'.git'),`gitdir: ${metaA}\n`)

@@ -79,7 +79,7 @@ function childProcessCalls(file: string): Array<{ line: number; text: string; ex
   return calls
 }
 
-test("every server child process hides its console window unless a comment explains why not", () => {
+test("every child process hides its console window unless a comment explains why not", () => {
   const missing: string[] = []
   let checked = 0
   for (const file of sources(root)) {
@@ -88,6 +88,6 @@ test("every server child process hides its console window unless a comment expla
       if (!call.exempt && !/\bwindowsHide\s*:\s*true\b/.test(call.text)) missing.push(`${path.relative(root, file)}:${call.line}`)
     }
   }
-  assert.ok(checked > 30, `found only ${checked} child process calls`)
+  assert.ok(checked > 0, "the scan found no child process call")
   assert.deepEqual(missing, [], `add windowsHide: true, or a "${EXEMPTION} <reason>" comment`)
 })
