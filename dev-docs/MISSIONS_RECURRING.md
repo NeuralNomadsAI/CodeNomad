@@ -95,9 +95,10 @@ declaration and `mission.inspect({ taskKey })` return the task's `questionTag`;
 end the field's question with that tag. Binding uses the question text and
 header together,
 with exactly one distinct tag, and requires a confirmed answer timestamp at or
-after task creation. For a worker's own Form, the gate verifies an existing
-binding or qualified native return by its exact call and generation. An unbound
-worker needs a fresh child-creating subagent call from the expected parent
+after task creation. For a worker's own Form, explicit verification can use
+an existing binding, including a continuation, or a qualified native return
+by its exact call and generation. An unbound worker needs a fresh
+child-creating subagent call from the expected parent
 carrying the exact canonical assignment prompt. Only local
 native parts (`executed === false`) qualify. The gate rechecks stored question
 and answer provenance and the decision binding at final report.
@@ -105,15 +106,18 @@ and answer provenance and the decision binding at final report.
 The bounded scan of the coordinator's own conversation selects marks mentioning
 the task's tag in a field description or title. Tags quoted only in options or
 answers stay outside that budget. Unreadable records mentioning the tag count
-conservatively. The scan covers a qualified decision worker's marks regardless
-of tag. A decoded non-question Form is skipped before mark-state checks;
-its only effect on completeness is the scan budget it uses if selected.
+conservatively. For worker answers, discovery scans only children created by a
+fresh subagent call carrying the canonical assignment. It reads those workers'
+marks regardless of tag. A decoded non-question Form is skipped before
+mark-state checks; its only effect on completeness is the scan budget it uses
+if selected.
 Exceeded bounds, pending or invalid marks that could belong to questions, and
 candidates that fail verification make discovery incomplete.
-`mission.inspect({ taskKey })` lists verified candidates. Omit the artifact
-only for complete discovery with exactly one candidate. If several qualify or
-discovery is incomplete, pass the chosen candidate's artifact from that
-inspection unchanged.
+`mission.inspect({ taskKey })` lists discovered and verified candidates. An
+answer verified through an existing binding can qualify as an explicit artifact
+even when it is absent from inspection. Omit the artifact only for complete
+discovery with exactly one candidate. When supplying an artifact for a listed
+candidate, pass it unchanged.
 
 ## Agent conventions
 

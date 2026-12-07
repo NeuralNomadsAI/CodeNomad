@@ -93,7 +93,11 @@ prefix or `codenomad.schedule-carrier` marker. Stable prefixes are bounded at
 32 messages per source and 256 KiB per native message. When first Play includes
 followed conversations, its objective, source references and followed text share
 a [16,384 UTF-16 code unit budget](../packages/opencode-plugins/src/missions/recurrence-read-budget.ts).
-Admission blocks when the combined input cannot fit. The reader stops at a
+Before reading any followed messages, the reader reserves worst-case space
+for each source's references. It rejects first Play if the objective and
+reservations leave too little room, even within the
+[64-ID preparation limit](MISSIONS.md#mission-profile-selection-and-creation-recovery).
+Admission also blocks if the combined input cannot fit. The reader stops at a
 streaming or changed message and point-reads the anchor and each accepted
 message; restart notices and technical
 inputs supply no launch prose. A full 32-message prefix of technical records

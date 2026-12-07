@@ -36,8 +36,8 @@ use the unavailable response. Display reads distinguish `host-unavailable`,
 ([`reads.rs`](../packages/server-rs/src/missions/reads.rs)).
 
 The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/automation-plugin.ts)
-discovers ownership per send. A unique owner uses the Rust bridge for assignment
-and report inputs, root creation and lifecycle effects. The bridge applies the
+discovers ownership per send. A single observed owner uses the Rust bridge for
+assignment and report inputs, root creation and lifecycle effects. The bridge applies the
 current profile environment before input. Refreshing the optional named memory
 instruction is best-effort. Where supported, the bridge attempts to remove
 `codenomad.memory` if there is no replacement or its write fails and it still
@@ -58,11 +58,13 @@ backend supplies the fresh profile environment to an owned native session,
 excluding private service variables and credentials. See
 [session environment](SESSION_ENVIRONMENT.md) for the execution-time contract.
 
-When no backend claims ownership and none remains indeterminate, the plugin
-can use its own session API for assignments, report notifications, Start and
-managed-root creation. Multiple claims can also use those existing-session
-fallbacks; managed-root creation refuses that ambiguity. The native lifecycle
-fallback accepts only pending Start operations. Immediate Pause and Stop need
+Assignments, report notifications, Start and managed-root creation use
+non-strict discovery. Unreadable local registrations can be skipped before
+probing. If the probes find no owner and no indeterminate result, the plugin
+can use its own session API even if a backend was skipped. Multiple claims can
+also use those existing-session fallbacks; managed-root creation refuses that
+ambiguity. The native lifecycle fallback accepts only pending Start operations.
+Immediate Pause and Stop need
 an owning backend, as do preparation, project settings, recovery, task-session
 observation and interruption, and managed-session cleanup. Direct fallback
 assignments, report notifications and Start use the session's existing native
@@ -96,7 +98,9 @@ required ownership or preparation capabilities return an update-required refusal
   event-driven criteria, `mission.prepare` returns `use-mission-program` before creation;
   save those with [`mission.program`](#mission-calendar-tool).
   `mission.prepare` accepts optional `watchedConversationIDs`: up to 64 unique
-  conversation IDs passed into prepared creation as followed sources.
+  conversation IDs passed into prepared creation as followed sources. A list
+  within that limit can still exceed the
+  [first-Play input budget](MISSIONS_NATIVE_CONTRACTS.md#event-source-readers).
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
@@ -407,8 +411,10 @@ assignment prompt. `inspect({ project })`
 exposes bounded panel reads, local branches, native conversations, coordinator
 roots, forge detection and playbook instructions through the owning backend
 ([`agent_read.rs`](../packages/server-rs/src/missions/agent_read.rs)).
-Follow explicit source cursors. Git branch discovery selects local refs of the
-owned checkout; use ordinary project file tools for relative file criteria.
+Follow explicit source cursors. The agent branch source and workspace
+`git-branches` endpoint list the owned checkout's `refs/heads/`, including
+branches without worktrees. Both refuse inventories above 200 refs rather
+than paginate. Use ordinary project file tools for relative file criteria.
 
 ## Human questions and decisions
 
@@ -721,7 +727,9 @@ comes from the profile preference. A false option retains conversations.
 [`cleanup.rs`](../packages/server-rs/src/missions/cleanup.rs) uses authoritative
 targets; only eligible managed specialist roots with exact ownership/metadata
 can be removed. Coordinators, reused/shared/moved roots and roots with children
-are preserved. Document compaction and per-root removals have separate receipts.
+are preserved. A retained membership event from any other Mission protects a
+shared root, regardless of that Mission's status. Document compaction and
+per-root removals have separate receipts.
 The [unified document](../packages/opencode-plugins/src/missions/mission-document-deletion.ts)
 records stopped desired state and the exact deletion request, revision and
 option, then reserves a tombstone before removing the map. Unresolved document
@@ -732,8 +740,9 @@ the Mission, while conversation or document cleanup is still unconfirmed.
 Explicit cleanup retry preserves the exact original request, revision and option.
 [`journal-purge.ts`](../packages/opencode-plugins/src/missions/journal-purge.ts)
 keeps pending cleanup and the newest 20 settled entries, and records the
-original deletion before purging eligible ranges. Damage and shared cleanup
-references keep the evidence in place. The point-read deletion record survives
+original deletion before purging eligible ranges. Damage keeps the evidence
+in place; so do membership events referencing a live task root or a pending
+cleanup target. The point-read deletion record survives
 purge, refuses recreation and answers exact deletion replay; events encountered
 after removal of their creation event are absorbed by the record.
 
