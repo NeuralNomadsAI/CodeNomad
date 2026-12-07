@@ -1,8 +1,9 @@
 # Pruning safety boundary
 
-Pruning relies on OpenCode's internal storage contract. Each write checks the
-live storage, identity and execution claim. Coordination assumes one native
-daemon owns database writes.
+Pruning relies on OpenCode's internal storage contract. Across runtime
+versions, admission for each write is based on live storage, session identity
+and execution claim checks. Coordination assumes one native daemon owns
+database writes.
 
 ## Native ownership
 
