@@ -120,6 +120,7 @@ try {
       repository = path.join(root, "git-package")
       await mkdir(repository)
       gitEnv = await fixtureEnvironment(root)
+      gitEnv.GIT_ALLOW_PROTOCOL = "file"
       await writeFile(path.join(repository, "index.js"), 'export default { id: "fixture.git", setup() {} }\n')
       await git("init", "--template=")
       revision = await commitGitPlugin("1.2.3")

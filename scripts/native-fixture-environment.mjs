@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
-import { accessSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { accessSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
 import { fixtureSystemEnvironment, requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
+import { fixtureJobBuildCommand, fixtureJobExecutable } from "./native-fixture-job.mjs"
 
 const privateLocations = [
   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR",
@@ -16,7 +18,7 @@ const daemonPaths = [
   "npm_config_prefix", "npm_config_cache", "npm_config_userconfig", "npm_config_globalconfig",
 ]
 const serverEnvironment = [
-  ...privateLocations, ...daemonPaths, "npm_config_registry",
+  ...privateLocations, ...daemonPaths,
   "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE", "WSL_DISTRO_NAME",
   "CNRS_FIXTURE_URL", "CNRS_FIXTURE_PASSWORD", "CNRS_SERVER_PASSWORD", "CNRS_FIXTURE_STDIN_STOP",
   "CNRS_FIXTURE_UI_DIR", "CNRS_FIXTURE_INGRESS", "CNRS_FIXTURE_PROVIDERS", "CNRS_FIXTURE_RELEASES",
@@ -25,6 +27,10 @@ const serverEnvironment = [
   "CNRS_HTTPS_BIND", "CNRS_HTTPS_NAME", "CNRS_TLS_CA", "CNRS_TLS_CERT", "CNRS_TLS_KEY", "CNRS_TLS_SANS",
   "CODENOMAD_PROFILE", "CODENOMAD_REMOTE_CONTROL", "CODENOMAD_NATIVE_PARENT",
 ]
+
+function assertPathEntry(directory) {
+  assert(!directory.includes(path.delimiter), `Fixture PATH entry contains the PATH delimiter: ${directory}`)
+}
 
 export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
@@ -43,6 +49,7 @@ export function setFixtureToolPath(env) {
   assert(git, "An absolute local Git executable must be on PATH")
   const tools = [...new Set([path.dirname(git), path.dirname(process.execPath)].map(dir => realpathSync.native(dir)))]
   const search = [...new Set([...system.map(dir => realpathSync.native(dir)), ...tools])]
+  search.forEach(assertPathEntry)
   for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
   env.PATH = search.join(path.delimiter)
   env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)
@@ -72,7 +79,41 @@ export function setFixtureLocations(env, root) {
   }
 }
 
-export function prepareRustFixtureLaunch(args, suppliedEnv) {
+function fixtureToolTemp(env, root) {
+  const temp = fixturePath(root, env.TEMP)
+  assertPathEntry(temp)
+  mkdirSync(temp, { recursive: true })
+  return temp
+}
+
+function prependFixtureForgeStubs(env, temp) {
+  const bin = mkdtempSync(path.join(temp, "fixture-forge-"))
+  const message = "Forge CLI access is unavailable in private fixtures"
+  const windows = process.platform === "win32"
+  const job = windows ? fixtureJobExecutable() : undefined
+  for (const name of ["gh", "glab", "tea"]) {
+    if (windows) {
+      // Saved fixture profiles require single-link files even on the launcher's volume.
+      copyFileSync(job, path.join(bin, `${name}.exe`), constants.COPYFILE_EXCL)
+      writeFileSync(path.join(bin, `${name}.cmd`), `@echo ${message} 1>&2\r\n@exit /b 1\r\n`, { flag: "wx" })
+    } else {
+      writeFileSync(path.join(bin, name), `#!/bin/sh\nprintf '%s\\n' '${message}' >&2\nexit 1\n`, { flag: "wx", mode: 0o700 })
+    }
+  }
+  // Probe by absolute path: PATH lookup can skip a stub on a noexec mount.
+  // The Windows probe is also safe with launchers that do not recognize their forge aliases.
+  const probe = spawnSync(path.join(bin, windows ? "gh.exe" : "gh"), windows ? ["--probe-pid", "0"] : [], {
+    cwd: temp, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
+  })
+  assert(probe.status === 1 && probe.stderr?.trim() === message, windows
+    ? `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``
+    : `The fixture temporary directory must allow execution of private forge CLI stubs: ${temp}`)
+  if (windows) env.NoDefaultCurrentDirectoryInExePath = "1"
+  env.PATH = bin + path.delimiter + env.PATH
+  env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
+}
+
+export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false } = {}) {
   assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
@@ -86,9 +127,12 @@ export function prepareRustFixtureLaunch(args, suppliedEnv) {
   }
   const env = fixtureSystemEnvironment()
   for (const key of serverEnvironment) if (suppliedEnv?.[key] !== undefined) env[key] = rebase(suppliedEnv[key])
+  const registry = configuredFixtureRegistry(suppliedEnv)
+  if (registry !== undefined) env.npm_config_registry = registry
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
+  if (!mockSpawn) prependFixtureForgeStubs(env, fixtureToolTemp(env, root))
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
 }
@@ -97,7 +141,6 @@ const daemonVariables = [
   "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
   "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_AUTOUPDATE",
   "OPENCODE_FLAGS", "OPENCODE_SERVER_PASSWORD",
-  "npm_config_registry", "npm_config_audit", "npm_config_fund",
 ]
 
 export function assertNoSystemOpenCodeConfig() {
@@ -116,15 +159,25 @@ export function assertNoSystemOpenCodeConfig() {
 }
 
 export function assertFixtureRegistry(registry) {
-  assert(typeof registry === "string" && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(registry),
-    "A fixture registry must be loopback")
+  const match = typeof registry === "string" && /^http:\/\/127\.0\.0\.1(?::(\d+))?\/?$/.exec(registry)
+  const port = Number(match?.[1] ?? 80)
+  assert(match && port > 0 && port <= 65535, "A fixture registry must be loopback")
+}
+
+const offlineRegistry = "http://127.0.0.1:0/"
+
+function configuredFixtureRegistry(supplied) {
+  const registry = supplied?.npm_config_registry
+  if (registry === offlineRegistry && supplied.npm_config_offline === "true") return undefined
+  if (registry !== undefined) assertFixtureRegistry(registry)
+  return registry
 }
 
 export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory) {
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
   const root = requireFixtureRoot(directory)
-  if (supplied?.npm_config_registry !== undefined) assertFixtureRegistry(supplied.npm_config_registry)
+  const registry = configuredFixtureRegistry(supplied)
   assertNoSystemOpenCodeConfig()
   const rebase = value => {
     if (!isLocalAbsolutePath(value) || value.split(/[\\/]/).includes("..")) return value
@@ -145,22 +198,30 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   for (const key of daemonPaths) if (supplied?.[key] !== undefined) env[key] = fixturePath(root, rebase(supplied[key]))
   for (const key of daemonVariables) if (supplied?.[key] !== undefined) env[key] = supplied[key]
   env.OPENCODE_TEST_HOME ??= root
+  env.npm_config_prefix ??= path.join(root, "npm-prefix")
+  env.npm_config_cache ??= path.join(root, "npm-cache")
   env.npm_config_userconfig ??= path.join(root, ".fixture-user.npmrc")
   env.npm_config_globalconfig ??= path.join(root, ".fixture-global.npmrc")
+  env.npm_config_registry = registry ?? offlineRegistry
+  env.npm_config_offline = registry === undefined ? "true" : "false"
+  env.npm_config_audit = env.npm_config_fund = "false"
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
+  const toolTemp = fixtureToolTemp(env, root)
+
+  env.GIT_ALLOW_PROTOCOL = "file"
 
   // Co-located tools stay usable. If an approved tool directory also
   // provides OpenCode, put a private name ahead of that executable.
   const names = /^opencode2?(?:\.(?:exe|com|bat|cmd|ps1))?$/i
   if (env.PATH.split(path.delimiter).some(dir => readdirSync(dir).some(name => names.test(name)))) {
-    const bin = mkdtempSync(path.join(root, "fixture-bin-"))
+    const bin = mkdtempSync(path.join(toolTemp, "fixture-bin-"))
     if (process.platform === "win32") {
       assert.equal(path.extname(executable).toLowerCase(), ".exe", "Use a native private OpenCode executable")
-      const local = path.join(bin, "opencode.exe")
-      try { linkSync(executable, local) } catch { copyFileSync(executable, local, constants.COPYFILE_EXCL) }
-      linkSync(local, path.join(bin, "opencode2.exe"))
+      for (const name of ["opencode.exe", "opencode2.exe"]) {
+        copyFileSync(executable, path.join(bin, name), constants.COPYFILE_EXCL)
+      }
     } else {
       for (const name of ["opencode", "opencode2"]) {
         writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 127\n", { flag: "wx", mode: 0o700 })
@@ -168,5 +229,6 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     }
     env.PATH = bin + path.delimiter + env.PATH
   }
+  prependFixtureForgeStubs(env, toolTemp)
   return env
 }

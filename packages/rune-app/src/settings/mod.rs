@@ -157,6 +157,10 @@ pub(crate) fn keep_unseen_subagent_idle_status(s: &crate::State) -> bool {
         .keep_unseen_subagent_idle_status()
 }
 
+pub(crate) fn icon_session_status(s: &crate::State) -> bool {
+    s.settings.shared.borrow().icon_session_status()
+}
+
 pub(crate) fn show_prompt_voice_input(s: &crate::State) -> bool {
     s.settings.shared.borrow().show_prompt_voice_input()
 }
