@@ -135,10 +135,7 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
     }
     let outcome = async {
         match mode {
-            "memory-probe" => {
-                service::session_target(app, session).await?;
-                Ok(json!({"available": true}))
-            }
+            "memory-probe" => Ok(json!({"available": service::session_owner(app, session).await?.is_some()})),
             "memory-context" => {
                 let directory = service::session_target(app, session).await?;
                 Ok(prepare_for_directory(app, session, Some(directory)).await)

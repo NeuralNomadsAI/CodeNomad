@@ -13,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod bridge;
+
 fn entry(id: &str, title: &str, text: &str) -> Entry {
     Entry {
         id: id.into(),

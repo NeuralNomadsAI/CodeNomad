@@ -92,7 +92,7 @@ type BridgeDirectoryOptions = {
   env?: NodeJS.ProcessEnv
   home?: string
   windowsLocalAppData?: WindowsDiscovery
-  strict?: boolean
+  strict?: boolean | "memory"
 }
 
 export function automationBridgeDirectory(options: BridgeDirectoryOptions = {}): string {
@@ -113,8 +113,8 @@ export async function automationBridgeDirectories(options: BridgeDirectoryOption
   const primary = automationBridgeDirectory(options)
   if (platform !== "linux" || !env.WSL_DISTRO_NAME) return [primary]
   const windowsLocalAppData = options.windowsLocalAppData !== undefined ? options.windowsLocalAppData : await resolveWslWindowsLocalAppData(env, { strict: options.strict })
-  if (options.strict && !windowsLocalAppData && windowsLocalAppData !== false) {
-    throw new Error("Windows mission backend discovery is unavailable")
+  if (!windowsLocalAppData && (options.strict === "memory" || options.strict && windowsLocalAppData !== false)) {
+    throw new Error("Windows backend discovery is unavailable")
   }
   return windowsLocalAppData
     ? [...new Set([primary, path.posix.join(windowsLocalAppData, "CodeNomad", "automation-bridges")])]
@@ -236,7 +236,7 @@ function registrationFile(name: string, local: boolean) {
   const match = REGISTRATION_NAME.exec(name)
   if (!match) return undefined
   const pid = Number(match[2])
-  return { name, startedAt: Number(match[1]), deadPublisher: local && !isProcessAlive(pid) }
+  return { name, pid, startedAt: Number(match[1]), deadPublisher: local && !isProcessAlive(pid) }
 }
 
 type RegistrationFile = NonNullable<ReturnType<typeof registrationFile>>
@@ -343,26 +343,31 @@ export async function verifyHumanAnswerBridge(body: import("../missions/human-an
   return false
 }
 
-async function registrations({ pruneStale = true, strict }: { pruneStale?: boolean; strict?: "mission" } = {},
+async function registrations({ pruneStale = true, strict }: { pruneStale?: boolean; strict?: "mission" | "memory" } = {},
   signal?: AbortSignal, checkCurrent = () => signal?.throwIfAborted()): Promise<DiscoveredBridgeRegistration[]> {
   const found: DiscoveredBridgeRegistration[] = []
-  const options: BridgeDirectoryOptions = { strict: Boolean(strict) }
+  const options: BridgeDirectoryOptions = { strict: strict === "memory" ? strict : Boolean(strict) }
   const directories = signal ? await discoverAutomationBridgeDirectories(signal, options) : await automationBridgeDirectories(options)
   for (const [directoryIndex, directory] of directories.entries()) {
     checkCurrent()
     let entries: RegistrationFile[] = []
     const entryLimit = directoryIndex === 0 ? MAX_LOCAL_REGISTRY_FILES : MAX_REGISTRATIONS
+    let opened = false
     try {
       const stream = await opendir(directory)
+      opened = true
       try { checkCurrent() }
       catch (error) { await stream.close().catch(() => undefined); throw error }
       for await (const entry of stream) {
         checkCurrent()
-        if (!entry.isFile()) continue
         const file = registrationFile(entry.name, directoryIndex === 0)
         if (!file) continue
+        if (!entry.isFile()) {
+          if (strict === "memory") throw new Error("Memory backend registration is unreadable")
+          continue
+        }
         entries.push(file)
-        if (strict && entries.length > entryLimit) throw new Error("Mission backend discovery exceeded its bound")
+        if (strict && entries.length > entryLimit) throw new Error("Backend discovery exceeded its bound")
         if (entries.length > entryLimit * 2) {
           entries.sort((left, right) => right.startedAt - left.startedAt)
           entries.length = entryLimit
@@ -370,7 +375,7 @@ async function registrations({ pruneStale = true, strict }: { pruneStale?: boole
       }
     } catch (error) {
       checkCurrent()
-      if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (strict && ((error as NodeJS.ErrnoException).code !== "ENOENT" || strict === "memory" && opened)) throw error
       continue
     }
     entries.sort((left, right) => right.startedAt - left.startedAt)
@@ -378,12 +383,15 @@ async function registrations({ pruneStale = true, strict }: { pruneStale?: boole
     for (const entry of entries) {
       checkCurrent()
       const target = path.join(directory, entry.name)
-      if (entry.deadPublisher) {
+      if (entry.deadPublisher && strict !== "memory") {
         if (pruneStale) await rm(target, { force: true }).catch(() => undefined)
         continue
       }
       const registration = await readRegistration(target, { throwReadErrors: Boolean(strict), checkCurrent }) as DiscoveredBridgeRegistration | null | undefined
       checkCurrent()
+      if (strict === "memory" && (!registration || registration.pid !== entry.pid)) {
+        throw new Error("Memory backend registration is unreadable")
+      }
       if (registration === null) continue
       if (!registration) {
         // Mission discovery treats malformed foreign advertisements as unsupported.
@@ -399,7 +407,7 @@ async function registrations({ pruneStale = true, strict }: { pruneStale?: boole
     }
   }
   checkCurrent()
-  if (strict && found.length > MAX_REGISTRATIONS) throw new Error("Mission backend discovery exceeded its bound")
+  if (strict && found.length > MAX_REGISTRATIONS) throw new Error("Backend discovery exceeded its bound")
   return found.sort((left, right) => right.startedAt - left.startedAt).slice(0, MAX_REGISTRATIONS)
 }
 
@@ -732,7 +740,7 @@ export async function requestMemoryContext(sessionID: string, signal?: AbortSign
 
 async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memory-context", command?: MemoryOperation, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted()
-  const active = await registrations({}, signal)
+  const active = await registrations({ strict: "memory" }, signal)
   signal?.throwIfAborted()
   // A context read checks ownership itself. Only a choice between backends needs discovery.
   if (mode === "memory-context" && active.length === 1) {
@@ -745,9 +753,10 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
     const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async registration => {
       try {
         const response = await callBridge(registration, { mode: "memory-probe", sessionID }, MISSION_PROBE_TIMEOUT_MS, signal)
-        if (response.status === 400 && response.body.code === "invalid") unowned++
-        return response.status === 200 && (response.body.result as { available?: unknown } | undefined)?.available === true
-          ? registration : undefined
+        if (response.status !== 200) return undefined
+        const available = (response.body.result as { available?: unknown } | undefined)?.available
+        if (available === false) unowned++
+        return available === true ? registration : undefined
       } catch { return undefined }
     }))
     targets.push(...batch.filter((value): value is DiscoveredBridgeRegistration => Boolean(value)))
@@ -763,9 +772,6 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
 
 async function callMemoryBridge(registration: DiscoveredBridgeRegistration, sessionID: string, mode: "memory-input" | "memory-context", command?: MemoryOperation, signal?: AbortSignal): Promise<unknown> {
   const response = await callBridge(registration, { mode, sessionID, ...(command ? { command } : {}) }, REQUEST_TIMEOUT_MS, signal)
-  if (mode === "memory-context" && response.status === 400 && response.body.code === "invalid") {
-    return { supported: true, value: null }
-  }
   if (response.status !== 200) {
     const codes: MemoryErrorCode[] = ["disabled", "full", "conflict", "invalid", "unreadable", "git_unavailable", "malformed"]
     const code = codes.find(code => code === response.body.code) ?? "unreadable"

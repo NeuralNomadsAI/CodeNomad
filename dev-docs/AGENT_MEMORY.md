@@ -292,9 +292,9 @@ their own admission boundaries. Their instruction client preserves the synchrono
 Missions authority checkpoint at each native put/remove, and full session,
 connection and authority checks run again before the input dispatch.
 
-`MemoryService.sessionTitles` resolves the native session's current authorized
-directory, checks the fresh preference and independently reads both safe scope
-projections. It rechecks session ownership and enablement after the reads.
+`session_titles` takes the admitted session directory, checks the fresh preference
+and independently reads both safe scope projections. It rechecks session
+ownership, project identity and enablement after the reads.
 Unreadable scopes stay absent; missing folders supply empty title lists.
 Disabled memory reads its preference first, bypasses capability discovery and
 storage, and attempts removal of only `codenomad.memory`. Preparation failures
@@ -323,21 +323,24 @@ counts exclusions and the instructions direct the agent to `list` for all titles
 The native plugin awaits `memory-context` through the authenticated bridge before
 every prompt admission, including children outside the proxy. A single registered
 backend checks ownership in that call; multiple registrations use `memory-probe`
-and require one owner and explicit refusals from all peers. The context call
-reuses its initial authorized directory for the scope reads and rechecks session
+and require one owner and verified non-ownership from all peers. A verified native
+session-not-found response or a confirmed location elsewhere establishes
+non-ownership. Unreadable registries, unverified responses and discovery limits
+leave ownership unknown. The context call reuses its initial authorized
+directory for the scope reads and rechecks session
 ownership, project identity and enablement before returning titles. A session
-move during capability discovery can invalidate that directory; the hook clears
-the entry and the next admission resolves the new location. The bridge uses the
-same capability and scope projection as direct sends.
+move during capability discovery can invalidate that directory; the hook attempts
+removal within the shared budget and the next admission resolves the new location.
+The bridge uses the same capability and scope projection as direct sends.
 The hook shares the two-second memory budget across discovery, publication and
 cleanup. Content-free plugin warnings distinguish retrieval timeout from
 instruction publication timeout or failure. Tool cancellation propagates through
 ownership discovery and is checked again immediately before dispatch; admitted
 writes retain transaction recovery.
 Each activation owns and disposes its prompt hook with its tool registration.
-An explicit ownership refusal from every live backend clears the named entry and
-leaves unrelated native Locations usable. Missing/ambiguous backends and transport
-failures trigger the same best-effort named-entry cleanup and admit the prompt.
+When every peer verifies non-ownership, the hook admits the prompt and attempts
+removal of its named entry. Missing or ambiguous backends and transport failures
+also trigger best-effort removal.
 
 ## Preferences review, editing and badges
 

@@ -250,6 +250,15 @@ test("discovers the Windows bridge registry from a WSL plugin", async () => {
   ])
 })
 
+test("memory discovery cannot select from only the WSL registry when Windows discovery fails", async () => {
+  const options = {
+    platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu", XDG_RUNTIME_DIR: "/run/user/1000" }, strict: "memory",
+  } as const
+  for (const windowsLocalAppData of [null, false] as const) {
+    await assert.rejects(discoverAutomationBridgeDirectories(undefined, { ...options, windowsLocalAppData }), /Windows backend discovery is unavailable/)
+  }
+})
+
 test("slow WSL registry discovery stays cancellable, retries cancellation and caches a qualified path", async t => {
   const options = { platform: "linux" as const, env: { WSL_DISTRO_NAME: "Ubuntu", XDG_RUNTIME_DIR: "/run/user/1000" }, home: "/home/dev" }
   let calls = 0, aborted = false

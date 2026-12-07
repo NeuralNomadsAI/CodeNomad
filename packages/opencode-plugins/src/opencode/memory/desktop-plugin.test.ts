@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 import Fastify from "fastify"
-import { AUTOMATION_BRIDGE_PATH, createAutomationBridgeRegistration, publishAutomationBridge } from "../automation-plugin"
+import { AUTOMATION_BRIDGE_PATH, automationBridgeDirectory, createAutomationBridgeRegistration, publishAutomationBridge } from "../automation-plugin"
 import { desktopPlugin } from "./desktop-plugin"
 import { memoryLeaseContent } from "./activation"
 
@@ -44,7 +44,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   const instructions: unknown[] = [], contexts: string[] = []
   let hookDisposed = 0
   let owned = true
-  let peerProbe: 400 | 503 | "lost" | undefined
+  let peerProbe: 400 | 503 | "lost" | "absent" | undefined
   let instructionStatus = 204
   let beforeProbe = async () => {}, beforeContext = async () => {}
   let beforeInstruction = async (_kind: string) => {}
@@ -58,9 +58,10 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
       await beforeProbe()
       if (backend === 1) {
         if (peerProbe === "lost") { reply.hijack(); reply.raw.destroy(); return }
+        if (peerProbe === "absent") return { result: { available: false } }
         if (peerProbe) return reply.code(peerProbe).send({ code: peerProbe === 400 ? "invalid" : "unreadable" })
       }
-      return owned ? { result: { available: true } } : reply.code(400).send({ code: "invalid" })
+      return { result: { available: owned } }
     }
     if (body.mode === "memory-context") {
       contexts.push(body.sessionID)
@@ -217,18 +218,40 @@ test("native prompt hooks refuse ambiguous ownership before requesting memory", 
 
 test("one owner and an unknown peer cannot receive memory context or mutations", async t => {
   const f = await fixture(t, { backendCount: 2 })
-  for (const failure of [503, "lost"] as const) {
+  for (const failure of [400, 503, "lost"] as const) {
     f.setPeerProbe(failure)
     await f.prompt("ses_child")
     await assert.rejects(f.execute({ action: "save", title: "Test", type: "fact", text: "Verify ownership." }), /Do not replay/)
   }
   assert.deepEqual(f.contexts, [])
   assert.deepEqual(f.calls, [])
-  assert.deepEqual(f.instructions, Array(2).fill({ sessionID: "ses_child", key: "codenomad.memory" }))
-  f.setPeerProbe(400)
+  assert.deepEqual(f.instructions, Array(3).fill({ sessionID: "ses_child", key: "codenomad.memory" }))
+  f.setPeerProbe("absent")
   await f.prompt("ses_child")
-  assert.deepEqual(f.contexts, ["ses_child"], "an explicit refusal permits the sole owner")
+  assert.deepEqual(f.contexts, ["ses_child"], "verified absence on a peer permits the sole owner")
+  assert.deepEqual(f.instructions.at(-1), { sessionID: "ses_child", key: "codenomad.memory", value: "MEMORY TITLES" })
 })
+
+for (const incomplete of ["unreadable", "over limit"] as const) {
+  test(`memory refuses to select an owner when the peer registry is ${incomplete}`, async t => {
+    const f = await fixture(t)
+    const directory = automationBridgeDirectory()
+    if (incomplete === "unreadable") {
+      await writeFile(path.join(directory, `${Date.now()}-${process.pid}-unreadable.json`), "{")
+    } else {
+      for (let index = 0; index < 64; index++) {
+        const peer = createAutomationBridgeRegistration("http://127.0.0.1:1")
+        await writeFile(path.join(directory, `${peer.startedAt}-${peer.pid}-${peer.token}.json`), JSON.stringify(peer))
+      }
+    }
+    await f.prompt("ses_child")
+    await assert.rejects(f.execute({ action: "save", title: "Test", type: "fact", text: "Verify ownership." }), /Do not replay/)
+    assert.equal(f.probes(), 0)
+    assert.deepEqual(f.contexts, [])
+    assert.deepEqual(f.calls, [])
+    assert.deepEqual(f.instructions, [{ sessionID: "ses_child", key: "codenomad.memory" }])
+  })
+}
 
 test("agent-facing errors preserve capacity titles and never replay uncertain writes", async t => {
   const f = await fixture(t)

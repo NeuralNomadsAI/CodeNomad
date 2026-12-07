@@ -150,25 +150,59 @@ pub async fn ui_target(app: &App, context: &Option<Value>) -> Result<String> {
 
 /// `sessionTarget`: the native session's location, owned by one opened workspace.
 pub async fn session_target(app: &App, session: &str) -> Result<String> {
+    session_owner(app, session).await?.ok_or_else(|| fail(Code::Invalid, "Session location is not owned"))
+}
+
+/// A negative verdict requires verified absence or a complete ownership check.
+pub async fn session_owner(app: &App, session: &str) -> Result<Option<String>> {
     if session.is_empty() || session.encode_utf16().count() > 200 {
         return Err(fail(Code::Invalid, "Invalid session"));
     }
-    let record = crate::opencode::session_record(app, session)
-        .await
-        .map_err(|_| fail(Code::Unreadable, "Memory session is unavailable"))?;
-    let not_owned = || fail(Code::Invalid, "Session location is not owned");
-    let location =
-        record.get("location").filter(|l| l.is_object() && l.get("workspaceID").is_none()).ok_or_else(not_owned)?;
-    let directory = location["directory"].as_str().ok_or_else(not_owned)?.to_owned();
-    let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    for w in workspaces {
-        if let Some(owned) = crate::worktrees::ownership::resolve_owned_directory(app, &w, &directory).await
-            && app.workspace(&w.id.to_string()).is_ok()
+    let unavailable = || fail(Code::Unreadable, "Memory session is unavailable");
+    let endpoint = app.native.endpoint().ok_or_else(unavailable)?;
+    let record = crate::opencode::session_record_at(app, &endpoint, session).await;
+    if !app.native.current(&endpoint) {
+        return Err(unavailable());
+    }
+    let record = match record {
+        Ok(record) => record,
+        Err((axum::http::StatusCode::NOT_FOUND, axum::Json(body)))
+            if body["_tag"] == "SessionNotFoundError" && body["sessionID"] == session =>
         {
-            return Ok(owned);
+            return Ok(None);
+        }
+        Err(_) => return Err(unavailable()),
+    };
+    let location = record["location"].as_object().ok_or_else(unavailable)?;
+    if let Some(workspace) = location.get("workspaceID") {
+        return if workspace.as_str().is_some_and(|id| !id.is_empty()) { Ok(None) } else { Err(unavailable()) };
+    }
+    let directory = location
+        .get("directory")
+        .and_then(Value::as_str)
+        .filter(|directory| crate::files::paths::local_absolute(directory))
+        .ok_or_else(unavailable)?;
+    let workspaces = app.inner.lock().unwrap().workspaces.clone();
+    let mut unknown = false;
+    for w in &workspaces {
+        let owned = crate::worktrees::ownership::resolve_owned_directory(app, w, directory).await;
+        if !app.native.current(&endpoint) {
+            return Err(unavailable());
+        }
+        match owned {
+            Ok(Some(owned)) if app.workspace(&w.id.to_string()).is_ok() => return Ok(Some(owned)),
+            Ok(None) => {}
+            _ => unknown = true,
         }
     }
-    Err(not_owned())
+    let state = app.inner.lock().unwrap();
+    if unknown
+        || state.workspaces.len() != workspaces.len()
+        || !state.workspaces.iter().zip(workspaces).all(|(current, observed)| current.id == observed.id)
+    {
+        return Err(unavailable());
+    }
+    Ok(None)
 }
 
 async fn target(app: &App, t: &Target) -> Result<String> {
