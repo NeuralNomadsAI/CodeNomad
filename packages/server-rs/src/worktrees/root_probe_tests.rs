@@ -267,6 +267,40 @@ async fn memory_checks_the_opened_root_without_git_regardless_of_workspace_order
 }
 
 #[tokio::test]
+async fn memory_context_rejects_closed_workspace_before_capability_or_storage() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("memory-context-closed", false, false).await;
+    std::fs::write(h._dir.0.join("config.yaml"), "server:\n  memoryEnabled: true\n").unwrap();
+    // Keep capability discovery cold, so it would be visible to the native fixture.
+    h.app.inner.lock().unwrap().generation = u64::MAX;
+    let saved = crate::memory::bridge(
+        &h.app,
+        "memory-input",
+        "ses_linked",
+        Some(json!({
+            "action": "save", "scope": "global",
+            "content": {"title": "Pending deletion", "type": "fact", "text": "Test memory."}
+        })),
+    )
+    .await
+    .unwrap();
+    // A storage read would recover this admitted delete.
+    let file = format!("global/{}.md", saved.0["result"]["id"].as_str().unwrap());
+    let memory = h._dir.0.join("memory");
+    let journal = memory.join(".transaction.json");
+    let pending = json!({"version": 1, "id": Uuid::new_v4(), "file": file, "content": null}).to_string();
+    std::fs::write(&journal, &pending).unwrap();
+    h.app.inner.lock().unwrap().workspaces.clear();
+
+    let (status, Json(body)) = crate::memory::bridge(&h.app, "memory-context", "ses_linked", None).await.unwrap_err();
+    assert_eq!(status, Status::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid");
+    assert_eq!(h.native_calls("native GET /openapi.json"), 0);
+    assert_eq!(std::fs::read_to_string(journal).unwrap(), pending);
+    assert!(memory.join(file).exists());
+}
+
+#[tokio::test]
 async fn root_only_uses_shared_git_runner_and_classifies_git_and_non_git() {
     let _git = crate::git::test_git_serial().await;
     let git_h = Harness::new("root-only-git", true, false).await;

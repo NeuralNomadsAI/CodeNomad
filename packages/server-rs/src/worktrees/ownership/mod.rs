@@ -507,6 +507,54 @@ pub async fn resolve(app: &App, w: &Workspace, directory: &str) -> Option<Owned>
     resolve_checked(app, w, directory, false).await.ok().flatten()
 }
 
+/// Memory needs the authorized directory, so an exact opened root needs no checkout lookup.
+pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Option<String> {
+    let workspaces = app.inner.lock().unwrap().workspaces.clone();
+    if workspaces.is_empty() || !crate::files::paths::local_absolute(directory) {
+        return None;
+    }
+    let target = dunce::canonicalize(crate::bench::checked_fixture_path(Path::new(directory)).ok()?).ok();
+    let workspace_live = |w: &Workspace| app.workspace(&w.id.to_string()).is_ok();
+    if let Some(path) = &target {
+        if !crate::files::paths::under(&app.scope, path) {
+            return None;
+        }
+        if workspaces.iter().any(|w| w.path == *path && workspace_live(w)) {
+            return Some(path.to_string_lossy().into_owned());
+        }
+    }
+
+    let mut resolved = None;
+    for w in workspaces {
+        let owned = resolve_checked_target(
+            app,
+            &w,
+            target.as_deref(),
+            || {
+                resolved
+                    .get_or_insert_with(|| {
+                        // Keep the ordinary fallback for missing paths and for spellings it trims.
+                        target
+                            .as_ref()
+                            .filter(|_| crate::shared::js_trim(directory) == directory)
+                            .cloned()
+                            .or_else(|| resolve_directory(directory))
+                    })
+                    .clone()
+            },
+            false,
+            ResolveMode::Validated,
+        )
+        .await;
+        if let Ok(Some(owned)) = owned
+            && workspace_live(&w)
+        {
+            return Some(owned.directory);
+        }
+    }
+    None
+}
+
 /// Registered-only ownership (`purpose: "event"` in the TS reference): uses the registered
 /// worktree inventory (`ReadMode::Registered`) without triggering full `git worktree list` scans.
 pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Option<Owned> {
@@ -559,7 +607,6 @@ async fn resolve_checked_in(
     strict: bool,
     mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
-    let root = &w.path;
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
     }
@@ -571,16 +618,28 @@ async fn resolve_checked_in(
         }
         Err(_) => None,
     };
+    resolve_checked_target(app, w, target.as_deref(), || resolve_directory(directory), strict, mode).await
+}
+
+async fn resolve_checked_target(
+    app: &App,
+    w: &Workspace,
+    target: Option<&Path>,
+    resolve: impl FnOnce() -> Option<PathBuf>,
+    strict: bool,
+    mode: ResolveMode,
+) -> Result<Option<Owned>, ()> {
+    let root = &w.path;
     if target.as_ref().is_some_and(|path| !crate::files::paths::under(&app.scope, path)) {
         return Ok(None);
     }
-    if target.as_deref() == Some(root.as_path()) {
+    if target == Some(root.as_path()) {
         return Ok(Some(Owned {
             directory: root.to_string_lossy().into_owned(),
             checkout: repository_root(root).await,
         }));
     }
-    if let Some(t) = &target
+    if let Some(t) = target
         && !t.starts_with(root)
     {
         let shared = if strict {
@@ -592,7 +651,7 @@ async fn resolve_checked_in(
             return Ok(None);
         }
     }
-    let resolved = resolve_directory(directory).ok_or(())?;
+    let resolved = resolve().ok_or(())?;
     if !crate::files::paths::under(&app.scope, &resolved) {
         return Ok(None);
     }
