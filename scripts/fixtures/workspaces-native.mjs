@@ -16,7 +16,7 @@ export async function request(fetch, route, { method = "GET", body, status = 200
 export function git(env, cwd, ...args) {
   return execFileSync("git", ["-c", "core.hooksPath=", "-c", "commit.gpgsign=false",
     "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
-    cwd, env, windowsHide: true, encoding: "utf8", timeout: 10_000,
+    cwd, env: { ...env, GIT_ALLOW_PROTOCOL: "file" }, windowsHide: true, encoding: "utf8", timeout: 10_000,
   }).trim()
 }
 

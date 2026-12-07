@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { git, request } from "./fixtures/workspaces-native.mjs"
 
 const calls = []
+const imagesRequests = []
+let imagesDirectory
 await withCodenomadRs({
   cli: process.argv[2], plugins: "session-pruning",
   async prepare({ root, env }) {
@@ -24,8 +27,12 @@ await withCodenomadRs({
   },
   onNativeRequest(req, _res, url) {
     const prefix = "/api/rpc/codenomad.session-pruning/"
+    const directory = url.searchParams.get("location[directory]")
+    const header = req.headers["x-opencode-directory"]
+    const scope = directory ?? (typeof header === "string" ? decodeURIComponent(header) : undefined)
+    if (imagesDirectory && scope === imagesDirectory) imagesRequests.push(`${req.method} ${url.pathname}`)
     if (req.method === "POST" && url.pathname.startsWith(prefix)) {
-      calls.push({ method: url.pathname.slice(prefix.length), directory: url.searchParams.get("location[directory]") })
+      calls.push({ method: url.pathname.slice(prefix.length), directory })
     }
   },
 }, async ({ root, client, fetch, openWorkspace, restartServer, signal, requests }) => {
@@ -66,6 +73,20 @@ await withCodenomadRs({
   assert.equal(history.status, "page", JSON.stringify(history))
   assert.equal(history.hits.length, 1, JSON.stringify(history))
 
+  await restartServer()
+  assert.equal((await client.server.info(native)).pid, pid)
+  workspace = await openWorkspace()
+  const images = path.join(root, "cold-images")
+  await mkdir(images)
+  imagesDirectory = images
+  const imagesWorkspace = await openWorkspace(images)
+  imagesDirectory = imagesWorkspace.location.directory
+  const again = await send("session-pruning/preview", input)
+  assert.equal(again.status, "preview", JSON.stringify(again))
+  assert.deepEqual(calls.filter(call => call.method === "preview"), Array(2).fill({ method: "preview", directory: session.location.directory }))
+  assert.equal(calls.filter(call => call.method === "prune").length, 1)
+  assert.ok(requests.length > 0)
+
   const archiveBase64 = (await readFile(path.join(root, "fixture-panel.zip"))).toString("base64")
   const { manifest, digest } = await request(fetch, "/api/panel-scripts/inspect", {
     method: "POST", body: { archiveBase64 },
@@ -75,26 +96,28 @@ await withCodenomadRs({
   })
   const panel = `/api/panel-scripts/${manifest.id}`
   await request(fetch, panel, { method: "PATCH", body: { digest, enabled: true } })
-  const images = path.join(root, "cold-images")
-  await mkdir(images)
-  const imagesWorkspace = await openWorkspace(images)
-  const lookup = await request(fetch, `${panel}/call`, {
-    method: "POST", body: { instanceId: imagesWorkspace.id, digest, method: "conversation.status" },
+  // Keep the admitted workspace and unload only its fixture daemon Location
+  // after the workspace-open recovery has had time to settle.
+  await client.debug.location.evict(undefined, {
+    ...native, headers: { "x-opencode-directory": encodeURIComponent(imagesDirectory) },
   })
-  assert.deepEqual(lookup, {
-    lookup: "absent", imageCount: null, lastUsed: null, displayedIsImages: false, gitExclusion: null,
+  const coldStart = imagesRequests.length
+  await until(async () => !(await client.debug.location.list(native)).some(entry => entry.directory === imagesDirectory),
+    "native Images Location is evicted", 10_000, signal).catch(error => {
+    throw new Error(`${error.message}; scoped backend requests: ${imagesRequests.join(", ")}`, { cause: error })
   })
+  const response = await fetch(`${panel}/call`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ instanceId: imagesWorkspace.id, digest, method: "conversation.status" }),
+  })
+  assert.equal(imagesRequests[coldStart], "POST /api/rpc/codenomad.session-pruning/imagesConversation")
   assert.deepEqual(calls.filter(call => call.method === "imagesConversation"),
     [{ method: "imagesConversation", directory: imagesWorkspace.location.directory }])
-
-  await restartServer()
-  assert.equal((await client.server.info(native)).pid, pid)
-  workspace = await openWorkspace()
-  const again = await send("session-pruning/preview", input)
-  assert.equal(again.status, "preview", JSON.stringify(again))
-  assert.deepEqual(calls.filter(call => call.method === "preview"), Array(2).fill({ method: "preview", directory: session.location.directory }))
-  assert.equal(calls.filter(call => call.method === "prune").length, 1)
-  assert.ok(requests.length > 0)
+  const resultBody = await response.text()
+  assert.equal(response.status, 200, `Cold Images lookup: ${resultBody}`)
+  assert.deepEqual(JSON.parse(resultBody), {
+    lookup: "absent", imageCount: null, lastUsed: null, displayedIsImages: false, gitExclusion: null,
+  })
 })
 
 console.log("PASS cold Location preview/prune/history and absent Images lookup, one native prune and a fresh backend lease")

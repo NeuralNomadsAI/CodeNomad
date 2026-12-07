@@ -87,13 +87,18 @@ await withCodenomadRs({
   assert.deepEqual(calls.slice(before), ["two", "one"], "The selected and candidate accounts both report exhausted")
   assert.equal((await selected()).id, second.id, "All exhausted retains native selection")
   assert.deepEqual(activations, [second.id])
-  assert.equal((await setPolicy(false)).enabled, false)
-  const config = await readFile(path.join(root, "identity.data", "config.yaml"), "utf8")
-  assert.equal(parse(config).providerAccounts.autoSelect.openai, false)
-  assert.doesNotMatch(config, /fixture-(access|refresh)/)
+  const persistedPolicy = async () => {
+    const config = await readFile(path.join(root, "identity.data", "config.yaml"), "utf8")
+    assert.doesNotMatch(config, /fixture-(access|refresh)/)
+    return parse(config).providerAccounts.autoSelect.openai
+  }
+  assert.equal(await persistedPolicy(), true)
   await restartServer()
   workspace = await openWorkspace()
+  assert.equal((await display()).enabled, true)
+  assert.equal((await setPolicy(false)).enabled, false)
   assert.equal((await display()).enabled, false)
+  assert.equal(await persistedPolicy(), false)
   assert.equal((await client.credential.list(native)).find(entry => entry.id === first.id).label, "default")
   assert.equal(commands.length, 4)
   assert.equal(requests.length, 0)
