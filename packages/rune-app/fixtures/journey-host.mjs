@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
+import {mkdir, realpath, rm, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import path from 'node:path'
 import {privatePath, runDirectory} from '../../../scripts/perf/isolation.mjs'
+import {temporaryFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {createAttestedRelay,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD} from '../../../scripts/native-fixture-http.mjs'
 import {acquireProfileLock, assertNoSystemOpenCodeConfig, attestNative} from './live-access.mjs'
 import {privateEnvironment} from './private-profile.mjs'
@@ -57,7 +58,7 @@ async function modelServer(project, marker) {
 export async function withJourneyHost({cli,rust,web,mode},report,run){
   await assertNoSystemOpenCodeConfig()
   await mkdir(runDirectory,{recursive:true})
-  const profile=await mkdtemp(privatePath(path.join(runDirectory,'trial-rune-journey-')))
+  const profile=temporaryFixtureRoot(privatePath(path.join(runDirectory,'trial-rune-journey-')))
   const project=path.join(profile,'project')
   const privatePassword=randomUUID(), password=randomUUID(), marker=randomUUID()
   let lock, native, server, pruning, model, attested, nativeRelay
@@ -66,8 +67,6 @@ export async function withJourneyHost({cli,rust,web,mode},report,run){
     lock=await acquireProfileLock(path.join(profile,'running.lock'))
     await mkdir(project)
     const env=await privateEnvironment(profile)
-    env.GIT_CONFIG_NOSYSTEM='1'
-    env.GIT_CONFIG_GLOBAL=path.join(profile,'empty.gitconfig')
     assertPrivateChild(env)
     const git=(...args)=>execFileSync('git',args,{cwd:project,env,windowsHide:true,timeout:10000,encoding:'utf8'}).trim()
     git('init','-q')

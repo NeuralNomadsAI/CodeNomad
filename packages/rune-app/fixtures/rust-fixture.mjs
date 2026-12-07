@@ -1,6 +1,7 @@
 // Real, unmodified CodeNomad Rust server; only its upstream OpenCode service is synthetic.
 import assert from 'node:assert/strict'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {execFileSync} from 'node:child_process'
 import {fixtureChildPid,spawnFixtureChild as spawn,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {createAttestedFetch,createAttestedRelay,RELAY_PLACEHOLDER_PASSWORD,stripFixtureServerSecrets,verifyLoopbackListenerOwner} from '../../../scripts/native-fixture-http.mjs'
@@ -15,7 +16,8 @@ requireTestSupport()
 const here = path.resolve(import.meta.dirname,'..')
 const artifacts = process.env.RUNE_FIXTURE_ARTIFACTS ?? path.join(here,'fixture-profile')
 assert(path.isAbsolute(artifacts),'Fixture artifacts directory must be absolute')
-const profile = path.join(artifacts,randomUUID())
+await mkdir(artifacts,{recursive:true})
+const profile = createFixtureRoot(path.join(artifacts,randomUUID()))
 const project = path.join(profile,'projects','synthetic')
 await mkdir(project,{recursive:true})
 const env=await privateEnvironment(profile)
@@ -23,8 +25,7 @@ const history = process.argv.includes('--prompt-history')
 const linked = process.argv.includes('--history-worktree') ? path.join(path.dirname(project),'linked checkout') : null
 if(linked) {
   assert(history)
-  const gitEnv={...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(profile,'empty.gitconfig'),GIT_TEMPLATE_DIR:''}
-  const git = (...args) => execFileSync('git',['-c','core.hooksPath=',...args],{cwd:project,env:gitEnv,windowsHide:true,timeout:30000})
+  const git = (...args) => execFileSync('git',['-c','core.hooksPath=',...args],{cwd:project,env,windowsHide:true,timeout:30000})
   git('init','--quiet','--template=')
   git('-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','--quiet','--allow-empty','-m','fixture')
   git('worktree','add','--quiet','--detach',linked,'HEAD')

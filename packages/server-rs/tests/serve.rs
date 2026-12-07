@@ -160,6 +160,13 @@ struct Server {
 fn private_fixture_environment(command: &mut Command, root: &Path) {
     let profile = root.join("profile");
     fs::create_dir_all(&profile).unwrap();
+    fs::write(root.join(".codenomad-fixture-root"), "codenomad-native-fixture-v1\n").unwrap();
+    let git_config = root.join(".fixture-gitconfig");
+    fs::write(&git_config, "[credential]\n\thelper =\n").unwrap();
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", git_config)
+        .env("GIT_ALLOW_PROTOCOL", "file:http:https:git");
     for key in [
         "HOME",
         "USERPROFILE",
@@ -187,10 +194,11 @@ fn private_fixture_environment(command: &mut Command, root: &Path) {
             .env("HOMEPATH", tail)
             .env("SystemRoot", &system)
             .env("PATH", system.join("System32"))
+            .env("SHELL", system.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
             .env("ComSpec", system.join(r"System32\cmd.exe"));
     }
     #[cfg(not(windows))]
-    command.env("PATH", "/usr/bin:/bin");
+    command.env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/sh");
 }
 
 async fn owned_mock(root: &Path, stub: axum::Router) -> (String, PathBuf) {

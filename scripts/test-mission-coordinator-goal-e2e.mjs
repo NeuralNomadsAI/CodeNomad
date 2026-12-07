@@ -13,7 +13,8 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
@@ -31,7 +32,7 @@ const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
 const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/missions/plugin.mjs")
-const root = await mkdtemp(path.join(await fixtureParent(), "mission-coord-goal-e2e-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-coord-goal-e2e-"))
 const presenceDir = path.join(root, "presence")
 const presenceFile = path.join(presenceDir, `${randomUUID()}.lease`)
 await mkdir(presenceDir, { recursive: true })

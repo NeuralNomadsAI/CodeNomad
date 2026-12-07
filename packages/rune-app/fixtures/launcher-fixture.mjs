@@ -19,6 +19,7 @@ import {seedGitImages} from '../../../scripts/rune/web-git-images.mjs'
 import {launchWeb} from './launcher-web.mjs'
 import {launchRustFixture,rustOrigin,signInFixture} from './fixture-host.mjs'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {assertWorktreeTestRoot} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {needsOwnedWindowsWorker} from './launcher-worker-guard.mjs'
 const webMoreActions=process.argv.includes('--web-mobile-more-actions')
@@ -84,11 +85,8 @@ if(web&&!draftOutput&&!gitOutput){
   assert(!existing||(!existing.isSymbolicLink()&&existing.isDirectory()),`Fixture output root must be a real directory: ${output}`)
 }
 const run=`launcher-${randomUUID()}`
-let profile=path.join(output,run)
-if(webSearch){
-  await mkdir(output,{recursive:true})
-  profile=path.join(await realpath(output),run)
-}
+await mkdir(output,{recursive:true})
+const profile=createFixtureRoot(path.join(output,run))
 const browserOutput=path.join(output,run,'browser')
 const project=path.join(profile,'projects','synthetic');await mkdir(project,{recursive:true})
 if(webFileWrap)await writeFile(path.join(project,'wrap.txt'),'Workspace word wrap fixture: '+'wide source '.repeat(24)+'\n')

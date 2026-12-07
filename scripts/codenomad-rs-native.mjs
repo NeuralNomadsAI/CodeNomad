@@ -64,6 +64,7 @@ export async function withCodenomadRs({
     })
   }
   let callback
+  const handlers = new Set()
   return withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
@@ -81,8 +82,6 @@ export async function withCodenomadRs({
         cwd: root,
         env: {
           ...stripFixtureServerSecrets(env),
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: path.join(root, "empty.gitconfig"),
           GIT_TEMPLATE_DIR: "",
           GIT_CEILING_DIRECTORIES: path.dirname(root),
           CODENOMAD_REMOTE_CONTROL: "disabled",
@@ -116,7 +115,9 @@ export async function withCodenomadRs({
             const pong = await fetch("/api/client-connections/pong", postJson(ids))
             assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
           } else {
-            await onEvent(JSON.parse(data))
+            const handling = Promise.resolve().then(() => onEvent(JSON.parse(data)))
+            handlers.add(handling)
+            try { await handling } finally { handlers.delete(handling) }
           }
         }, 20_000, { route, signal: lifetime.signal, onFailure: rejectEvents })
         const close = async () => {
@@ -144,5 +145,8 @@ export async function withCodenomadRs({
         }
       }
     }
-  }, { ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli, profileWork: () => callback })
+  }, {
+    ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli,
+    profileWork: () => callback || handlers.size ? Promise.allSettled([callback, ...handlers]) : undefined,
+  })
 }

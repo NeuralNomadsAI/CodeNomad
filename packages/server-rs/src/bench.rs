@@ -43,6 +43,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         let private = crate::files::paths::canonical(Path::new(""), private)
             .filter(|root| root.is_dir() && root.parent().is_some())
             .ok_or("The fixture requires an existing absolute local private root")?;
+        fixture_env::require_marker(&private)?;
         let workspace = fixture_env::confined(&private, Path::new(root))
             .filter(|path| path.is_dir())
             .ok_or("Fixture workspace root must resolve inside its private root")?;
@@ -188,10 +189,6 @@ pub fn skip_user_path() -> bool {
 /// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
 pub fn isolated_opencode() -> bool {
     native_endpoint_set()
-}
-
-pub fn fixture_root() -> Option<&'static Path> {
-    FIXTURE_ROOT.get().map(PathBuf::as_path)
 }
 
 pub async fn attest_fixture_daemon() -> Result<(), Box<dyn std::error::Error>> {

@@ -133,6 +133,7 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     for (k, _) in std::env::vars_os() {
         let name = k.to_string_lossy().to_ascii_uppercase();
         if name.starts_with("GIT_")
+            && !(name == "GIT_ALLOW_PROTOCOL" && crate::bench::isolated_opencode())
             && !matches!(
                 name.as_str(),
                 "GIT_CEILING_DIRECTORIES"

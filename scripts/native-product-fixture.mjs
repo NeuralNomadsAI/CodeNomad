@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import os from "node:os"
@@ -11,6 +11,7 @@ import { promisify } from "node:util"
 import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
+import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const execFileAsync = promisify(execFile)
@@ -69,11 +70,12 @@ export async function fixtureParent({ projectConfig = false } = {}) {
 
 // Inherited only to run binaries: never provider credentials, cloud SDK settings, Git
 // variables or user profile paths (a daemon reads all of them for provider discovery).
-const INHERITED = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432|LANG|LANGUAGE|LC_[A-Z_]+|TZ|CI|SHELL|USER|LOGNAME|TERM)$/i
+const INHERITED = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432|LANG|LANGUAGE|LC_[A-Z_]+|TZ|CI|USER|LOGNAME|TERM)$/i
 
 /** The environment of a fixture-owned child: allowlisted process variables, then a private
  * home, profile, temp, XDG and npm tree under `root`, then `extra`. */
 export async function fixtureEnvironment(root, extra = {}) {
+  root = requireFixtureRoot(root)
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => INHERITED.test(key)))
   const temp = path.join(root, "tmp")
   Object.assign(env, {
@@ -88,7 +90,7 @@ export async function fixtureEnvironment(root, extra = {}) {
   })
   for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.ProgramData, temp]) await mkdir(directory, { recursive: true })
   assertFixtureEnvironment(env)
-  return env
+  return setFixtureSubprocessEnvironment(env, root)
 }
 
 /** Every key a fixture child receives from this process is allowlisted; the rest is the fixture's own. */
@@ -161,7 +163,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   try {
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     // Install the signal hook before allocation, then publish the path in the same JS turn.
-    root = mkdtempSync(path.join(parent, "product-native-"))
+    root = temporaryFixtureRoot(path.join(parent, "product-native-"))
     preparation = prepareProductRuntime(root, prepare, options, startup.signal)
     const prepared = await preparation
     startup.signal.throwIfAborted()
@@ -199,8 +201,6 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   await mkdir(env.OPENCODE_CONFIG_DIR)
   const daemonEnv = {
     ...env,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: path.join(root, "empty.gitconfig"),
     GIT_TEMPLATE_DIR: "",
     GIT_CEILING_DIRECTORIES: path.dirname(root),
   }

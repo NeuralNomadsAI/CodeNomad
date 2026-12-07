@@ -30,6 +30,44 @@ fn fixture_command(root: &Path) -> Command {
 }
 
 #[tokio::test]
+async fn injected_opencode_refuses_an_unmarked_root_before_writing() {
+    let scratch = Scratch(scratch("unmarked-root"));
+    let root = &scratch.0;
+    let mut command = fixture_command(root);
+    fs::remove_file(root.join(".codenomad-fixture-root")).unwrap();
+    command.env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/");
+    let before = fs::read_dir(root).unwrap().count();
+    let result = timeout(Duration::from_secs(10), command.output()).await.unwrap().unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success() && result.stdout.is_empty(), "{stderr}");
+    assert!(stderr.contains("Fixture launch requires a previously allocated private root"), "{stderr}");
+    assert_eq!(fs::read_dir(root).unwrap().count(), before);
+}
+
+#[tokio::test]
+async fn injected_opencode_requires_private_git_before_startup() {
+    let scratch = Scratch(scratch("missing-fixture-git"));
+    let root = &scratch.0;
+    for (variable, message) in [
+        ("GIT_CONFIG_NOSYSTEM", "Fixture requires GIT_CONFIG_NOSYSTEM=1"),
+        ("GIT_CONFIG_GLOBAL", "Fixture requires its private GIT_CONFIG_GLOBAL"),
+        ("GIT_ALLOW_PROTOCOL", "Fixture requires GIT_ALLOW_PROTOCOL=file:http:https:git"),
+    ] {
+        let result = timeout(
+            Duration::from_secs(10),
+            fixture_command(root).env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/").env_remove(variable).output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && result.stdout.is_empty(), "{variable}: {stderr}");
+        assert!(stderr.contains(message), "{variable}: {stderr}");
+        assert!(!root.join("identity.data").exists());
+    }
+}
+
+#[tokio::test]
 async fn injected_opencode_refuses_a_workspace_root_outside_the_private_root() {
     let scratch = Scratch(scratch("escaped-workspace-root"));
     let private = scratch.0.join("fixture");
@@ -265,6 +303,39 @@ async fn injected_opencode_cannot_use_host_setup() {
     assert_eq!(outside.status(), 400);
     assert!(outside.text().await.unwrap().contains("Workspace directory is not authorized"));
 
+    for repository in ["ssh://git@127.0.0.1:9/repo", "git@127.0.0.1:repo"] {
+        let response = post("/api/workspaces/clone")
+            .json(&json!({"repositoryUrl":repository,"destinationPath":fixture.join("clone")}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert!(response.text().await.unwrap().contains("SSH clones are unavailable in fixtures"));
+    }
+    let hosts: Value =
+        get("/api/remote-servers/ssh-hosts").header("origin", &url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(hosts, json!({"hosts":[]}));
+    client
+        .patch(format!("{url}/api/storage/state/ui"))
+        .header("cookie", cookie)
+        .header("origin", &url)
+        .json(
+            &json!({"remoteServers":[{"id":"test","baseUrl":"http://127.0.0.1:9","ssh":{"host":"ssh://127.0.0.1:9"}}]}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let preview = post("/api/remote-servers/test/connect")
+        .header("origin", &url)
+        .json(&json!({"username":"fixture","password":"fixture"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), 502);
+    assert_eq!(preview.json::<Value>().await.unwrap(), json!({"error":"ssh_unavailable"}));
+
     // The test home confines POSIX login files even if the guard regresses. The
     // Windows task is account-wide, so avoid requesting its removal in this test.
     #[cfg(not(windows))]
@@ -340,6 +411,7 @@ async fn injected_opencode_refuses_host_locations_before_startup() {
         ("HOME", "Fixture HOME must resolve inside its private root"),
         ("LOCALAPPDATA", "Fixture LOCALAPPDATA must resolve inside its private root"),
         ("PATH", "Fixture PATH directory is not allowlisted"),
+        ("SHELL", "Fixture requires the system shell"),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
         #[cfg(windows)]

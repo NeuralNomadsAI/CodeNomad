@@ -6,6 +6,7 @@ import {copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename,
 import {createServer} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import {createFixtureRoot,requireFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
@@ -31,7 +32,7 @@ export async function ensurePrivateGitRepo(project,profile,env){
   if(existsSync(path.join(project,'.git')))return
   await execFileAsync('git',['-c','core.hooksPath=','init','--quiet','--template=',project],{
     windowsHide:true,timeout:30000,
-    env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(profile,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',GIT_CEILING_DIRECTORIES:profile},
+    env:{...env,GIT_CEILING_DIRECTORIES:profile},
   })
 }
 
@@ -390,13 +391,14 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
   profile=privatePath(profile??path.join(runDirectory,`trial-rune-live-${randomUUID()}`))
   if(supplied)assert.equal(profile,supplied,'Expected an unlinked private fixture profile')
   if(fresh){
-    await mkdir(path.dirname(profile),{recursive:true});await mkdir(profile)
+    await mkdir(path.dirname(profile),{recursive:true});createFixtureRoot(profile)
     await writeFile(path.join(profile,marker),'Rune private OpenCode v1\n',{flag:'wx'})
   }else{
     const profileStat=await lstat(profile)
     assert(profileStat.isDirectory()&&!profileStat.isSymbolicLink(),'Resumed fixture profile must be a real directory')
     await validatePrivateTree(profile)
   }
+  requireFixtureRoot(profile)
   const lease=path.join(profile,'running.lock')
   const lock=await acquireProfileLock(lease)
   let daemon,model,plugin,password,executable,config,runtime,attested,nativeRelay,trackedSupervisorPid=null,trackedDaemonPid=null,aborted=false,executionFinished=false,pruningActive=false
@@ -467,7 +469,7 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       config=owned(`native-config-${randomUUID()}`)
       runtime=owned(`native-runtime-${randomUUID()}`)
       const database=owned('opencode.db')
-      await mkdir(project,{recursive:true});await mkdir(config);await mkdir(runtime)
+      await mkdir(project,{recursive:true});await mkdir(config);createFixtureRoot(runtime)
       checkActive()
       executable=path.join(profile,`opencode-${randomUUID()}${process.platform==='win32'?'.exe':''}`)
       await copyFile(cli,executable)
@@ -489,7 +491,6 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
         OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',
         OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',
         OPENCODE_DISABLE_AUTOUPDATE:'true',OPENCODE_SERVER_PASSWORD:password,
-        GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(runtime,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',
         GIT_CEILING_DIRECTORIES:profile,
         ProgramData:programData,npm_config_userconfig:path.join(runtime,'empty.npmrc'),
         npm_config_globalconfig:path.join(runtime,'empty-global.npmrc'),npm_config_cache:path.join(runtime,'npm-cache'),

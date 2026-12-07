@@ -14,7 +14,8 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { crc32, deflateSync } from "node:zlib"
@@ -32,7 +33,7 @@ const { imagesResultSchema } = await load("opencode/session-pruning/assets-galle
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
 // Project discovery walks every ancestor directory: outside CI the fixture lives outside the home.
-const root = await mkdtemp(path.join(await fixtureParent({ projectConfig: true }), "design-companion-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent({ projectConfig: true }), "design-companion-"))
 const configDirectory = path.join(root, "config")
 const project = path.join(root, "project")
 await mkdir(configDirectory, { recursive: true })

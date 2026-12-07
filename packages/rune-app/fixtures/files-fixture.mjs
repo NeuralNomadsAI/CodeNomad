@@ -8,6 +8,7 @@ import path from 'node:path'
 import {privateEnvironment} from './private-profile.mjs'
 import {spawnFixtureChild as spawn,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 
 const repository=path.resolve(import.meta.dirname,'../../..')
 const write=process.argv.includes('--write')
@@ -18,8 +19,9 @@ const source=process.env.RUNE_SERVER_EXE,target=process.env.CARGO_TARGET_DIR
 for(const [name,value]of Object.entries({RUNE_SERVER_EXE:source,CARGO_TARGET_DIR:target}))assert(value&&path.isAbsolute(value),`${name} must be explicit and absolute`)
 assert((await stat(source)).isFile(),'Explicit Rust server is missing')
 assert((await stat(target)).isDirectory(),'Cargo target must already exist; the fixture never creates a new build cache')
-const root=path.join(repository,'target/rune-files-tests',`trial-${randomUUID()}`)
-await mkdir(root,{recursive:true})
+const artifacts=path.join(repository,'target/rune-files-tests')
+await mkdir(artifacts,{recursive:true})
+const root=createFixtureRoot(path.join(artifacts,`trial-${randomUUID()}`))
 const directory=path.join(root,'project'),foreign=path.join(root,'foreign')
 await mkdir(path.join(directory,'empty'),{recursive:true});await mkdir(path.join(directory,'nested'));await mkdir(path.join(directory,'.git'));await mkdir(foreign)
 for(const [file,bytes]of [['été 日本語.txt',editor?'\ufeffété\r\n日本語🦀\r\n':'été\n日本語🦀\r\n'],['empty.txt',''],['binary.bin',Buffer.from([0,1,255,128,0,42])],

@@ -20,6 +20,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {prepareRustFixtureLaunch} from '../../../scripts/native-fixture-environment.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {
   attestPeerWithRetry,
   verifyLoopbackConnectionPeer,
@@ -149,7 +150,8 @@ export async function runAndroidNativeServe({
   assert(/^\d+$/.test(values.port)&&Number(values.port)>1024&&Number(values.port)<=65535,'Pass --port above 1024')
   const artifacts=sourceEnv.RUNE_FIXTURE_ARTIFACTS??path.join(path.resolve(import.meta.dirname,'..'),'fixture-profile')
   assert(path.isAbsolute(artifacts),'Fixture artifacts directory must be absolute')
-  const profile=path.join(artifacts,randomUUID()),project=path.join(profile,'projects','synthetic')
+  await mkdir(artifacts,{recursive:true})
+  const profile=createFixtureRoot(path.join(artifacts,randomUUID())),project=path.join(profile,'projects','synthetic')
   await mkdir(project,{recursive:true})
   // A password someone types on a phone may be given; the server still listens on loopback only.
   assert(values.password===undefined||values.password.length>=8,'Pass --password of at least 8 characters')

@@ -3,6 +3,7 @@ import { accessSync, constants, mkdirSync, readdirSync, realpathSync } from "nod
 import path from "node:path"
 import { isLocalAbsolutePath, resolveLocalExecutable } from "./native-fixture-http.mjs"
 import { authorizeFixtureEndpoint } from "./native-fixture-proof.mjs"
+import { requireFixtureRoot, setFixtureSubprocessEnvironment } from "./native-fixture-root.mjs"
 
 export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
@@ -59,7 +60,7 @@ export function setFixtureLocations(env, root) {
 
 export function prepareRustFixtureLaunch(args, env) {
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
-  const root = realpathSync.native(supplied)
+  const root = requireFixtureRoot(supplied)
   // Preserve the supplied relative spelling inside the canonical root; the server
   // still checks every component for escapes (including links created by a fixture).
   const rebase = value => {
@@ -72,6 +73,7 @@ export function prepareRustFixtureLaunch(args, env) {
     if (!/^(PATH|HOMEPATH)$/i.test(key)) env[key] = rebase(value)
   }
   setFixtureLocations(env, root)
+  setFixtureSubprocessEnvironment(env, root)
   setFixtureToolPath(env)
   authorizeFixtureEndpoint(env, root)
   return [rebase(args[0]), rebase(args[1]), args[2], args[3], root]

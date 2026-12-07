@@ -193,6 +193,9 @@ pub(crate) fn validate_repository_url(app: &App, url: &str) -> Result<(), Error>
         && !scheme.contains('\\')
     {
         let lower = scheme.to_ascii_lowercase();
+        if lower == "ssh" && crate::bench::isolated_opencode() {
+            return Err(bad("SSH clones are unavailable in fixtures"));
+        }
         if !matches!(lower.as_str(), "https" | "http" | "ssh" | "git" | "file") {
             return Err(bad("Unsupported repository URL protocol"));
         }
@@ -255,6 +258,9 @@ pub(crate) fn validate_repository_url(app: &App, url: &str) -> Result<(), Error>
         };
         if host.is_empty() {
             return Err(bad("Invalid repository URL"));
+        }
+        if crate::bench::isolated_opencode() {
+            return Err(bad("SSH clones are unavailable in fixtures"));
         }
         return Ok(());
     }
@@ -587,13 +593,8 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
     }
     let parent = destination.parent().ok_or_else(|| bad("Destination path cannot be a filesystem root"))?;
     let mut cmd = Command::new("git");
-    if let Some(root) = crate::bench::fixture_root() {
-        cmd.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", root.join("empty.gitconfig")).args([
-            "-c",
-            "credential.helper=",
-            "-c",
-            "core.askPass=",
-        ]);
+    if crate::bench::isolated_opencode() {
+        cmd.args(["-c", "credential.helper=", "-c", "core.askPass="]);
     }
     cmd.current_dir(parent)
         .args([

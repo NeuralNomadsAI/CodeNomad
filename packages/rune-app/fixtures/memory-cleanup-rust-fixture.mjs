@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {spawnFixtureChild as spawn,spawnRustFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
+import {temporaryFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {once} from 'node:events'
-import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {createServer, request} from 'node:http'
 import path from 'node:path'
 import {chromium} from 'playwright'
@@ -14,7 +15,7 @@ import {privateEnvironment} from './private-profile.mjs'
 const bundle = path.resolve(process.argv[2])
 const loseCreation = !process.argv.includes('--success')
 const files = await bundleAssetPaths(bundle)
-const profile = await mkdtemp(path.join(process.env.RUNE_FIXTURE_ARTIFACTS ?? process.env.TEMP, 'memory-cleanup-'))
+const profile = temporaryFixtureRoot(path.join(process.env.RUNE_FIXTURE_ARTIFACTS ?? process.env.TEMP, 'memory-cleanup-'))
 const project = path.join(profile, 'project')
 const env = await privateEnvironment(profile)
 const repository = path.join(env.CLI_CONFIG, 'memory')

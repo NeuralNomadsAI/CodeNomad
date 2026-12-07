@@ -9,6 +9,7 @@ import {clientBinary,serverBinary,requireTestSupport} from './fixture-binaries.m
 import {preparePruning} from '../../../scripts/perf/pruning.mjs'
 import {privatePath} from '../../../scripts/perf/isolation.mjs'
 import {fixtureChildPid,spawnFixtureChild,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {assertNoSystemOpenCodeConfig,attestNative,ensurePrivateGitRepo} from './live-access.mjs'
 import {createAttestedFetch,createAttestedRelay,createStreamRedactor,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,resolveWorktreePackage,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {onFixtureSignal,registerFixtureChild,rustOrigin} from './fixture-host.mjs'
@@ -18,8 +19,9 @@ const {values}=parseArgs({options:{opencode:{type:'string'}}})
 const opencodeExecutable=resolveLocalExecutable(values.opencode,'OpenCode binary')
 await assertNoSystemOpenCodeConfig()
 const repository=path.resolve(import.meta.dirname,'../../..')
-const root=privatePath(path.join(repository,'scripts/perf/run',`trial-rune-store-${randomUUID()}`))
-await mkdir(root,{recursive:true})
+const artifacts=privatePath(path.join(repository,'scripts/perf/run'))
+await mkdir(artifacts,{recursive:true})
+const root=createFixtureRoot(path.join(artifacts,`trial-rune-store-${randomUUID()}`))
 const project=path.join(root,'project'),config=path.join(root,'opencode-config')
 await mkdir(project);await mkdir(config)
 const suffix=process.platform==='win32'?'.exe':''
@@ -34,7 +36,6 @@ const baseEnv={...await privateEnvironment(root),OPENCODE_TEST_HOME:path.join(ro
   OPENCODE_CONFIG_DIR:config,OPENCODE_DB:path.join(root,'opencode.db'),
   OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_AUTOUPDATE:'true',
   OPENCODE_CONFIG_CONTENT:'{}',
-  GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(root,'empty.gitconfig'),GIT_TEMPLATE_DIR:'',GIT_CEILING_DIRECTORIES:root,
   ProgramData:path.join(root,'ProgramData'),npm_config_userconfig:path.join(root,'npmrc'),
   npm_config_globalconfig:path.join(root,'global-npmrc'),npm_config_cache:path.join(root,'npm-cache')}
 const opencodeEnv={...baseEnv,OPENCODE_SERVER_PASSWORD:opencodePassword}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createServer,request} from 'node:http'
 import {spawnFixtureChild as spawn,spawnRustFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
+import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
@@ -13,7 +14,9 @@ import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.m
 requireTestSupport()
 const suspend=process.argv.includes('--suspend')
 const here=path.resolve(import.meta.dirname,'..')
-const profile=path.join(here,'fixture-profile',`recovery-${randomUUID()}`)
+const artifacts=path.join(here,'fixture-profile')
+await mkdir(artifacts,{recursive:true})
+const profile=createFixtureRoot(path.join(artifacts,`recovery-${randomUUID()}`))
 const project=path.join(profile,'projects','synthetic')
 await mkdir(project,{recursive:true})
 const session='ses_recovery_synthetic'

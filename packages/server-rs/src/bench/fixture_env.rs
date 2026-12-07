@@ -89,6 +89,14 @@ fn system_dirs() -> Result<Vec<PathBuf>, String> {
     }
 }
 
+pub(super) fn require_marker(root: &Path) -> Result<(), String> {
+    let marker = confined(root, &root.join(".codenomad-fixture-root"));
+    if marker.is_some_and(|path| std::fs::read(path).is_ok_and(|bytes| bytes == b"codenomad-native-fixture-v1\n")) {
+        return Ok(());
+    }
+    Err("Fixture launch requires a previously allocated private root".into())
+}
+
 pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
     let within = |name: &str, path: &Path| {
         confined(root, path).ok_or_else(|| format!("Fixture {name} must resolve inside its private root"))
@@ -147,7 +155,29 @@ pub(super) fn validate(root: &Path, identity: &Path) -> Result<(), String> {
     within("identity", identity)?;
     within("server data", &identity.with_extension("data"))?;
 
-    let mut allowed: Vec<_> = system_dirs()?.into_iter().filter_map(|dir| dunce::canonicalize(dir).ok()).collect();
+    if !matches!(env::var("GIT_CONFIG_NOSYSTEM").as_deref(), Ok("1")) {
+        return Err("Fixture requires GIT_CONFIG_NOSYSTEM=1".into());
+    }
+    if !matches!(env::var("GIT_ALLOW_PROTOCOL").as_deref(), Ok("file:http:https:git")) {
+        return Err("Fixture requires GIT_ALLOW_PROTOCOL=file:http:https:git".into());
+    }
+    let private_git = within("GIT_CONFIG_GLOBAL", &root.join(".fixture-gitconfig"))?;
+    let global = env::var_os("GIT_CONFIG_GLOBAL").ok_or("Fixture requires its private GIT_CONFIG_GLOBAL")?;
+    if within("GIT_CONFIG_GLOBAL", Path::new(&global))? != private_git
+        || !std::fs::read(&private_git).is_ok_and(|bytes| bytes == b"[credential]\n\thelper =\n")
+    {
+        return Err("Fixture requires its private Git configuration with an empty credential helper".into());
+    }
+    let systems = system_dirs()?;
+    let shell =
+        if cfg!(windows) { systems[0].join("WindowsPowerShell/v1.0/powershell.exe") } else { PathBuf::from("/bin/sh") };
+    let shell = dunce::canonicalize(shell).map_err(|_| "Fixture system shell is unavailable")?;
+    let selected = env::var_os("SHELL").and_then(|path| paths::canonical(Path::new(""), PathBuf::from(path)));
+    if selected.as_ref() != Some(&shell) {
+        return Err("Fixture requires the system shell".into());
+    }
+
+    let mut allowed: Vec<_> = systems.into_iter().filter_map(|dir| dunce::canonicalize(dir).ok()).collect();
     if let Some(tools) = env::var_os("CNRS_FIXTURE_TOOL_DIRS") {
         for dir in env::split_paths(&tools) {
             let dir = paths::canonical(Path::new(""), dir)

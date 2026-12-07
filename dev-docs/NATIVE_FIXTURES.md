@@ -21,10 +21,14 @@ this guarantee.
 
 `withCodenomadRs({ cli, ...options }, async fixture => { ... })` in
 `scripts/codenomad-rs-native.mjs` starts private OpenCode and `codenomad-rs` processes
-with a synthetic provider. The Rust positional fixture launch validates private home, application
-data, temp, XDG and config paths before startup, plus PATH against system and explicitly supplied
-tool directories. OpenCode executable probes and installation stay inside the fixture root.
-Login-start is unavailable under an injected daemon.
+with a synthetic provider. Allocate the root with `createFixtureRoot` or `temporaryFixtureRoot`
+before preparing a launch. Both the launcher and Rust require its `.codenomad-fixture-root`
+marker before writing anything. Rust validates private home, application data, temp, XDG and
+config paths, and checks PATH against system and explicitly supplied tool directories.
+Fixture subprocesses use the system shell and a private Git config with an empty credential
+helper and system config disabled. Git SSH transports and saved-server SSH previews are
+unavailable in fixtures. OpenCode executable probes and installation stay inside the fixture
+root. Login-start is unavailable under an injected daemon.
 The optional fifth positional argument sets the private root when it differs from the workspace
 root. `CNRS_FIXTURE_TOOL_DIRS` uses the platform's PATH-list syntax.
 Positional launchers use the shared preparation to issue a private, one-use daemon challenge.
@@ -39,9 +43,9 @@ discarding the profile and exiting.
   `subscribeEvents(onEvent)` opens the CodeNomad SSE stream, handles pings and
   returns an async unsubscribe function. `fixture.client` is the direct OpenCode
   Promise client, and `fixture.requests` records synthetic provider requests.
-  `fixture.signal` cancels waits and native requests when teardown starts. On stream failure,
-  teardown gives the callback two seconds to settle before discarding the profile. An empty
-  guard file blocks late writes until the callback settles or the process exits.
+  `fixture.signal` cancels waits and native requests when teardown starts. The callback and any
+  in-flight event handlers get a bounded wait before the profile is discarded. An empty guard
+  file blocks late writes until that work settles or the process exits.
 - `prepare({ root, configDirectory, signal })` can create files and return OpenCode
   config. The `registry`, `respond`, `flags`, `service` and `projectConfig`
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`

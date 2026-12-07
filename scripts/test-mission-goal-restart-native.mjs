@@ -8,7 +8,8 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createServer } from "node:http"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -21,7 +22,7 @@ import { stopFixtureChild } from "./native-fixture-guards.mjs"
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const root = await mkdtemp(path.join(await fixtureParent(), "mission-goal-probe-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-goal-probe-"))
 const password = randomUUID()
 const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"),

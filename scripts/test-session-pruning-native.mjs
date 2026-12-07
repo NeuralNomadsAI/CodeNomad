@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process"
 import { fixtureChildPid, spawnFixtureChild as spawn } from "./native-fixture-guards.mjs"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -30,7 +31,7 @@ await mkdir(temporaryRoot, { recursive: true })
 // macOS FSEvents reports physical paths (/private/var, not /var). OpenCode's
 // plugin-source filter compares those to its configured roots lexically.
 // Give the isolated daemon one canonical namespace before it starts watching.
-const root = await realpath(await mkdtemp(path.join(temporaryRoot, "codenomad-pruning-native-")))
+const root = temporaryFixtureRoot(path.join(temporaryRoot, "codenomad-pruning-native-"))
 let output = ""
 const diagnostics = createNativeFixtureReporter(root, () => output)
 const env = await fixtureEnvironment(root, {

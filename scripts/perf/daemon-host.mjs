@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
 import { fixtureEnvironment } from "../native-product-fixture.mjs"
+import { createFixtureRoot, requireFixtureRoot } from "../native-fixture-root.mjs"
 import { launchFixture } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { assertNoSystemOpenCodeConfig, attestNative } from "../../packages/rune-app/fixtures/live-access.mjs"
 import {createAttestedRelay,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable} from "../native-fixture-http.mjs"
@@ -15,6 +16,8 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
   cli = resolveLocalExecutable(cli, "OpenCode binary")
   await assertNoSystemOpenCodeConfig()
   root = privatePath(root)
+  requireFixtureRoot(path.dirname(root))
+  root = createFixtureRoot(root)
   const project = privatePath(path.join(root, "project"))
   await mkdir(project, { recursive: true })
   for (let i = 0; i < 3; i++) {
@@ -31,7 +34,6 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
   await mkdir(env.OPENCODE_CONFIG_DIR)
   const gitEnv = {
     ...env,
-    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "empty.gitconfig"),
     GIT_TEMPLATE_DIR: "", GIT_CEILING_DIRECTORIES: root,
   }
   const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=", ...args], { cwd: project, env: gitEnv, windowsHide: true, timeout: 30_000 })
