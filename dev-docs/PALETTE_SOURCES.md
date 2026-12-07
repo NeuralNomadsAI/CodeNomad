@@ -22,7 +22,7 @@ The six soft light palettes put the lightest surface in Base, followed by Second
 ## Contrast curve
 
 Effective high contrast transforms every palette input before the shared token
-and Classic surface derivation. `HIGH_CONTRAST_CURVE` in `lib/high-contrast.ts`
+and Classic surface derivation. `high_contrast_colors` in `crates/rune-theme-codenomad/src/palettes/derive.rs`
 sets contrast `1.3` and pivot shift `0.3`. Each normalized sRGB channel uses
 `c' = clamp(pivot + (c - pivot) * contrast, 0, 1)`, rounded to an 8-bit channel.
 The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,
@@ -100,5 +100,5 @@ SOFTWARE.
 
 ## Agent conventions
 
-- Rune's built-in palettes, soft families included, live in `crates/rune-theme-codenomad/assets/palettes.json` and are edited there; `packages/ui/src/lib/soft-color-schemes.ts` holds the Solid UI's own copy. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo test -p rune-theme-codenomad palettes` for Rune (the runtime derivation must match `palettes.json`), `palette-quality.test.ts` for the Solid copy, and inspect real rendered captures.
+- Rune's built-in palettes, soft families included, live in `crates/rune-theme-codenomad/assets/palettes.json` and are edited there. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo test -p rune-theme-codenomad palettes` for Rune (the runtime derivation must match `palettes.json`) and inspect real rendered captures.
 - Palette settings follow the resolved appearance in Auto mode. Keep the picker, square swatches and trailing actions on one line while they fit at their natural width, measured by `settings/palette-strip-fit.ts` rather than a breakpoint because the actions change with edits; otherwise the swatch strip moves below the picker and its actions (`data-stacked`) and wraps onto further lines instead of scrolling. Swatch names use tooltips and accessible input labels. Swatch styles live in `styles/components/theme-scheme-swatches.css`.

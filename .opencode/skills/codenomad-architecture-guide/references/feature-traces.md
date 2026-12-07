@@ -11,7 +11,7 @@
 
 ## Prompt, Shell, Instructions, And PTYs
 
-1. UI obtains `getRootClient(instanceId)`.
+1. The client takes the project's root proxy client (`crates/codenomad-client`).
 2. Conversation mode updates `client.session.instructions.entry` for the voice instruction.
 3. A normal prompt calls `client.session.prompt`; `!` shell mode calls native `client.session.shell`. Native Shell remains separate from PTY management.
 4. The Status panel lists native background Shells for the active location, displays their native metadata, and refreshes on Shell events and reconnect.

@@ -317,7 +317,7 @@ codenomad.worktrees.onChanged(() => { /* list again */ })
   (restart from the first page); agent, skill, configuration, plugin, model, provider,
   integration and credential events set `status` (read `images.status()` again);
   reconnects set both. Never poll.
-- **Prefill** (`components/panel-extensions/composer-prefill.ts`, [Composer](COMPOSER.md)):
+- **Prefill**:
   `{{n}}` markers (1 to 16) must match `refs` exactly; each reference is revalidated by
   its own `imageReference` call, in that call's own read transaction, when the request
   arrives, and cited as a backtick-quoted Location-relative path, never substituted;

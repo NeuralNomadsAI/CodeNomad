@@ -183,8 +183,7 @@ CodeNomad backends only. Verified npm installations at 2.0.15 or
 later use the installed CLI's `upgrade <exact-version> --method npm` for version
 changes. OpenCode retains Windows running images itself, so this path skips the
 write preflight, which would reject a supported live upgrade. A private,
-temporary npm command adapter supplies the backend's npm (beside Tauri's bundled
-Node, or beside a standalone server's own Node)
+temporary npm command adapter supplies the backend's npm (beside the server's own Node)
 and pins the verified prefix
 and registry, including when the desktop runtime has no npm launcher on PATH. It is
 also the command's working directory, preventing cwd from shadowing npm on Windows.
@@ -204,9 +203,9 @@ and launcher after installation.
 `node --import tsx scripts/test-opencode-upgrade-native.mjs` runs the real
 installer against an isolated prefix/home/service: the installed CLI upgrades
 while the running daemon keeps its PID and version. `CODENOMAD_FIXTURE_NODE`
-selects a Node executable with npm beside it, such as Tauri's packaged Node; cleanup
+selects a Node executable with npm beside it; cleanup
 uses the isolated CLI only. The install, upgrade and legacy replacement fixtures
-set `ELECTRON_RUN_AS_NODE=1`, as Tauri does.
+set `ELECTRON_RUN_AS_NODE=1`.
 
 Explicit custom binaries stay selected. WSL and custom installations receive
 execution-host instructions.
@@ -388,12 +387,9 @@ fully and never discard unknown fields or relax history checks.
 
 ## Validation and release gates
 
-Checks include server/UI typechecks, server regressions, real Solid browser
-setup tests and rendered captures, isolated bundled-Node installation, native
+Checks include server typechecks, server regressions, isolated bundled-Node installation, native
 migration, native locations/worktrees, automation heartbeat/provisioning and
-pruning acceptance. On Windows, Linux and macOS ARM64, CI runs first
-installation at the fixed minimum, old-seed migration at the fixed minimum and
-resolved latest stable, plus the cross-platform native pruning gate.
+pruning acceptance.
 
 ### Reproduce desktop and WSL acceptance
 

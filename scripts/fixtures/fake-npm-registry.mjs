@@ -1,4 +1,4 @@
-// Loopback fake npm registry for native fixtures (dev-docs/BROWSER_TESTING.md, Native fixtures): serves the
+// Loopback fake npm registry for native fixtures (dev-docs/NATIVE_FIXTURES.md): serves the
 // packuments and tarballs published to it and answers 404 for every other name. Pass `url` as the `registry`
 // option of withProductRuntime so the daemon's package installs never reach the public registry.
 import { createHash } from "node:crypto"

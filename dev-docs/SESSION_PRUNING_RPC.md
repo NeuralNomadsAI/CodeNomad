@@ -281,19 +281,13 @@ mocked cache tests.
 ```powershell
 node --import tsx --test packages/server/src/opencode/session-pruning/*.test.ts packages/server/src/server/routes/session-pruning.test.ts packages/server/src/server/__tests__/instance-proxy.test.ts
 node --import tsx --test packages/server/src/server/routes/images-conversation.test.ts packages/server/src/workspaces/design-git-exclude.test.ts  # CODENOMAD_TEST_WSL_DISTRO=<distro> adds the real WSL case
-node --import tsx --test tests/browser/images-conversation.test.ts  # from packages/ui
-node --import tsx --conditions=browser --test --test-force-exit packages/ui/src/stores/session-actions.test.ts packages/ui/src/stores/session-pruning-events.test.ts packages/ui/src/stores/session-pruning-projection.test.ts packages/ui/src/stores/opencode-data.test.ts
 node scripts/test-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 node --import tsx scripts/test-pruning-location-ready-native.mjs C:/isolated-install/opencode2.exe
 node scripts/test-design-companion-native.mjs C:/isolated-install/opencode2.exe  # gallery end to end, scripted chat and image models
-node scripts/test-design-companion-native.mjs C:/isolated-install/opencode2.exe --ui C:/abs/neuralnomads.design-1.0.0.zip  # plus the Design panel, composer and transcript
 npm run typecheck --workspace @neuralnomads/codenomad
-npm run typecheck --workspace @codenomad/ui
-npm run build --workspace @codenomad/ui
 ```
 
-UI store tests retain application timers; `--test-force-exit` terminates those after
-the assertions finish. The separate native test creates its own DB/config/home,
+The separate native test creates its own DB/config/home,
 starts `serve --port 0` directly (never service discovery), supplies a local provider,
 and terminates only its own child. It retains its synthetic fixture/logs for inspection.
 An optional third argument tests an independently installed plugin package directory.

@@ -401,13 +401,6 @@ credential ID. Go's `metadata.limitName` sets the lifetime: `5 hour` marks last
 OpenCode keeps no reset time. A manual account change clears all marks. Failure
 details are never logged: native errors may contain request bodies.
 
-## Preview variants
-
-`tests/browser/fixtures/provider-accounts-preview.tsx` renders the real Settings
-components with synthetic credentials/quotas: `/preview` (manual), `?auto`
-(simulated rotation), `?single` (no option), `?light`; its toolbar's Simulate 100%
-exhausts the current mock account. Never add a simulation action to production.
-
 ## Agent conventions
 
 - Provider quota and account-policy HTTP calls resolve the instance's backend and unwrap only its workspace ID at the boundary; native directory and integration selectors retain their exact values. Reads and mutations capture attachment authority before awaiting and recheck it before publishing or continuing dependent reads. Detachment clears account metadata and quota displays; reattachment revalidates demand. Account status refreshes deduplicate the native status/generation tuple. Missing owners fail closed. `tests/browser/backend-usage-routing.test.ts` exercises the mounted consumers with colliding local/remote workspace IDs, delayed replies and attachment replacement.

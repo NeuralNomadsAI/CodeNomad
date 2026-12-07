@@ -152,8 +152,8 @@ pub(super) fn render_body(
         && !has_result_list
         && !rich_diff
         && !matches!(tool.name.as_str(), "question" | "todowrite");
-    // Per dev-docs/TRANSCRIPT.md, latestChildState drives both status and end time
-    // across every launch/continuation card of the same background child.
+    // The newest round of a background child drives both status and end time across
+    // every launch/continuation card of that child, until it reports terminally.
     let timing = if let Some(delivery) = &task_delivery {
         if delivery.running {
             tool.started.map(|start| (start, None))

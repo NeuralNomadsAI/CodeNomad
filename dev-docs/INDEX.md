@@ -27,10 +27,7 @@
 - [Rune application](RUNE.md): code style, UI rules, crate ownership, module contracts and platform qualification for `codenomad-rune`.
 - [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
 - [Rune switchover and rollback](RUNE_SWITCHOVER.md): branch topology (`main`, `dev`, `legacy`), pre-cutover gates, coexistence and final cutover steps, and rollback procedure.
-- [UI conventions](UI_CONVENTIONS.md): dialogs, utility windows, icon toggles, surfaces and scrollbars.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
-- [Composer](COMPOSER.md): context selectors, height, focus, delivery, attachments and mentions.
-- [Transcript rendering](TRANSCRIPT.md): Message content presets, token lines, tool renderers and lifecycle signals.
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
@@ -53,7 +50,7 @@
 ## Desktop automation and validation
 
 - [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): always-available automation tools, authenticated transport, owned native previews and targeting.
-- [Browser test suite](BROWSER_TESTING.md): the runner-owned fixture daemon, tiered local runner, CI shards, logs and cleanup, exemption map, and the native fixtures' fake registry and integration.
+- [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
 - [Desktop dictation](DESKTOP_SPEECH.md): device preference, native authority and driver contract.

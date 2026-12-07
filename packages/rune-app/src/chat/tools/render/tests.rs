@@ -616,7 +616,7 @@ fn task_duration_runs_for_foreground_and_follows_background_reports() {
     assert!(rt.wake_deadline().is_none());
 
     // Relaunching the same child with a <background-result kind="subagent"> report drives
-    // both launch cards' status and end time from the newest round (TRANSCRIPT.md).
+    // both launch cards' status and end time from the newest round.
     let bg_second = crate::history::decode_message(&json!({
         "type":"assistant","id":"bg2","time":{"completed":start + 15_500},"content":[
             {"type":"tool","id":"call2","name":"subagent","time":{"ran":start + 15_000,"completed":start + 15_500},
