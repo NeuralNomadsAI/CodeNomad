@@ -90,8 +90,10 @@ tracked text file is flagged only when Git omits it from that read. A returned
 `0 0` record, staged changes and unmerged or unsupported cases remain visible.
 Detection errors fail open. In the diff reader the same option ignores edge
 spaces and tabs on nonempty sides; the reader distinguishes whitespace-only
-and line-ending/BOM-only changes. Git stages and commits exact bytes
-(`packages/server-rs/src/git/status_read.rs`,
+and line-ending/BOM-only changes. Staging and committing use ordinary
+`git add` and `git commit`; Git applies configured clean filters and newline
+normalization during staging
+(`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/status_read.rs`,
 `packages/rune-app/src/git/changes.rs`, `packages/rune-app/src/git/diff.rs`).
 
 ## Backend boundaries
@@ -100,9 +102,11 @@ and line-ending/BOM-only changes. Git stages and commits exact bytes
   owned checkout. Local desktop Open/Reveal/Terminal actions first revalidate
   the target and are offered only for a local backend
   (`packages/rune-app/src/files/view/actions.rs`).
-- Listings install nonrecursive watches on owned physical targets before
-  reading. Logical aliases keep their listing subscriptions. One host watcher
-  multiplexes up to 256 recent listing entries; replacement rebinds identity,
+- Listings attempt a nonrecursive watch on the owned physical target before
+  reading. If registration fails, the server drops the attempted subscription
+  and continues the listing. A later listing can retry. Logical aliases keep
+  their listing subscriptions. One host watcher multiplexes up to 256 recent
+  listing entries; replacement rebinds identity,
   and workspace/checkout removal retires its watches. `workspace.filesChanged`
   names the workspace and changed listing scope
   (`packages/server-rs/src/files/watch.rs`).

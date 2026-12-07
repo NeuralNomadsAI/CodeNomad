@@ -92,6 +92,10 @@ Physical checkout/Git identity and workspace generation fence late results
 (`packages/server-rs/src/worktrees/ownership/mod.rs`,
 `packages/server-rs/src/worktrees/inventory/cache.rs`).
 
+The shared inventory allows three restarts of an invalidated authoritative
+read. Exhausting that budget returns an upstream error
+(`packages/server-rs/src/worktrees/inventory/cache/http.rs`).
+
 Non-root strict media reads that reach inventory admission scan fresh
 against the captured native endpoint. The server checks that endpoint and
 workspace before and after the private directory proof. An inventory

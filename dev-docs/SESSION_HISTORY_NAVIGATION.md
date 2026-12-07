@@ -59,10 +59,11 @@ The bundled plugin implements these operations in
   known. The stream closes after draining that queue
   (`packages/server-rs/src/events/bridge/mod.rs`,
   `packages/server-rs/src/events/hub.rs`, `packages/server-rs/src/events/mod.rs`).
-  The owned `session-attachment` read
-  fetches up to 8 MiB by message, ordinal and digest, with a current-digest
-  confirmation before returning bytes. Queued references are downloadable
-  once the message is stored.
+  The owned `session-attachment` read fetches up to 8 MiB by message, ordinal
+  and digest, with a current-digest confirmation before returning bytes.
+  Downloads require stored inline bytes or a blob linked to the exact
+  session and message. A stored external URI remains unavailable
+  (`user-files.ts`).
 - `X-CodeNomad-Window-Filter` selects `windowFilteredV1` with semicolon-separated
   selectors such as `tools=all;reasoning=1;system=1`. `tools` also accepts a
   comma-separated list of supported tool names. Each selector may appear once,
