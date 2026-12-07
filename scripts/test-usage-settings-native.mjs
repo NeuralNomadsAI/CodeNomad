@@ -13,12 +13,13 @@ const cases = {
 const tokens = []
 await withCodenomadRs({
   cli: process.argv[2],
+  loopbackProviders: Object.keys(cases),
   async prepare({ configDirectory }) {
     await writeFile(path.join(configDirectory, "synthetic-key.txt"), "synthetic-file-key\n")
     await writeFile(path.join(configDirectory, "opencode.jsonc"), JSON.stringify({
       providers: Object.fromEntries(Object.entries(cases).map(([id, [apiKey]]) => [id, {
         package: "@opencode/ai/providers/openai-compatible",
-        settings: { baseURL: "https://synthetic.example/v1", apiKey }, models: { fixture: {} },
+        settings: { apiKey }, models: { fixture: {} },
       }])),
     }))
   },
@@ -35,6 +36,7 @@ await withCodenomadRs({
   for (const [providerID, [, value]] of Object.entries(cases)) {
     const expected = typeof value === "function" ? value(root) : value
     const native = await client.provider.get({ providerID, location }, { signal })
+    assert.match(native.data.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/, providerID)
     assert.equal(native.data.settings?.apiKey?.trim(), expected, providerID)
     const before = tokens.length
     const usage = await request(fetch, `/api/usage/${providerID}?${query}`)

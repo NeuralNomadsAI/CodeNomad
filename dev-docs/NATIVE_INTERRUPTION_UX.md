@@ -191,8 +191,9 @@ customization and General settings.
 `tests/browser/permission-receipts.test.ts` covers reload, hidden tools, empty-page
 pagination, SSE refresh, stale reads and long receipts in light/dark mobile layouts.
 `npm run test:native:permission-receipts -- <isolated-cli>` runs isolated native
-recovery against project/worktree roots and descendant Locations, with external
-replies and disk reload. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
+recovery at initial attach, after an in-process OpenCode SSE reconnect and after
+a backend restart. It checks project/worktree roots, descendant Locations,
+external replies and disk reload. See the [Rust fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures).
 
 `tests/browser/mobile-interruption.test.ts` exercises the real instance shell with
 Android touch emulation, session navigation, saved maximum composer height,

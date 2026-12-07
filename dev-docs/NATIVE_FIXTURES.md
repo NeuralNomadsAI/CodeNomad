@@ -70,7 +70,8 @@ discarding the profile and exiting.
 - `quota(req, res)` answers loopback quota reads from the Rust backend. The Rust
   transport maps upstream provider hosts and paths to the fixture's HTTP server;
   any allowed redirect stays on that loopback origin. `loopbackProviders` points
-  additional configured model providers at the synthetic model endpoint.
+  named model providers at the synthetic model endpoint while retaining settings
+  loaded from the daemon's config files.
   `onNativeRequest(req, res, url)` observes or gates an already attested relay
   request. `restartServer()` renews the Rust backend and its subscriptions in the
   same profile while the private OpenCode process stays up.

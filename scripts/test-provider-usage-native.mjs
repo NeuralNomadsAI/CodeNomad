@@ -12,7 +12,8 @@ const quotaPayload = JSON.stringify({ rate_limit: {
 } })
 await withCodenomadRs({
   cli: process.argv[2],
-  prepare: () => ({ providers: { openai: { package: "@opencode/ai/providers/openai", models: { fixture: {} } } } }),
+  loopbackProviders: ["openai"],
+  prepare: () => ({ providers: { openai: { package: "@opencode/ai/providers/openai-compatible", models: { fixture: {} } } } }),
   quota(req, res) {
     if (req.url === "/redirected") {
       redirected++
@@ -43,6 +44,7 @@ await withCodenomadRs({
   const oauth = await addOAuth("Synthetic ChatGPT")
   const provider = await client.provider.get({ providerID: "openai", location }, native)
   assert.equal(provider.data.integrationID ?? provider.data.id, "openai")
+  assert.match(provider.data.settings.baseURL, /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
   const selected = async () => (await client.integration.get({ integrationID: "openai", location }, native)).data.connections[0].id
   assert.equal(await selected(), oauth.id)
   const session = await client.session.create({ location }, native)

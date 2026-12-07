@@ -19,11 +19,12 @@ await withCodenomadRs({
     configPath = path.join(configDirectory, "opencode.json")
     await writeFile(configPath, JSON.stringify({ permissions: config }))
   },
-  async onNativeRequest(req, _res, url) {
+  async onNativeRequest(req, res, url) {
     if (!gate || url.pathname !== `/api/session/${gate.sessionID}`) return
     if (req.method === "GET" && gate.waitingForAdmission) {
       gate.waitingForAdmission = false
-      gate.admitted.resolve()
+      const { admitted } = gate
+      res.once("finish", () => admitted.resolve(res.statusCode))
     }
     if (req.method === "PATCH") {
       gate.dispatched++
@@ -166,12 +167,14 @@ await withCodenomadRs({
   let patch
   try {
     await Promise.race([gate.arrived.promise, changing.then(() => assert.fail("Mode write did not reach native dispatch"))])
-    // The proxy reads the native session during PATCH admission, before it takes the write lock.
+    // Let Rust receive the complete admission response before checking that its PATCH waits.
     gate.waitingForAdmission = true
     patch = request(fetch, `${b.proxyPath}/api/session/${raceSession.id}`, {
       method: "PATCH", body: { permissions: [initial, appended, proxyDeny] }, status: 204,
     })
-    await Promise.race([gate.admitted.promise, patch.then(() => assert.fail("PATCH finished before native admission was observed"))])
+    assert.equal(await Promise.race([
+      gate.admitted.promise, patch.then(() => assert.fail("PATCH finished before the admission response was sent")),
+    ]), 200)
     assert.equal(await Promise.race([patch.then(() => "answered"), delay(350, "waiting")]), "waiting")
     assert.equal(gate.dispatched, 1)
   } finally {
@@ -217,13 +220,18 @@ await withCodenomadRs({
   const nativeFork = await client.session.fork({ sessionID: directFork.id }, native)
   await observed("session.forked", nativeFork.id, start)
   await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
+  assert.deepEqual(await perms(nativeFork), directFork.permissions)
   const additive = rule("shell", "echo additive fork refresh", "deny")
   await configEdit([...config, additive])
   await send(nativeFork)
+  const copiedRules = [...directFork.permissions, additive]
+  assert.deepEqual(await perms(nativeFork), copiedRules, "refresh appends exactly one deny and preserves the full copy")
   for (const entry of [deny, additive]) await assertEffect(nativeFork, "shell", entry.resource, "deny")
-  const copiedRules = await perms(nativeFork)
   await refuseRemoval(nativeFork)
   assert.equal(await setMode(a, nativeFork, "supervised"), "supervised")
+  // The new managed block projects configuration first, then the copied edit and shell rules.
+  const managedBlock = [...expected, additive, ...copiedRules]
+  assert.deepEqual(await perms(nativeFork), [...copiedRules, ...managedBlock])
   assert.equal(await setMode(a, nativeFork, "autonomous"), "supervised")
   assert.deepEqual(await perms(nativeFork), copiedRules)
   await refuseRemoval(nativeFork)

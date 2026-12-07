@@ -6,7 +6,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-let repo, worktree, refreshes = 0
+let repo, worktree, eventStream, reconnect, refreshes = 0
 const nested = path.join("packages", "app")
 const digest = value => createHash("sha256").update(value).digest("hex")
 await withCodenomadRs({
@@ -17,8 +17,15 @@ await withCodenomadRs({
     await initRepository(env, repo, path.join(nested, "fixture.txt"))
     git(env, repo, "worktree", "add", "-b", "receipt-fixture", worktree)
   },
-  onNativeRequest(req, _res, url) {
+  async onNativeRequest(req, res, url) {
     if (req.method === "POST" && url.pathname === "/api/worktree/refresh") refreshes++
+    if (req.method === "GET" && url.pathname === "/api/event") {
+      eventStream = res
+      if (reconnect) {
+        reconnect.entered = true
+        await reconnect.release.promise
+      }
+    }
   },
 }, async ({ root, client, openWorkspace, subscribeEvents, fetch, restartServer, signal }) => {
   const native = { signal }
@@ -46,7 +53,7 @@ await withCodenomadRs({
     return false
   }
 
-  for (let generation = 1; generation <= 2; generation++) {
+  async function createPending(generation) {
     const pending = []
     for (const [index, { directory }] of locations.entries()) {
       const session = await client.session.create({ location: { directory },
@@ -64,12 +71,14 @@ await withCodenomadRs({
     }
     const daemonDefault = await client.permission.request.list({}, native)
     assert.ok(pending.every(entry => !daemonDefault.data.some(value => value.id === entry.id)))
-    const before = refreshes
-    workspace = await openWorkspace(repo)
-    const events = []
-    const unsubscribe = await subscribeEvents(event => events.push(event))
-    await wait(() => events.some(event => event.type === "instance.eventStatus" &&
-      event.instanceId === workspace.id && event.status === "connected"), "receipt relay connection")
+    return pending
+  }
+
+  const events = []
+  const hasStatus = (status, since) => events.slice(since).some(event => event.type === "instance.eventStatus" &&
+    event.instanceId === workspace.id && event.status === status)
+  async function recover(pending, before, since) {
+    await wait(() => hasStatus("connected", since), "receipt relay connection")
     for (const entry of pending) await wait(() => captured(entry), `recovered ${entry.resource}`)
     assert.equal(refreshes, before, "Recovery must not invoke native worktree strategy discovery")
     for (const entry of pending) {
@@ -79,11 +88,42 @@ await withCodenomadRs({
       await wait(async () => (await read(entry)).receipts.length === 1, `receipt for ${entry.resource}`)
     }
     all.push(...pending)
-    await unsubscribe()
-    // The next backend attaches after the new requests have been created.
-    await restartServer()
   }
+
+  const initial = await createPending(1)
+  const beforeOpen = refreshes
   workspace = await openWorkspace(repo)
+  const unsubscribe = await subscribeEvents(event => events.push(event))
+  await recover(initial, beforeOpen, 0)
+
+  const daemon = await client.server.info(native)
+  const beforeReconnect = refreshes
+  const since = events.length
+  const hold = { entered: false, release: Promise.withResolvers() }
+  let missed
+  reconnect = hold
+  try {
+    assert.ok(eventStream?.headersSent && !eventStream.destroyed, "the native event stream is live")
+    // Drop only the Rust relay's native SSE and hold its next subscription. The
+    // CodeNomad subscriber stays connected, and the workspace stays open.
+    eventStream.destroy()
+    await wait(() => hold.entered && hasStatus("error", since), "native stream disconnected and reattachment is held")
+    missed = await createPending(2)
+  } finally {
+    reconnect = undefined
+    hold.release.resolve()
+  }
+  await recover(missed, beforeReconnect, since)
+  assert.equal((await client.server.info(native)).pid, daemon.pid)
+  await unsubscribe()
+
+  await restartServer()
+  const afterRestart = await createPending(3)
+  const beforeReopen = refreshes
+  const reopenedSince = events.length
+  workspace = await openWorkspace(repo)
+  const unsubscribeReopened = await subscribeEvents(event => events.push(event))
+  await recover(afterRestart, beforeReopen, reopenedSince)
   for (const entry of all) {
     const { receipts } = await read(entry)
     assert.equal(receipts.length, 1)
@@ -94,6 +134,7 @@ await withCodenomadRs({
     assert.deepEqual(receipt.resources, [entry.resource])
     assert.deepEqual(receipt.source, { messageId: entry.source.messageID, callId: entry.source.id })
   }
+  await unsubscribeReopened()
 })
 
-console.log("PASS missed permission recovery across roots and descendants, external replies and persisted message-filtered receipts")
+console.log("PASS receipt recovery at initial attach, in-process SSE reconnect and backend restart across roots and descendants")
