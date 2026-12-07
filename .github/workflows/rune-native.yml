@@ -80,7 +80,7 @@ jobs:
         run: |
           if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null; then brew install nasm; fi
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install generator browser
+      - name: Install Chromium for web checks
         id: setup_env
         run: npx --workspace @codenomad/ui playwright install --with-deps chromium
       - name: Restore trusted Cargo downloads
@@ -89,11 +89,8 @@ jobs:
         uses: ./.github/actions/download-cache
         with:
           kind: cargo
-      - name: Check generated sources
+      - name: Run script tests
         run: |
-          node scripts/rune/generate-theme.mjs --check
-          node scripts/rune/generate-palettes.mjs --check
-          node scripts/rune/generate-hotkeys.mjs --check
           node --test scripts/rune/*.test.mjs
           node --test scripts/perf/*.test.mjs
       - name: Check Rust formatting, lints and style policy
@@ -185,7 +182,7 @@ jobs:
         if: always()
         run: |
           echo '### Rune qualification' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Runtime tests, generated-source checks and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Runtime tests, script tests and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Rune/TUI latency collection remains to qualify. Headless virtual-clock frame timing is separate from measured interactive latency.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload native evidence
         if: always()

@@ -778,23 +778,10 @@ mod tests {
     }
 
     #[test]
-    fn dock_bound_tracks_the_shared_css_contract() {
-        let css = include_str!("../../../packages/ui/src/styles/components/interruption-dock.css");
-        assert!(css.contains("max-height: min(60%, 45vh)"));
-        assert!(css.contains("overflow-y: auto"));
-        assert!(css.contains("flex-shrink: 0"));
-        let prompt =
-            include_str!("../../../packages/ui/src/components/prompt-input/usePromptViewport.ts");
-        let prompt_input = include_str!("../../../packages/ui/src/components/prompt-input.tsx");
-        let height_state =
-            include_str!("../../../packages/ui/src/components/prompt-input/height-state.ts");
+    fn dock_bound_and_composer_layout_contract() {
         assert_eq!(TRANSCRIPT_RESERVE, 64.0);
         assert_eq!(MIN_COMPOSER_HEIGHT, 44.0);
         assert_eq!(DEFAULT_COMPOSER_MIN, 104.0);
-        assert!(prompt.contains("const TRANSCRIPT_RESERVE = 64"));
-        assert!(prompt_input.contains("const MIN_PROMPT_FIELD_HEIGHT = 44"));
-        assert!(prompt_input.contains("const DEFAULT_PROMPT_FIELD_HEIGHT = 104"));
-        assert!(height_state.contains("export const MIN_PROMPT_FIELD_HEIGHT_RATIO = 0.08"));
         assert_eq!(composer_minimum_for_viewport(316.0), 44.0);
         assert_eq!(composer_minimum_for_viewport(740.0), 59.0);
         // 45vh uses the layout viewport height (e.g. 844 px) rather than visualViewport (514 px),
@@ -908,9 +895,6 @@ mod tests {
         assert_eq!(finite_positive(0.0), None);
         assert_eq!(finite_non_negative(-1.0), None);
         assert_eq!(finite_non_negative(0.0), Some(0.0));
-        let dock_layout =
-            include_str!("../../../packages/ui/src/components/interruption-dock-layout.ts");
-        assert!(dock_layout.contains(".form-request-error, .tool-call-permission-error"));
         // 60% of session wins when tighter than 45% of window.
         assert!((dock_bound(500.0, 900.0, 120.0) - 300.0).abs() < 1e-3);
         // 45% of window wins when tighter than 60% of session.

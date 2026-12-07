@@ -1,4 +1,4 @@
-//! Generated from the installed Source Lucide dependency by generate-theme.mjs.
+//! Lucide icon SVG paths; when adding a glyph from lucide.dev, keep Lucide's licence notices.
 use rune::Icon;
 #[rustfmt::skip]
 pub static PLUS: Icon = Icon { name: "lucide-plus", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g>"# };

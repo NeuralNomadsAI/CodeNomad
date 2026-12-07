@@ -32,7 +32,7 @@ pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
 };
 
-// Solid's shell/storage.ts and instance-shell2.tsx own these layout breakpoints.
+// Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.
 pub const CENTER_MIN: f32 = 390.0;
 pub const PANEL_MIN: [f32; 2] = [220.0, 200.0];
 pub const PANEL_DEFAULT: [f32; 2] = [340.0, 260.0];
@@ -1062,21 +1062,18 @@ mod tests {
     }
 
     #[test]
-    fn panel_breakpoints_follow_solid() {
-        let storage = include_str!("../../../packages/ui/src/components/instance/shell/storage.ts");
-        let shell =
-            include_str!("../../../packages/ui/src/components/instance/instance-shell2.tsx");
-        assert!(shell.contains(&format!("MIN_SESSION_CENTER_WIDTH = {CENTER_MIN}")));
+    fn theme_layout_copy_matches_the_shell() {
+        let theme: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/theme.json")).unwrap();
         for (key, value) in [
-            ("DEFAULT_SESSION_SIDEBAR_WIDTH", PANEL_DEFAULT[0]),
-            ("MIN_SESSION_SIDEBAR_WIDTH", PANEL_MIN[0]),
-            ("RIGHT_DRAWER_WIDTH", PANEL_DEFAULT[1]),
-            ("MIN_RIGHT_DRAWER_WIDTH", PANEL_MIN[1]),
+            ("rightDrawerWidth", PANEL_DEFAULT[1]),
+            ("minimumRightDrawerWidth", PANEL_MIN[1]),
+            ("minimumSessionCenterWidth", CENTER_MIN),
         ] {
-            assert!(
-                storage
-                    .lines()
-                    .any(|line| line == format!("export const {key} = {value}"))
+            assert_eq!(
+                theme["layout"][key].as_f64().map(|v| v as f32),
+                Some(value),
+                "{key}"
             );
         }
     }

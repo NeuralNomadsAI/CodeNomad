@@ -739,7 +739,7 @@ mod tests {
                 for (key, expected_val) in expected.source()["colors"].as_object().unwrap() {
                     let expected_rgba = parse_rgba(expected_val.as_str().unwrap());
                     let actual_rgba = parse_rgba(actual_map[key].as_str().unwrap());
-                    // Canvas readback in generate-palettes.mjs quantizes low-alpha premultiplied RGB.
+                    // The stored palettes come from a browser canvas readback that quantizes low-alpha premultiplied RGB.
                     let tol = if expected_rgba[3] < 0x30 {
                         18
                     } else if expected_rgba[3] < 0xFF {

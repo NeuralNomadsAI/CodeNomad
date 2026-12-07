@@ -79,21 +79,13 @@ The root [`Cargo.toml`](Cargo.toml) defines the client and shared-crate workspac
 
 ## Generated sources and bundled OpenCode plugins
 
-Install locked Node.js dependencies first (required by the generators, `bundle-web.mjs`, and the plugin builds):
+Install locked Node.js dependencies first (required by `bundle-web.mjs` and the plugin builds):
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
 ```
 
-Theme tokens, palettes and hotkey definitions are generated from `packages/ui/src/` into `crates/rune-theme-codenomad`; the ten locale catalogues are edited directly in `crates/rune-theme-codenomad/assets/catalogues/`:
-
-```bash
-node scripts/rune/generate-theme.mjs --check
-node scripts/rune/generate-palettes.mjs --check
-node scripts/rune/generate-hotkeys.mjs --check
-```
-
-Omit `--check` to regenerate after changing tokens, palettes, or shortcuts.
+Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
 Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/server/dist/plugins`:
 
@@ -198,7 +190,7 @@ For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) an
 
 | Workflow | Purpose |
 | --- | --- |
-| [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): generators, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
+| [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml) | Cross-platform CI (`windows-latest`, `macos-latest`, `ubuntu-latest`): script tests, `rustfmt`, `clippy`, `rune-style-policy`, workspace and server tests, WASM builds, production probe checks, and offscreen/fixture qualification |
 | [`.github/workflows/rune-ios.yml`](.github/workflows/rune-ios.yml) | iOS simulator verification and unsigned `.ipa` packaging |
 | [`.github/workflows/dev-release.yml`](.github/workflows/dev-release.yml) | Nightly and manual `dev` prereleases (`vX.Y.Z-dev-*`) via `reusable-release.yml` and `reusable-rune-release.yml` |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Stable `main` releases (`vX.Y.Z`) via `reusable-release.yml`, `reusable-rune-release.yml`, and `update-winget.yml` |

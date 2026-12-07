@@ -165,14 +165,14 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) with the optio
 
 ## Development
 
-CodeNomad is built primarily in Rust with supporting Node.js tooling for generated design assets, bundled OpenCode plugins, and public help:
+CodeNomad is built primarily in Rust with supporting Node.js tooling for web bundling, bundled OpenCode plugins, and public help:
 
 | Package / Crate | Description |
 | --- | --- |
 | **[packages/rune-app](packages/rune-app)** | Native desktop (`codenomad-rune`), WebAssembly browser, and Android application |
 | **[packages/server-rs](packages/server-rs)** | Rust backend server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | **[crates/codenomad-client](crates/codenomad-client)** | Typed asynchronous HTTP/SSE/WebSocket client shared by native and `wasm32-unknown-unknown` builds |
-| **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Generated design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
 | **[crates/codenomad-desktop-webview](crates/codenomad-desktop-webview)** | Native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`, native builds) |
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |
