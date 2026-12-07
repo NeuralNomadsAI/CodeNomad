@@ -1,4 +1,4 @@
-use super::{KINDS, Kind, Panel, Read, SelectedTask, row_activity::RowObservation};
+use super::{KINDS, Kind, Panel, Read, SelectedTask, known_revision, row_activity::RowObservation};
 use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
@@ -178,13 +178,10 @@ impl Panel {
             }
         }
         let settled = !self.busy(Kind::Summaries) && !self.lanes[Kind::Summaries as usize].owed;
-        let summaries = &self.summaries;
+        let (summaries, detail) = (&self.summaries, &self.detail);
         self.one_time
             .advance_delete(&self.backend, &self.wake, settled, |id| {
-                summaries
-                    .iter()
-                    .find(|row| row.id == id)
-                    .map(|row| row.revision)
+                known_revision(summaries, detail, id)
             });
         changed |= self.poll_row_activities();
         changed | self.poll_control_fields()

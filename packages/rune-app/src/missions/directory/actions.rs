@@ -1,4 +1,4 @@
-use super::{Panel, title};
+use super::{Panel, known_revision, title};
 use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, TaskMode, Template};
 
@@ -217,12 +217,7 @@ impl Panel {
             return;
         };
         let mission_title = title(summary).to_owned();
-        let revision = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| s.header.root.revision)
+        let revision = known_revision(&self.summaries, &self.detail, id)
             .unwrap_or(summary.revision)
             .max(1);
         self.one_time.open_delete(
@@ -255,11 +250,7 @@ impl Panel {
             return;
         };
         if accept {
-            let current = self
-                .summaries
-                .iter()
-                .find(|row| row.id == mission_id)
-                .map(|row| row.revision);
+            let current = known_revision(&self.summaries, &self.detail, &mission_id);
             self.one_time.reconfirm_delete(current);
             self.one_time.submit(&self.backend, &self.wake);
         } else if !self.one_time.busy {

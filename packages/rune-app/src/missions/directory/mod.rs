@@ -647,6 +647,16 @@ impl Panel {
     }
 }
 
+/// The newest revision known for Mission `id`: its row, or the loaded detail when newer (a row
+/// beyond the first page keeps its revision until the whole directory reloads).
+pub(super) fn known_revision(summaries: &[Summary], detail: &Detail, id: &str) -> Option<u64> {
+    let row = summaries
+        .iter()
+        .find(|row| row.id == id)
+        .map(|row| row.revision);
+    row.max(detail.revision_of(id))
+}
+
 pub(super) fn title(row: &Summary) -> &str {
     row.title
         .as_deref()
