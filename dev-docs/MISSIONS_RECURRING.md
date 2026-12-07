@@ -24,10 +24,11 @@ passes that directory as the root to the local reader, which checks that it is
 an absolute checkout root and verifies its Git placement separately.
 The [Automation mapper](../packages/server-rs/src/missions/calendars_native.rs)
 returns `calendar-unsupported` for a fallback schedule after events, an end
-date or count, followed conversations,
-or an unsupported event (including Mission and conversation events). For empty
-criteria or a sole `now`, calendar Save returns `calendar-unsupported` with
-reason `one-time` when `coordinatorSessionID` is omitted. With a coordinator ID,
+date, an elapsed-duration end (`ends.afterMs`), a launch-count limit, followed
+conversations, or an unsupported event (including Mission and conversation
+events). For empty criteria or a sole `now`, calendar Save returns
+`calendar-unsupported` with reason `one-time` when `coordinatorSessionID` is
+omitted. With a coordinator ID,
 configuration normalization returns `calendar-input-invalid` before the
 Automation mapper. The same normalization error applies when the coordinator
 is named as a followed conversation or a `conversation-message` event source.

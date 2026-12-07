@@ -38,8 +38,11 @@ use the unavailable response. Display reads distinguish `host-unavailable`,
 The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/automation-plugin.ts)
 discovers ownership per send. A unique owner uses the Rust bridge for assignment
 and report inputs, root creation and lifecycle effects. The bridge applies the
-current profile environment before input and refreshes the optional named memory
-instruction where supported. If the profile defaults new conversations to
+current profile environment before input. Refreshing the optional named memory
+instruction is best-effort. Where supported, the bridge attempts to remove
+`codenomad.memory` if there is no replacement or its write fails and it still
+owns the root. Input admission rechecks ownership and can proceed without a
+successful memory refresh. If the profile defaults new conversations to
 Supervised, the bridge applies and verifies that permission block when creating
 a managed specialist root. It refreshes applicable permissions before admitting
 assignment prompts and Start.
@@ -194,8 +197,9 @@ repair invalid data. It is the SHA-256 of the UTF-16LE JSON envelope containing
 field presence and the raw value. A write rechecks that field against the
 authoritative write base and preserves siblings. Configuration save and delete
 require a valid library; reset can repair it with the original expectation.
-Reset writes an empty library or profile-defaults array, or clears
-`missionDeleteSessions` to its false default. Read afresh after conflict or
+A complete valid preference save can replace an invalid preference using its
+original expectation. Reset writes an empty library or profile-defaults array,
+or clears `missionDeleteSessions` to its false default. Read afresh after conflict or
 uncertainty. The library and profile defaults belong to the CodeNomad profile;
 depth belongs to the project Location. Restore inheritance with an omitted
 role; `{}` is an explicit native-default role. Resetting the profiles of a scope
@@ -317,8 +321,12 @@ directly by the coordinator (`parentTaskKey: null`), using the first native user
 message's assignment header, inspecting at most 200 children. Treat discovery
 as advisory. Before calling the backend, `mission.interrupt` requires the
 coordinator as caller and a direct native task (`parentTaskKey: null`) retired
-through `mission.revise`. The backend checks for live continuation and
-nested-task chains before interrupting a matched conversation's family.
+through `mission.revise`. The backend also requires the Mission's status to be
+`active`. It returns `task-not-retired` for any other status, even if the task
+is withdrawn. A stopped Mission with a partial interruption receipt cannot
+finish that interruption through `mission.interrupt`. The backend checks for
+live continuation and nested-task chains before interrupting a matched
+conversation's family.
 It also returns `task-reused` if any matched conversation is the recorded
 actor of a non-withdrawn task in that Mission, even without such a chain.
 Allowed interruptions walk the family deepest first and cancel its queued
