@@ -89,9 +89,7 @@ node packages/rune-app/fixtures/tool-progress-sse.mjs "$env:CARGO_TARGET_DIR/deb
 
 `pending-live-fixture.mjs --opencode <exécutable-absolu>` utilise un OpenCode privé, le serveur Rust et Rune sans fenêtre. Il vérifie trois décisions d’autorisation dans le fil et deux règlements de Forms dans le dock, et écrit ses preuves dans son profil jetable `scripts/perf/run/trial-rune-live-*`.
 
-## Parité par composant
-
-Les composants Solid et Rune demandent des paires de captures exécutées à géométrie identique, dans chaque palette, avec références d'accessibilité et interactions dédiées. Le statut de parité reste à qualifier pour les composants de l'inventaire.
+## Comparaison de captures
 
 `qualify-pixels.mjs` compare deux vraies captures fournies par leur fixture. Son seuil est un argument obligatoire, choisi lors de la qualification du composant. Le rapport décrit la proportion de pixels RGBA différents ; les dimensions doivent correspondre. Exemple de commande à compléter avec le seuil revu du composant :
 
