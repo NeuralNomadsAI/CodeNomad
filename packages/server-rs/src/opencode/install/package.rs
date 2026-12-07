@@ -84,7 +84,8 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
     if !response.status().is_success() {
         return Err(format!("OpenCode registry responded with {} for a tarball", response.status().as_u16()));
     }
-    let mut out = fs::File::create(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
+    let mut out =
+        super::layout::create_install_file(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
     let (mut hash, mut size) = (Sha512::new(), 0u64);
     while let Some(chunk) = response.chunk().await.map_err(|_| failed("tarball interrupted"))? {
         size += chunk.len() as u64;
@@ -97,7 +98,7 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
     out.sync_all().map_err(|_| "Cannot write the OpenCode download".to_owned())?;
     if hash.finalize().as_slice() != expected.as_slice() {
         drop(out);
-        let _ = fs::remove_file(file);
+        let _ = super::layout::unlink_install(file);
         let name = manifest["name"].as_str().unwrap_or("package");
         return Err(format!("integrity_mismatch: {name} does not match its registry integrity"));
     }
@@ -160,8 +161,8 @@ pub fn extract(tarball: &Path, wanted: &[(&str, &Path)]) -> Result<(), String> {
         match wanted.iter().position(|(path, _)| *path == relative) {
             Some(index) if !found[index] => {
                 found[index] = true;
-                let mut out =
-                    fs::File::create(wanted[index].1).map_err(|_| "Cannot write the OpenCode package".to_owned())?;
+                let mut out = super::layout::create_install_file(wanted[index].1)
+                    .map_err(|_| "Cannot write the OpenCode package".to_owned())?;
                 let copied =
                     std::io::copy(&mut body.by_ref().take(size), &mut out).map_err(|_| invalid("truncated"))?;
                 if copied != size {

@@ -6,7 +6,7 @@ use std::{
     env,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{LazyLock, OnceLock},
     time::Duration,
 };
 
@@ -18,6 +18,8 @@ use crate::{auth, host};
 fn on(name: &str) -> bool {
     env::var(name).as_deref() == Ok("1")
 }
+
+static FIXTURE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
 /// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
@@ -59,6 +61,12 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
     let log_destination =
         host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
     let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
+    if env::var_os("CNRS_FIXTURE_URL").is_some() {
+        let private = crate::files::paths::canonical(Path::new(""), root)
+            .filter(|root| root.is_dir() && root.parent().is_some())
+            .ok_or("The fixture requires an existing absolute local private root")?;
+        FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+    }
     Ok(host::Launch {
         root: root.into(),
         identity: Some(identity),
@@ -85,7 +93,7 @@ pub fn native_endpoint() -> Result<(String, String), env::VarError> {
     Ok((env::var("CNRS_FIXTURE_URL")?, env::var("CNRS_FIXTURE_PASSWORD")?))
 }
 pub fn native_endpoint_set() -> bool {
-    env::var_os("CNRS_FIXTURE_URL").is_some()
+    FIXTURE_ROOT.get().is_some()
 }
 
 pub fn releases_fixture() -> Option<reqwest::Url> {
@@ -158,25 +166,34 @@ pub fn skip_user_path() -> bool {
 }
 /// A positional launch with an injected daemon has no authority over the host's OpenCode setup.
 pub fn isolated_opencode() -> bool {
-    !crate::config::serve() && native_endpoint_set()
-}
-
-fn fixture_home() -> Option<PathBuf> {
-    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+    native_endpoint_set()
 }
 
 pub fn fixture_opencode_path(path: &Path) -> Option<PathBuf> {
     use crate::files::paths;
-    let home = fixture_home()?;
-    if !paths::under(&home, path) {
+    let root = FIXTURE_ROOT.get()?;
+    if !paths::under(root, path) {
         return None;
     }
-    let home = paths::canonical(Path::new(""), home)?;
-    paths::resolve_under(&home, path)
+    let mut lexical = root.clone();
+    let mut resolved = paths::resolve_under(root, root)?;
+    for component in path.components().skip(root.components().count()) {
+        lexical.push(component);
+        resolved = paths::resolve_under(root, &lexical)?;
+    }
+    Some(resolved)
 }
 
 pub fn fixture_npm_prefix() -> Option<PathBuf> {
-    fixture_opencode_path(&fixture_home()?.join("npm-prefix"))
+    fixture_opencode_path(&FIXTURE_ROOT.get()?.join("npm-prefix"))
+}
+
+/// Check installation paths before touching them; missing tails still require a confined ancestor.
+pub fn check_opencode_path(path: &Path) -> Result<(), String> {
+    if isolated_opencode() && fixture_opencode_path(path).is_none() {
+        return Err("OpenCode installer path escapes the private fixture root".into());
+    }
+    Ok(())
 }
 
 pub fn fixture_npm_registry() -> Result<reqwest::Url, String> {

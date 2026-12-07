@@ -34,7 +34,7 @@ pub struct Plan {
 }
 
 pub fn user_prefix() -> Option<Prefix> {
-    launch::npm_prefix().map(|root| Prefix { root })
+    launch::npm_prefix().map(|root| Prefix { root }).filter(|prefix| prefix.check_fixture_tree().is_ok())
 }
 
 /// `commandPrefix`: the prefix of a command in its npm bin directory.

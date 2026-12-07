@@ -284,7 +284,7 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
         let staging = prefix.staging()?;
         let staged = stage(prefix, &target, &staging).await;
         let swapped = staged.and_then(|names| Ok(layout::swap(prefix, &staging.join("cli"), &staging).map(|_| names)?));
-        let _ = std::fs::remove_dir_all(&staging);
+        let _ = layout::remove_install_tree(&staging);
         swapped?
     };
     layout::publish_commands(prefix, &names)?;
@@ -307,7 +307,7 @@ pub async fn rollback() -> Result<Installed, Error> {
     };
     let staging = prefix.staging()?;
     let restored = layout::roll_back(&prefix, &staging);
-    let _ = std::fs::remove_dir_all(&staging);
+    let _ = layout::remove_install_tree(&staging);
     restored?;
     if probe(&prefix.binary().to_string_lossy()).await.ok().flatten().as_deref() != Some(previous.as_str()) {
         return Err(Error::failed("Restored OpenCode version verification failed"));
@@ -340,7 +340,7 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
     package::download(&client, &config, &cli, &tarball).await?;
     let root = staging.join("cli");
     let failed = |_| Error::failed("Cannot write the OpenCode package");
-    std::fs::create_dir_all(root.join("bin")).map_err(failed)?;
+    layout::create_install_dirs(&root.join("bin")).map_err(failed)?;
     package::extract(&tarball, &[("package.json", &root.join("package.json"))])?;
     let manifest: Value = serde_json::from_slice(&std::fs::read(root.join("package.json")).map_err(failed)?)
         .map_err(|_| Error::failed("Invalid OpenCode package manifest"))?;
@@ -363,10 +363,11 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
             let file = staging.join(format!("{short}.tgz"));
             package::download(&client, &config, &manifest, &file).await?;
             let folder = root.join("node_modules").join("@opencode").join(short);
-            std::fs::create_dir_all(folder.join("bin")).map_err(|_| "Cannot write the OpenCode package".to_owned())?;
+            layout::create_install_dirs(&folder.join("bin"))
+                .map_err(|_| "Cannot write the OpenCode package".to_owned())?;
             let binary = folder.join(source);
             package::extract(&file, &[("package.json", &folder.join("package.json")), (source, &binary)])?;
-            let _ = std::fs::remove_file(&file);
+            let _ = layout::unlink_install(&file);
             layout::link_or_copy(&binary, &root.join(layout::BIN))?;
             Ok::<_, String>(())
         };
@@ -379,8 +380,8 @@ async fn stage(prefix: &Prefix, version: &str, staging: &Path) -> Result<Vec<Str
         if probe(&root.join(layout::BIN).to_string_lossy()).await.ok().flatten().as_deref() == Some(version) {
             return Ok(names);
         }
-        let _ = std::fs::remove_file(root.join(layout::BIN));
-        let _ = std::fs::remove_dir_all(root.join("node_modules"));
+        let _ = layout::unlink_install(&root.join(layout::BIN));
+        let _ = layout::remove_install_tree(&root.join("node_modules"));
     }
     let names = tried.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(" or ");
     Err(Error::failed(format!("Failed to install OpenCode. Try manually installing {names}.")))

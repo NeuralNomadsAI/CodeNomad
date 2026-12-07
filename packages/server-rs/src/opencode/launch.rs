@@ -270,7 +270,7 @@ pub fn spec(binary: &str, args: &[&str]) -> Result<Spec, String> {
         let private = |path: &str| {
             crate::bench::fixture_opencode_path(Path::new(path))
                 .map(|path| path.to_string_lossy().into_owned())
-                .ok_or_else(|| "OpenCode fixture requires an executable in its private home".to_owned())
+                .ok_or_else(|| "OpenCode fixture requires an executable in its private root".to_owned())
         };
         let mut command = private(binary)?;
         if cfg!(windows) && extension(&command) != ".exe" {

@@ -1,10 +1,27 @@
 use super::*;
 use serde_json::{Value, json};
 
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for _ in 0..10 {
+            match fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(25)),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn injected_opencode_cannot_use_host_setup() {
-    let root = scratch("private-opencode");
-    let foreign = root.join("foreign");
+    let scratch = Scratch(scratch("private-opencode"));
+    let root = &scratch.0;
+    let fixture = root.join("fixture");
+    fs::create_dir_all(&fixture).unwrap();
+    let foreign = root.join("home");
     fs::create_dir_all(&foreign).unwrap();
     let name = if cfg!(windows) { "opencode2.cmd" } else { "opencode2-shim" };
     let shim = foreign.join(name);
@@ -29,7 +46,7 @@ async fn injected_opencode_cannot_use_host_setup() {
     fs::write(&npmrc, "@opencode:registry=http://127.0.0.1:9/\n").unwrap();
 
     let identity = root.join("identity.json");
-    let args = [root.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
+    let args = [fixture.to_str().unwrap(), identity.to_str().unwrap(), "0", "fixture"];
     let mut server = Server::start_with(root.clone(), Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args, |cmd| {
         cmd.env_clear()
             .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
@@ -83,16 +100,67 @@ async fn injected_opencode_cannot_use_host_setup() {
             .await
             .unwrap();
         assert_eq!(probe["valid"], false, "{candidate}: {probe}");
-        assert_eq!(probe["error"], "OpenCode fixture requires an executable in its private home");
+        assert_eq!(probe["error"], "OpenCode fixture requires an executable in its private root");
     }
     assert!(!marker.exists());
     let update: Value = get("/api/opencode/update").send().await.unwrap().json().await.unwrap();
     assert_eq!(update["latestVersion"], "2.4.99", "{update}");
-    let home = dunce::canonicalize(root.join("home")).unwrap();
+    let prefix = dunce::canonicalize(fixture).unwrap().join("npm-prefix");
     let binary = Path::new(update["binaryPath"].as_str().unwrap());
-    assert!(binary.starts_with(home.join("npm-prefix")), "{update}");
+    assert!(binary.starts_with(&prefix), "{update}");
+
+    let linked = if cfg!(windows) { prefix.join("node_modules") } else { prefix.join("lib/node_modules") };
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    let foreign_package = foreign.join("@opencode/cli");
+    fs::create_dir_all(&foreign_package).unwrap();
+    let witness = foreign_package.join("unchanged");
+    fs::write(&witness, "foreign package").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&foreign, &linked).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd.exe")
+            .creation_flags(0x0800_0000)
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&linked)
+            .arg(&foreign)
+            .output()
+            .await
+            .unwrap()
+            .status
+            .success()
+    );
+    let rejected = post("/api/opencode/update").json(&json!({})).send().await.unwrap();
+    assert!(!rejected.status().is_success());
+    let result: Value = rejected.json().await.unwrap();
+    assert_eq!(result["error"], "binary_unavailable", "{result}");
+    assert_eq!(fs::read_to_string(witness).unwrap(), "foreign package");
+    assert!(!prefix.join(".codenomad-opencode-install.lock").exists());
+    #[cfg(windows)]
+    fs::remove_dir(&linked).unwrap();
+    #[cfg(unix)]
+    fs::remove_file(&linked).unwrap();
 
     server.child.stdin.take().unwrap().write_all(b"shutdown\n").await.unwrap();
     assert!(timeout(Duration::from_secs(30), server.child.wait()).await.unwrap().unwrap().success());
-    fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test]
+async fn inherited_fixture_url_does_not_change_opencode_subcommand() {
+    let scratch = Scratch(scratch("opencode-subcommand"));
+    let prefix = scratch.0.join("npm");
+    fs::create_dir_all(&prefix).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codenomad-rs"));
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let run = command
+        .args(["opencode", "status"])
+        .env("CNRS_FIXTURE_URL", "http://127.0.0.1:9/")
+        .env("npm_config_prefix", &prefix)
+        .env("PATH", &scratch.0)
+        .kill_on_drop(true);
+    let output = timeout(Duration::from_secs(30), run.output()).await.unwrap().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["plan"], prefix.to_str().unwrap(), "{status}");
 }

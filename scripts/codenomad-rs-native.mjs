@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, realpath } from "node:fs/promises"
+import { constants, accessSync, realpathSync } from "node:fs"
+import { access } from "node:fs/promises"
 import path from "node:path"
 import { launchFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
-import { createAttestedRelay, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
+import { createAttestedRelay, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 import { sseReader } from "./perf/lib.mjs"
 
@@ -18,18 +19,36 @@ const postJson = body => ({
 
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
-  cli, prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, ...runtimeOptions
+  cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
+  prepare = async () => ({}), plugins = process.env.CNRS_PROVISION_PLUGINS, ...runtimeOptions
 }, run) {
-  cli = resolveLocalExecutable(cli, "isolated OpenCode CLI executable")
-  if (process.platform === "win32" && process.env.APPDATA) {
-    const userNpm = path.join(process.env.APPDATA, "npm")
-    const prefix = await realpath(userNpm).catch(error => {
-      if (error.code === "ENOENT") return userNpm
-      throw error
-    })
-    const relative = path.relative(prefix, cli)
-    assert(path.isAbsolute(relative) || relative.split(path.sep)[0] === "..",
-      "Install the OpenCode CLI in a private fixture directory outside the user's npm prefix")
+  assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
+  const resolveCli = root => {
+    const candidate = resolveLocalExecutable(path.resolve(root, cli), "isolated OpenCode CLI executable")
+    const within = (directory, file) => {
+      const relative = path.relative(directory, file)
+      return relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== ".."
+    }
+    if (!within(root, candidate)) {
+      assert(isLocalAbsolutePath(cliInstallRoot),
+        "Set CODENOMAD_NATIVE_CLI_ROOT to the private OpenCode install directory")
+      const prefix = realpathSync.native(cliInstallRoot)
+      const relative = path.relative(prefix, candidate).split(path.sep)
+      assert(within(prefix, candidate) && relative.length === 5 &&
+        relative[0] === "node_modules" && relative[1] === "@opencode" &&
+        /^cli(?:-[a-z0-9-]+)?$/.test(relative[2]) && relative[3] === "bin" &&
+        /^opencode(?:\.exe)?$/.test(relative[4]), "OpenCode CLI must belong to the allowlisted private npm install")
+      accessSync(path.join(prefix, "package-lock.json"), constants.R_OK)
+      if (process.platform === "win32" && process.env.APPDATA) {
+        let userNpm = path.join(process.env.APPDATA, "npm")
+        try { userNpm = realpathSync.native(userNpm) } catch (error) {
+          if (error.code !== "ENOENT") throw error
+        }
+        assert(!within(userNpm, candidate), "The user's OpenCode installation cannot be used by the fixture")
+      }
+    }
+    accessSync(candidate, constants.X_OK)
+    return candidate
   }
   const server = resolveLocalExecutable(process.env.RUNE_SERVER_EXE ??
     path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "packages/server-rs/target", "debug", executable), "codenomad-rs executable")
@@ -52,7 +71,7 @@ export async function withCodenomadRs({
     const lifetime = new AbortController()
     const untrackSignal = onFixtureSignal(() => relay.close(), () => lifetime.abort())
     try {
-      host = launchFixture(server, [root, path.join(root, "identity.json"), "0", cli], {
+      host = launchFixture(server, [root, path.join(root, "identity.json"), "0", "fixture-opencode"], {
         cwd: root,
         env: {
           ...stripFixtureServerSecrets(env),
@@ -114,5 +133,5 @@ export async function withCodenomadRs({
         }
       }
     }
-  }, { ...runtimeOptions, cleanup: true })
+  }, { ...runtimeOptions, cleanup: true, isolatedPath: true, resolveCli })
 }
