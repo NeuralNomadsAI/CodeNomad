@@ -188,12 +188,17 @@ impl Services for Lent {
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
+            // One look under the epoch lock (which a state answer holds while it opens a stream): an RPC fallback
+            // keeps the epoch of the moment it found no stream.
+            let mut epochs = shared.viewport_epochs.lock().unwrap();
             let has_direct = shared
                 .direct_streams
                 .lock()
                 .unwrap()
                 .get(&key)
                 .is_some_and(|stream| stream.serves(session.as_deref()));
+            let epoch = *epochs.entry(key.clone()).or_default();
+            drop(epochs);
             if has_direct {
                 let (width, height, seq) = shared
                     .viewport_rgba
@@ -212,12 +217,6 @@ impl Services for Lent {
                 })));
                 return;
             }
-            let epoch = *shared
-                .viewport_epochs
-                .lock()
-                .unwrap()
-                .entry(key.clone())
-                .or_default();
             platform::spawn(async move {
                 let fetched = backend
                     .fetch_panel_viewport_frame(
