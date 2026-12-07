@@ -107,7 +107,7 @@ By default, **A session needs your answer** and **A session finished** go to Sys
 
 Browser/OS permission belongs to the device and application origin; a saved preference cannot override a denial. If blocked, enable notifications in browser or operating-system settings, then return here. Unsupported environments, including the Android app, keep the **System** column and **Notify when the app is focused** disabled (in-app notifications and history still work).
 
-The bell/history unread count, which only counts notifications routed to History, drives the browser favicon dot and native application badge.
+The bell/history unread count, which only counts notifications routed to History, drives the browser favicon dot and native application badge. Viewing a conversation marks its notifications as read. Under **App icon**, **Show conversation status** makes the icon count conversations waiting for an answer or finished and not yet viewed instead; on Windows, the taskbar button also shows an amber bar while one waits and a moving bar while one works.
 
 If your system supports notification actions, clicking a notification opens the conversation if it’s still open. Whether the window comes to the front depends on your desktop environment.
 

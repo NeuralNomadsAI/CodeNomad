@@ -77,6 +77,9 @@ fn read(file: &Path, into: &mut HashMap<String, String>) {
 impl Config {
     /// The configuration of an installation into `prefix` (its `etc/npmrc` is npm's global file).
     pub fn load(prefix: &Path) -> Self {
+        if crate::bench::isolated_opencode() {
+            return Self::default();
+        }
         let lookup = |key: &str| env::vars().find(|(k, _)| env_key(k).as_deref() == Some(key)).map(|(_, v)| v);
         let mut values = HashMap::new();
         let global = lookup("globalconfig").map_or_else(|| prefix.join("etc").join("npmrc"), Into::into);
@@ -103,6 +106,9 @@ impl Config {
 
     /// The `@opencode` scope registry, else the public registry, with a trailing slash.
     pub fn registry(&self) -> Result<Url, String> {
+        if crate::bench::isolated_opencode() {
+            return crate::bench::fixture_npm_registry();
+        }
         let value = self.get("@opencode:registry").unwrap_or(PUBLIC_REGISTRY);
         let value = if value.ends_with('/') { value.to_owned() } else { format!("{value}/") };
         let url = Url::parse(&value).map_err(|_| "Invalid @opencode registry in the npm configuration".to_owned())?;
@@ -141,19 +147,30 @@ impl Config {
         }
     }
 
-    pub fn request(&self, client: &Client, url: Url) -> RequestBuilder {
+    pub fn request(&self, client: &Client, url: Url) -> Result<RequestBuilder, String> {
+        if crate::bench::isolated_opencode() && url.origin() != self.registry()?.origin() {
+            return Err("OpenCode fixture package is outside its npm registry".into());
+        }
         let auth = self.authorization(&url);
         let request = client.get(url);
-        match auth {
+        Ok(match auth {
             Some(value) => request.header(reqwest::header::AUTHORIZATION, value),
             None => request,
-        }
+        })
     }
 
     /// npm's agent: `https-proxy` (else `HTTPS_PROXY`, then `proxy`/`HTTP_PROXY`) for HTTPS,
     /// `proxy` (else `HTTP_PROXY`) for HTTP, `noproxy` (else `NO_PROXY`); `cafile`, `ca` and
     /// `NODE_EXTRA_CA_CERTS` beside the bundled roots.
     pub fn client(&self) -> Result<Client, String> {
+        if crate::bench::isolated_opencode() {
+            return Client::builder()
+                .no_proxy()
+                .connect_timeout(std::time::Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "Cannot create the fixture registry client".into());
+        }
         let var = |names: &[&str]| names.iter().find_map(|n| env::var(n).ok().filter(|v| !v.is_empty()));
         let http = self.get("proxy").map(str::to_owned).or_else(|| var(&["HTTP_PROXY", "http_proxy"]));
         let https = self

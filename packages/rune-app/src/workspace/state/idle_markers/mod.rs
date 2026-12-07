@@ -13,8 +13,8 @@ mod tracker;
 #[cfg(test)]
 pub(crate) use api::fixture_session_marker;
 pub(crate) use api::{
-    clear_session_badge, session_badge_state, session_children_ids, session_parent_id,
-    session_parent_version,
+    clear_session_badge, publish_icon_status, session_badge_state, session_children_ids,
+    session_parent_id, session_parent_version, viewed_session,
 };
 pub(super) use poll::poll;
 

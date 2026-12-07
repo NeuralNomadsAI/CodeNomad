@@ -3,7 +3,7 @@
 //! anything is read from them, and the extraction of named regular files only.
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::Path,
 };
 
@@ -26,7 +26,7 @@ fn failed(what: &str) -> String {
 pub async fn packument(client: &Client, config: &Config, name: &str) -> Result<Value, String> {
     let url = config.registry()?.join(&name.replacen('/', "%2f", 1)).map_err(|_| failed("name"))?;
     let response = config
-        .request(client, url)
+        .request(client, url)?
         .header("accept", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*")
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -71,12 +71,23 @@ fn integrity(manifest: &Value) -> Result<Vec<u8>, String> {
 
 /// Downloads `manifest`'s tarball into `file`, hashing it on the way; a hash other than
 /// `dist.integrity` removes the file before anything reads it.
-pub async fn download(client: &Client, config: &Config, manifest: &Value, file: &Path) -> Result<(), String> {
+#[derive(Debug)]
+pub struct VerifiedArchive {
+    file: fs::File,
+    digest: Vec<u8>,
+}
+
+pub async fn download(
+    client: &Client,
+    config: &Config,
+    manifest: &Value,
+    file: &Path,
+) -> Result<VerifiedArchive, String> {
     let expected = integrity(manifest)?;
     let url = manifest["dist"]["tarball"].as_str().and_then(|u| Url::parse(u).ok());
     let url = url.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or_else(|| failed("tarball"))?;
     let mut response = config
-        .request(client, url)
+        .request(client, url)?
         .timeout(std::time::Duration::from_secs(300))
         .send()
         .await
@@ -84,7 +95,8 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
     if !response.status().is_success() {
         return Err(format!("OpenCode registry responded with {} for a tarball", response.status().as_u16()));
     }
-    let mut out = fs::File::create(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
+    let mut out =
+        super::layout::create_install_archive(file).map_err(|_| "Cannot write the OpenCode download".to_owned())?;
     let (mut hash, mut size) = (Sha512::new(), 0u64);
     while let Some(chunk) = response.chunk().await.map_err(|_| failed("tarball interrupted"))? {
         size += chunk.len() as u64;
@@ -97,20 +109,54 @@ pub async fn download(client: &Client, config: &Config, manifest: &Value, file: 
     out.sync_all().map_err(|_| "Cannot write the OpenCode download".to_owned())?;
     if hash.finalize().as_slice() != expected.as_slice() {
         drop(out);
-        let _ = fs::remove_file(file);
+        let _ = super::layout::unlink_install(file);
         let name = manifest["name"].as_str().unwrap_or("package");
         return Err(format!("integrity_mismatch: {name} does not match its registry integrity"));
     }
-    Ok(())
+    out.rewind().map_err(|_| "Cannot rewind the verified OpenCode download".to_owned())?;
+    Ok(VerifiedArchive { file: out, digest: expected })
+}
+
+struct HashingReader<R> {
+    inner: R,
+    digest: Sha512,
+    bytes: u64,
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(out)?;
+        self.digest.update(&out[..count]);
+        self.bytes += count as u64;
+        Ok(count)
+    }
+}
+
+pub fn extract(archive: VerifiedArchive, wanted: &[(&str, &Path)]) -> Result<(), String> {
+    if !crate::bench::isolated_opencode() {
+        return extract_entries(archive.file, wanted);
+    }
+    extract_rechecked(archive, wanted)
+}
+
+fn extract_rechecked(archive: VerifiedArchive, wanted: &[(&str, &Path)]) -> Result<(), String> {
+    // Hash the compressed bytes actually consumed by the decoder, including buffered bytes.
+    // Extracted files remain in staging until this second integrity check succeeds.
+    let mut reader = HashingReader { inner: archive.file.take(MAX_TARBALL + 1), digest: Sha512::new(), bytes: 0 };
+    let extraction = extract_entries(&mut reader, wanted);
+    std::io::copy(&mut reader, &mut std::io::sink()).map_err(|_| failed("cannot recheck archive integrity"))?;
+    if reader.bytes > MAX_TARBALL || reader.digest.finalize().as_slice() != archive.digest {
+        return Err("integrity_mismatch: OpenCode archive changed before extraction".into());
+    }
+    extraction
 }
 
 /// Copies the regular files of `tarball` whose path below its top folder is in `wanted` to the
 /// paired targets. Any link, device or unsafe path in the archive refuses the whole package; the
 /// targets come from the caller, never from entry names.
-pub fn extract(tarball: &Path, wanted: &[(&str, &Path)]) -> Result<(), String> {
+fn extract_entries(tarball: impl Read, wanted: &[(&str, &Path)]) -> Result<(), String> {
     let invalid = |why: &str| format!("Unsafe OpenCode package ({why})");
-    let file = fs::File::open(tarball).map_err(|_| invalid("unreadable"))?;
-    let mut tar = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
+    let mut tar = flate2::read::GzDecoder::new(std::io::BufReader::new(tarball));
     let mut found = vec![false; wanted.len()];
     let mut long_name: Option<String> = None;
     let mut header = [0u8; 512];
@@ -160,8 +206,8 @@ pub fn extract(tarball: &Path, wanted: &[(&str, &Path)]) -> Result<(), String> {
         match wanted.iter().position(|(path, _)| *path == relative) {
             Some(index) if !found[index] => {
                 found[index] = true;
-                let mut out =
-                    fs::File::create(wanted[index].1).map_err(|_| "Cannot write the OpenCode package".to_owned())?;
+                let mut out = super::layout::create_install_file(wanted[index].1)
+                    .map_err(|_| "Cannot write the OpenCode package".to_owned())?;
                 let copied =
                     std::io::copy(&mut body.by_ref().take(size), &mut out).map_err(|_| invalid("truncated"))?;
                 if copied != size {
@@ -255,9 +301,18 @@ async fn musl() -> bool {
     if tokio::fs::try_exists("/etc/alpine-release").await.unwrap_or(false) {
         return true;
     }
-    let mut cmd = tokio::process::Command::new("ldd");
+    let ldd = if crate::bench::isolated_opencode() {
+        let Some(ldd) = ["/usr/bin/ldd", "/bin/ldd"].into_iter().find(|candidate| Path::new(candidate).is_file())
+        else {
+            return cfg!(target_env = "musl");
+        };
+        ldd
+    } else {
+        "ldd"
+    };
+    let mut cmd = crate::bench::command(ldd);
     cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), crate::bench::output(&mut cmd)).await;
     matches!(output, Ok(Ok(o)) if format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
         .to_lowercase()
         .contains("musl"))
@@ -351,7 +406,13 @@ mod tests {
             ]),
         )
         .unwrap();
-        extract(&archive, &[("package.json", &manifest), ("bin/opencode", &binary)]).unwrap();
+        let admitted = VerifiedArchive {
+            file: fs::File::open(&archive).unwrap(),
+            digest: Sha512::digest(fs::read(&archive).unwrap()).to_vec(),
+        };
+        fs::rename(&archive, dir.join("original.tgz")).unwrap();
+        fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
+        extract(admitted, &[("package.json", &manifest), ("bin/opencode", &binary)]).unwrap();
         assert_eq!((fs::read(&manifest).unwrap(), fs::read(&binary).unwrap()), (b"{}".to_vec(), b"BIN".to_vec()));
         assert!(!dir.join("README").exists());
         for (bad, why) in [
@@ -359,12 +420,35 @@ mod tests {
             (vec![("package/../../escape", b'0', &b"x"[..])], "path"),
         ] {
             fs::write(&archive, tgz(&bad)).unwrap();
-            assert!(extract(&archive, &[("package.json", &manifest)]).unwrap_err().contains(why), "{why}");
+            assert!(
+                extract_entries(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)])
+                    .unwrap_err()
+                    .contains(why),
+                "{why}"
+            );
         }
         fs::write(&archive, tgz(&[("package/other", b'0', b"x")])).unwrap();
         assert_eq!(
-            extract(&archive, &[("package.json", &manifest)]).unwrap_err(),
+            extract_entries(fs::File::open(&archive).unwrap(), &[("package.json", &manifest)]).unwrap_err(),
             "The OpenCode package has no package.json"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn extraction_rechecks_the_bytes_read_from_a_modified_verified_handle() {
+        let dir = crate::shared::test_dir("install-modified-archive");
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("archive.tgz");
+        let original = tgz(&[("package/package.json", b'0', b"verified manifest")]);
+        fs::write(&archive, &original).unwrap();
+        let admitted =
+            VerifiedArchive { file: fs::File::open(&archive).unwrap(), digest: Sha512::digest(&original).to_vec() };
+        fs::write(&archive, tgz(&[("package/package.json", b'0', b"replacement")])).unwrap();
+        assert!(
+            extract_rechecked(admitted, &[("package.json", &dir.join("package.json"))])
+                .unwrap_err()
+                .starts_with("integrity_mismatch:")
         );
         fs::remove_dir_all(dir).unwrap();
     }

@@ -563,7 +563,8 @@ async fn resolve_checked_in(
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
     }
-    let target = match dunce::canonicalize(directory) {
+    let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)) else { return Ok(None) };
+    let target = match dunce::canonicalize(path) {
         Ok(path) => Some(path),
         Err(error) if strict && error.kind() != std::io::ErrorKind::NotFound => {
             return if crate::files::paths::under(&app.scope, Path::new(directory)) { Err(()) } else { Ok(None) };

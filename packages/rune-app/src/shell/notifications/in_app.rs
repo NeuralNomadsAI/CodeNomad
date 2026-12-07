@@ -295,6 +295,23 @@ impl Inbox {
         self.history.iter().filter(|(_, read)| !read).count()
     }
 
+    /// Marks every unread notification about `session` read; returns whether one was unread.
+    pub(super) fn read_session(&mut self, session: &str) -> bool {
+        let mut changed = false;
+        for (record, read) in &mut self.history {
+            if !*read
+                && record
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.session == session)
+            {
+                *read = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn read(&mut self, id: u64) {
         if let Some((_, read)) = self.history.iter_mut().find(|(record, _)| record.id == id) {
             *read = true;

@@ -145,15 +145,7 @@ impl Native {
             .pool_idle_timeout(Duration::from_secs(4))
             .build()?;
         let (endpoint, lifecycle) = if bench::native_endpoint_set() && !crate::config::serve() {
-            let (url, password) = bench::native_endpoint()?;
-            let url = Url::parse(&url)?;
-            let fixture = url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some();
-            if !fixture || !url.username().is_empty() || url.path() != "/" || url.query().is_some() {
-                return Err("An explicit loopback HTTP fixture origin is required".into());
-            }
-            if password.is_empty() {
-                return Err("An explicit fixture password is required".into());
-            }
+            let (url, password) = bench::native_endpoint().ok_or("The fixture daemon is not attested")?.clone();
             (Some(Arc::new(Endpoint { url, password, version: String::new(), pid: 0 })), None)
         } else {
             (None, Some(daemon::Lifecycle::new(binary.into(), client.clone())))

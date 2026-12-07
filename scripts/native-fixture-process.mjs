@@ -589,17 +589,19 @@ export async function verifyPrivateFixtureServer({targetPid,launcherPid,profile,
     }
   }
 
-  // Contract 1: closed positional fixture-server invocation [<profile>/projects, <profile>/identity.json, <port>, <profile>/disabled-opencode-cli.exe]
+  // The positional contract may end with the same canonical private profile.
   let confined=false
-  if(targetArgs.length===5&&!targetArgs[1].startsWith('-')&&!targetArgs[2].startsWith('-')&&/^\d+$/.test(targetArgs[3])){
+  if((targetArgs.length===5||targetArgs.length===6)&&!targetArgs[1].startsWith('-')&&!targetArgs[2].startsWith('-')&&/^\d+$/.test(targetArgs[3])){
     const arg1=await resolveCanonicalMaybeMissing(targetArgs[1])
     const arg2=await resolveCanonicalMaybeMissing(targetArgs[2])
     const arg4=await resolveCanonicalMaybeMissing(targetArgs[4])
+    const privateRoot=targetArgs.length===6?await resolveCanonicalMaybeMissing(targetArgs[5]):profileReal
     const expectedProjects=normPath(path.join(profileReal,'projects'))
     const expectedIdentity=normPath(path.join(profileReal,'identity.json'))
-    if(arg1&&arg2&&arg4
+    if(arg1&&arg2&&arg4&&privateRoot
       &&normPath(arg1)===expectedProjects
       &&normPath(arg2)===expectedIdentity
+      &&normPath(privateRoot)===normPath(profileReal)
       &&isPathStrictlyInside(profileReal,arg4)){
       confined=true
     }

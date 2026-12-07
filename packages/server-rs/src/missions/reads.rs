@@ -181,7 +181,9 @@ pub(crate) async fn open<'a>(app: &'a crate::App, id: &str) -> Result<Opened<'a>
             let resolved = native_read(app, &endpoint, Method::GET, "/api/location", &dir, None, 128 * 1024)
                 .await
                 .map_err(|_| unavailable(Status::OK, "workspace-unavailable"))?;
-            if resolved["directory"].as_str().and_then(|v| dunce::canonicalize(v).ok()).as_ref()
+            if resolved["directory"].as_str().and_then(|v| {
+                crate::bench::checked_fixture_path(std::path::Path::new(v)).and_then(dunce::canonicalize).ok()
+            }).as_ref()
                 != Some(&workspace.path)
             {
                 return Err(unavailable(Status::FORBIDDEN, "workspace-unavailable"));

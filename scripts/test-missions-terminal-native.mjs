@@ -3,7 +3,8 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
@@ -17,7 +18,7 @@ import { definition } from "./missions-terminal-native/definition.mjs"
 const cli = process.argv[2], evidenceRoot = process.argv[3]
 assert.ok(cli && path.isAbsolute(cli) && evidenceRoot && path.isAbsolute(evidenceRoot), "Explicit private CLI and evidence directory required")
 await mkdir(evidenceRoot, { recursive: true })
-const root = await mkdtemp(path.join(evidenceRoot, "run-")), plugin = path.join(root, "plugin")
+const root = temporaryFixtureRoot(path.join(evidenceRoot, "run-")), plugin = path.join(root, "plugin")
 await mkdir(plugin)
 const entry = fileURLToPath(new URL("./missions-terminal-native/plugin.ts", import.meta.url))
 await build({ ...nativePluginBuild, entryPoints: [entry], outfile: path.join(plugin, "index.mjs") })
@@ -85,7 +86,7 @@ async function start() {
   let stdout = ""
   await attestedFetch?.close().catch(() => {})
   attestedFetch = undefined
-  child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+  child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
   stopped = new Promise(resolve => child.once("close", resolve))
   child.stdout.on("data", data => { stdout += data; output += data }); child.stderr.on("data", data => { output += data })
   await until(() => /^server listening on (http:\/\/127\.0\.0\.1:\d+)\/?\r?\n/m.test(stdout), "private listen")

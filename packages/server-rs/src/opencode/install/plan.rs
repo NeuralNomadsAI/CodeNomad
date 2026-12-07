@@ -34,7 +34,7 @@ pub struct Plan {
 }
 
 pub fn user_prefix() -> Option<Prefix> {
-    launch::npm_prefix().map(|root| Prefix { root })
+    launch::npm_prefix().map(|root| Prefix { root }).filter(|prefix| prefix.check_fixture_tree().is_ok())
 }
 
 /// `commandPrefix`: the prefix of a command in its npm bin directory.
@@ -301,7 +301,9 @@ pub async fn resolve_default() -> (String, Option<&'static str>) {
         }
         return (command, Some("path"));
     }
-    match binary.filter(|b| b.is_file() && !launch::retired(&b.to_string_lossy())) {
+    match binary
+        .filter(|b| (b.is_file() || crate::bench::isolated_opencode()) && !launch::retired(&b.to_string_lossy()))
+    {
         Some(binary) => (binary.to_string_lossy().into_owned(), Some("user")),
         None => ("opencode2".into(), None),
     }
