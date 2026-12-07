@@ -485,14 +485,14 @@ export async function withNative(run,{profile,pruning=true,denyAllTools=false}={
       }}}
       if(denyAllTools)configContent.permissions=[{action:'*',resource:'*',effect:'deny'}]
       const programData=path.join(runtime,'win-program-data')
-      const runtimeEnv=await privateEnvironment(runtime)
+      const runtimeEnv={...await privateEnvironment(runtime),ProgramData:programData}
       const env={...runtimeEnv,OPENCODE_TEST_HOME:path.join(runtime,'home'),
         OPENCODE_CONFIG_DIR:config,OPENCODE_DB:database,
         OPENCODE_CONFIG_PROJECT_DISABLE:'1',OPENCODE_DISABLE_PROJECT_CONFIG:'1',
         OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_FFF:'1',
         OPENCODE_DISABLE_AUTOUPDATE:'true',OPENCODE_SERVER_PASSWORD:password,
         GIT_CEILING_DIRECTORIES:profile,
-        ProgramData:programData,npm_config_userconfig:path.join(runtime,'empty.npmrc'),
+        npm_config_userconfig:path.join(runtime,'empty.npmrc'),
         npm_config_globalconfig:path.join(runtime,'empty-global.npmrc'),npm_config_cache:path.join(runtime,'npm-cache'),
         OPENCODE_CONFIG_CONTENT:JSON.stringify(configContent),
       }
