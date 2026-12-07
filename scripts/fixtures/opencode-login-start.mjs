@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { lstat, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
@@ -157,10 +157,15 @@ export async function verifyLocalProfilePath(target, file = false) {
   }
 }
 
+const readDirectoryIfPresent = (directory, options) => readdir(directory, options).catch(error => {
+  if (error.code === "ENOENT") return []
+  throw error
+})
+
 export async function verifyPristineServiceProfile(profile) {
   for (const kind of ["config", "state"]) {
-    await assert.rejects(lstat(path.join(profile[kind], "service.json")), { code: "ENOENT" },
-      `The disposable service ${kind} file must be absent`)
+    assert.ok((await readDirectoryIfPresent(profile[kind])).length === 0,
+      `The disposable OpenCode ${kind} directory must be absent or empty`)
   }
 }
 
@@ -190,8 +195,16 @@ export async function verifyLocalServiceProfile(home, runCli, { pristine = true 
 
 export async function verifyPristineWslServiceProfile(profile, linux) {
   await linux(["/bin/sh", "-ec", `
-    for file do test ! -e "$file" && test ! -L "$file" || exit 1; done
-  `, "check-pristine-service", `${profile.config}/service.json`, `${profile.state}/service.json`])
+    for directory do
+      test ! -e "$directory" && test ! -L "$directory" && continue
+      test ! -L "$directory" && test -d "$directory" || exit 1
+      entry=$(find "$directory" -mindepth 1 -maxdepth 1 -print -quit)
+      if [ -n "$entry" ]; then
+        echo "The disposable OpenCode directory must be absent or empty: $directory" >&2
+        exit 1
+      fi
+    done
+  `, "check-pristine-service", profile.config, profile.state])
 }
 
 export async function verifyWslServiceProfile(home, linux, runCli, { pristine = true } = {}) {
@@ -289,13 +302,40 @@ export async function withLoginStartRoutes(account, cli, run) {
   })
 }
 
-export async function reservePort(port = 0) {
+async function bindPort(port) {
   const server = createServer()
   await new Promise((resolve, reject) => {
     server.once("error", reject)
     server.listen(port, "127.0.0.1", resolve)
   })
   return { port: server.address().port, close: () => new Promise(resolve => server.close(resolve)) }
+}
+
+export async function reservePort(port = 0, registrationDirectory) {
+  if (port) return bindPort(port) // The occupied-port test binds its own recorded fixture port.
+  const defaultState = path.join(os.homedir(), ...profileDirectories.state)
+  const xdgState = process.env.XDG_STATE_HOME && path.join(process.env.XDG_STATE_HOME, "opencode")
+  const registered = new Set()
+  for (const directory of new Set([defaultState, xdgState, registrationDirectory].filter(Boolean))) {
+    for (const entry of await readDirectoryIfPresent(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^service(?:-.*)?\.json$/.test(entry.name)) continue
+      try {
+        const { url } = JSON.parse(await readFile(path.join(directory, entry.name), "utf8")) ?? {}
+        if (typeof url === "string" && URL.canParse(url)) registered.add(Number(new URL(url).port))
+      } catch (error) {
+        if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error
+      }
+    }
+  }
+  for (let attempt = 0; attempt < 32; attempt++) {
+    // Built-in and channel-derived OpenCode defaults are all below 60000.
+    const candidate = randomInt(60_000, 65_536)
+    if (registered.has(candidate)) continue
+    try { return await bindPort(candidate) } catch (error) {
+      if (error.code !== "EADDRINUSE" && error.code !== "EACCES") throw error
+    }
+  }
+  throw Error("No private fixture port available outside OpenCode's default and registered ports")
 }
 
 export async function serviceInfo(runCli, readRegistration, port, { listenerProof, anonymous = false } = {}) {

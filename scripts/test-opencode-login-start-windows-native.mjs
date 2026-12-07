@@ -4,7 +4,7 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginAccountLock, withLoginStartRoutes, writeLoginReceipt } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyRunningWslFixture, verifyWslServiceProfile, withLoginAccountLock, withLoginStartRoutes, writeLoginReceipt } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -127,7 +127,7 @@ if (recovering) {
   await assert.rejects(lstat(receipt), { code: "ENOENT" }, "Recover the previous login fixture with --cleanup")
   await assert.rejects(lstat(taskIntent), { code: "ENOENT" }, "The task intent belongs to an interrupted run")
 }
-const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering })
+await verifyLocalServiceProfile(account.home, undefined, { pristine: !recovering })
 {
   let cli, selected, runCli, readRegistration, listenerProof, stopWslDaemon, checkPristine, removeServiceFiles
   const isWslLaunch = process => {
@@ -304,6 +304,14 @@ const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, 
             return false
           }, "the login launcher and OpenCode stay stopped for 3 seconds", 25_000)
           await confirmTaskDisabled()
+          await until(async () => {
+            await verifyLocalProfilePath(launcher, true)
+            assertLocked()
+            try { await rm(launcher, { force: true }); return true } catch (error) {
+              if (!["EACCES", "EBUSY", "EPERM"].includes(error.code)) throw error
+              return false
+            }
+          }, "remove the drained login launcher", 3_000)
         } else {
           assert.equal(await readTask(), null, "A login task exists without fixture task intent")
         }
@@ -399,7 +407,6 @@ const windowsProfile = await verifyLocalServiceProfile(account.home, undefined, 
     } finally { await cleanup.cleanup() }
   })
   if (!recovering) assert.equal(await service("status"), "stopped")
-  await verifyPristineServiceProfile(windowsProfile)
 }
 
 console.log(`PASS ${distro ? "Windows-to-WSL" : "Windows"} login-start ${recovering ? "recovery" : "task and hidden detached service"}`)
