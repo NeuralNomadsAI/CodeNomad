@@ -79,7 +79,7 @@ Vérifiez les fichiers indexés avant de valider, surtout si des agents ou un au
 2. Utilisez **Filtrer les commits chargés…** pour filtrer l’ensemble chargé, ou **Charger les commits précédents** pour récupérer une autre page.
 3. Ouvrez un fichier modifié avec son œil.
 
-L’historique texte compare le commit à son premier parent (ou une base vide pour un commit racine). Il ne change pas HEAD et ne déplace pas les sessions. Filtrer les commits chargés n’est pas une recherche Git log sur tout le serveur. Actualisez pour repartir de l’historique courant après de nouveaux commits ; la pagination existante conserve son instantané initial.
+L’historique texte compare le commit à son premier parent, ou à une base vide pour un commit racine. Il conserve HEAD et l’emplacement de la conversation. Le filtre porte sur les commits déjà chargés. Actualisez pour repartir de l’historique actuel après de nouveaux commits ; la pagination conserve son point de départ.
 
 ## Espaces et fins de ligne {#whitespace-line-endings}
 

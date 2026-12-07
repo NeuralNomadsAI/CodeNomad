@@ -55,7 +55,7 @@ Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST
 
 ## Adresses HTTPS acceptées {#upgrading}
 
-Utilisez l’adresse HTTPS affichée, port compris. Le serveur détermine les adresses acceptées d’après ses interfaces d’écoute. Un nom ajouté au certificat ne devient pas une adresse d’appairage. Les écritures du navigateur doivent provenir de l’origine correspondante.
+Utilisez l’adresse IP HTTPS et le port exacts du lien d’appairage. Le serveur détermine les URL d’appairage direct et les origines acceptées à partir de l’IP d’écoute ou des IP des interfaces en cas d’écoute générique. Un nom DNS dans un SAN ne crée pas d’adresse d’appairage. Les écritures du navigateur doivent provenir de l’origine correspondante.
 
 Utilisez HTTP sur le bouclage pour les mots de passe, le jeton d’initialisation, l’administration du contrôle à distance et le contenu direct des [SideCars](browser-sidecars.md#register-sidecar). Voir [Surfaces disponibles et indisponibles](remote-control.md#remote-surface).
 
@@ -63,9 +63,9 @@ Utilisez HTTP sur le bouclage pour les mots de passe, le jeton d’initialisatio
 
 ### Fournir son propre certificat {#custom-certificates}
 
-1. Obtenez un certificat dont les noms alternatifs du sujet (SAN) couvrent le nom d’hôte ou l’IP réellement utilisés par les clients.
+1. Utilisez un certificat dont les SAN couvrent l’IP annoncée. Pour une IP de réseau privé, utilisez l’[autorité locale générée](#generated-certificates) ou une autre autorité de confiance du navigateur ; les autorités publiques ne peuvent pas émettre de certificat pour une IP privée.
 2. Fournissez à la fois `--tls-key <path>` et `--tls-cert <path>` comme fichiers PEM. Ajoutez `--tls-ca <path>` si votre déploiement nécessite une chaîne/un ensemble d’AC.
-3. Redémarrez CodeNomad et vérifiez le certificat et l’adresse HTTPS affichée depuis l’appareil client.
+3. Redémarrez CodeNomad, puis ouvrez le lien d’appairage direct avec cette IP dans un navigateur qui fait confiance au certificat.
 
 Les fichiers de certificat personnalisés sont lus au démarrage et jamais réécrits par CodeNomad. Vous gérez leur renouvellement et le redémarrage nécessaire au chargement des fichiers renouvelés. `--tlsSANs` configure les certificats générés ; il ne peut pas ajouter des noms à un certificat fourni. Protégez les clés privées et ne faites confiance qu’aux certificats dont vous avez vérifié l’identité d’hôte.
 
@@ -84,7 +84,7 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 2. Redémarrez le backend pour générer/revérifier le certificat.
 3. Vérifiez l’hôte et l’autorité par un canal de confiance, puis importez **uniquement le certificat de l’autorité** dans le magasin de confiance utilisé par chaque navigateur concerné.
 
-Les applications natives utilisent les racines WebPKI intégrées et ignorent les autorités de l’appareil. Utilisez l’autorité générée pour l’appairage dans le navigateur. Dans une application native, utilisez un certificat publiquement reconnu pour l’adresse annoncée ou appairez via le [contrôle à distance](remote-control.md#start-and-pair).
+Sur un réseau local privé, faites confiance à l’autorité générée dans le navigateur et utilisez l’IP annoncée pour appairer. Les applications natives utilisent les racines WebPKI intégrées et ignorent les autorités de l’appareil. Appairez-les via le [tunnel de contrôle à distance](remote-control.md#start-and-pair).
 
 Le certificat serveur généré dure 30 jours et est renouvelé au démarrage dans les trois jours avant expiration, si des SAN manquent, si les vérifications échouent ou si la clé manque. L’autorité dure 365 jours. Le serveur la remplace au démarrage si elle expire, si elle échoue aux vérifications ou si sa clé manque, et recrée alors le certificat serveur. Les navigateurs doivent faire confiance à la nouvelle autorité. Planifiez un redémarrage avant l’expiration.
 

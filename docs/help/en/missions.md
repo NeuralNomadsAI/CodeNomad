@@ -48,7 +48,7 @@ The playbook guides the agents within their native permissions. Commits, pushes,
 
 **Task sessions** selects **Native subagents** under the coordinator, or **Independent sessions**. Both remain subject to OpenCode permissions and nesting limits.
 
-**Subagent depth** is a project setting for all its OpenCode conversations. Choose **Inherit** or a depth from 1 to 10; this choice is saved immediately. Its **ⓘ** shows the observed effective depth, nesting permissions and configuration paths.
+**Subagent depth** is a project setting for all its OpenCode conversations. Choose **Inherit** or a depth from 1 to 10; this choice is saved immediately. The picker shows **Inherit ({depth})** when the effective inherited depth is known. Its **ⓘ** shows the observed effective depth, nesting permissions and configuration paths.
 
 The subagent-depth information identifies its effective source under **OpenCode configuration file:**.
 

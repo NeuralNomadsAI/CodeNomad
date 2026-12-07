@@ -48,7 +48,7 @@ Native Berechtigungen gelten weiterhin. Commits, Pushes, Pull Requests und Ände
 
 Unter **Aufgabensitzungen** wählen Sie **Native Unteragenten** unter dem Koordinator oder **Unabhängige Sitzungen**. Beide folgen den OpenCode-Berechtigungen und Verschachtelungsgrenzen.
 
-**Tiefe der Unteragenten** gilt für alle OpenCode-Unterhaltungen des Projekts. **Erben** oder 1–10 wird sofort gespeichert. Das **ⓘ** zeigt beobachtete effektive Tiefe, Berechtigungen und Konfigurationspfade.
+**Tiefe der Unteragenten** gilt für alle OpenCode-Unterhaltungen des Projekts. **Erben** oder 1–10 wird sofort gespeichert. Das **ⓘ** zeigt beobachtete effektive Tiefe, Berechtigungen und Konfigurationspfade. Wenn die wirksame geerbte Tiefe bekannt ist, zeigt die Auswahl **Erben ({depth})**.
 
 Die Informationen zur Unteragententiefe nennen die wirksame Quelle unter **OpenCode-Konfigurationsdatei:**.
 

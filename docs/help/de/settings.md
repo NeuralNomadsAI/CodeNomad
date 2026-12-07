@@ -1,6 +1,6 @@
 # Einstellungen und Layout
 
-Das Einstellungsfenster verwendet den Server des ausgewählten Projekts für Projekteinstellungen, Anbieter, Statistiken und Gedächtnis, einschließlich der Bereinigung. Bei einem nicht erreichbaren Server bleiben die Projektaktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Die Einstellungen für Bilder und Websuche gelten für den Server des Projekts, einschließlich seiner globalen Vorgaben.
+Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbieter, Statistiken und Speicher einschließlich **Aufräumen** den Server des gewählten Projekts. Ist der Server nicht erreichbar, bleiben die Projektfunktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Bild- und Websucheinstellungen folgen dem Projektserver samt globalen Vorgaben.
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
@@ -48,10 +48,10 @@ Unter **Einstellungen → Allgemein** ist **Autonome Berechtigungen für neue Un
 
 Prüfen und bearbeiten Sie den Projektspeicher im lokalen Client oder in einem gekoppelten Browser, wenn der Host Fernzugriff darauf erlaubt (`ui.settings.multiBackend: true`).
 
-Öffnen Sie **Einstellungen → Allgemein → Gedächtnis** (im Browser ebenfalls unter **Einstellungen → Allgemein**). Das Gedächtnis ist standardmäßig ausgeschaltet. Aktivieren Sie es, damit der Agent nützliche Fakten und Vorlieben über Unterhaltungen hinweg behält. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; Ausschalten erhält Einträge und Verlauf. Solange es ausgeschaltet ist, erhalten Agenten kein Gedächtniswerkzeug; das Umschalten gilt innerhalb weniger Sekunden auch für laufende Unterhaltungen, ohne Neustart.
+Öffnen Sie unter **Einstellungen → Allgemein** den **Gedächtnis**. Er ist standardmäßig deaktiviert. Aktivieren Sie ihn, damit Agenten nützliche Fakten und Präferenzen über Gespräche hinweg speichern. Der Schalter gilt für die verbundene CodeNomad-Konfiguration; beim Deaktivieren bleiben Einträge und Verlauf erhalten. Bei aktivem Speicher steht das Speicherwerkzeug zur Verfügung. Änderungen gelten nach wenigen Sekunden auch für laufende Gespräche.
 
 - **Über Sie**: bis zu 60 Einträge, gemeinsam für Projekte dieser Konfiguration.
-- **Projekt**: bis zu 200 Einträge. Diese Oberfläche verwendet das in den Einstellungen ausgewählte Projekt; eingebettete Einstellungen verwenden das aktive Projekt des Hauptfensters. Der Server erkennt das Repository an seiner normalisierten Git-Remote-Adresse, ersatzweise am lokalen Repository-Pfad; Worktrees teilen dieses Gedächtnis. Öffnen Sie ein Projekt, um diesen Bereich auszuwählen.
+- **Projekt**: bis zu 200 Einträge. Dieser Bereich nutzt das gewählte Projekt im Desktop-Fenster **Einstellungen** oder das aktive Projekt des Hauptfensters bei eingebetteten Einstellungen. Der Server identifiziert das Repository anhand der normalisierten Git-Remote-Adresse, ersatzweise des lokalen Pfads. Worktrees teilen diesen Speicher. Öffnen Sie ein Projekt, um den Bereich auszuwählen.
 
 1. Wählen Sie einen Bereich, klappen Sie seine Eintragsanzahl auf (zum Beispiel **7/200**) und wählen Sie einen Eintrag. **Neu** und **Geändert** kennzeichnen Änderungen seit der letzten Anzeige der Einträge dieses Bereichs in dieser Browser- oder Desktop-Ansicht; die eingeklappte Zählerzeile zeigt sie ebenfalls, und sie bleiben während des aktuellen Besuchs sichtbar.
 2. Bearbeiten Sie **Titel**, **Typ** (**Fakt**, **Vorliebe** oder **Referenz**) und **Text**, dann **Speichern**. Titel erlauben 60 Zeichen, Texte 2.000. **Abbrechen** stellt den gespeicherten Inhalt wieder her. Wurde der Eintrag anderswo geändert, wählen Sie **Neu laden** und prüfen ihn vor erneutem Speichern.
@@ -60,7 +60,7 @@ Prüfen und bearbeiten Sie den Projektspeicher im lokalen Client oder in einem g
 
 **Prüfung erforderlich** markiert verdächtige Anweisungen, die Schutzmaßnahmen umgehen oder Zugangsdaten offenlegen könnten. Diese Einträge bleiben hier bearbeitbar, zählen zum Limit und werden aus Agententiteln und -lesezugriffen ausgeschlossen. Die Prüfung läuft bei jedem Lesen; korrigieren und speichern Sie den Inhalt oder wählen Sie **Vergessen**.
 
-**Aufräumen** fragt nach Bestätigung und öffnet eine neue Unterhaltung im in den Einstellungen angezeigten Projekt, um den ausgewählten Bereich zu prüfen und zusammenzuführen. Unüberprüfbare Einträge und externe Referenzen bleiben erhalten; der Agent berichtet seine Änderungen. Erforderlich sind ein geöffnetes Projekt und aktiviertes, les- und schreibbares Gedächtnis mit mindestens einem unmarkierten Eintrag.
+**Aufräumen** fragt nach Bestätigung und öffnet im Projekt unter **Einstellungen** ein neues Gespräch, um den gewählten Bereich zu prüfen und zusammenzuführen. Nicht überprüfbare Einträge und externe Verweise bleiben erhalten, Änderungen werden gemeldet. Erforderlich sind ein geöffnetes Projekt und ein aktiver, les- und schreibbarer Speicher mit mindestens einem unmarkierten Eintrag.
 
 Das Gedächtnis wird vom Agenten gepflegt. Führt er bereits anderswo eines, etwa `.claude/…/MEMORY.md`, speichert er eine **Referenz** darauf; externe Gedächtnisdateien bleiben eigenständig verwaltet. Die Speicherung bleibt lokal, ohne Remote-Synchronisierung. Konfigurations- und Profilgrenzen beschreibt [Desktop-Fenster und Daten](desktop.md).
 

@@ -47,7 +47,7 @@ Sahip olunan bir çalışma ağacı veya konuşma yerleşimi doğrulanamıyorsa,
 
 Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri** bölümünü kullanın.
 
-1. **Tercihler → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
+1. **Ayarlar → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
 2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.2**; önerilen/doğrulanan sürüm: **2.4.5**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
 
@@ -61,7 +61,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 | --- | --- |
 | **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
-| Sertifika adı/güven hatası | Sertifikanın SAN alanının duyurulan adresi kapsadığını kontrol edin. Tarayıcıda ilgili CA’ya güvenin. Yerel uygulamalar cihaz CA’larını yok sayar: o adres için genel olarak güvenilen bir sertifika veya tünel kullanın. Bkz. [oluşturulan yerel CA](remote-access.md#generated-certificates). |
+| Sertifika adı/güven hatası | Özel LAN eşleştirmesi için duyurulan IP’nin sertifikanın SAN alanında olduğunu denetleyip tarayıcıda yerel CA’ya güvenin. Yerel uygulamaları Uzaktan Denetim tüneli üzerinden eşleştirin. Bkz. [oluşturulan yerel CA](remote-access.md#generated-certificates). |
 | Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).
@@ -91,7 +91,7 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
 1. Ana makinede **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.
-2. Daha fazla ayrıntı için **Tercihler → OpenCode** altında **OpenCode Log Seviyesi** seçeneğini açın. CodeNomad sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
+2. Daha fazla ayrıntı için **Ayarlar → OpenCode** altında **OpenCode Log Seviyesi** seçeneğini açın. CodeNomad sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 
 Günlüğe kaydetme ayrıntıları yolları, çıktıları ve uygulama verilerini ortaya çıkarabilir. Günlükleri/yakalamaları paylaşmadan önce kimlik bilgilerini, eşleştirme bağlantılarını, ağ adreslerini, özel yolları ve konuşma içeriğini çıkarın. Tam teşhis raporu yolları/adresleri içerir; önceden doldurulmuş hata formu bunları kasıtlı olarak hariç tutar. Bkz. [Hata bildirin](support.md#report-a-bug).

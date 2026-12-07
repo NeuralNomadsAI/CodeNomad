@@ -1,6 +1,6 @@
 # Configuración y disposición
 
-Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveedores, estadísticas y memoria, incluida la limpieza. Si el servidor no está disponible, los controles del proyecto permanecen inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de Imágenes y Búsqueda web corresponden al servidor del proyecto, incluidos sus valores globales.
+La ventana de escritorio **Configuración** usa el servidor del proyecto seleccionado para sus ajustes, proveedores, estadísticas y memoria, incluido **Ordenar**. Si ese servidor no está disponible, los controles de proyecto quedan inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de imágenes y búsqueda web siguen al servidor del proyecto y sus valores globales.
 
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
@@ -48,10 +48,10 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 Consulta y edita la memoria del proyecto en el cliente local o en un navegador emparejado si el host habilita el acceso remoto (`ui.settings.multiBackend: true`).
 
-Abre **Preferencias → General → Memoria** (o **Configuración → General** en el navegador). La memoria está desactivada por defecto. Actívala para que el agente conserve hechos y preferencias útiles entre conversaciones. El interruptor se aplica a la configuración CodeNomad conectada; desactivarlo conserva las entradas y su historial. Mientras está desactivada, los agentes no reciben ninguna herramienta de memoria; el cambio se aplica a las conversaciones en curso en pocos segundos, sin reiniciar.
+En **Configuración → General**, abre **Memoria**. Está desactivada por defecto. Actívala para que los agentes conserven datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Si está activa, los agentes reciben la herramienta de memoria. El cambio se aplica a las conversaciones en marcha en unos segundos.
 
 - **Acerca de ti**: hasta 60 entradas compartidas entre los proyectos de esta configuración.
-- **Proyecto**: hasta 200 entradas. Esta interfaz usa el proyecto seleccionado en Preferencias, o el proyecto activo de la ventana principal en los ajustes integrados. El servidor identifica el repositorio por su dirección remota Git normalizada, con la ruta local del repositorio como alternativa; los worktrees comparten esta memoria. Abre un proyecto para seleccionar este ámbito.
+- **Proyecto**: hasta 200 entradas. Este ámbito usa el proyecto seleccionado en la ventana de escritorio **Configuración** o el proyecto activo de la ventana principal en los ajustes integrados. El servidor identifica el repositorio por su dirección remota de Git normalizada o, si falta, por su ruta local. Los worktrees comparten la memoria. Abre un proyecto para usar este ámbito.
 
 1. Selecciona un ámbito, despliega su número de entradas (por ejemplo **7/200**) y selecciona una entrada. **Nuevo** y **Modificado** señalan cambios desde la última vez que se mostraron las entradas de ese ámbito en esta vista del navegador o escritorio; la línea del contador plegada también los muestra, y siguen visibles durante la visita actual.
 2. Edita **Título**, **Tipo** (**Hecho**, **Preferencia** o **Referencia**) y **Texto**, y pulsa **Guardar**. El título admite 60 caracteres y el texto 2000. **Cancelar** restaura el contenido guardado. Si alguien modificó la entrada, usa **Recargar** y revísala antes de guardar de nuevo.
@@ -60,7 +60,7 @@ Abre **Preferencias → General → Memoria** (o **Configuración → General** 
 
 **Requiere revisión** marca instrucciones sospechosas de eludir protecciones o revelar credenciales. Estas entradas siguen siendo editables aquí, cuentan para el límite y se excluyen de los títulos y lecturas del agente. Se comprueban en cada lectura; corrige y guarda el contenido o usa **Olvidar**.
 
-**Ordenar** pide confirmación y abre una conversación nueva en el proyecto mostrado en Preferencias para verificar y combinar el ámbito seleccionado. Conserva las entradas no verificables y las referencias externas e informa de los cambios. Requiere un proyecto abierto y memoria activada, legible y escribible con al menos una entrada sin marcar.
+**Ordenar** pide confirmación y abre una conversación en el proyecto mostrado en **Configuración** para verificar y combinar el ámbito seleccionado. Conserva las entradas no verificables y referencias externas e informa de los cambios. Requiere un proyecto abierto y memoria habilitada, legible y editable con al menos una entrada no marcada.
 
 La memoria la mantiene el agente. Si ya mantiene otra, como `.claude/…/MEMORY.md`, guarda una **Referencia** a ese archivo; los archivos externos conservan su propia gestión. El almacenamiento es solo local, sin sincronización remota. Consulta [Ventanas y datos de escritorio](desktop.md) para los límites de configuración y perfiles.
 

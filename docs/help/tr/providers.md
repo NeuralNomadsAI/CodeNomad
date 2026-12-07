@@ -58,7 +58,7 @@ Geçersiz veya süresi dolmuş Console OAuth bağlantısını, API anahtarı da 
 
 Console bağlantı hatasında (401 veya 403) **Ayarlar → Provider'lar** altında oturum açmayı, kuruluş kimliğini ve **Usage › Read** iznini kontrol edin, ardından **Kullanım** bölümünü yenileyin. OAuth için `https://opencode.ai/console` gerekir.
 
-Ücretsiz OpenCode modellerinde (`big-pickle` ve kimliği `-free` ile biten modeller) **Kullanım** tek bir çubuk gösterir: bağlı Console hesabının Console'a göre son 24 saatteki ücretsiz istekleri, **800** referansıyla karşılaştırılır; gerçek sınırlar değişebilir. Sayaç hesabın diğer istemcilerini de kapsar ve sıfırlanma zamanı yoktur. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. Ücretsiz model isteklerini izlemek için **Ayarlar → Sağlayıcılar** üzerinden OpenCode Console'u bağlayın.
+Ücretsiz OpenCode modellerinde (`big-pickle` ve kimliği `-free` ile biten modeller) **Kullanım** tek bir çubuk gösterir: bağlı Console hesabının Console'a göre son 24 saatteki ücretsiz istekleri, **800** referansıyla karşılaştırılır; gerçek sınırlar değişebilir. Sayaç hesabın diğer istemcilerini de kapsar ve sıfırlanma zamanı yoktur. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. Ücretsiz model isteklerini izlemek için **Ayarlar → Provider'lar** üzerinden OpenCode Console'u bağlayın.
 
 Ücretsiz kullanım ve ücretli Console sayaçları yalnızca görüntüleme içindir; otomatik hesap seçimi ayrı okuyucular ve kurallar kullanır.
 

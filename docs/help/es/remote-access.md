@@ -55,7 +55,7 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
-Usa la dirección HTTPS indicada, incluido el puerto. El servidor obtiene las direcciones aceptadas de su enlace de escucha. Añadir un nombre al certificado no lo habilita para emparejar. Las escrituras del navegador deben proceder del origen correspondiente.
+Usa la IP HTTPS y el puerto exactos del enlace de emparejamiento. El servidor obtiene las URL de emparejamiento directo y los orígenes aceptados de la IP de escucha o de las IP de las interfaces cuando se enlaza a todas. Un nombre DNS en el SAN no añade una dirección de emparejamiento. Las escrituras del navegador deben proceder del origen correspondiente.
 
 Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota y el contenido directo de [SideCars](browser-sidecars.md#register-sidecar). Consulta [Superficies disponibles y no disponibles](remote-control.md#remote-surface).
 
@@ -63,9 +63,9 @@ Usa HTTP de bucle local para contraseñas, el token inicial, la gestión remota 
 
 ### Proporcionar tu propio certificado {#custom-certificates}
 
-1. Obtén un certificado cuyos nombres alternativos del sujeto (SAN) cubran el nombre de host o la IP que realmente usan los clientes.
+1. Usa un certificado cuyos SAN incluyan la IP anunciada. Para una IP privada, usa la [CA local generada](#generated-certificates) u otra CA de confianza para el navegador; las CA públicas no pueden emitir certificados para IP privadas.
 2. Proporciona tanto `--tls-key <path>` como `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si tu despliegue necesita una cadena/conjunto de CA.
-3. Reinicia CodeNomad y verifica el certificado y la dirección HTTPS indicada desde el dispositivo cliente.
+3. Reinicia CodeNomad y abre el enlace de emparejamiento directo con esa IP en un navegador que confíe en el certificado.
 
 Los archivos de certificados personalizados se leen al iniciar y CodeNomad nunca los reescribe. Tú te encargas de renovarlos y del reinicio necesario para cargar los archivos renovados. `--tlsSANs` configura certificados generados; no puede añadir nombres a un certificado proporcionado. Protege las claves privadas y confía solo en certificados cuya identidad de anfitrión hayas verificado.
 
@@ -84,7 +84,7 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 2. Reinicia el backend para generar/volver a comprobar el certificado.
 3. Verifica el host y la CA por un canal de confianza e importa **solo el certificado de la CA** en el almacén que usa cada navegador previsto.
 
-Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Usa la CA generada para emparejar en el navegador. En la aplicación nativa, usa un certificado de confianza pública para la dirección anunciada o empareja mediante el [Control remoto](remote-control.md#start-and-pair).
+En una red privada, confía en la CA generada en el navegador y usa la IP indicada para emparejar. Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Empareja las aplicaciones nativas por el [túnel de control remoto](remote-control.md#start-and-pair).
 
 El certificado generado dura 30 días. Se renueva al arrancar en los tres días anteriores al vencimiento, si faltan SAN, si falla la comprobación o si no está la clave. La CA dura 365 días. Se sustituye al arrancar si caduca, no pasa las comprobaciones o falta su clave; se emite otro certificado de servidor. Los navegadores deben confiar en la nueva CA. Programa un reinicio antes de que caduque.
 

@@ -60,7 +60,7 @@ Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeN
 ## Choisir parmi six modèles de zone d’affichage {#templates}
 
 1. Ouvrez le déclencheur compact **Taille du viewport** dans la barre d’outils de l’aperçu (affiché sous la forme d’une icône d’appareil et d’un chevron).
-2. Sélectionnez un préréglage dans la liste au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au déclencheur). Utilisez directement les préréglages portrait et paysage ; aucune commande de rotation séparée.
+2. Sélectionnez un préréglage au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au sélecteur). Choisissez le préréglage portrait ou paysage selon l’orientation voulue.
 3. Sur les aperçus de bureau, attendez-vous à un rechargement lors de l’entrée, du changement ou de la sortie de l’émulation mobile.
 
 | Modèle | Zone d’affichage CSS |

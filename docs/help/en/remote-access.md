@@ -55,7 +55,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-Use the exact HTTPS address advertised by the server, including its port. The listener derives accepted hosts from its binding and advertised addresses; adding a certificate SAN supplies certificate coverage only. Browser writes must come from the matching origin.
+Use the exact HTTPS IP address and port in the pairing link. The server derives direct pairing URLs and accepted origins from the bound IP or the interface IPs for a wildcard listener. A DNS name in a certificate SAN does not add a pairing address. Browser writes must come from the matching origin.
 
 Use the loopback HTTP listener for password administration, token bootstrap, Remote Control management and direct [SideCar](browser-sidecars.md#register-sidecar) content. See [paired-device access](remote-control.md#remote-surface) for what a paired client can use.
 
@@ -63,9 +63,9 @@ Use the loopback HTTP listener for password administration, token bootstrap, Rem
 
 ### Supply your own certificate {#custom-certificates}
 
-1. Obtain a certificate whose Subject Alternative Names (SANs) cover the hostname or IP clients actually use.
+1. Use a certificate whose Subject Alternative Names (SANs) include the advertised IP address. For a private LAN IP, use the [generated local CA](#generated-certificates) or another CA that your browser trusts; publicly trusted CAs cannot issue certificates for private IPs.
 2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain/bundle.
-3. Restart CodeNomad and verify the certificate and printed HTTPS address from the client device.
+3. Restart CodeNomad, then open the direct pairing link using that IP in a browser that trusts the certificate.
 
 Custom certificate files are read at startup and are never rewritten by CodeNomad. You own renewal and the restart needed to load renewed files. `--tlsSANs` configures generated certificates; it cannot add names to a supplied certificate. Protect private keys and trust only certificates whose host identity you have verified.
 
@@ -84,7 +84,7 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host and CA through a trusted channel, then import **only the CA certificate** into the trust store used by each intended browser.
 
-The native apps use bundled WebPKI roots and ignore device CAs. Use the generated CA for browser pairing. For a native app, use a publicly trusted certificate matching an advertised address, or pair through [Remote Control](remote-control.md#start-and-pair).
+For browser pairing on a private LAN, trust the generated CA and use the advertised IP address. Native apps use bundled WebPKI roots and ignore device CAs. Pair native apps through the [Remote Control tunnel](remote-control.md#start-and-pair).
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
 

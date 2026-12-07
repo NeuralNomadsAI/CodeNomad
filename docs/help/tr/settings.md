@@ -1,6 +1,6 @@
 # Ayarlar ve düzen
 
-Tercihler, proje ayarları, sağlayıcılar, istatistikler ve bellek düzenleme için seçili projenin sunucusunu kullanır. Sunucu kullanılamıyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCars yerel kalır. Görseller ve Web araması ayarları, genel varsayılanlar dahil projenin sunucusuna aittir.
+Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar, istatistikler ve bellek için seçili projenin sunucusunu kullanır; buna **Düzenle** de dahildir. Sunucu erişilemiyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCar’lar yerelde kalır. Görsel ve web araması ayarları proje sunucusunu ve genel varsayılanlarını izler.
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 
@@ -48,10 +48,10 @@ Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken
 
 Proje belleğini yerel istemcide veya ana makine uzaktan erişimi açtığında eşleştirilmiş tarayıcıda inceleyip düzenleyin (`ui.settings.multiBackend: true`).
 
-**Tercihler → Genel → Bellek** yolunu açın (tarayıcıda **Ayarlar → Genel**). Bellek varsayılan olarak kapalıdır. Ajanın yararlı bilgileri ve tercihleri konuşmalar arasında saklaması için etkinleştirin. Anahtar bağlı CodeNomad yapılandırması için geçerlidir; kapatmak kayıtları ve geçmişlerini korur. Kapalıyken ajanlar bellek aracı almaz; değişiklik yeniden başlatmadan, birkaç saniye içinde devam eden konuşmalara da uygulanır.
+**Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek açıkken araç ajanlara sunulur. Değişiklik çalışan konuşmalara da birkaç saniyede uygulanır.
 
 - **Hakkınızda**: bu yapılandırmayı kullanan projeler arasında paylaşılan en fazla 60 kayıt.
-- **Proje**: en fazla 200 kayıt. Bu arayüz Tercihler’de seçilen projeyi, gömülü Ayarlar ise ana pencerenin etkin projesini kullanır. Sunucu depoyu normalleştirilmiş Git uzak adresiyle, bu yoksa yerel depo yoluyla tanımlar; worktree’ler bu belleği paylaşır. Bu kapsamı seçmek için bir proje açın.
+- **Proje**: en fazla 200 kayıt. Masaüstü **Ayarlar** penceresinde seçilen proje veya gömülü ayarlarda ana pencerenin etkin projesi kullanılır. Sunucu depoyu normalleştirilmiş uzak Git adresiyle, yoksa yerel yolla tanır. Çalışma ağaçları belleği paylaşır. Bu kapsamı seçmek için bir proje açın.
 
 1. Kapsamı seçin, kayıt sayısını (örneğin **7/200**) açın ve bir kayıt seçin. **Yeni** ve **Değiştirildi**, bu tarayıcı veya masaüstü görünümünde kapsamın kayıtlarının son gösteriminden sonraki değişiklikleri gösterir; daraltılmış sayaç satırı da bunları gösterir ve geçerli ziyaret boyunca görünür kalırlar.
 2. **Başlık**, **Tür** (**Bilgi**, **Tercih** veya **Referans**) ve **Metin** alanlarını düzenleyip **Kaydet** seçeneğini kullanın. Başlık 60, metin 2.000 karakterle sınırlıdır. **İptal** kayıtlı içeriği geri getirir. Kayıt başka yerde değiştiyse **Yeniden yükle** ile inceleyip sonra kaydedin.
@@ -60,7 +60,7 @@ Proje belleğini yerel istemcide veya ana makine uzaktan erişimi açtığında 
 
 **İnceleme gerekli**, korumaları aşabilecek veya kimlik bilgilerini açığa çıkarabilecek şüpheli talimatları işaretler. Bu kayıtlar burada düzenlenebilir, sınıra dahil edilir ve ajanın başlık listesinden ve okumalarından çıkarılır. Her okumada kontrol edilirler; içeriği düzeltip kaydedin veya **Unut** seçeneğini kullanın.
 
-**Düzenle**, onaydan sonra seçilen kapsamı doğrulayıp birleştirmek için Tercihler’de gösterilen projede yeni bir konuşma açar. Doğrulanamayan kayıtları ve dış referansları korur ve değişiklikleri bildirir. Açık bir proje ve en az bir işaretlenmemiş kaydı bulunan etkin, okunabilir ve yazılabilir bellek gerektirir.
+**Düzenle** onay ister, ardından seçilen kapsamı doğrulayıp birleştirmek için **Ayarlar** bölümünde gösterilen projede yeni bir konuşma açar. Doğrulanamayan kayıtları ve dış referansları korur, değişiklikleri bildirir. Açık bir proje ile en az bir işaretlenmemiş kayıt içeren etkin, okunabilir ve yazılabilir bellek gerekir.
 
 Belleği ajan yönetir. Zaten `.claude/…/MEMORY.md` gibi başka bir yerde bellek tutuyorsa ona bir **Referans** kaydeder; dış bellek dosyaları kendi yönetimlerinde kalır. Depolama yalnızca yereldir, uzak eşitleme yapılmaz. Yapılandırma ve profil sınırları için [Masaüstü pencereleri ve verileri](desktop.md) bölümüne bakın.
 

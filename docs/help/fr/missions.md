@@ -48,7 +48,7 @@ Le scénario guide les agents dans leurs permissions natives. Un commit, push, u
 
 **Sessions des tâches** propose **Sous-agents natifs** sous le coordinateur ou **Sessions indépendantes**. Les deux modes suivent les permissions OpenCode et les limites d’imbrication.
 
-**Profondeur des sous-agents** est un réglage de projet pour toutes ses conversations OpenCode. Choisissez **Hériter** ou une profondeur de 1 à 10 ; ce choix est enregistré immédiatement. Le **ⓘ** indique la profondeur effective observée, les permissions d’imbrication et les fichiers de configuration.
+**Profondeur des sous-agents** est un réglage de projet pour toutes ses conversations OpenCode. Choisissez **Hériter** ou une profondeur de 1 à 10 ; ce choix est enregistré immédiatement. Le **ⓘ** indique la profondeur effective observée, les permissions d’imbrication et les fichiers de configuration. Lorsque la profondeur héritée effective est connue, le sélecteur affiche **Hériter ({depth})**.
 
 Les informations de profondeur des sous-agents indiquent leur source effective sous **Fichier de configuration OpenCode :**.
 

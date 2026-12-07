@@ -60,7 +60,7 @@ Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fens
 ## Eine von sechs Ansichtsgrößenvorlagen wählen {#templates}
 
 1. Öffnen Sie die kompakte Schaltfläche **Viewport-Größe** in der Vorschau-Symbolleiste (dargestellt als aktuelles Gerätesymbol mit Pfeil).
-2. Wählen Sie eine Vorlage aus der Liste per Zeiger oder mit Pfeiltasten und Eingabe (`Escape` schließt die Liste und gibt den Fokus an die Schaltfläche zurück). Verwenden Sie Hoch- und Querformatvorlagen direkt; es gibt keine separate Drehsteuerung.
+2. Wählen Sie eine Vorlage mit dem Zeiger oder mit Pfeiltasten und Enter (`Escape` schließt die Liste und setzt den Fokus zurück). Verwenden Sie für die gewünschte Ausrichtung die Hoch- oder Querformat-Vorlage.
 3. Rechnen Sie bei Desktop-Vorschauen mit einem Neuladen beim Aktivieren, Ändern oder Verlassen der mobilen Emulation.
 
 | Vorlage | CSS-Ansichtsgröße |

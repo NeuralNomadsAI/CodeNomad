@@ -1,6 +1,6 @@
 # Settings and layout
 
-Preferences uses the selected project's server for project settings, providers, statistics and memory, including **Tidy up**. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
+The desktop **Settings** window uses the selected project's server for project settings, providers, statistics and memory, including **Tidy up**. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
 
 ## Open settings and identify the scope {#open-settings}
 
@@ -48,10 +48,10 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 Use the local client to review and edit memory for the selected project, or a paired browser when the host enables remote memory access (`ui.settings.multiBackend: true`).
 
-Open **Preferences → General → Memory** (or **Settings → General** in a browser). Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents receive no memory tool; switching applies to running conversations within a few seconds, without restarting.
+In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents receive no memory tool; switching applies to running conversations within a few seconds, without restarting.
 
 - **About you**: up to 60 entries shared across projects using this configuration.
-- **Project**: up to 200 entries. This interface uses the project selected in Preferences, or the main window's active project in embedded Settings. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.
+- **Project**: up to 200 entries. This interface uses the project selected in the desktop **Settings** window, or the main window's active project in embedded **Settings**. The server identifies the repository by its normalized Git remote address, falling back to its local repository path; worktrees share this memory. Open a project to select this scope.
 
 1. Select a scope, unfold its entry count (for example **7/200**) and select an entry. **New** and **Modified** mark changes since this browser or desktop view last showed that scope's entries; the folded count line repeats them, and they stay visible during the current visit.
 2. Edit **Title**, **Type** (**Fact**, **Preference** or **Reference**) and **Text**, then **Save**. Titles allow 60 characters and text 2,000. **Cancel** restores the selected entry's saved content. If another writer changed it, use **Reload** and review before saving again.
@@ -60,7 +60,7 @@ Open **Preferences → General → Memory** (or **Settings → General** in a br
 
 **Needs review** marks suspected instructions that could bypass safeguards or expose credentials. Such entries remain editable here, count toward the limit and are excluded from agent titles and reads. Checks run on every read; correct the content and save, or **Forget** it.
 
-**Tidy up** asks for confirmation, then opens a new conversation in the project shown in Preferences to verify and merge the selected scope. It preserves unverifiable entries and external references and reports its changes. It requires an open project and enabled, readable, writable memory with at least one unflagged entry.
+**Tidy up** asks for confirmation, then opens a new conversation in the project shown in **Settings** to verify and merge the selected scope. It preserves unverifiable entries and external references and reports its changes. It requires an open project and enabled, readable, writable memory with at least one unflagged entry.
 
 Memory is agent-maintained. An agent already keeping memory elsewhere, such as `.claude/…/MEMORY.md`, records a **Reference** to it; external memory files stay under their own management. Storage is local-only, without remote synchronization. See [Desktop windows and data](desktop.md) for configuration and profile boundaries.
 

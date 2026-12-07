@@ -5,10 +5,12 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 ## Headless-Server {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `./codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
+Verwenden Sie `codenomad-rs` wie im Beispiel, wenn es im `PATH` liegt. Wenn Sie das Archiv selbst entpackt haben, verwenden Sie im entpackten Ordner unter macOS oder Linux `./codenomad-rs` und in PowerShell `.\codenomad-rs.exe`.
+
+Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
 
 ## Starten und koppeln {#start-and-pair}
 
@@ -25,7 +27,7 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Koppeln Sie das Gerät über eine angezeigte HTTPS-Adresse außerhalb von Loopback. Richten Sie zuerst das [Zertifikatsvertrauen](remote-access.md#tls) ein. Der Tunnel kann ausgeschaltet bleiben.
+Koppeln Sie den Browser über eine angezeigte HTTPS-IP-Adresse außerhalb von Loopback. Richten Sie zuerst das [Zertifikatsvertrauen](remote-access.md#tls) im Browser ein. Der Tunnel kann ausgeschaltet bleiben.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** in der Zeile der gewünschten Adresse **HTTPS-Kopplungslink erstellen**.

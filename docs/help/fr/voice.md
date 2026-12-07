@@ -6,7 +6,7 @@ Les fonctions vocales sont disponibles sur ordinateur et dans les navigateurs co
 
 Ouvrez **Paramètres → Voix**. Sur ordinateur, la fenêtre de paramètres native s’ouvre aussi pour un projet distant enregistré. Dans le navigateur, les paramètres sont dans la vue principale et le microphone exige un contexte sécurisé. Les cartes **Dictée**, **Lecture** et **Conversation** affichent leur état.
 
-1. Dans **Dictée**, choisissez le [moteur de cet appareil](#desktop-dictation) dans les préférences locales. Le navigateur utilise l’API.
+1. Dans la fenêtre de bureau **Paramètres**, choisissez le [moteur de cet appareil](#desktop-dictation) sous **Dictée**. Le navigateur utilise l’API.
 2. Pour la dictée par API et la lecture, ouvrez **Identifiants API** depuis l’une des deux cartes. Renseignez **Clé API** et, si besoin, **URL de base**, **Modèle de transcription** et **Modèle vocal**. Pour utiliser deux services, activez **Fournisseurs séparés pour l'entrée et la sortie**, remplissez leurs champs et cliquez sur **Enregistrer**.
 3. **Lecture** indique le **Fournisseur**. Réglez **Voix par défaut**, **Mode de lecture** et **Format de sortie**, puis cliquez sur **Enregistrer**.
 

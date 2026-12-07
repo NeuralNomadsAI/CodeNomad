@@ -47,7 +47,7 @@ owned worktree वा conversation placement verify गर्न नसके �
 
 वातावरण चर बदल्न **उन्नत → वातावरण चरहरू (Environment Variables)** प्रयोग गर्नुहोस्।
 
-1. **प्राथमिकताहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
+1. **सेटिङहरू → OpenCode** खोल्नुहोस्। **OpenCode संस्करण** मा स्थापित संस्करण र सेवाको अवस्था जाँच्नुहोस्, त्यसपछि **OpenCode बाइनरी** मा छानिएको कार्यान्वयन फाइल जाँच्नुहोस्।
 2. आवश्यक runtime नभए समर्थित installation/update प्रयोग गर्नुहोस्। हालको minimum: **2.4.2**; recommended/qualified संस्करण: **2.4.5**।
 3. installed CLI running service भन्दा फरक भए shared service restart गर्ने कि स्पष्ट निर्णय गर्नुहोस्।
 
@@ -61,7 +61,7 @@ WSL executable मा अभिप्रेत वितरण र Windows local
 | --- | --- |
 | **CodeNomad मा फेरि साइन इन गर्नुहोस्** | लुपब्याक HTTP मा प्रमाण राख्नुहोस् र **साइन इन गर्नुहोस्** छान्नुहोस्। जोडीको जडानमा [फेरि जोडी बनाउनुहोस्](remote-control.md#re-pair)। ड्राफ्ट राख्न पृष्ठ खुलै राख्नुहोस्। |
 | server पुगिँदैन | backend चलिरहेको र छापिएको address/actual port प्रयोग भएको जाँच्नुहोस्। |
-| certificate name/trust त्रुटि | प्रमाणपत्रका SAN मा देखाइएको ठेगाना छ कि जाँच्नुहोस्। ब्राउजरमा सही CA विश्वास गर्नुहोस्। नेटिभ एपले उपकरणका CA बेवास्ता गर्छन्: ठेगानाका लागि सार्वजनिक रूपमा विश्वसनीय प्रमाणपत्र वा टनेल प्रयोग गर्नुहोस्। [बनाइएको स्थानीय CA](remote-access.md#generated-certificates) हेर्नुहोस्। |
+| certificate name/trust त्रुटि | निजी LAN मा जोडी बनाउन देखाइएको IP प्रमाणपत्रका SAN मा छ कि जाँच्नुहोस् र ब्राउजरमा स्थानीय CA विश्वास गर्नुहोस्। नेटिभ एप रिमोट कन्ट्रोल टनेलबाट जोडी बनाउनुहोस्। [बनाइएको स्थानीय CA](remote-access.md#generated-certificates) हेर्नुहोस्। |
 | direct connection refused | प्रभावकारी HTTP/HTTPS binding, firewall र routing जाँच्नुहोस्। |
 
 runtime password हरेक backend start मा दिनुपर्छ; settings बाट सुरक्षित password रहिरहन्छ। [सुरक्षा](security.md), [TLS/binding नियम](remote-access.md) र [server सन्दर्भ](server.md) हेर्नुहोस्।
@@ -91,7 +91,7 @@ cancelled वा partial cleanup मा अर्को deletion अघि progr
 ## log र सुरक्षित निदान {#diagnostics}
 
 1. होस्टमा **सेटिङहरू → OpenCode → OpenCode लगहरू हेर्नुहोस्** खोल्नुहोस्। छानिएको कार्यान्वयन होस्टको ग्लोबल लगको अन्तिम बढीमा 128 KiB देखिन्छ। फेरि पढ्न **रिफ्रेस** छान्नुहोस्।
-2. थप विवरणका लागि **प्राथमिकताहरू → OpenCode** मा **OpenCode लग स्तर** खोल्नुहोस्। CodeNomad सर्भर लगका लागि [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
+2. थप विवरणका लागि **सेटिङहरू → OpenCode** मा **OpenCode लग स्तर** खोल्नुहोस्। CodeNomad सर्भर लगका लागि [CLI सन्दर्भ](server.md#cli-reference) हेर्नुहोस्।
 3. **सेटिङहरू → जानकारी → निदान (Diagnostics)** खोली **बग रिपोर्ट गर्नुहोस्**, **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्।
 
 logging विवरणले path, output र application data देखाउन सक्छ। log/capture साझा अघि credential, pairing link, network address, private path र conversation content redact गर्नुहोस्। पूर्ण diagnostic report मा path/address हुन्छन्; prefilled bug form ले जानाजानी समावेश गर्दैन। [bug report गर्नुहोस्](support.md#report-a-bug) हेर्नुहोस्।

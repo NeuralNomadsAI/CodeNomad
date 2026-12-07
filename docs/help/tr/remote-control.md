@@ -5,10 +5,12 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ## Başsız sunucu {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `./codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
+`codenomad-rs` `PATH` içindeyse örnekteki gibi kullanın. Arşivi kendiniz açtıysanız, arşiv klasöründe macOS veya Linux’ta `./codenomad-rs`, PowerShell’de `.\codenomad-rs.exe` kullanın.
+
+Standart çıktı terminalse açılışta tek kullanımlık eşleştirme bağlantısı ve QR kodu gösterilir. Değilse sunucu terminalde çalıştırılacak komutu gösterir. Her cihaz için ana makinenin terminalinde sunucu kullanıcısı olarak `codenomad-rs pair` çalıştırın. `serve` ile aynı yapılandırmayı, varsa `--config <path>` veya `CLI_CONFIG` dahil kullanın.
 
 ## Başlatın ve eşleştirin {#start-and-pair}
 
@@ -25,7 +27,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Cihazı, sunucunun gösterdiği döngüsel olmayan HTTPS adreslerinden biriyle eşleştirin. Önce [sertifika güvenini](remote-access.md#tls) kurun. Tünel kapalı kalabilir.
+Tarayıcıyı, sunucunun duyurduğu geri döngü dışındaki HTTPS IP adreslerinden biriyle eşleştirin. Önce tarayıcıda [sertifika güvenini](remote-access.md#tls) kurun. Tünel kapalı kalabilir.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında kullanmak istediğiniz adresin satırında **HTTPS eşleştirme bağlantısı oluştur** seçin.

@@ -38,7 +38,7 @@ Dans le lanceur, sélectionnez un SideCar en cours d’exécution par son nom po
 | Fermer l’onglet | Retire la connexion de projet CodeNomad de cet onglet ; un autre onglet ouvert séparément sur le même dossier n’est pas affecté | Ne supprime ni les fichiers du projet ni l’historique natif, n’arrête pas les sessions et ne décharge pas la Location d’OpenCode |
 | Arrêter la session | Exécution de la conversation sélectionnée | Ne ferme pas le projet et ne supprime pas son historique |
 
-Les brouillons et pièces jointes non envoyés de l’onglet fermé reviennent quand vous rouvrez le même dossier dans cette fenêtre ; elle les garde pour ses 16 derniers projets fermés, jusqu’à son rechargement ou sa fermeture. Ils ne font pas partie de la restauration au démarrage.
+Les brouillons et pièces jointes non envoyés reviennent quand vous rouvrez le même dossier de projet dans la fenêtre. La fenêtre conserve les brouillons ordinaires de 16 projets récemment fermés au maximum, tant qu’elle reste ouverte. CodeNomad conserve aussi les brouillons et pièces jointes admissibles après rechargement pour vérifier si une demande non confirmée a été envoyée.
 
 Lorsque vous fermez ou rechargez une fenêtre ou un onglet du navigateur, ou quittez l’application, CodeNomad demande aux serveurs de libérer les connexions de projet correspondantes. Un serveur inaccessible peut conserver les enregistrements. Les autres fenêtres gardent leurs onglets. La restauration au démarrage reconnecte les onglets enregistrés et conserve les dossiers temporaires ouverts. Pour arrêter une exécution, arrêtez-la explicitement ; voir [Configuration d’OpenCode](opencode.md) pour la maintenance du service partagé.
 

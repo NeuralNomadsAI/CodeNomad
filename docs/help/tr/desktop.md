@@ -36,7 +36,7 @@ Başka bir CodeNomad sunucusuna bağlanmak veya yerel ve uzak projeleri sekmeler
 
 Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_PROFILE` ve `CLI_CONFIG` ayarlayın; [Veri profillerine](#data-profiles) bakın. Arka uç dinleme, TLS ve kimlik doğrulama seçenekleri [sunucu CLI başvurusundadır](server.md#cli-reference).
 
-## Tercihler ve başlangıç geri yüklemesi {#preferences-startup}
+## Ayarlar ve başlangıçta geri yükleme {#preferences-startup}
 
 1. Yapılandırmak istediğiniz masaüstü penceresinden **Ayarlar** öğesini açın. Yerel pencere kayıtlı bir uzak proje de dahil olmak üzere etkin projenin konumunu kullanır.
 2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın.
@@ -46,7 +46,7 @@ Geri yükleme, çalışma alanı/SideCar sekmelerini ve etkin oturumları, gönd
 
 Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler. Kaydedilen tarayıcı URL'leri ve geçmişi istek üzerine yeniden açılır; bkz. [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md#session-browser).
 
-Tercihler penceresinin ayrı bir geri yükleme durumu yoktur: bu kontroller, Tercihler'i açan pencereyi hedefler. Bu pencere kapanmışsa veya Tercihler başlangıçta yeniden açıldığı için bilinmiyorsa, kontroller en son kullanılan pencereyi izler; başka bir pencere için hazırlanan değişiklik asla uygulanmaz, kontroller önce yeni pencerenin değerini gösterir. Belirli bir pencereyi yapılandırmak için Tercihler'i o pencereden açın. Proje kapsamlı ayarlar aynı şekilde açıcının Location'sini kullanır; biri olmadan kullanılamaz durumda kalırlar. Tercihler başlangıçta yeniden açıldığında, bu ayarlar ilgili proje açılmayı bitirince yeniden bağlanır; klasör hâlâ başlatılırken veya birkaç sekmede açıkken, Tercihler'i amaçlanan pencereden açana kadar kullanılamaz kalırlar.
+**Ayarlar** bölümündeki başlangıç denetimleri, açıldıkları pencereyi; bu pencere kapalı veya belirsizse en son kullanılan pencereyi kullanır. Değişiklikten önce geçerli pencerenin değerleri gösterilir. Belirli bir pencereyi ya da proje konumunu ayarlamak için **Ayarlar** bölümünü oradan açın. **Ayarlar** başlangıçta yeniden açılırsa, proje denetimleri proje açıldıktan sonra bağlanır. Klasör birden fazla sekmede açıksa **Ayarlar** bölümünü istediğiniz sekmeden yeniden açın.
 
 Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
 
@@ -92,6 +92,6 @@ macOS'ta sistem tarafından yönetilen WebKit depolama kapsayıcıları profil k
 2. Paneller arasında geçiş yapmak için sabit dış başlık köşelerinde **Sol panel** ve **Sağ panel** öğesini kullanın. Bu düzen izin verdiğinde çekmeceleri sabitleyin/sabitlemeyi kaldırın.
 3. Kontroller sığmıyorsa yakınlaştırmayı azaltın veya pencereyi genişletin; dar düzenler kontrolleri menülere taşır ve sığmayan panelleri kapatır.
 
-Ana masaüstü pencereleri minimum bir içerik boyutu (480 × 360 mantıksal piksel) uygular ve uygulama yakınlaştırması %50 ile %200 arasında ölçeklenir. Tercihler ve tarayıcı önizleme pencerelerinin ayrı boyut kuralları vardır.
+Ana masaüstü pencereleri minimum bir içerik boyutu (480 × 360 mantıksal piksel) uygular ve uygulama yakınlaştırması %50 ile %200 arasında ölçeklenir. **Ayarlar** ve tarayıcı önizleme pencerelerinin boyut kuralları ayrıdır.
 
 Paneller minimum bir konuşma genişliği (390 piksel) korur. Sığmayan sabitlenmiş bir panel, önce sağ panel olmak üzere kapanır ve sabitlenmişken onu kapatmadıysanız pencerede yeniden yer olduğunda geri gelir; yer yokken açtığınız bir panel konuşmanın üzerinde yüzer. Konuşma genişliğinin 420 pikselin altında, zaman çizelgesi gizlenir ve başlık eylemleri taşma menüsünü kullanır; kaydedilen zaman çizelgesi tercihi korunur. Bu geometri değişiklikleri istem taslağınızı veya yerel oturumunuzu değiştirmez. Bkz. [Ayarlar ve düzen](settings.md) ve [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md).

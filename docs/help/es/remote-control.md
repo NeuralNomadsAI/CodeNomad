@@ -5,10 +5,12 @@ Control remoto permite a un navegador o cliente de escritorio emparejado usar tu
 ## Servidor sin pantalla {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `./codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
+Usa `codenomad-rs` como en el ejemplo si está en el `PATH`. Si extrajiste el archivo, usa desde su carpeta `./codenomad-rs` en macOS o Linux, o `.\codenomad-rs.exe` en PowerShell.
+
+Al arrancar con la salida estándar en un terminal, se muestran un enlace de emparejamiento de un solo uso y un código QR. En otro caso, el servidor muestra el comando que debes ejecutar en un terminal. Para cada dispositivo, ejecuta `codenomad-rs pair` en un terminal del host, con el usuario del servidor. Usa la configuración de `serve`, incluidos `--config <path>` o `CLI_CONFIG` si se usan.
 
 ## Iniciar y emparejar {#start-and-pair}
 
@@ -25,7 +27,7 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Empareja el dispositivo en una dirección HTTPS anunciada fuera del bucle local. Establece antes la [confianza del certificado](remote-access.md#tls). El túnel puede permanecer detenido.
+Empareja el navegador con una IP HTTPS anunciada fuera del bucle local. Configura primero la [confianza del certificado](remote-access.md#tls) en el navegador. El túnel puede permanecer detenido.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, elige **Crear enlace de emparejamiento HTTPS** en la fila de la dirección que quieras usar.

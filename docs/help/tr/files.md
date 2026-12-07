@@ -79,7 +79,7 @@ Daraltılmış bölüm başlıkları sürükle-bırak hedefi olmaya devam eder. 
 2. Yüklenen seti filtrelemek için **Yüklenen commitleri filtrele…** öğesini veya başka bir sayfa getirmek için **Eski commitleri yükle** öğesini kullanın.
 3. Değişen dosyayı göz simgesiyle açın.
 
-Metin geçmişi commiti ilk üst commitiyle (kök committe boş bir tabanla) karşılaştırır. HEAD'i değiştirmez veya oturumları taşımaz. Yüklenen commitleri filtrelemek sunucu genelinde Git günlüğü araması değildir. Yeni commitlerden sonra güncel geçmişten başlamak için yenileyin; mevcut sayfalama başlangıçtaki geçmiş anlık görüntüsünü korur.
+Metin geçmişi commit’i ilk üst commit ile, kök commit’i ise boş tabanla karşılaştırır. HEAD ve oturumun konumu korunur. Filtre yüklenmiş commit’lerde arar. Yeni commit’lerden sonra güncel geçmişten başlamak için yenileyin; mevcut sayfalama ilk geçmiş anlık görüntüsünü kullanır.
 
 ## Boşluk ve satır sonları {#whitespace-line-endings}
 

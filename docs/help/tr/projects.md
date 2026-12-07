@@ -39,7 +39,7 @@ Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine 
 | Sekmeyi Kapat | O sekmenin CodeNomad proje bağlantısını kaldırır; aynı klasörde ayrı açılmış başka bir sekme etkilenmez | Proje dosyalarını veya yerel geçmişi silmez, oturumları durdurmaz veya OpenCode'un Location bağlamını kaldırmaz |
 | Oturumu durdur | Seçilen görüşmenin yürütülmesi | Projeyi kapatmaz veya geçmişini silmez |
 
-Kapatılan sekmenin gönderilmemiş taslakları ve ekleri, aynı klasörü o pencerede yeniden açtığınızda geri gelir; pencere bunları yeniden yüklenene veya kapanana kadar en son kapatılan 16 proje için tutar. Başlangıç geri yüklemesine dahil değildir.
+Aynı klasörü aynı pencerede yeniden açtığınızda gönderilmemiş taslaklar ve ekler geri gelir. Pencere açıkken yakın zamanda kapatılan en fazla 16 projenin normal taslakları tutulur. CodeNomad, doğrulanmamış bir istemin durumunu denetlemek gerektiğinde uygun kapalı sekme taslaklarını ve eklerini yeniden yüklemeden sonra da saklar.
 
 Bir pencereyi veya tarayıcı sekmesini kapattığınızda ya da yenilediğinizde veya uygulamadan çıktığınızda CodeNomad sunuculardan ilgili proje bağlantılarını bırakmalarını ister. Sunucuya ulaşılamazsa kayıtlar sunucuda kalabilir. Diğer pencerelerin sekmeleri açık kalır. Başlangıçta geri yükleme, kayıtlı sekmeleri yeniden bağlar ve açık geçici klasörleri korur. Yürütmeyi sonlandırmak için ilgili çalıştırmaları açıkça durdurun; paylaşılan hizmetin bakımı için [OpenCode kurulumu](opencode.md) bölümüne bakın.
 

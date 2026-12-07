@@ -38,7 +38,7 @@ Wählen Sie im Schnellstarter einen laufenden SideCar anhand seines Namens aus, 
 | Tab schließen | Entfernt die CodeNomad-Projektverbindung dieses Tabs; ein anderer, separat geöffneter Tab desselben Ordners bleibt unberührt | Löscht weder Projektdateien noch nativen Verlauf, stoppt keine Sitzungen und entlädt nicht die OpenCode-Location |
 | Sitzung stoppen | Ausführung der ausgewählten Unterhaltung | Schließt weder Projekt noch löscht es dessen Verlauf |
 
-Ungesendete Entwürfe und Anhänge des geschlossenen Tabs kehren zurück, wenn Sie denselben Ordner in diesem Fenster erneut öffnen; das Fenster behält sie für seine 16 zuletzt geschlossenen Projekte, bis es neu geladen oder geschlossen wird. Sie gehören nicht zur Startwiederherstellung.
+Ungesendete Entwürfe und Anhänge kehren zurück, wenn Sie denselben Ordner im Fenster erneut öffnen. Das Fenster hält reguläre Entwürfe für bis zu 16 kürzlich geschlossene Projekte, solange es geöffnet bleibt. CodeNomad speichert geeignete Entwürfe und Anhänge geschlossener Tabs über das Neuladen hinweg, wenn es den Eingang eines unbestätigten Prompts prüfen muss.
 
 Beim Schließen oder Neuladen eines Fensters oder Browser-Tabs und beim Beenden der App fordert CodeNomad die Server auf, die zugehörigen Projektverbindungen freizugeben. Auf einem nicht erreichbaren Server können die Einträge bestehen bleiben. Andere Fenster behalten ihre Tabs. Die Startwiederherstellung verbindet gespeicherte Tabs erneut und behält offene temporäre Ordner. Stoppen Sie Ausführungen ausdrücklich, wenn Sie sie beenden möchten. Hinweise zur Wartung des gemeinsamen Dienstes finden Sie unter [OpenCode-Einrichtung](opencode.md).
 

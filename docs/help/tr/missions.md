@@ -48,7 +48,7 @@ Yerel izinler geçerlidir. Commit, push, pull request ve iş takip sistemi deği
 
 **Görev oturumları** altında koordinatörün **Yerel alt ajanlar** seçeneğini veya **Bağımsız oturumlar** seçeneğini kullanın. İkisi de OpenCode izinlerine ve iç içe geçme sınırlarına tabidir.
 
-**Alt ajan derinliği**, projenin tüm OpenCode konuşmalarını etkiler. **Devral** veya 1–10 seçimi hemen kaydedilir. Etkin derinlik ve izinler gözlenen yapılandırmaya bağlıdır.
+**Alt ajan derinliği**, projenin tüm OpenCode konuşmalarını etkiler. **Devral** veya 1–10 seçimi hemen kaydedilir. Etkin derinlik ve izinler gözlenen yapılandırmaya bağlıdır. Devralınan etkin derinlik biliniyorsa seçici **Devral ({depth})** gösterir.
 
 Alt ajan derinliği bilgileri etkin kaynağı **OpenCode yapılandırma dosyası:** altında gösterir.
 

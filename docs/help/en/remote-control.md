@@ -5,10 +5,12 @@ Remote Control lets a paired browser or desktop client use your running CodeNoma
 ## Headless server {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `./codenomad-rs pair` in a terminal on the server host as the server user. Use the same configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
+Use `codenomad-rs` as shown if it is on your `PATH`. If you extracted the server archive yourself, run from its directory with `./codenomad-rs` on macOS and Linux or `.\codenomad-rs.exe` in PowerShell instead.
+
+When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `codenomad-rs pair` in a terminal on the server host as the server user, using the same executable and configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
 
 ## Start and pair {#start-and-pair}
 
@@ -25,7 +27,7 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Pair over direct HTTPS {#direct-https}
 
-Pair directly on one of the server's advertised non-loopback HTTPS addresses. Establish [certificate trust](remote-access.md#tls) on the other device first. You can create this link with the tunnel stopped.
+Pair a browser directly using one of the server's advertised non-loopback HTTPS IP addresses. Establish [certificate trust](remote-access.md#tls) in that browser first. You can create this link with the tunnel stopped.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, choose **Create HTTPS pairing link** on the row for the address you want to use.

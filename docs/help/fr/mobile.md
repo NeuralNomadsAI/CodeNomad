@@ -24,7 +24,7 @@ Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet v
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**, puis choisissez **Démarrer le contrôle à distance**.
 2. Dans l’application Android, touchez le bouton du scanner QR à côté d’**Adresse ou lien du serveur** pour scanner le QR code d’appairage. Dans un navigateur mobile, scannez le QR code avec votre appareil et ouvrez le lien dans le navigateur que vous comptez garder.
-3. Sur votre propre réseau, configurez l’[accès direct](remote-access.md) et utilisez un [lien d’appairage HTTPS direct](remote-control.md#direct-https). Avec une autorité de certification locale générée, appairez dans un navigateur qui lui fait confiance. Pour l’application native, utilisez un certificat couvrant l’adresse annoncée et signé par une autorité de confiance intégrée, ou appairez via le tunnel.
+3. Sur un réseau privé, configurez l’[accès direct](remote-access.md) et ouvrez le [lien d’appairage HTTPS direct](remote-control.md#direct-https) avec son IP dans un navigateur qui fait confiance à l’autorité générée. Pour l’application native, utilisez le tunnel de contrôle à distance.
 
 L’accès HTTPS direct exige une adresse joignable et un certificat de confiance. Après l’appairage, rouvrez le serveur enregistré ou la même adresse HTTPS pour réutiliser l’identifiant enregistré. S’il manque ou a expiré, [appairez de nouveau](remote-control.md#re-pair).
 

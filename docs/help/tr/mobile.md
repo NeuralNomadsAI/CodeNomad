@@ -24,7 +24,7 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın, ardından **Uzaktan Kontrolü başlat** öğesini seçin.
 2. Android uygulamasında eşleştirme QR kodunu taramak için **Sunucu adresi veya bağlantısı** yanındaki QR tarayıcı düğmesine dokunun. Mobil tarayıcıda QR kodunu cihazınızla tarayıp bağlantıyı kullanmaya devam etmek istediğiniz tarayıcıda açın.
-3. Kendi ağınızda [doğrudan erişimi](remote-access.md) ayarlayın ve [doğrudan HTTPS eşleştirme bağlantısını](remote-control.md#direct-https) kullanın. Oluşturulan yerel CA ile ona güvenen bir tarayıcıda eşleştirin. Yerel uygulama için duyurulan adresle eşleşen ve yerleşik güven köküne bağlanan sertifika kullanın veya tünel üzerinden eşleştirin.
+3. Özel LAN’da [doğrudan erişimi](remote-access.md) yapılandırıp [doğrudan HTTPS eşleştirme bağlantısını](remote-control.md#direct-https) IP adresiyle, oluşturulan yerel CA’ya güvenen bir tarayıcıda açın. Yerel uygulamaları Uzaktan Denetim tüneli üzerinden eşleştirin.
 
 Doğrudan HTTPS, erişilebilir adres ve güvenilir sertifika gerektirir. Eşleştirmeden sonra kayıtlı sunucuyu veya aynı HTTPS adresini açarak kayıtlı kimlik bilgisiyle yeniden bağlanın. Bilgi silinmişse veya süresi dolmuşsa [yeniden eşleştirin](remote-control.md#re-pair).
 

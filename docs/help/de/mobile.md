@@ -24,7 +24,7 @@ Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung** und wählen Sie **Fernsteuerung starten**.
 2. Tippen Sie in der Android-App auf die QR-Scanner-Schaltfläche neben **Serveradresse oder -link**, um den Kopplungs-QR-Code zu scannen. Im mobilen Browser scannen Sie den QR-Code mit Ihrem Gerät und öffnen den Link im Browser, den Sie weiterverwenden möchten.
-3. Richten Sie im eigenen Netz den [Direktzugriff](remote-access.md) ein und verwenden Sie einen [direkten HTTPS-Kopplungslink](remote-control.md#direct-https). Koppeln Sie mit einer erzeugten lokalen CA in einem Browser, der ihr vertraut. Nutzen Sie für die native App ein Zertifikat für die angezeigte Adresse mit integrierter Vertrauenswurzel oder koppeln Sie über den Tunnel.
+3. Richten Sie im privaten LAN den [Direktzugriff](remote-access.md) ein und öffnen Sie den [direkten HTTPS-Kopplungslink](remote-control.md#direct-https) mit seiner IP in einem Browser, der der erzeugten lokalen CA vertraut. Verwenden Sie für native Apps den Fernsteuerungstunnel.
 
 Direktes HTTPS braucht eine erreichbare Adresse und ein vertrauenswürdiges Zertifikat. Nach der Kopplung öffnen Sie den gespeicherten Server oder dieselbe HTTPS-Adresse erneut. Dabei wird die gespeicherte Kennung verwendet. Ist sie weg oder abgelaufen, [koppeln Sie erneut](remote-control.md#re-pair).
 

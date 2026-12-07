@@ -55,7 +55,7 @@ Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeN
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
-Bağlantı noktası dahil, sunucunun gösterdiği HTTPS adresini kullanın. Sunucu adresleri dinleyicinin bağlandığı arayüzlerden belirler. Sertifikaya ad eklemek tek başına eşleştirme adresi oluşturmaz. Tarayıcı yazmaları eşleşen kaynaktan gelmelidir.
+Eşleştirme bağlantısındaki HTTPS IP adresini ve bağlantı noktasını aynen kullanın. Sunucu, doğrudan eşleştirme adreslerini ve kabul edilen kaynakları bağlı IP’den veya joker bağlamada arayüz IP’lerinden türetir. Sertifikanın SAN alanındaki DNS adı eşleştirme adresi eklemez. Tarayıcı yazmaları eşleşen kaynaktan gelmelidir.
 
 Parolalar, ilk kurulum belirteci, uzaktan denetim yönetimi ve doğrudan [SideCar](browser-sidecars.md#register-sidecar) içeriği için döngüsel HTTP kullanın. Bkz. [Mevcut ve mevcut olmayan yüzeyler](remote-control.md#remote-surface).
 
@@ -63,9 +63,9 @@ Parolalar, ilk kurulum belirteci, uzaktan denetim yönetimi ve doğrudan [SideCa
 
 ### Kendi sertifikanızı sağlayın {#custom-certificates}
 
-1. Subject Alternative Names (SANs) alanı istemcilerin gerçekten kullandığı ana bilgisayar adını veya IP adresini kapsayan sertifika edinin.
+1. SAN alanı duyurulan IP’yi içeren bir sertifika kullanın. Özel LAN IP’si için [oluşturulan yerel CA](#generated-certificates) veya tarayıcının güvendiği başka bir CA kullanın; genel CA’lar özel IP’lere sertifika veremez.
 2. Hem `--tls-key <path>` hem de `--tls-cert <path>`'yi PEM dosyaları olarak sağlayın. Dağıtımınızın bir CA zincirine/paketine ihtiyacı varsa `--tls-ca <path>`'yi ekleyin.
-3. CodeNomad'i yeniden başlatın ve istemci aygıtından sertifikayı ve yazdırılan HTTPS adresini doğrulayın.
+3. CodeNomad’ı yeniden başlatıp bu IP’yi içeren doğrudan eşleştirme bağlantısını sertifikaya güvenen tarayıcıda açın.
 
 Özel sertifika dosyaları başlangıçta okunur ve CodeNomad bunları asla yeniden yazmaz. Yenileme ve yenilenen dosyaları yüklemek için yeniden başlatma sizin sorumluluğunuzdadır. `--tlsSANs` oluşturulan sertifikaları yapılandırır; sağlanan sertifikaya ad ekleyemez. Özel anahtarları koruyun ve yalnızca ana bilgisayar kimliğini doğruladığınız sertifikalara güvenin.
 
@@ -84,7 +84,7 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
 3. Ana makineyi ve CA’yı güvenilir bir kanaldan doğrulayın. Kullanacağınız her tarayıcının güven deposuna **yalnızca CA sertifikasını** alın.
 
-Yerel uygulamalar yerleşik WebPKI köklerini kullanır ve cihaz CA’larını yok sayar. Oluşturulan CA ile tarayıcıda eşleştirin. Yerel uygulamada duyurulan adresle eşleşen genel olarak güvenilir bir sertifika kullanın veya [Uzaktan Denetim](remote-control.md#start-and-pair) üzerinden eşleştirin.
+Özel LAN’da tarayıcıyı eşleştirmek için oluşturulan CA’ya güvenip duyurulan IP’yi kullanın. Yerel uygulamalar yerleşik WebPKI köklerini kullanır ve cihaz CA’larını yok sayar. Yerel uygulamaları [Uzaktan Denetim tüneli](remote-control.md#start-and-pair) üzerinden eşleştirin.
 
 Oluşturulan sunucu sertifikası 30 gün geçerlidir. Sona ermesine üç gün kalmışsa, SAN veya anahtar eksikse ya da denetim başarısızsa açılışta yenilenir. CA 365 gün geçerlidir; süresi dolarsa, denetim başarısızsa veya anahtarı yoksa açılışta değiştirilir ve sunucu sertifikası yeniden çıkarılır. Tarayıcıların yeni CA’ya güvenmesi gerekir. Süre dolmadan yeniden başlatmayı planlayın.
 

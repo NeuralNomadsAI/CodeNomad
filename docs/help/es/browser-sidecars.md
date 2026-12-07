@@ -60,7 +60,7 @@ Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNom
 ## Elegir una de seis plantillas de área visible {#templates}
 
 1. Abre el botón compacto **Tamaño del viewport** en la barra de herramientas de la vista previa (mostrado como el icono del dispositivo actual y un chevrón).
-2. Selecciona un preajuste de la lista con el puntero o las teclas de flecha e Intro (`Escape` cierra la lista y devuelve el foco al botón). Usa directamente los preajustes verticales y horizontales; no hay un control de giro separado.
+2. Selecciona un ajuste con el puntero o las flechas y Enter (`Escape` cierra la lista y devuelve el foco al selector). Elige el ajuste vertical u horizontal según la orientación deseada.
 3. En vistas previas de escritorio, espera una recarga al activar, cambiar o salir de la emulación móvil.
 
 | Plantilla | Área visible CSS |

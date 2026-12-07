@@ -47,7 +47,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 
 如需覆盖环境变量，请使用 **高级 → 环境变量**。
 
-1. 打开 **偏好设置 → OpenCode**。在 **OpenCode 版本** 中检查已安装版本和服务状态，再在 **OpenCode 可执行文件** 中检查所选可执行文件。
+1. 打开 **设置 → OpenCode**。在 **OpenCode 版本** 中检查已安装版本和服务状态，再在 **OpenCode 可执行文件** 中检查所选可执行文件。
 2. 缺少必需运行时时，使用受支持安装/更新操作。当前最低版本：**2.4.2**；推荐/已验证版本：**2.4.5**。
 3. 已安装 CLI 与运行服务不同时，显式决定是否重启共享服务。
 
@@ -61,7 +61,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 | --- | --- |
 | **重新登录 CodeNomad** | 通过环回 HTTP 访问时，输入凭据并选择 **登录**。若为配对连接，请[重新配对](remote-control.md#re-pair)。保持页面打开以保留草稿。 |
 | 服务器不可达 | 确认后端运行，使用打印地址/实际端口。 |
-| 证书名称/信任错误 | 检查证书 SAN 是否覆盖公布的地址。在浏览器中信任预期的 CA。原生应用会忽略设备 CA：请使用与地址匹配且受公开信任的证书，或使用远程控制隧道。参阅[生成的本地 CA](remote-access.md#generated-certificates)。 |
+| 证书名称/信任错误 | 在私有局域网配对时，请检查证书 SAN 是否包含公布的 IP，并在浏览器中信任本地 CA。原生应用请通过远程控制隧道配对。参阅[生成的本地 CA](remote-access.md#generated-certificates)。 |
 | 直接连接被拒绝 | 检查实际 HTTP/HTTPS 绑定、防火墙和路由。 |
 
 运行时密码必须每次后端启动都提供；通过设置保存的密码会持久保留。参阅[安全](security.md)、[TLS/绑定规则](remote-access.md)和[服务器参考](server.md)。
@@ -91,7 +91,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ## 日志与安全诊断 {#diagnostics}
 
 1. 在主机上打开 **设置 → OpenCode → 查看 OpenCode 日志**。窗口显示所选执行主机的全局日志末尾最多 128 KiB。选择 **刷新** 可重新读取。
-2. 如需更多细节，请在 **偏好设置 → OpenCode** 中打开 **OpenCode 日志级别**。CodeNomad 后端日志参阅 [CLI 参考](server.md#cli-reference)。
+2. 如需更多细节，请在 **设置 → OpenCode** 中打开 **OpenCode 日志级别**。CodeNomad 后端日志参阅 [CLI 参考](server.md#cli-reference)。
 3. 打开**设置 → 信息 → 诊断**，使用**报告错误**、**复制到剪贴板**或**下载 .txt**。
 
 详细日志可能暴露路径、输出和应用数据。共享日志/截图前请脱敏凭据、配对链接、网络地址、私有路径和对话内容。完整诊断报告包含路径/地址；预填错误表单有意排除它们。参阅[报告错误](support.md#report-a-bug)。

@@ -5,10 +5,12 @@
 ## 无头服务器 {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-如果标准输出连接到终端，启动时会显示一次性配对链接和二维码；否则服务器会提示要在终端运行的命令。为每台设备生成新链接时，请以服务器用户身份在主机终端运行 `./codenomad-rs pair`。使用与 `serve` 相同的配置，包括已设置的 `--config <path>` 或 `CLI_CONFIG`。
+如果 `codenomad-rs` 已在 `PATH` 中，请使用上面的命令。如果是手动解压的服务器归档，请在解压目录中运行：macOS 和 Linux 使用 `./codenomad-rs`，PowerShell 使用 `.\codenomad-rs.exe`。
+
+如果标准输出连接到终端，启动时会显示一次性配对链接和二维码；否则服务器会提示要在终端运行的命令。为每台设备生成新链接时，请以服务器用户身份在主机终端运行 `codenomad-rs pair`。使用与 `serve` 相同的配置，包括已设置的 `--config <path>` 或 `CLI_CONFIG`。
 
 ## 启动和配对 {#start-and-pair}
 
@@ -25,7 +27,7 @@
 
 ## 通过直接 HTTPS 配对 {#direct-https}
 
-请使用服务器公布的非环回 HTTPS 地址配对。先在设备上建立[证书信任](remote-access.md#tls)，隧道可以保持停止。
+请使用服务器公布的非环回 HTTPS IP 地址配对浏览器。先在该浏览器中建立[证书信任](remote-access.md#tls)，隧道可以保持停止。
 
 1. 在主机打开**设置 → 远程访问 → 远程控制**。
 2. 在 **HTTPS 直接配对** 下，找到要使用的地址，并在该行选择 **创建 HTTPS 配对链接**。

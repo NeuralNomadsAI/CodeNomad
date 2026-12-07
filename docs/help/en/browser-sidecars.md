@@ -60,7 +60,7 @@ Save page work before closing or reloading the owning CodeNomad window.
 ## Choose one of six viewport templates {#templates}
 
 1. Open the compact **Viewport size** trigger in the preview toolbar (shown as the current device icon and a chevron).
-2. Select a preset from the listbox using the pointer or arrow keys and Enter (`Escape` closes the list and returns focus to the trigger). Use the portrait and landscape presets directly; there is no separate rotate control.
+2. Select a preset from the listbox using the pointer or arrow keys and Enter (`Escape` closes the list and returns focus to the trigger). Choose the portrait or landscape preset for the orientation you want.
 3. On desktop previews, expect a reload when entering, changing or leaving mobile emulation.
 
 | Template | CSS viewport |

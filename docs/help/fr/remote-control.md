@@ -5,10 +5,12 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ## Serveur sans écran {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `./codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
+Utilisez `codenomad-rs` comme dans l’exemple s’il figure dans le `PATH`. Si vous avez extrait l’archive vous-même, exécutez plutôt `./codenomad-rs` sous macOS ou Linux, ou `.\codenomad-rs.exe` dans PowerShell, depuis le dossier extrait.
+
+Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
 
 ## Démarrer et appairer {#start-and-pair}
 
@@ -25,7 +27,7 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Appairez l’appareil sur une adresse HTTPS hors bouclage annoncée par le serveur. Établissez d’abord la [confiance du certificat](remote-access.md#tls). Le tunnel peut rester arrêté.
+Appairez le navigateur avec une adresse IP HTTPS hors bouclage annoncée par le serveur. Établissez d’abord la [confiance du certificat](remote-access.md#tls) dans le navigateur. Le tunnel peut rester arrêté.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, choisissez **Créer un lien d’appairage HTTPS** sur la ligne de l’adresse à utiliser.

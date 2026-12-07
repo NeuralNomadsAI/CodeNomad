@@ -36,7 +36,7 @@ Pour vous connecter à un autre serveur CodeNomad ou ouvrir des projets locaux e
 
 Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et `CLI_CONFIG` avant le lancement ; voir [Profils de données](#data-profiles). Les options d’écoute, TLS et d’authentification du backend sont dans la [référence CLI du serveur](server.md#cli-reference).
 
-## Préférences et restauration au démarrage {#preferences-startup}
+## Paramètres et restauration au lancement {#preferences-startup}
 
 1. Ouvrez **Paramètres** depuis la fenêtre de bureau à configurer. La fenêtre native utilise l’emplacement du projet actif, y compris pour un projet distant enregistré.
 2. Dans **Général**, activez ou désactivez **Restaurer l’état précédent**.
@@ -46,7 +46,7 @@ La restauration peut rouvrir onglets d’espace de travail/SideCar et sessions a
 
 Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation. Les URL et l’historique du navigateur enregistrés se rouvrent à la demande ; voir [Aperçus navigateur et SideCars](browser-sidecars.md#session-browser).
 
-La fenêtre Preferences ne possède pas d’état de restauration séparé : ces commandes ciblent la fenêtre qui l’a ouverte. Si cette fenêtre est fermée, ou inconnue parce que Preferences a été rouvert au lancement, elles suivent la dernière fenêtre utilisée ; une modification préparée pour une autre fenêtre n’est jamais appliquée, les commandes affichent d’abord la valeur de la nouvelle fenêtre. Pour régler une fenêtre précise, ouvrez Preferences depuis celle-ci. Les paramètres propres au projet utilisent aussi la Location d’origine ; ils restent indisponibles sans elle. Quand Preferences se rouvre au lancement, ils se reconnectent une fois ce projet ouvert ; tant que le dossier démarre encore, ou s’il est ouvert dans plusieurs onglets, ils restent indisponibles jusqu’à ce que vous ouvriez Preferences depuis la fenêtre voulue.
+Dans **Paramètres**, les commandes de restauration concernent la fenêtre d’origine ou la dernière fenêtre utilisée si celle-ci est fermée ou inconnue. Elles affichent les valeurs de la fenêtre visée avant d’appliquer un changement. Ouvrez **Paramètres** depuis la fenêtre ou l’emplacement de projet à configurer. À la réouverture au lancement, les commandes du projet se reconnectent après son ouverture. Si le dossier est ouvert dans plusieurs onglets, rouvrez **Paramètres** depuis l’onglet voulu.
 
 Les applications web et mobiles affichent les paramètres dans la vue principale.
 
@@ -92,6 +92,6 @@ Sur macOS, les conteneurs de stockage WebKit gérés par le système sont conser
 2. Utilisez **Volet gauche** et **Volet droit** aux coins fixes extérieurs de l’en-tête pour basculer les panneaux. Épinglez/désépinglez les tiroirs si la disposition le permet.
 3. Si les commandes ne tiennent plus, réduisez le zoom ou élargissez la fenêtre ; les dispositions étroites déplacent les commandes dans les menus et ferment les panneaux qui ne tiennent plus.
 
-Les fenêtres principales de bureau imposent une taille de contenu minimale (480 × 360 pixels logiques) et le zoom de l’application varie entre 50 % et 200 %. Preferences et les fenêtres d’aperçu navigateur ont leurs propres règles de taille.
+Les fenêtres principales de bureau imposent une taille de contenu minimale (480 × 360 pixels logiques) et le zoom de l’application varie entre 50 % et 200 %. La fenêtre **Paramètres** et les fenêtres d’aperçu web ont leurs propres règles de taille.
 
 Les panneaux conservent une largeur minimale de conversation (390 pixels). Un panneau ancré qui ne tient plus se ferme, le panneau droit en premier, puis revient quand la fenêtre a de nouveau la place, sauf si vous l’avez fermé pendant qu’il était ancré ; un panneau que vous ouvrez sans place flotte au-dessus de la conversation. Sous 420 pixels de largeur de conversation, la chronologie se masque et les actions d’en-tête utilisent leur menu de débordement ; la préférence de chronologie est conservée. Ces changements géométriques ne modifient ni le brouillon ni la session native. Voir [Paramètres et disposition](settings.md) et [Aperçus navigateur et SideCars](browser-sidecars.md).

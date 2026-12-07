@@ -36,7 +36,7 @@ To connect to another CodeNomad server or open local and remote projects in tabs
 
 For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG` before launch; see [Data profiles](#data-profiles). Backend listening, TLS and authentication options are in the [server CLI reference](server.md#cli-reference).
 
-## Preferences and startup restore {#preferences-startup}
+## Settings and startup restore {#preferences-startup}
 
 1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
 2. In **General**, turn **Restore previous state** on or off.
@@ -46,7 +46,7 @@ Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scro
 
 Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation. Saved browser URLs/history reopen on demand; see [Browser previews and SideCars](browser-sidecars.md#session-browser).
 
-The Preferences window does not own a separate restore state: these controls target the window that opened it. When that window has closed, or is unknown because Preferences reopened at launch, they follow the most recently used window instead; a change prepared for another window is never applied, and the controls first show the new window's value. To configure a specific window, open Preferences from it. Project-scoped settings likewise use the opener's Location; they stay unavailable without one. When Preferences reopens at launch, they reconnect once that project has finished opening; while the folder is still starting, or open in several tabs, they stay unavailable until you open Preferences from the intended window.
+Startup controls in **Settings** use the window that opened it, or the most recently used window if the opener is closed or unknown. The controls show the current window's values before applying edits. To configure a specific window or project's Location, open **Settings** from it. When **Settings** reopens at launch, project controls reconnect after the project opens. For an ambiguous folder open in several tabs, reopen **Settings** from the intended tab.
 
 Browser and mobile apps show settings inside the main view.
 
@@ -92,6 +92,6 @@ On macOS, system-managed WebKit storage containers are kept outside profile fold
 2. Use **Left panel** and **Right panel** at the fixed outer header corners to toggle panels. Pin/unpin drawers when that layout permits it.
 3. If controls no longer fit, reduce zoom or widen the window; narrow layouts move controls into menus and close panels that no longer fit.
 
-Main desktop windows enforce a minimum content size (480 × 360 logical pixels), and application zoom scales between 50% and 200%. Preferences and browser-preview windows have separate size rules.
+Main desktop windows enforce a minimum content size (480 × 360 logical pixels), and application zoom scales between 50% and 200%. **Settings** and browser-preview windows have separate size rules.
 
 Panels keep a minimum conversation width (390 pixels). A docked panel that no longer fits closes, the right panel first, and returns when the window has room again unless you closed it while it was docked; a panel you open without room floats over the conversation. Below 420 pixels of conversation width, the timeline hides and header actions use their overflow menu; the saved timeline preference is preserved. These geometry changes do not alter your prompt draft or native session. See [Settings and layout](settings.md) and [Browser previews and SideCars](browser-sidecars.md).

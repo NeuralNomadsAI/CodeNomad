@@ -60,7 +60,7 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 ## Altı görünüm alanı şablonundan birini seçin {#templates}
 
 1. Önizleme araç çubuğundaki kompakt **Viewport boyutu** tetikleyicisini açın (geçerli cihaz simgesi ve ok olarak gösterilir).
-2. İşaretçiyle ya da ok tuşları ve Enter ile listeden bir ön ayar seçin (`Escape` listeyi kapatır ve odağı tetikleyiciye döndürür). Dikey ve yatay ön ayarları doğrudan kullanın; ayrı bir döndürme denetimi yoktur.
+2. İşaretçiyle veya ok tuşları ve Enter ile listeden hazır ayar seçin (`Escape` listeyi kapatır ve odağı geri verir). İstediğiniz yöne göre dikey veya yatay hazır ayarı seçin.
 3. Masaüstü önizlemelerinde mobil öykünmeye girerken, değiştirirken veya çıkarken yeniden yükleme beklenir.
 
 | Şablon | CSS görünüm alanı |

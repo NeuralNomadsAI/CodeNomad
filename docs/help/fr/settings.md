@@ -1,6 +1,6 @@
 # Paramètres et disposition
 
-Preferences utilise le serveur du projet sélectionné pour ses réglages, fournisseurs, statistiques et sa mémoire, y compris **Ranger**. Si le serveur est indisponible, les commandes du projet restent inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages Images et Recherche web suivent le serveur du projet, y compris ses valeurs globales.
+La fenêtre de bureau **Paramètres** utilise le serveur du projet sélectionné pour ses paramètres, les fournisseurs, les statistiques et la mémoire, y compris **Ranger**. Un serveur indisponible rend les commandes du projet inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages des images et de la recherche web suivent le serveur du projet et ses valeurs globales.
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 
@@ -48,10 +48,10 @@ Dans **Paramètres → Général**, **Permissions autonomes des nouvelles conver
 
 Consultez et modifiez la mémoire du projet dans le client local, ou dans un navigateur appairé lorsque l’hôte active l’accès distant (`ui.settings.multiBackend: true`).
 
-Ouvrez **Préférences → Général → Mémoire** (ou **Paramètres → Général** dans un navigateur). La mémoire est désactivée par défaut. Activez-la pour que l’agent conserve les faits et préférences utiles entre les conversations. L’interrupteur s’applique à la configuration CodeNomad connectée ; sa désactivation conserve les entrées et leur historique. Tant qu'elle est désactivée, les agents ne reçoivent aucun outil de mémoire ; le changement s'applique aux conversations en cours en quelques secondes, sans redémarrage.
+Dans **Paramètres → Général**, ouvrez **Mémoire**. La mémoire est désactivée par défaut. Activez-la pour que l’agent garde des faits et préférences utiles entre les conversations. Le choix s’applique à la configuration CodeNomad connectée ; désactiver la mémoire conserve les entrées et leur historique. Les agents accèdent à l’outil de mémoire lorsqu’elle est active. Le changement s’applique aux conversations en cours en quelques secondes, sans redémarrage.
 
 - **À propos de vous** : jusqu’à 60 entrées partagées entre les projets de cette configuration.
-- **Projet** : jusqu’à 200 entrées. Cette interface utilise le projet sélectionné dans les Préférences, ou le projet actif de la fenêtre principale dans les réglages intégrés. Le serveur identifie le dépôt par son adresse Git distante normalisée, avec repli sur son chemin local ; les worktrees partagent cette mémoire. Ouvrez un projet pour sélectionner cette portée.
+- **Projet** : jusqu’à 200 entrées. Le périmètre suit le projet sélectionné dans la fenêtre de bureau **Paramètres**, ou le projet actif de la fenêtre principale dans les paramètres intégrés. Le serveur identifie le dépôt par son adresse Git distante normalisée ou, à défaut, son chemin local. Les worktrees partagent la mémoire. Ouvrez un projet pour choisir ce périmètre.
 
 1. Sélectionnez une portée, dépliez son nombre d'entrées (par exemple **7/200**) puis sélectionnez une entrée. **Nouveau** et **Modifié** signalent les changements depuis le dernier affichage des entrées de cette portée dans cette vue navigateur ou bureau ; la ligne du compteur repliée les reprend, et ils restent visibles pendant la visite en cours.
 2. Modifiez **Titre**, **Type** (**Fait**, **Préférence** ou **Référence**) et **Texte**, puis **Enregistrer**. Le titre accepte 60 caractères et le texte 2 000. **Annuler** rétablit le contenu enregistré de l’entrée. Si elle a été modifiée ailleurs, utilisez **Recharger** et vérifiez avant d’enregistrer à nouveau.
@@ -60,7 +60,7 @@ Ouvrez **Préférences → Général → Mémoire** (ou **Paramètres → Géné
 
 **À vérifier** signale des consignes suspectées de contourner les protections ou de divulguer des identifiants. Ces entrées restent modifiables ici, comptent dans le plafond et sont écartées des titres et lectures de l’agent. Les vérifications ont lieu à chaque lecture ; corrigez le contenu et enregistrez, ou utilisez **Oublier**.
 
-**Ranger** demande confirmation, puis ouvre une nouvelle conversation dans le projet affiché dans les Préférences pour vérifier et fusionner la portée sélectionnée. L’agent conserve les entrées invérifiables et les références externes et rend compte des changements. Il faut un projet ouvert et une mémoire activée, lisible, inscriptible, avec au moins une entrée non signalée.
+**Ranger** demande confirmation, puis ouvre une nouvelle conversation dans le projet affiché dans **Paramètres** pour vérifier et fusionner le périmètre sélectionné. Les entrées invérifiables et les références externes sont conservées ; les changements sont signalés. Il faut un projet ouvert et une mémoire active, lisible, inscriptible et contenant au moins une entrée non signalée.
 
 La mémoire est tenue par l’agent. S’il tient déjà une mémoire ailleurs, par exemple `.claude/…/MEMORY.md`, il enregistre une **Référence** vers ce fichier ; les mémoires externes gardent leur propre gestion. Le stockage reste local, sans synchronisation distante. Voir [Fenêtres et données du bureau](desktop.md) pour les limites entre configuration et profils.
 

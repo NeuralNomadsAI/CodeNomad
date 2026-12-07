@@ -79,7 +79,7 @@ Prüfen Sie gestagte Dateien vor dem Commit, besonders wenn Agenten oder andere 
 2. Verwenden Sie **Geladene Commits filtern…** für die geladene Menge oder **Ältere Commits laden** für eine weitere Seite.
 3. Öffnen Sie eine geänderte Datei mit ihrer Augenaktion.
 
-Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit (oder einer leeren Basis beim Stamm-Commit). Er wechselt weder HEAD noch verschiebt er Sitzungen. Geladene Commits zu filtern ist keine serverweite Git-Log-Suche. Aktualisieren Sie nach neuen Commits, um vom aktuellen Verlauf auszugehen; vorhandene Seitennavigation behält ihren anfänglichen Verlaufsschnappschuss.
+Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit oder einer leeren Basis beim Wurzel-Commit. HEAD und Sitzungszuordnung bleiben erhalten. Der Filter durchsucht die bereits geladenen Commits. Aktualisieren Sie nach neuen Commits, um vom aktuellen Verlauf auszugehen; bestehende Seiten behalten ihren Ausgangspunkt.
 
 ## Leerraum und Zeilenenden {#whitespace-line-endings}
 

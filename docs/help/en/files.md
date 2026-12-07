@@ -79,7 +79,7 @@ Review staged files before committing, especially when agents or another client 
 2. Use **Filter loaded commits…** to filter the loaded set, or **Load older commits** to fetch another page.
 3. Open a changed file with its eye action.
 
-Text history compares the commit with its first parent (or an empty base for a root commit). It does not switch HEAD or move sessions. Filtering loaded commits is not a server-wide Git log search. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
+Text history compares the commit with its first parent (or an empty base for a root commit) and keeps HEAD and session placement unchanged. The filter searches only the commits already loaded. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
 
 ## Whitespace and line endings {#whitespace-line-endings}
 

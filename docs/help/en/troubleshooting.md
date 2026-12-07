@@ -47,7 +47,7 @@ If an owned worktree or conversation placement cannot be verified, open its phys
 
 For environment overrides, use **Advanced → Environment Variables**.
 
-1. Open **Preferences → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
+1. Open **Settings → OpenCode** and check the **OpenCode version** card (installed version and running service status), then the selected executable under **OpenCode Binary**.
 2. Use the supported installation/update action when the required runtime is missing. Current minimum: **2.4.2**; recommended/qualified version: **2.4.5**.
 3. If the installed CLI differs from the running service, decide explicitly whether to restart the shared service.
 
@@ -61,7 +61,7 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 | --- | --- |
 | **Sign in to CodeNomad again** | On the loopback HTTP listener, enter the server username/password and choose **Sign in**. On a paired connection, [pair again](remote-control.md#re-pair). Leave the page open to keep drafts. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
-| Certificate name/trust error | Check the advertised address against the certificate SANs. In a browser, trust the intended CA. Native apps ignore device CAs: use a publicly trusted certificate for that address or the Remote Control tunnel. See [Generated local CA](remote-access.md#generated-certificates). |
+| Certificate name/trust error | For private LAN pairing, check that the advertised IP is in the certificate's SANs and trust the local CA in the browser. Pair native apps through the Remote Control tunnel. See [Generated local CA](remote-access.md#generated-certificates). |
 | Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
 
 Runtime passwords must be supplied on every backend start; a password saved through settings persists. See [security](security.md), [TLS/binding rules](remote-access.md) and [server reference](server.md).
@@ -91,7 +91,7 @@ For cancelled or partial cleanup, read its progress/receipts before starting ano
 ## Logs and safe diagnostics {#diagnostics}
 
 1. On the host, open **Settings → OpenCode → View OpenCode logs**. The window shows up to 128 KiB from the end of the selected execution host's global log. Choose **Refresh** to reread it.
-2. Open **OpenCode Log Level** in **Preferences → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
+2. Open **OpenCode Log Level** in **Settings → OpenCode** if you need more detail. For backend logging, see the [server CLI reference](server.md#cli-reference).
 3. Open **Settings → Info → Diagnostics** and use **Report a bug**, **Copy to clipboard** or **Download .txt**.
 
 Logging detail can expose paths, output and application data. Redact credentials, pairing links, network addresses, private paths and conversation content before sharing logs/captures. The full diagnostic report includes paths/addresses; the prefilled bug form deliberately excludes them. See [Report a bug](support.md#report-a-bug).

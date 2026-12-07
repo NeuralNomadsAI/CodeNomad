@@ -38,7 +38,7 @@ Selecciona por su nombre un SideCar en ejecución en el lanzador para abrirlo en
 | Cerrar pestaña | Retira la conexión de proyecto de CodeNomad de esa pestaña; otra pestaña abierta por separado en la misma carpeta no se ve afectada | No elimina archivos del proyecto ni el historial nativo, no detiene sesiones ni descarga la Location de OpenCode |
 | Detener sesión | Ejecución de la conversación seleccionada | No cierra el proyecto ni elimina su historial |
 
-Los borradores y adjuntos sin enviar de la pestaña cerrada vuelven al reabrir la misma carpeta en esa ventana; la ventana los conserva para sus 16 últimos proyectos cerrados hasta que se recarga o se cierra. No forman parte de la restauración al iniciar.
+Los borradores y adjuntos sin enviar reaparecen al reabrir la misma carpeta en esa ventana. La ventana conserva borradores normales de hasta 16 proyectos cerrados recientemente mientras siga abierta. CodeNomad también conserva los borradores y adjuntos aptos de pestañas cerradas tras recargar, cuando necesita resolver un envío sin confirmar.
 
 Al cerrar o recargar una ventana o pestaña del navegador, o al salir de la aplicación, CodeNomad pide a los servidores que liberen las conexiones de proyecto correspondientes. Si no se puede acceder a un servidor, este puede conservar los registros. Las demás ventanas conservan sus pestañas. La restauración al iniciar vuelve a conectar las pestañas guardadas y conserva las carpetas temporales abiertas. Detén las ejecuciones explícitamente si quieres terminarlas; consulta la [configuración de OpenCode](opencode.md) para el mantenimiento del servicio compartido.
 

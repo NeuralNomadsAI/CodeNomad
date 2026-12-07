@@ -55,7 +55,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-请使用服务器公布的 HTTPS 地址（包括端口）。服务器根据监听绑定确定接受的地址。向证书添加名称只扩展证书的适用范围。浏览器写入请求必须来自匹配的源。
+请使用配对链接中的确切 HTTPS IP 地址及端口。服务器根据绑定 IP（通配绑定时为接口 IP）推导直接配对 URL 和接受的源。证书 SAN 中的 DNS 名称不会增加配对地址。浏览器写入请求必须来自匹配的源。
 
 使用环回 HTTP 管理密码和远程控制、提交初始化令牌，以及直接访问 [SideCar](browser-sidecars.md#register-sidecar) 内容。参阅[可用和不可用界面](remote-control.md#remote-surface)。
 
@@ -63,9 +63,9 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ### 提供自己的证书 {#custom-certificates}
 
-1. 获取证书，其主体备用名称（SAN）须覆盖客户端实际使用的主机名或 IP。
+1. 使用 SAN 包含公布 IP 地址的证书。对于私有局域网 IP，请使用[生成的本地 CA](#generated-certificates)或浏览器信任的其他 CA；公共 CA 不能为私有 IP 签发证书。
 2. 同时提供 PEM 格式的 `--tls-key <path>` 和 `--tls-cert <path>`。部署需要 CA 链/证书包时，添加 `--tls-ca <path>`。
-3. 重启 CodeNomad，从客户端设备验证证书及打印的 HTTPS 地址。
+3. 重启 CodeNomad，然后在信任该证书的浏览器中打开使用此 IP 的直接配对链接。
 
 自定义证书文件在启动时读取，CodeNomad 绝不重写。续期及加载续期文件所需重启由你负责。`--tlsSANs` 配置生成的证书，无法为提供的证书添加名称。保护私钥，只信任已验证主机身份的证书。
 
@@ -84,7 +84,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 2. 重启后端以生成/重新检查证书。
 3. 通过可信渠道核实主机和 CA，仅将 **CA 证书**导入每个目标浏览器使用的信任存储。
 
-原生应用使用内置 WebPKI 根证书，忽略设备安装的 CA。生成的 CA 可用于在浏览器中配对。使用原生应用时，请使用与公布地址匹配且受公开信任的证书，或通过[远程控制](remote-control.md#start-and-pair)配对。
+在私有局域网中进行浏览器配对时，请信任生成的 CA，并使用公布的 IP 地址。原生应用使用内置 WebPKI 根证书，忽略设备安装的 CA。原生应用请通过[远程控制隧道](remote-control.md#start-and-pair)配对。
 
 生成的服务器证书有效期为 30 天。启动时若距离到期不足三天、缺少所需 SAN、验证失败或私钥缺失，则会续订证书。CA 有效期为 365 天；若过期、验证失败或缺少私钥，启动时会替换 CA 并重新签发服务器证书。浏览器必须信任替换后的 CA。请安排在到期前重启。
 

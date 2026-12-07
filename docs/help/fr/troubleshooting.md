@@ -47,7 +47,7 @@ Si un worktree détenu ou l’emplacement d’une conversation ne peut être vé
 
 Pour modifier les variables d’environnement, utilisez **Avancé → Variables d'environnement**.
 
-1. Ouvrez **Préférences → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
+1. Ouvrez **Paramètres → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
 2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.2** ; version recommandée/qualifiée : **2.4.5**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
@@ -61,7 +61,7 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 | --- | --- |
 | **Se reconnecter à CodeNomad** | Sur HTTP de bouclage, entrez vos identifiants et choisissez **Se connecter**. Sur une connexion appairée, [appairez de nouveau](remote-control.md#re-pair). Gardez la page ouverte pour conserver les brouillons. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
-| Erreur de nom/confiance du certificat | Vérifiez que les SAN du certificat couvrent l’adresse annoncée. Dans le navigateur, établissez la confiance envers l’autorité prévue. Les applications natives ignorent les autorités de l’appareil : utilisez un certificat publiquement reconnu pour cette adresse ou le tunnel. Voir l’[autorité locale générée](remote-access.md#generated-certificates). |
+| Erreur de nom/confiance du certificat | Pour l’appairage en réseau privé, vérifiez que l’IP annoncée figure dans les SAN du certificat et établissez la confiance envers l’autorité locale dans le navigateur. Appairez les applications natives via le tunnel. Voir l’[autorité locale générée](remote-access.md#generated-certificates). |
 | Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
 
 Les mots de passe d’exécution doivent être fournis à chaque démarrage backend ; un mot de passe enregistré par les paramètres persiste. Voir [Sécurité](security.md), [Règles TLS/d’écoute](remote-access.md) et [Référence serveur](server.md).
@@ -91,7 +91,7 @@ Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
 1. Sur l’hôte, ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. La fenêtre affiche la fin du journal global de l’hôte d’exécution sélectionné (128 Kio au maximum). Choisissez **Actualiser** pour le relire.
-2. Pour plus de détails, ouvrez **Niveau de logs OpenCode** dans **Préférences → OpenCode**. Pour les journaux du serveur CodeNomad, voir les [options de ligne de commande](server.md#cli-reference).
+2. Pour plus de détails, ouvrez **Niveau de logs OpenCode** dans **Paramètres → OpenCode**. Pour les journaux du serveur CodeNomad, voir les [options de ligne de commande](server.md#cli-reference).
 3. Ouvrez **Paramètres → Info → Diagnostics** et utilisez **Signaler un bug**, **Copier dans le presse-papiers** ou **Télécharger .txt**.
 
 Les détails de journalisation peuvent exposer chemins, sorties et données applicatives. Masquez identifiants, liens d’appairage, adresses réseau, chemins privés et contenu des conversations avant de partager journaux/captures. Le rapport complet inclut chemins/adresses ; le formulaire de bug prérempli les exclut volontairement. Voir [Signaler un bug](support.md#report-a-bug).

@@ -38,7 +38,7 @@ Select a running SideCar by name in the launcher to open it in a new tab.
 | Close Tab | Removes that tab's CodeNomad project connection; another tab opened separately on the same folder is unaffected | Does not delete project files or native history, stop sessions or unload OpenCode's Location |
 | Stop session | The selected conversation's execution | Does not close the project or delete its history |
 
-Unsent drafts and attachments of the closed tab return when you reopen the same folder in that window; the window keeps them for its 16 most recently closed projects until it reloads or closes. They are not part of startup restoration.
+Unsent drafts and attachments return when you reopen the same folder in that window. The window keeps regular drafts for up to 16 recently closed projects while it stays open. CodeNomad also saves eligible closed-tab drafts and attachments across a reload when needed to reconcile an unconfirmed prompt.
 
 When you close or reload a window or browser tab, or quit the app, CodeNomad asks the servers to release its project connections. An unreachable server may keep the records. Other windows keep their tabs. Startup restoration reconnects saved tabs and keeps open temporary folders. Stop runs explicitly to end their execution; see [OpenCode setup](opencode.md) for shared-service maintenance.
 

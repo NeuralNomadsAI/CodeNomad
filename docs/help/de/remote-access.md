@@ -55,7 +55,7 @@ Ein Administrator kann die Bindung mit `CODENOMAD_LOCKED_HOST` systemweit vorgeb
 
 ## Akzeptierte HTTPS-Adressen {#upgrading}
 
-Verwenden Sie die angezeigte HTTPS-Adresse einschließlich Port. Der Server leitet zulässige Adressen aus seiner Bindung ab. Zertifikatsnamen allein ergeben keine Kopplungsadresse. Browser-Schreibzugriffe müssen vom passenden Origin kommen.
+Verwenden Sie die genaue HTTPS-IP-Adresse samt Port aus dem Kopplungslink. Der Server leitet direkte Kopplungs-URLs und zulässige Origins aus der gebundenen IP oder bei einer Wildcard-Bindung aus den Schnittstellen-IPs ab. Ein DNS-Name im Zertifikats-SAN fügt keine Kopplungsadresse hinzu. Browser-Schreibzugriffe müssen vom passenden Origin kommen.
 
 Verwenden Sie Loopback-HTTP für Kennwörter, Starttoken, Fernsteuerungsverwaltung und direkte [SideCar-Inhalte](browser-sidecars.md#register-sidecar). Siehe [Verfügbare und nicht verfügbare Oberflächen](remote-control.md#remote-surface).
 
@@ -63,9 +63,9 @@ Verwenden Sie Loopback-HTTP für Kennwörter, Starttoken, Fernsteuerungsverwaltu
 
 ### Eigenes Zertifikat bereitstellen {#custom-certificates}
 
-1. Beschaffen Sie ein Zertifikat, dessen Subject Alternative Names (SANs) den tatsächlich von Clients verwendeten Hostnamen oder die IP abdecken.
+1. Verwenden Sie ein Zertifikat, dessen SANs die angezeigte IP enthalten. Verwenden Sie für private LAN-IPs die [erzeugte lokale CA](#generated-certificates) oder eine andere vom Browser akzeptierte CA; öffentliche CAs stellen keine Zertifikate für private IPs aus.
 2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie `--tls-ca <path>`, falls Ihre Bereitstellung eine CA-Kette/ein Bundle benötigt.
-3. Starten Sie CodeNomad neu und prüfen Sie Zertifikat sowie ausgegebene HTTPS-Adresse vom Client-Gerät aus.
+3. Starten Sie CodeNomad neu und öffnen Sie den direkten Kopplungslink mit dieser IP in einem Browser, der dem Zertifikat vertraut.
 
 Eigene Zertifikatsdateien werden beim Start gelesen und niemals von CodeNomad umgeschrieben. Erneuerung und erforderlicher Neustart zum Laden erneuerter Dateien liegen bei Ihnen. `--tlsSANs` konfiguriert erzeugte Zertifikate; es kann einem bereitgestellten Zertifikat keine Namen hinzufügen. Schützen Sie private Schlüssel und vertrauen Sie nur Zertifikaten mit überprüfter Hostidentität.
 
@@ -84,7 +84,7 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
 3. Prüfen Sie Host und CA über einen vertrauenswürdigen Kanal und importieren Sie **nur das CA-Zertifikat** in den Truststore der gewünschten Browser.
 
-Die nativen Apps verwenden integrierte WebPKI-Wurzeln und ignorieren Geräte-CAs. Verwenden Sie die erzeugte CA zur Kopplung im Browser. Nutzen Sie in einer nativen App ein öffentlich vertrauenswürdiges Zertifikat für die angezeigte Adresse oder koppeln Sie über die [Fernsteuerung](remote-control.md#start-and-pair).
+Vertrauen Sie zur Kopplung im privaten LAN der erzeugten CA im Browser und verwenden Sie die angezeigte IP. Native Apps nutzen integrierte WebPKI-Wurzeln und ignorieren Geräte-CAs. Koppeln Sie native Apps über den [Fernsteuerungstunnel](remote-control.md#start-and-pair).
 
 Das generierte Serverzertifikat gilt 30 Tage. Der Server erneuert es beim Start innerhalb von drei Tagen vor Ablauf, bei fehlenden SANs, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei. Die CA gilt 365 Tage und wird beim Start bei Ablauf, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei ersetzt. Dabei wird auch das Serverzertifikat neu ausgestellt. Browser müssen der neuen CA vertrauen. Planen Sie vor Ablauf einen Neustart.
 

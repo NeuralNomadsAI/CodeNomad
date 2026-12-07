@@ -48,7 +48,7 @@ Los permisos nativos siguen vigentes. Commits, pushes, pull requests y cambios e
 
 En **Sesiones de tareas**, elige **Subagentes nativos** bajo el coordinador o **Sesiones independientes**. Ambas opciones respetan los permisos y límites de anidación de OpenCode.
 
-**Profundidad de subagentes** afecta a todas las conversaciones OpenCode del proyecto. **Heredar** o 1–10 se guarda inmediatamente. El **ⓘ** muestra profundidad efectiva observada, permisos y archivos de configuración.
+**Profundidad de subagentes** afecta a todas las conversaciones OpenCode del proyecto. **Heredar** o 1–10 se guarda inmediatamente. El **ⓘ** muestra profundidad efectiva observada, permisos y archivos de configuración. Si se conoce la profundidad heredada efectiva, el selector muestra **Heredar ({depth})**.
 
 La información de profundidad de subagentes identifica su origen efectivo en **Archivo de configuración de OpenCode:**.
 

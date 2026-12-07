@@ -36,7 +36,7 @@ Para conectarte a otro servidor de CodeNomad o abrir proyectos locales y remotos
 
 Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes de iniciar; consulta [Perfiles de datos](#data-profiles). Las opciones del backend sobre escucha, TLS y autenticación están en la [referencia CLI del servidor](server.md#cli-reference).
 
-## Preferencias y restauración al iniciar {#preferences-startup}
+## Configuración y restauración al iniciar {#preferences-startup}
 
 1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
 2. En **General**, activa o desactiva **Restaurar el estado anterior**.
@@ -46,7 +46,7 @@ La restauración puede reabrir pestañas de espacios de trabajo/SideCar y sesion
 
 Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación. Las URL y el historial guardados del navegador se reabren a petición; consulta [Vistas previas del navegador y SideCars](browser-sidecars.md#session-browser).
 
-La ventana de Preferencias no tiene un estado de restauración independiente: estos controles apuntan a la ventana que la abrió. Si esa ventana se cerró, o es desconocida porque Preferencias se reabrió al iniciar, siguen la ventana usada más recientemente; un cambio preparado para otra ventana nunca se aplica, y los controles muestran primero el valor de la nueva ventana. Para configurar una ventana concreta, abre Preferencias desde ella. Los ajustes con ámbito de proyecto usan igualmente la Location de origen; sin ella no están disponibles. Cuando Preferencias se reabre al iniciar, se vuelven a conectar en cuanto ese proyecto termina de abrirse; mientras la carpeta sigue iniciándose, o está abierta en varias pestañas, permanecen no disponibles hasta que abras Preferencias desde la ventana deseada.
+En **Configuración**, los controles de inicio usan la ventana desde la que se abrieron o la usada más recientemente si aquella está cerrada o se desconoce. Antes de aplicar cambios, muestran los valores de la ventana actual. Abre **Configuración** desde la ventana o ubicación del proyecto que quieras configurar. Si se reabre al iniciar, los controles de proyecto se conectan cuando se abra el proyecto. Si la carpeta está en varias pestañas, abre **Configuración** desde la pestaña correspondiente.
 
 Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
 
@@ -92,6 +92,6 @@ En macOS, los contenedores de almacenamiento WebKit gestionados por el sistema s
 2. Usa **Panel izquierdo** y **Panel derecho** en las esquinas fijas de la cabecera exterior para alternar paneles. Fija/desfija los cajones cuando la disposición lo permita.
 3. Si los controles ya no caben, reduce el zoom o ensancha la ventana; las disposiciones estrechas trasladan controles a menús y cierran los paneles que ya no caben.
 
-Las ventanas principales de escritorio aplican un tamaño mínimo de contenido (480 × 360 píxeles lógicos) y el zoom de la aplicación escala entre el 50 % y el 200 %. Preferencias y las ventanas de vista previa de navegador tienen reglas de tamaño separadas.
+Las ventanas principales de escritorio aplican un tamaño mínimo de contenido (480 × 360 píxeles lógicos) y el zoom de la aplicación escala entre el 50 % y el 200 %. La ventana de **Configuración** y las de vista previa web tienen reglas de tamaño propias.
 
 Los paneles mantienen una anchura mínima de conversación (390 píxeles). Un panel acoplado que ya no cabe se cierra, primero el panel derecho, y vuelve cuando la ventana tiene espacio de nuevo, salvo que lo hayas cerrado mientras estaba acoplado; un panel que abres sin espacio flota sobre la conversación. Por debajo de 420 píxeles de anchura de conversación, la línea de tiempo se oculta y las acciones de cabecera usan su menú de desbordamiento; se conserva la preferencia guardada de la línea de tiempo. Estos cambios geométricos no alteran el borrador ni la sesión nativa. Consulta [Configuración y disposición](settings.md) y [Vistas previas de navegador y SideCars](browser-sidecars.md).

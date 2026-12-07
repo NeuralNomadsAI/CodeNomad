@@ -79,7 +79,7 @@ Revisa los archivos preparados antes de confirmar, sobre todo cuando agentes u o
 2. Usa **Filtrar commits cargados…** para filtrar el conjunto cargado o **Cargar commits anteriores** para obtener otra página.
 3. Abre un archivo cambiado con su acción del ojo.
 
-El historial de texto compara el commit con su primer padre (o una base vacía para un commit raíz). No cambia HEAD ni mueve sesiones. Filtrar commits cargados no es una búsqueda del registro Git de todo el servidor. Actualiza para partir del historial actual después de nuevos commits; la paginación existente conserva la instantánea inicial del historial.
+El historial de texto compara el commit con su primer padre, o con una base vacía si es el commit raíz. Conserva HEAD y la ubicación de la sesión. El filtro busca en los commits ya cargados. Actualiza para partir del historial actual tras nuevos commits; la paginación mantiene su punto de partida.
 
 ## Espacios en blanco y finales de línea {#whitespace-line-endings}
 
