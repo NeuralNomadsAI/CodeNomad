@@ -342,7 +342,9 @@ define_class!(
             completion: &Block<dyn Fn(*mut NSURL)>,
         ) {
             let destination = std::env::var_os("HOME")
-                .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+                .map(std::path::PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join("Downloads"))
                 .filter(|dir| std::fs::create_dir_all(dir).is_ok())
                 .and_then(|dir| download_destination(&dir, &suggested.to_string()));
             match destination {

@@ -151,7 +151,7 @@ pub fn download_destination(dir: &std::path::Path, suggested: &str) -> Option<st
     while stem.len() + ext.len() > 200 {
         stem.pop();
     }
-    // `symlink_metadata` sees a dangling link as taken, unlike `exists`.
+    // Only a missing entry is free: a dangling link or an unreadable entry is taken.
     (0..1000)
         .map(|n| {
             if n == 0 {
@@ -161,7 +161,9 @@ pub fn download_destination(dir: &std::path::Path, suggested: &str) -> Option<st
             }
         })
         .map(|candidate| dir.join(candidate))
-        .find(|path| std::fs::symlink_metadata(path).is_err())
+        .find(|path| {
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
 }
 
 #[cfg(test)]
