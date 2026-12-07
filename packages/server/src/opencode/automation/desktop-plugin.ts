@@ -12,7 +12,8 @@ Windows Rune (WebView2) supports PNG screenshots and native pointer, wheel, keyb
 click uses a script for boxless left-click targets and native select options. fill uses a scripted value setter for controls such as date and color inputs.
 Native pointer and text input produce trusted events. Scripted clicks and value setters can emit untrusted events (isTrusted=false), which anti-bot checks can detect and framework-controlled inputs may ignore.
 fill sets text (including accents) in one call where supported; fill_form batches text, select and check fields. console and network diagnostics depend on the preview engine.
-Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on file inputs and evaluate for page inspection. Agent clicks do not open native file pickers.
+Windows Rune (WebView2) supports files.upload({tabID, ref, paths}) on a file input ref (up to eight files, 5 MiB total). Agent clicks do not open native file pickers.
+evaluate is available in direct Windows Rune (WebView2) previews, for the main page or a live element ref. Proxied previews refuse evaluation, and frameID is unsupported.
 tabs.open({path}), navigate({path}), tabs.close, files.drop, right-click, clipboard shortcuts and snapshot's interactive: true are unsupported.
 Refusal messages identify the unsupported operation or option and point to supported alternatives.`
 

@@ -837,9 +837,9 @@ fn evaluate_command(action: &Value) -> Result<Value, Value> {
         return Err(failure("operation_failed", "The JavaScript script exceeds 100,000 UTF-16 code units."));
     }
     if !action["frameID"].is_null() {
-        return Err(failure(
-            "unsupported",
-            "The CodeNomad preview does not support frameID. Omit it to evaluate in the main page or on a ref.",
+        return Err(unavailable(
+            "browser.evaluate with frameID",
+            "In a direct Windows Rune (WebView2) preview, omit frameID to evaluate in the main page or on a ref. Use snapshot or find to inspect the page.",
         ));
     }
     let mut command = json!({ "action": "evaluate", "script": script });
@@ -889,7 +889,7 @@ fn map_error(kind: &str, message: &str) -> Value {
         || message.contains("diagnostics are unavailable")
         || message.contains("does not support diagnostics")
     {
-        return if kind == "evaluate" { failure("unsupported", message) } else { unsupported(kind) };
+        return unsupported(kind);
     }
     if is_page_moved(message) {
         return failure("document_changed", message);
@@ -1004,7 +1004,9 @@ pub(super) fn matches_url(url: &str, pattern: &str) -> bool {
 fn unsupported(action: &str) -> Value {
     let hint = match action {
         "target inspection" => return unavailable(action, "Use snapshot or find to inspect the visible preview."),
-        "evaluate" => "Use snapshot or find to read the page; evaluate requires Windows Rune (WebView2).",
+        "evaluate" => {
+            "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview."
+        }
         "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
         "files.drop" => "Use files.upload on a file input in Windows Rune (WebView2).",
         "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
@@ -1084,14 +1086,25 @@ mod tests {
         assert!(command("evaluate", &json!({"script":"😀".repeat(50_000)}), &Value::Null).is_ok());
         let frame = command("evaluate", &json!({"script":"x","frameID":"frame-1"}), &Value::Null).unwrap_err();
         assert_eq!(frame["code"], "unsupported");
-        assert!(frame["message"].as_str().unwrap().contains("frameID"));
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("frameID is not available in the CodeNomad browser"));
+        assert!(message.contains("omit frameID") && message.contains("Use snapshot or find"));
     }
 
     #[test]
-    fn evaluate_exception_text_does_not_change_the_failure_code() {
-        assert_eq!(
-            map_error("evaluate", "Page JavaScript threw an exception. Error: not supported after a navigation")["code"],
-            "operation_failed"
-        );
+    fn evaluate_formats_platform_and_proxy_refusals_but_preserves_exceptions() {
+        for refusal in [
+            "JavaScript evaluation is not supported on this platform",
+            "This browser action is not supported on this platform",
+            "JavaScript evaluation is not supported in proxied previews",
+        ] {
+            let result = map_error("evaluate", refusal);
+            assert_eq!(result["code"], "unsupported");
+            let message = result["message"].as_str().unwrap();
+            assert!(message.contains("not available in the CodeNomad browser"));
+            assert!(message.contains("snapshot or find") && message.contains("direct Windows Rune (WebView2)"));
+        }
+        let exception = "Page JavaScript threw an exception. Error: not supported after a navigation";
+        assert_eq!(map_error("evaluate", exception), failure("operation_failed", exception));
     }
 }
