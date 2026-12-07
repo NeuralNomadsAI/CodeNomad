@@ -86,8 +86,11 @@ Other Forms are presented through the request dock.
 `packages/server-rs/src/sessions/receipts.rs` stores snapshots and confirmed
 decisions in atomic per-request records under `permission-receipts`. The
 namespace binds execution host, native discovery root and authenticated service
-channel. Observed native settlements and confirmed replies retain their
-provenance; a reason is recorded when known. Stored text is capped at 4,096
+channel. The stored request is limited to request/session IDs, resources,
+optional action and message, and optional source message/tool-call IDs.
+Settlement adds decision, provenance, resolution time and an optional reason.
+Keep raw native metadata and permission diffs out of the durable record.
+Stored text is capped at 4,096
 UTF-16 units and resources at 64; session deletion retires its records. Reads
 are owned and scan up to 500 records to return up to 100 receipts per page;
 an empty page may carry a cursor. Reconnect enumerates loaded Locations and

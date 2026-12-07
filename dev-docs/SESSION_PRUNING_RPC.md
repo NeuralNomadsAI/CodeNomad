@@ -174,11 +174,15 @@ The writer must have a completed tool state and a `jobID`. Its single completed
 notice must name `F` between the writer's start and the read's start; a notice
 from another job naming `F` in the interval from that notice through the read's
 end blocks proof. Parents of a proven call follow the same rule over the
-generation's own interval. Only a `completed`
-image tool part with `metadata.path` names the file it writes (that stem);
-every other image tool part (streaming, running, errored or completed without
-`metadata.path`) may write any file, so it leaves every proof and reference it could
-affect unverifiable. Relative read names and parent references resolve lexically against the session directory in the daemon's
+generation's own interval. Completed direct calls take their stem from
+`metadata.path`. Completed Code Mode calls derive it from a resolvable
+`input.path`, excluding home-relative paths. `assets-gallery-proof.ts`
+matches the Code Mode notice by stem in the exclusive interval between the
+call's start and the next eligible Code Mode writer's start, requiring
+each earlier interval to have one matching notice. Errored Code Mode calls
+are excluded from notice pairing. Calls whose stem is
+unknown remain possible writers of any file. Relative read names and parent
+references resolve lexically against the session directory in the daemon's
 path style (Windows without case); one outside the location has no label and no
 reference. Generation entries carry a tool state and a job outcome. A
 non-completed tool has outcome `none`; a direct completed call lacking a

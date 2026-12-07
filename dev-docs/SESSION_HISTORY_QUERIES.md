@@ -120,12 +120,12 @@ message ordinals on later windows. Across locations these ordinals count the sum
 of owned messages examined so far, with newest-first traversal within each location.
 Query, scope and technical-toggle changes, close and session deactivation reset
 continuations and cancel obsolete reads. Conversation scope retains its literal pages.
-An expired continuation or changed horizon produces `status: "restart_required"`.
-The UI discards that cursor, explains the expired window and offers **Start fresh
-search**, an explicit return to the newest window with the same query/options.
-Backend cursor rejection, native issuer-key expiration, plugin re-registration and
-unavailable ranked capability during continuation share this recovery. Ordinary
-transport/read failures retain **Retry** and the current cursor.
+The broker returns HTTP 400 when its own continuation cursor fails validation.
+An expired native continuation, a changed native horizon or a missing native
+ranked method during continuation can produce `status: "restart_required"`.
+Rune handles both HTTP 400 on continuation and that status as a restart:
+**Start fresh search** discards the cursor and keeps the query and options.
+Ordinary transport/read failures retain **Retry** and the current cursor.
 Rune's result excerpts, preview and destination use shared literal or ranked
 highlighting (`crates/rune-theme-codenomad/src/timeline/search.rs`). Keep
 preview and navigation reads scoped to the selected result.

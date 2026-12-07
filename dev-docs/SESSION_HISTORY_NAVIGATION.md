@@ -21,9 +21,10 @@ The bundled plugin implements these operations in
   counts and representative tool name), up to 16,384 entries per page.
   `outlineLayout` adds runs of thinking (`R`), text (`T`) and tool markers
   (`X`) in native part order. A layout describes at most 1,000 parts, with a
-  gap marker and omitted-run counts for larger steps. Layout pages stop
-  adding ranges at their 1 MiB layout budget. The broker falls back to
-  `outline` only on a declared `rpc.method_not_found`.
+  gap marker and omitted-run counts for larger steps. The scan checks its
+  1,048,576-character layout threshold between checkpoint ranges. The last
+  range can cross the threshold while projecting up to 512 rows. The broker
+  falls back to `outline` only on a declared `rpc.method_not_found`.
 - The scan captures a sequence horizon. Up to 512 supplied checkpoint
   digests cover contiguous ranges of up to 512 row headers each. Unchanged
   ranges skip part projection; the live tail grows before a new range starts.
@@ -89,6 +90,14 @@ encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
 live scan. The active scan waits for the first drawn
 conversation and uses its own request lane. Hiding cancels in-flight scans;
 history mutation or a move revokes the outline and excerpt scope.
+
+Disabling restoration clears the saved outline cache. **Clear** freezes
+saved-outline reads and writes and captures a cache version. A successful
+clear retires entries through that version and keeps newer entries for a
+later save. If clearing fails, the resumed load honors invalidations from
+before and during the freeze
+(`packages/rune-app/src/workspace/persistence.rs`,
+`packages/rune-app/src/workspace/outlines.rs`).
 
 ### Markers and the active marker
 
