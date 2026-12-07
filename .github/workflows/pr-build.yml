@@ -27,12 +27,21 @@ jobs:
       ALLOWED_ACTORS: ${{ vars.ALLOWED_NON_DEV_PR_ACTORS }}
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
       BASE_REF: ${{ github.event.pull_request.base.ref }}
+      AUTHOR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
     steps:
       - name: Check PR authorization
         id: auth
         shell: bash
         run: |
           set -euo pipefail
+          # Team pull requests are verified once after merge, by the push runs on dev.
+          case "$AUTHOR_ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR)
+              echo "allowed=false" >> "$GITHUB_OUTPUT"
+              echo "Skipping builds for a team pull request" >&2
+              exit 0
+              ;;
+          esac
           if [ "$BASE_REF" = "dev" ] || [ "$BASE_REF" = "DEV-v2" ]; then
             echo "allowed=true" >> "$GITHUB_OUTPUT"
             exit 0

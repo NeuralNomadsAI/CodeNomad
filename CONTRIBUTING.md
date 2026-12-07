@@ -67,7 +67,7 @@ Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contribut
 
 ### 3. Validate Your Changes
 
-Run the checks matching the area you touched (the full matrix runs in [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml)):
+Run the checks matching the area you touched (the full matrix runs in [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml): on pull requests from outside contributors, and after merge on `dev` for NeuralNomadsAI members and collaborators):
 
 ```bash
 # Formatting, lints, and style policy

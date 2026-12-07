@@ -32,6 +32,8 @@ concurrency:
 jobs:
   headless:
     name: Headless Rune (${{ matrix.os }})
+    # Team pull requests are verified once after merge, by the push run on dev.
+    if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
