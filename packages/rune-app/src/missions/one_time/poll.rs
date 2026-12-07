@@ -102,9 +102,10 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Delete(draft)) => {
-                // `advance_delete` sends it once preferences settle.
                 draft.confirmed = true;
-                if self.prefs_loading && !draft.attempted {
+                // Never sent with a cached `missionDeleteSessions`: `advance_delete` sends it
+                // once the fresh read arrives, and reopens the dialog if that read failed.
+                if !draft.prefs_read {
                     return;
                 }
                 draft.attempted = true;
@@ -157,6 +158,12 @@ impl OneTimeController {
             return;
         };
         if !draft.confirmed {
+            return;
+        }
+        // The preferences read failed or was cancelled: never send a cached value.
+        if !draft.prefs_read && !draft.attempted {
+            draft.confirmed = false;
+            self.error = Some(delete_error_key(DeleteMissionOutcome::Unconfirmed));
             return;
         }
         if draft.awaiting_revision {
@@ -283,6 +290,7 @@ impl OneTimeController {
                             }
                             Some(Mode::Delete(d)) if !d.attempted => {
                                 d.delete_managed_sessions = self.prefs.delete_managed_sessions;
+                                d.prefs_read = true;
                             }
                             _ => {}
                         }
@@ -468,17 +476,13 @@ impl OneTimeController {
                         _ => None,
                     };
                     match outcome {
-                        DeleteMissionOutcome::Deleted | DeleteMissionOutcome::PendingCleanup => {
+                        // `Missing` is the server's `mission-not-found`: already gone.
+                        DeleteMissionOutcome::Deleted
+                        | DeleteMissionOutcome::PendingCleanup
+                        | DeleteMissionOutcome::Missing => {
                             self.mode = None;
                             self.error = None;
                             effect = PollEffect::Deleted(mission_id);
-                        }
-                        // A 404 also answers an unavailable workspace: let the directory's
-                        // next read show whether the Mission is gone.
-                        DeleteMissionOutcome::Missing => {
-                            self.mode = None;
-                            self.error = None;
-                            effect = PollEffect::RefreshDirectory;
                         }
                         // The Mission moved on since the row was read (a status tick): delete
                         // what the directory shows next, once.

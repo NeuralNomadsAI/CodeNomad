@@ -665,6 +665,34 @@ fn delete_without_confirmation_sends_at_once() {
 }
 
 #[test]
+fn a_failed_preferences_read_sends_no_deletion() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        // The cached value would delete the managed conversations.
+        panel.one_time.prefs.delete_managed_sessions = true;
+        panel.summaries = vec![summary("msn_1", "Alpha", 3)];
+
+        panel.open_delete_mission("msn_1");
+        panel.decide_delete(true);
+        let req = http.accept().await;
+        assert!(req.header.starts_with("GET /api/storage/config/ui "));
+        req.reply(500, json!({})).await;
+        poll_until(&mut panel, |p| p.one_time.error.is_some()).await;
+        assert!(matches!(&panel.one_time.mode, Some(Mode::Delete(d)) if !d.confirmed));
+
+        // Confirming again reads the preferences before sending.
+        panel.decide_delete(true);
+        answer_prefs(&http, &mut panel, false).await;
+        let delete = http.accept().await;
+        assert!(delete.header.starts_with("DELETE "));
+        assert_eq!(delete.body["deleteManagedSessions"], false);
+    });
+}
+
+#[test]
 fn a_stale_revision_refusal_deletes_at_the_newer_revision() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {

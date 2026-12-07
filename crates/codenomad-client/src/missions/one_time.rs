@@ -417,7 +417,11 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
     }
     match status {
         StatusCode::FORBIDDEN => DeleteMissionOutcome::Forbidden,
-        StatusCode::NOT_FOUND => DeleteMissionOutcome::Missing,
+        // A 404 without these codes (an unavailable workspace) proves nothing about the Mission.
+        StatusCode::NOT_FOUND => match error_code(body).as_deref() {
+            Some("mission-not-found" | "mission-deleted") => DeleteMissionOutcome::Missing,
+            _ => DeleteMissionOutcome::Unconfirmed,
+        },
         StatusCode::CONFLICT => match error_code(body).as_deref() {
             Some("request-conflict") => DeleteMissionOutcome::RequestConflict,
             Some("control-pending") => DeleteMissionOutcome::ControlPending,
