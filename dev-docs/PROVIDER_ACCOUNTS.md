@@ -2,7 +2,7 @@
 
 ## Visible accounts
 
-Preferences → Providers uses a native picker for the active account and the ordinary Connect flow for Add (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
+Preferences → Providers uses a native picker for the active account and the ordinary Connect flow for **Add** (`packages/rune-app/src/settings/providers/accounts.rs`, `packages/rune-app/src/settings/providers/manager/`). A connectable provider shows **Add** even with zero connections. The picker requires a saved credential and is disabled while busy. Selection activates the native credential service-wide. Environment connections are read-only; rename drafts follow credential identity, including through refresh and failed writes.
 
 ## Login-derived names
 
@@ -33,6 +33,7 @@ Readers that use effective `baseURL` or `apiKey` consume location-scoped `provid
 | Copilot (`subscriptions.rs`) | `quota_snapshots` supplies chat, completions and premium requests. Counted gauges prefer `percent_remaining` and fall back to `quota_remaining` relative to entitlement. Used counts subtract `quota_remaining` from entitlement when both are valid; without a usable remaining count they derive usage from entitlement and the percentage. Unlimited windows show credits used when shared. An Enterprise hostname or HTTPS root that passes the syntax check selects `https://api.<host>/copilot_internal/user`, using the same ordinary resolver. Invalid metadata yields `invalid-base-url` before any request; absent metadata uses `api.github.com`. Enterprise display is outside automatic selection. |
 | Claude (`subscriptions.rs`) | `anthropic`/`claude` use OpenCode's native OAuth. `claude-code`/`claude-agent` use the separate Claude Code host credential path and share its reading. |
 | OpenCode Go and Cursor (`special.rs`) | Go keys read `/zen/go/v1/usage` rolling, weekly and monthly meters; a Console OAuth Go read uses `access.meters` and a separate wallet. The display reader can use the configured Go workspace and cookie when native Go authorization is absent; selection remains credential-only. Only HTTP 401 with `api_key_expired` offers the fixed Console login action. Cursor reads its environment token and displays eligible personal usage or team caps; it stays outside automatic selection. |
+| Ollama Cloud (`special.rs`) | Uses `OLLAMA_CLOUD_COOKIE` to read session, weekly and premium usage from `https://ollama.com/settings` for display only. |
 | z.ai and Zhipu (`plans.rs`) | Effective native key takes precedence. The reader projects credit, token and separate MCP-tool windows; automatic selection excludes the MCP-tool window. Business failures expose only the allowlisted numeric code. |
 | Kimi (`plans.rs`) | Prefers the session integration and shares a 12-second quota budget among distinct active host/key pairs. Supports five-hour, weekly, monthly total and monthly coding windows; monthly caps apply to selection. |
 | MiniMax (`plans.rs`) | Tries Token Plan, then Coding Plan for the selected region. A successful response with no shared quota rows yields `minimax-limits-not-shared`. |
