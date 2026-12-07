@@ -321,12 +321,10 @@ pub(super) async fn discover_integration_panels(
 /// installing the integration's update is consent to its panel's, as long as the same author and repository
 /// ask for no new permission. It replaces the installed one in place, enabled state and preferences kept;
 /// anything else waits for an explicit review in Extensions.
-pub(super) async fn follow_integration_panels(
-    app: Shared,
-    principal: Principal,
-    target: Option<(String, ControlLocation)>,
-) {
-    let Ok(installed) = super::scripts::installed(&app) else {
+pub(super) async fn follow_integration_panels(app: Shared, principal: Principal, target: (String, ControlLocation)) {
+    // The store's reads and writes run off the server's single async thread.
+    let store = app.clone();
+    let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
         return;
     };
     // Only integrations whose own panel is installed are asked.
@@ -335,12 +333,12 @@ pub(super) async fn follow_integration_panels(
     if wanted.is_empty() {
         return;
     }
-    let (instance_id, location) = target.unzip();
+    let (instance_id, location) = target;
     // Abandoned when the session that asked goes away.
     let bundles = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return,
-        bundles = integration_bundles(&app, &principal, instance_id.as_deref(), location, Some(&wanted)) => bundles,
+        bundles = integration_bundles(&app, &principal, Some(&instance_id), Some(location), Some(&wanted)) => bundles,
     };
     for (integration_id, record, _description) in bundles {
         let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
@@ -352,7 +350,12 @@ pub(super) async fn follow_integration_panels(
         // A brief store contention (another write) is retried; a change meanwhile (another update, a removal)
         // wins, since the replacement requires the digest read above.
         for _ in 0..5 {
-            if principal.0.is_cancelled() || super::scripts::follow(&app, record.clone(), &current.digest).is_ok() {
+            if principal.0.is_cancelled() {
+                break;
+            }
+            let (store, update, seen) = (app.clone(), record.clone(), current.digest.clone());
+            if let Ok(Ok(())) = tokio::task::spawn_blocking(move || super::scripts::follow(&store, update, &seen)).await
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;

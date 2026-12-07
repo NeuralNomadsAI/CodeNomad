@@ -369,27 +369,27 @@ pub(super) fn runnable(record: &Record) -> bool {
 
 /// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
 /// state and preferences: an update the user already consented to (see `follow_integration_panels`).
-pub(super) fn follow(app: &App, mut record: Record, seen: &str) -> Result<(), Failure> {
+pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failure> {
     let _locked = lock_store(app)?;
     let mut data = read(app)?;
     let position =
         data.iter().position(|row| row.manifest.id == record.manifest.id && row.digest == seen).ok_or(CONFLICT)?;
-    let previous = data.remove(position);
-    (record.enabled, record.preferences) = (previous.enabled, previous.preferences);
-    data.push(record);
+    // In place: the panel keeps its tab position.
+    let previous = std::mem::replace(&mut data[position], record);
+    (data[position].enabled, data[position].preferences) = (previous.enabled, previous.preferences);
     save(app, &data)
 }
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
-type FollowTarget = Option<(String, crate::plugin_controls::snapshot::ControlLocation)>;
+type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation);
 struct Following {
     running: bool,
     again: Option<(Principal, FollowTarget)>,
 }
 static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: None });
 
-/// Checks, in the background, whether active integrations (at `target`'s workspace and location, or any
-/// workspace's root) ship newer versions of installed panels.
+/// Checks, in the background, whether active integrations at `target`'s workspace and location ship newer
+/// versions of installed panels.
 pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: FollowTarget) {
     {
         let mut state = FOLLOWING.lock().unwrap();
@@ -434,8 +434,6 @@ struct Install {
 async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
     let result = async {
         if req.method() == Method::GET {
-            // An update applies by changing the store, which tells clients to list again.
-            follow_integrations(&app, &principal, None);
             return Ok(listed(read(&app)?));
         }
         let p: Install = payload(req, REQUEST_LIMIT).await?;
