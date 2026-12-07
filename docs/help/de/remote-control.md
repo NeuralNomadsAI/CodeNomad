@@ -25,8 +25,8 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 
 ## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
 
-1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse im Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie anschließend **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
-2. Öffne auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist, **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
+1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse in einem beliebigen Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie anschließend **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
+2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die Rune-App oder den Rune-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
 
 Anfragen laufen nach drei Minuten ab. Lass CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
 

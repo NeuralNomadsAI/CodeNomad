@@ -25,8 +25,8 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 
 ## Añadir un dispositivo desde otro emparejado {#add-device-from-paired-one}
 
-1. En el dispositivo nuevo, abre la dirección de Control remoto en un navegador o introdúcela en Rune en **Explorar → Dirección o enlace del servidor**. Después, selecciona **Solicitar acceso**. Si Rune muestra la pantalla de conexión inicial, usa **Dirección o enlace del servidor**.
-2. En un dispositivo emparejado y conectado a la misma dirección, abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**. Si el servidor está guardado, selecciónalo en **Explorar** antes de abrir la configuración.
+1. En el dispositivo nuevo, abre la dirección de Control remoto en cualquier navegador o introdúcela en Rune en **Explorar → Dirección o enlace del servidor**. Después, selecciona **Solicitar acceso**. Si Rune muestra la pantalla de conexión inicial, usa **Dirección o enlace del servidor**.
+2. Para aprobar o rechazar una solicitud, usa la aplicación Rune o el cliente web de Rune en un dispositivo emparejado y conectado a la misma dirección. Abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**. Si el servidor está guardado, selecciónalo en **Explorar** antes de abrir la configuración.
 
 Las solicitudes caducan a los tres minutos. Mantén CodeNomad abierto en un dispositivo emparejado para ver el aviso en la aplicación.
 
