@@ -39,9 +39,10 @@ The plugin's [`sendMissionInput`](../packages/opencode-plugins/src/opencode/auto
 discovers ownership per send. A unique owner uses the Rust bridge for assignment
 and report inputs, root creation and lifecycle effects. The bridge applies the
 current profile environment before input and refreshes the optional named memory
-instruction where supported. Environment sync fails closed. The Rust bridge
-refuses WSL workspaces at this step, before reading profile settings. Native
-queues use the session's environment and model at execution time.
+instruction where supported. Environment sync fails closed. The Rust bridge's
+[`sync_environment`](../packages/server-rs/src/missions/bridge.rs)
+refuses WSL workspaces before reading profile settings. Native queues use the
+session's environment and model at execution time.
 
 The [bridge listener](../packages/server-rs/src/automation/mod.rs) binds a private
 IPv4 loopback port and publishes its process registration before plugin
@@ -65,12 +66,13 @@ evidence. See the
 [activation and routing implementation](../packages/opencode-plugins/src/opencode/missions/desktop-plugin.ts).
 
 Strict discovery treats a connection refusal or a typed non-owner reply as
-negative evidence; timeouts and unreadable local registrations leave ownership
-uncertain. WSL uses endpoint evidence for usable Windows registrations and
-skips malformed Windows advertisements. An unavailable interop executable
-(`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or uncertain path
-translation blocks strict discovery. Backends without the required ownership
-or preparation capabilities return an update-required refusal.
+negative evidence. It skips registrations from known dead publishers before
+opening them; timeouts and unreadable local registrations it attempts to read
+leave ownership uncertain. WSL uses endpoint evidence for usable Windows
+registrations and skips malformed Windows advertisements. An unavailable interop
+executable (`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or
+uncertain path translation blocks strict discovery. Backends without the
+required ownership or preparation capabilities return an update-required refusal.
 
 ## Mission profile selection and creation recovery
 
@@ -163,9 +165,15 @@ actual native agent/model remains the authority for execution.
 
 | Scope | Contract |
 | --- | --- |
-| `configurations` | Save an entry by stable UUID, replace/rename that entry, delete by ID or reset. Version 1 entries store name, objective, verbatim notes, template and optional profiles/task mode; maximum 20. `inspect.configurations` reads bounded records and a suggested title. Copy the chosen fields explicitly when creating a Mission. |
+| `configurations` | Save an entry by stable UUID, replace/rename that entry, delete by ID or reset. Version 1 entries store name, objective, verbatim notes, template and optional profiles/task mode; maximum 20. |
 | `preferences` | `missionProfileDefaults` replaces the scope array; omitted roles and task mode inherit. `missionDeleteSessions` is the profile's managed-session cleanup default (false when absent). |
 | `depth` | Read or edit the selected Location's OpenCode config with `snapshot.project.expectation`. The tool accepts 1–10 or `null` for Inherit. |
+
+`mission.inspect({ configurations: true })` lists IDs, names and templates.
+`mission.inspect({ configurations: "<id>" })` reads one record and its
+suggested Mission title. For an oversized record, follow the returned
+digest-pinned `configuration` content reads. Copy the chosen fields explicitly
+when creating a Mission.
 
 Configuration and preference mutations require the raw-field `expectation`
 returned by `mission.settings` with `action: "read"`, including resets that
@@ -279,8 +287,10 @@ The backend's [`task_sessions.rs`](../packages/server-rs/src/missions/task_sessi
 discovers canonical assignment children for display on native tasks launched
 directly by the coordinator (`parentTaskKey: null`), using the first native user
 message's assignment header, inspecting at most 200 children. Treat discovery
-as advisory. Before `mission.interrupt` acts on a matched conversation's
-family, the backend checks for live continuation and nested-task chains.
+as advisory. Before calling the backend, `mission.interrupt` requires the
+coordinator as caller and a direct native task (`parentTaskKey: null`) retired
+through `mission.revise`. The backend checks for live continuation and
+nested-task chains before interrupting a matched conversation's family.
 It also returns `task-reused` if any matched conversation is the recorded
 actor of a non-withdrawn task in that Mission, even without such a chain.
 Allowed interruptions walk the family deepest first and cancel its queued
@@ -841,7 +851,9 @@ configured coordinator, then the coordinator saved in the slot if present,
 then a new root. It retires the previous map
 with conversations retained. Its deletion retry list holds at most eight
 previous Mission IDs, so older failed deletions can fall out when newer
-ones are added. Each Automation exposes its latest answer in `state.last`.
+ones are added. Each Automation writes returned outcomes, including `unread`,
+to `state.last`. An uncaught runner failure throws a fixed `mission-calendar-*`
+error before that assignment.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
