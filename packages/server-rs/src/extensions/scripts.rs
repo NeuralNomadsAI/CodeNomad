@@ -388,7 +388,6 @@ struct Following {
     again: Vec<(Principal, FollowTarget)>,
 }
 static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: Vec::new() });
-const FOLLOW_QUEUE: usize = 8;
 
 /// Checks, in the background, whether active integrations at `target`'s workspace and location ship newer
 /// versions of installed panels.
@@ -399,10 +398,9 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
             let same = |(_, (workspace, location)): &(Principal, FollowTarget)| {
                 *workspace == target.0 && location.directory == target.1.directory
             };
-            state.again.retain(|queued| !same(queued));
-            if state.again.len() < FOLLOW_QUEUE {
-                state.again.push((principal.clone(), target));
-            }
+            // One per workspace and location (so bounded by them), the latest; revoked sessions leave.
+            state.again.retain(|queued| !same(queued) && !queued.0.0.is_cancelled());
+            state.again.push((principal.clone(), target));
             return;
         }
         state.running = true;
