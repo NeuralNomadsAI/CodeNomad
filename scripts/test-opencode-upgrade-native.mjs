@@ -9,11 +9,12 @@ import { assertNoSystemOpenCodeConfig } from "./native-fixture-environment.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 import {
   command, installCliEnvironment, installation, minimumVersion, publishOpenCode, recommended, rustServer,
-  runInstaller, version, windows, withInstallRoot, withPublishedRegistry,
+  runInstaller, seedPublishedNpmPackage, version, windows, withInstallRoot, withPublishedRegistry,
 } from "./fixtures/opencode-installation.mjs"
 
-const previous = await minimumVersion()
-assert.notEqual(previous, recommended, "Select a published release newer than the minimum.")
+const minimum = await minimumVersion()
+const historical = "2.0.15"
+assert.notEqual(minimum, recommended, "Select a published release newer than the minimum.")
 assertNoSystemOpenCodeConfig()
 
 async function stopDetachedService(root, binary, env) {
@@ -68,13 +69,15 @@ async function stopDetachedService(root, binary, env) {
   }
 }
 
-await withPublishedRegistry(async registry => {
-  await publishOpenCode(registry, previous)
-  await publishOpenCode(registry, recommended)
+async function checkUpgrade(registry, previous) {
   await withInstallRoot(async root => {
     const { binary } = installation(root)
     const env = await installCliEnvironment(root, registry)
-    assert.equal((await runInstaller(root, env, ["install", previous])).installed.version, previous)
+    if (previous === historical) {
+      // Product installation admits the target release; npm seeds the published
+      // below-minimum installation as it would already exist for an upgrade.
+      await seedPublishedNpmPackage(root, env, "@opencode/cli", previous)
+    } else assert.equal((await runInstaller(root, env, ["install", previous])).installed.version, previous)
     const nativePassword = randomUUID()
     Object.assign(env, {
       OPENCODE_CONFIG_PROJECT_DISABLE: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1",
@@ -207,6 +210,10 @@ await withPublishedRegistry(async registry => {
       assert.equal(pidAlive(initialPid), false)
     } finally { await cleanup.cleanup() }
   })
-})
+  console.log(`PASS live package upgrade from ${previous} to ${recommended}, followed by explicit restart`)
+}
 
-console.log(`PASS live package upgrade from ${previous} to ${recommended}, followed by explicit restart`)
+await withPublishedRegistry(async registry => {
+  for (const release of [minimum, historical, recommended]) await publishOpenCode(registry, release)
+  for (const previous of [minimum, historical]) await checkUpgrade(registry, previous)
+})

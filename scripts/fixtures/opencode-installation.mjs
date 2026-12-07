@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { launchFixture, onFixtureSignal } from "../../packages/rune-app/fixtures/fixture-host.mjs"
+import { setFixtureToolPath } from "../native-fixture-environment.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "../native-fixture-http.mjs"
 import { fixtureEnvironment, fixtureParent } from "../native-product-fixture.mjs"
 import { temporaryFixtureRoot } from "../native-fixture-root.mjs"
@@ -73,6 +74,24 @@ export async function installCliEnvironment(root, registry) {
   env.PATH = noTools
   await writeFile(env.npm_config_userconfig, `@opencode:registry=${registry.url}\n`)
   return env
+}
+
+export async function seedPublishedNpmPackage(root, env, name, release) {
+  const npm = process.env.CODENOMAD_FIXTURE_NPM_CLI ??
+    path.resolve(path.dirname(process.execPath), windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js")
+  await command(process.execPath, [npm, "install", "--global", "--ignore-scripts", `${name}@${release}`], root, env)
+  const directory = path.join(installation(root).modules, name)
+  const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"))
+  assert.equal(manifest.name, name)
+  assert.equal(manifest.version, release)
+  const postinstall = /^node (?:\.\/)?(postinstall\.m?js)$/.exec(manifest.scripts?.postinstall)?.[1]
+  assert.ok(postinstall, "The published package declares a local Node postinstall")
+  // Use the verified selector and the system tools it needs for AVX2 and musl.
+  const postinstallEnv = { ...env }
+  setFixtureToolPath(postinstallEnv)
+  if (windows) postinstallEnv.PATH = path.dirname(env.SHELL) + path.delimiter + postinstallEnv.PATH
+  await command(process.execPath, [path.join(directory, postinstall)], directory, postinstallEnv)
+  return { directory, manifest }
 }
 
 export async function withOwnedFixtureDirectory(root, run) {

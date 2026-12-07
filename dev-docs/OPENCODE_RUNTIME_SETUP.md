@@ -378,6 +378,11 @@ pruning acceptance.
 See [native runtime fixtures](NATIVE_FIXTURES.md#opencode-runtime) for the
 host configuration reload and service lifecycle checks.
 
+The Rust backend has no Windows-to-WSL OpenCode daemon lifecycle. Native,
+mounted and aliased WSL setup, config-path translation, plugin provisioning
+and daemon restart are unsupported. The WSL login-start fixture checks the
+scheduled launch.
+
 ## Agent conventions
 
 - OpenCode settings start with the OpenCode version card (runtime status, install/update and service actions directly inline), followed by the executable selection card, which has only the selector's own "OpenCode binary" heading and folds path entry/browsing under **Choose another binary…**. The runtime card shows the running version separately when different or unknown; version details shows the recommendation separately when different from the minimum. Version details and troubleshooting are collapsed disclosures at the bottom of the runtime panel; log levels remain the final settings card, with one label beside the selector and the logs action below. Troubleshooting always exposes an explicit, confirmed shared-service restart independently of updates; retain the inline activation shortcut after an update, and never downgrade a newer daemon through an older selected CLI. Configuration reload remains a separate process-preserving action. Share controls with the startup recovery dialog; never route settings through a separate management modal. The disclosures use the shared `.settings-disclosure` (`styles/components/settings-disclosure.css`).

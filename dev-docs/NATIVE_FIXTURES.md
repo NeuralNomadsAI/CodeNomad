@@ -139,13 +139,16 @@ runs its verified postinstall to select the platform image;
 
 The injected daemon supports explicit in-process configuration reload through its attested
 connection. The upgrade fixture uses the normal CLI lifecycle with a private home and service
-port, and attests each native client against its own daemon process.
+port, and attests each native client against its own daemon process. It covers the live package
+swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
 
 ### Login-start
 
 Run only in a disposable VM, as a fresh `cn-native-fixture` account (an optional
 `-<suffix>` is allowed), with the account name in `~/.codenomad-login-fixture`.
-Start with an absent task/unit and a stopped service:
+Start with an absent task/unit and a pristine service profile: no service
+configuration or registration files. Linux records the planned unit and port
+before installation so `cleanup` can recover an incomplete install.
 
 ```sh
 npm run test:native:login-start-windows -- <absolute-cli>

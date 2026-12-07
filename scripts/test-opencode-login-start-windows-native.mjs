@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
-import { readFile, stat } from "node:fs/promises"
+import { lstat, readFile } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { parseWindowsCommandLine, resolveLocalExecutable } from "./native-fixture-http.mjs"
-import { disposableAccount, loginCommand, reservePort, restoreServicePort, serviceFixtureCleanup, serviceInfo, verifyLocalServiceProfile, verifyLoginEnvironment, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
+import { disposableAccount, loginCommand, removeFixtureServiceFiles, reservePort, serviceFixtureCleanup, serviceInfo, verifyLocalProfilePath, verifyLocalServiceProfile, verifyLoginEnvironment, verifyPristineServiceProfile, verifyRunningWslFixture, verifyWslServiceProfile, withLoginStartRoutes } from "./fixtures/opencode-login-start.mjs"
 
 assert.equal(process.platform, "win32")
 const account = await disposableAccount()
@@ -101,19 +100,15 @@ await verifyTaskEnvironment({ fresh: true })
 const wsl = path.join(system, "wsl.exe")
 const runWsl = passed => loginCommand(wsl, passed, account.home, { ...account.env, WSL_UTF8: "1" })
 const linux = passed => runWsl(["--distribution", distro, "--exec", ...passed])
-const hostRegistration = path.join(account.home, ".local/state/opencode/service.json")
-const fingerprint = async () => {
-  try {
-    return { mtime: (await stat(hostRegistration)).mtimeMs, sha256: createHash("sha256").update(await readFile(hostRegistration)).digest("hex") }
-  } catch (error) {
-    if (error.code === "ENOENT") return null
-    throw error
-  }
+const windowsProfile = await verifyLocalServiceProfile(account.home)
+const launcher = path.join(account.env.LOCALAPPDATA, "CodeNomadOpenCodeLogin", "opencode-login-launcher.exe")
+const verifyNewLauncher = async () => {
+  await verifyLocalProfilePath(path.dirname(launcher))
+  await assert.rejects(lstat(launcher), { code: "ENOENT" }, "The disposable launcher destination must be absent")
 }
-const shared = await fingerprint()
-assert.equal(shared, null, "The disposable Windows profile must start without a service registration")
+await verifyNewLauncher()
 
-let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch
+let cli, selected, runCli, readRegistration, listenerProof, stopWslLaunch, checkPristine, removeServiceFiles
 try {
   if (distro) {
     cli = args[2]
@@ -127,10 +122,19 @@ try {
       const command = `${cli.replaceAll(".", "\\.")} serve --service`
       try { await linux(["/usr/bin/pkill", "-TERM", "-u", user, "-x", "-f", command]) }
       catch (error) { if (error.code !== 1) throw error }
+      await until(async () => {
+        try { await linux(["/usr/bin/pgrep", "-u", user, "-x", "-f", command]); return false }
+        catch (error) { if (error.code === 1) return true; throw error }
+      }, "the fixture WSL launch stops", 10_000)
     }
     selected = `\\\\wsl.localhost\\${distro}${cli.replaceAll("/", "\\")}`
     runCli = passed => linux([cli, ...passed])
     const profile = await verifyWslServiceProfile(home, linux, runCli)
+    checkPristine = () => verifyWslServiceProfile(home, linux)
+    removeServiceFiles = async () => {
+      await verifyWslServiceProfile(home, linux, undefined, { pristine: false })
+      await linux(["/bin/rm", "-f", "--", `${profile.state}/service.json`, `${profile.config}/service.json`])
+    }
     readRegistration = async state => {
       assert.ok(state.startsWith(`${home}/`) && !state.split("/").includes(".."))
       assert.equal(await linux(["/usr/bin/realpath", "-e", "--", state]), profile.state)
@@ -148,6 +152,8 @@ try {
     selected = cli
     runCli = passed => account.run(cli, passed)
     const profile = await verifyLocalServiceProfile(account.home, runCli)
+    checkPristine = () => verifyLocalServiceProfile(account.home)
+    removeServiceFiles = () => removeFixtureServiceFiles(profile)
     readRegistration = state => {
       assert.equal(path.normalize(state), profile.state)
       return readFile(path.join(profile.state, "service.json"), "utf8")
@@ -158,9 +164,7 @@ try {
   const reservation = await reservePort()
   await reservation.close()
   const port = reservation.port
-  const previousPort = await service("get", "port")
   const proof = () => serviceInfo(runCli, readRegistration, port, { listenerProof, anonymous: !!distro })
-  const launcher = path.join(account.env.LOCALAPPDATA, "CodeNomadOpenCodeLogin", "opencode-login-launcher.exe")
 
   await withLoginStartRoutes(account, selected, async route => {
     assert.equal(await route(), "off")
@@ -168,7 +172,9 @@ try {
     const cleanup = serviceFixtureCleanup(async () => {
       if (!portEdited) return
       await verifyTaskEnvironment()
+      if (armedAt) await verifyLocalProfilePath(launcher, true)
       try {
+        if (!armedAt) return
         // Quiesce the task first so it cannot launch after the final process check.
         await ps(`
           try { $row=Get-ScheduledTask ${task} } catch {
@@ -179,14 +185,12 @@ try {
           if ($row.State -eq 'Running') { Stop-ScheduledTask ${task} }
         `)
       } finally {
-        try { assert.equal(await route(false), "off") } finally {
-          try {
-            await service("stop").catch(() => {})
-            if (armedAt && distro) await stopWslLaunch()
-            if (armedAt && !distro) {
-              const selectedImage = `'${cli.replaceAll("'", "''")}'`
-              // Catch a detached startup before it has published a listener.
-              await ps(`
+        try { if (armedAt) assert.equal(await route(false), "off") } finally {
+          if (armedAt && distro) await stopWslLaunch()
+          if (armedAt && !distro) {
+            const selectedImage = `'${cli.replaceAll("'", "''")}'`
+            // Catch a detached startup before it has published a listener.
+            await ps(`
                 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
                 $after=[DateTime]::Parse('${armedAt.toISOString()}').ToUniversalTime()
                 foreach ($row in Get-CimInstance Win32_Process) {
@@ -204,21 +208,29 @@ try {
                     }
                   } finally { $p.Dispose() }
                 }
-              `)
-            }
-          } finally { await restoreServicePort(service, previousPort) }
+            `)
+          }
+          await removeServiceFiles()
         }
       }
     })
     try {
       await cleanup.mutate(async () => {
         await verifyTaskEnvironment({ fresh: true })
+        await checkPristine()
+        await verifyNewLauncher()
         portEdited = true
         await service("set", "port", String(port))
       })
-      armedAt = new Date()
-      assert.equal(await cleanup.mutate(() => route(true)), "on")
-      assert.equal(await cleanup.mutate(() => route(true)), "on")
+      assert.equal(await cleanup.mutate(async () => {
+        await verifyNewLauncher()
+        armedAt = new Date()
+        return route(true)
+      }), "on")
+      assert.equal(await cleanup.mutate(async () => {
+        await verifyLocalProfilePath(launcher, true)
+        return route(true)
+      }), "on")
       const registered = await readTask()
       assert.deepEqual(registered.triggers, ["LogonTrigger"])
       assert.equal(registered.trigger, registered.sid)
@@ -278,15 +290,19 @@ try {
         !visibleBefore.has(window) && testedWindows.has(window.split(":")[1])), [],
       "the launch creates no visible daemon, WSL or console window")
 
-      assert.equal(await cleanup.mutate(() => route(false)), "off")
-      assert.equal(await cleanup.mutate(() => route(false)), "off")
+      const disable = async () => {
+        await verifyLocalProfilePath(launcher, true)
+        return route(false)
+      }
+      assert.equal(await cleanup.mutate(disable), "off")
+      assert.equal(await cleanup.mutate(disable), "off")
       assert.equal(await readTask(), null)
       assert.deepEqual(await proof(), info, "disabling login start does not stop or replace the daemon")
     } finally { await cleanup.cleanup() }
   })
   assert.equal(await service("status"), "stopped")
 } finally {
-  assert.deepEqual(await fingerprint(), shared, "the fixture leaves the Windows profile without a service registration")
+  await verifyPristineServiceProfile(windowsProfile)
 }
 
 console.log(`PASS ${distro ? "Windows-to-WSL" : "Windows"} login-start task and hidden detached service`)

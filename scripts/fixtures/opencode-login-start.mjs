@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
-import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises"
+import { lstat, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -38,11 +38,6 @@ export function serviceFixtureCleanup(dispose) {
     disarm,
     async cleanup() { try { await cleanup() } finally { disarm() } },
   }
-}
-
-export function restoreServicePort(service, port) {
-  assert.match(port, /^(?:[1-9]\d{0,4})?$/)
-  return port ? service("set", "port", port) : service("unset", "port")
 }
 
 export async function verifyRunningWslFixture(distro, cli, runWsl, read = readFile) {
@@ -111,20 +106,44 @@ export async function verifyLocalProfilePath(target, file = false) {
   }
 }
 
-// Probe fixed default paths before the CLI can create directories. Check the
-// service files too, since the fixture changes the config file in place.
-export async function verifyLocalServiceProfile(home, runCli) {
+export async function verifyPristineServiceProfile(profile) {
+  for (const kind of ["config", "state"]) {
+    await assert.rejects(lstat(path.join(profile[kind], "service.json")), { code: "ENOENT" },
+      `The disposable service ${kind} file must be absent`)
+  }
+}
+
+export async function removeFixtureServiceFiles(profile) {
+  for (const kind of ["state", "config"]) {
+    const file = path.join(profile[kind], "service.json")
+    await verifyLocalProfilePath(file, true)
+    await rm(file, { force: true })
+  }
+}
+
+// Probe fixed default paths before the CLI can create directories. A resumed
+// Linux phase uses the paths already qualified when its receipt was created.
+export async function verifyLocalServiceProfile(home, runCli, { pristine = true } = {}) {
   const paths = Object.fromEntries(Object.entries(profileDirectories).map(([kind, parts]) => [kind, path.join(home, ...parts)]))
   for (const target of Object.values(paths)) await verifyLocalProfilePath(target)
-  for (const kind of ["config", "state"]) await verifyLocalProfilePath(path.join(paths[kind], "service.json"), true)
-  for (const [kind, expected] of Object.entries(paths)) {
-    const reported = await runCli(["debug", "paths", kind])
-    assert.equal(path.normalize(reported), expected, `Unexpected default OpenCode ${kind} path`)
+  if (pristine) await verifyPristineServiceProfile(paths)
+  else for (const kind of ["config", "state"]) await verifyLocalProfilePath(path.join(paths[kind], "service.json"), true)
+  if (runCli) {
+    for (const [kind, expected] of Object.entries(paths)) {
+      const reported = await runCli(["debug", "paths", kind])
+      assert.equal(path.normalize(reported), expected, `Unexpected default OpenCode ${kind} path`)
+    }
   }
   return paths
 }
 
-export async function verifyWslServiceProfile(home, linux, runCli) {
+export async function verifyPristineWslServiceProfile(profile, linux) {
+  await linux(["/bin/sh", "-ec", `
+    for file do test ! -e "$file" && test ! -L "$file" || exit 1; done
+  `, "check-pristine-service", `${profile.config}/service.json`, `${profile.state}/service.json`])
+}
+
+export async function verifyWslServiceProfile(home, linux, runCli, { pristine = true } = {}) {
   assert.match(home, /^\/home\/cn-native-fixture(?:-[a-z\d]+)?$/)
   verifyLoginEnvironment((await linux(["/usr/bin/env", "-0"])).split("\0"), "WSL launcher", {
     home, runtime: `/run/user/${await linux(["/usr/bin/id", "-u"])}`,
@@ -140,7 +159,6 @@ export async function verifyWslServiceProfile(home, linux, runCli) {
   await linux(["/bin/sh", "-ec", `
     check_path() (
       wanted=$1
-      kind=$2
       IFS=/
       set -f
       set -- \${wanted#/}
@@ -149,19 +167,16 @@ export async function verifyWslServiceProfile(home, linux, runCli) {
         prefix=$prefix/$part
         test ! -L "$prefix" || exit 1
         test -e "$prefix" || exit 0
-        if [ "$prefix" = "$wanted" ] && [ "$kind" = file ]; then
-          test -f "$prefix" && test "$(stat -c %h -- "$prefix")" = 1 || exit 1
-        else
-          test -d "$prefix" && test -x "$prefix" || exit 1
-        fi
+        test -d "$prefix" && test -x "$prefix" || exit 1
       done
     )
-    for directory do check_path "$directory" directory; done
-    check_path "$1/.config/opencode/service.json" file
-    check_path "$1/.local/state/opencode/service.json" file
+    for directory do check_path "$directory"; done
   `, "check-opencode-profile", ...Object.values(paths)])
-  for (const [kind, expected] of Object.entries(paths)) {
-    assert.equal(await runCli(["debug", "paths", kind]), expected, `Unexpected default WSL OpenCode ${kind} path`)
+  if (pristine) await verifyPristineWslServiceProfile(paths, linux)
+  if (runCli) {
+    for (const [kind, expected] of Object.entries(paths)) {
+      assert.equal(await runCli(["debug", "paths", kind]), expected, `Unexpected default WSL OpenCode ${kind} path`)
+    }
   }
   return paths
 }

@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
 import { createReadStream } from "node:fs"
-import { access, copyFile, readFile, readdir, stat, unlink } from "node:fs/promises"
+import { access, copyFile, readdir, stat, unlink } from "node:fs/promises"
 import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
-import { setFixtureToolPath } from "./native-fixture-environment.mjs"
 import {
-  command, installCliEnvironment, installation, publishOpenCode, recommended, runInstaller,
+  installCliEnvironment, installation, publishOpenCode, recommended, runInstaller, seedPublishedNpmPackage,
   terminalVersion, version, windows, withPublishedRegistry,
 } from "./fixtures/opencode-installation.mjs"
 
@@ -42,20 +41,9 @@ await withPublishedRegistry(async registry => {
     cli: process.argv[2], registry: registry.url,
     async prepare({ root }) {
       env = await installCliEnvironment(root, registry)
-      const { modules } = installation(root)
-      const npm = process.env.CODENOMAD_FIXTURE_NPM_CLI ??
-        path.resolve(path.dirname(process.execPath), windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js")
-      await command(process.execPath, [npm, "install", "--global", "--ignore-scripts", `opencode-ai@${legacyVersion}`], root, env)
-      legacyRoot = path.join(modules, "opencode-ai")
-      manifest = JSON.parse(await readFile(path.join(legacyRoot, "package.json"), "utf8"))
-      const postinstall = /^node (?:\.\/)?(postinstall\.m?js)$/.exec(manifest.scripts?.postinstall)?.[1]
-      assert.ok(postinstall, "The legacy package declares a local Node postinstall")
-      // Run only the verified package's postinstall with the fixture registry
-      // and the system tools it uses to detect AVX2 and musl.
-      const postinstallEnv = { ...env }
-      setFixtureToolPath(postinstallEnv)
-      if (windows) postinstallEnv.PATH = path.dirname(env.SHELL) + path.delimiter + postinstallEnv.PATH
-      await command(process.execPath, [path.join(legacyRoot, postinstall)], legacyRoot, postinstallEnv)
+      const seeded = await seedPublishedNpmPackage(root, env, "opencode-ai", legacyVersion)
+      legacyRoot = seeded.directory
+      manifest = seeded.manifest
       const launcher = path.join(legacyRoot, manifest.bin.opencode)
       nativeImage = await selectedLegacyImage(launcher, path.join(legacyRoot, "node_modules"))
       if (windows) {
