@@ -67,7 +67,7 @@ struct NativeMock {
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
-    on_plugin_poll: Option<Box<dyn FnOnce() + Send>>,
+    on_plugin_poll: Option<Box<dyn FnOnce(&mut NativeMock) + Send>>,
     last_plugin_directory: Option<String>,
     cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
@@ -165,7 +165,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             g.plugin_polls += 1;
             g.last_plugin_directory = Some(dir_param.clone());
             if let Some(action) = g.on_plugin_poll.take() {
-                action();
+                action(&mut g);
             }
             g.plugin_status.clone()
         };
@@ -611,7 +611,14 @@ async fn only_images_lookup_retries_after_cold_location_readiness() {
 
 #[tokio::test]
 async fn images_lookup_retry_respects_placement_and_grant() {
-    for revoke_grant in [false, true] {
+    #[derive(Debug)]
+    enum Change {
+        MoveBeforeReadiness,
+        MoveDuringReadiness,
+        RevokeGrant,
+    }
+
+    for change in [Change::MoveBeforeReadiness, Change::MoveDuringReadiness, Change::RevokeGrant] {
         let h = Harness::new(true).await;
         let digest = rev('a');
         let store = h.app.data.join("panel-scripts.json");
@@ -621,11 +628,16 @@ async fn images_lookup_retry_respects_placement_and_grant() {
             let mut mock = h.mock.lock().unwrap();
             mock.rpc_output = Some(json!({"status":"absent"}));
             mock.cold_images_acks = Some(h.readiness_acks.clone());
-            if revoke_grant {
-                panel["records"][0]["enabled"] = json!(false);
-                mock.on_plugin_poll = Some(Box::new(move || fs::write(store, panel.to_string()).unwrap()));
-            } else {
-                mock.move_on_get = Some((2, h.dir.0.join("moved").to_string_lossy().into_owned()));
+            let moved = h.dir.0.join("moved").to_string_lossy().into_owned();
+            match change {
+                Change::MoveBeforeReadiness => mock.move_on_get = Some((2, moved)),
+                Change::MoveDuringReadiness => {
+                    mock.on_plugin_poll = Some(Box::new(move |mock| mock.session_dir = moved))
+                }
+                Change::RevokeGrant => {
+                    panel["records"][0]["enabled"] = json!(false);
+                    mock.on_plugin_poll = Some(Box::new(move |_| fs::write(store, panel.to_string()).unwrap()));
+                }
             }
         }
         let response = h
@@ -637,12 +649,13 @@ async fn images_lookup_retry_respects_placement_and_grant() {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE, "revoked grant: {revoke_grant}");
+        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE, "{change:?}");
         assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
         let mock = h.mock.lock().unwrap();
-        assert_eq!(mock.plugin_polls, usize::from(revoke_grant));
-        assert_eq!(h.readiness_acks.load(Relaxed), usize::from(revoke_grant));
-        assert_eq!(mock.calls.len(), 1);
+        let readiness = usize::from(!matches!(change, Change::MoveBeforeReadiness));
+        assert_eq!(mock.plugin_polls, readiness, "{change:?}");
+        assert_eq!(h.readiness_acks.load(Relaxed), readiness, "{change:?}");
+        assert_eq!(mock.calls.len(), 1, "{change:?}");
     }
 }
 
