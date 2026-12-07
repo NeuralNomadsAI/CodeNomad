@@ -24,6 +24,8 @@ fn variant_string_iterators_preserve_borrowed_strings() {
     assert_eq!(mixed.len(), 0);
     assert_eq!(mixed.next(), None);
     assert_eq!(mixed.next_back(), None);
+    // Ends the iterator before `first` is read: it borrows the variant.
+    #[allow(clippy::drop_non_drop)]
     drop(mixed);
     assert_eq!(first, "first");
 

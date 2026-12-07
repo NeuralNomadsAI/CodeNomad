@@ -70,7 +70,7 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.
-- For Windows Tauri, stop and relaunch the release executable only when the linker cannot replace it; never stop the shared OpenCode daemon.
+- Never stop the shared OpenCode daemon.
 
 ## Pull Requests
 - A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `dev`, and CI checks only its structure and links. Answer the non-blocking `help-update-reminder.yml` comment (English UI messages changed without `docs/help`) before merging: update the help, or confirm nothing user-facing is documented there.
