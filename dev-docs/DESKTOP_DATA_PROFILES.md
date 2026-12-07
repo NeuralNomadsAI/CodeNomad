@@ -32,7 +32,7 @@ Evaluated by `codenomad_desktop_webview::parse_profile_name` (`crates/codenomad-
 
 ### Storage and read-only snapshot import
 
-Rune stores its own desktop window state, file drafts and draft blobs under `<localData>/CodeNomad/rune/<scope>` (or `<localData>/CodeNomad/rune/default` for the default profile), where `<localData>` is `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` / `~/.local/share` on Linux:
+Rune stores its own desktop window state, file drafts and draft blobs under `<localData>/CodeNomad/rune/<scope>`. The unscoped `<localData>/CodeNomad/rune/default` requires both the default profile and the default configuration. The default profile with a custom configuration uses `stable-<hash>`. `<localData>` is `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` / `~/.local/share` on Linux:
 
 - `packages/rune-app/src/platform/storage/native.rs` (`Files`, `Store`) serializes window state, file drafts (`native/file_drafts.rs`), draft blobs (`native/draft_blobs.rs`) and restore policy (`native/profile_policy.rs`, `native/windows.rs`) in non-symlink directories using `state.lock`. The profile and host locks sit beside the profile directory as `<localData>/CodeNomad/rune/<scope>.profile.lock` and `<localData>/CodeNomad/rune/<scope>.host.lock`, with `default` as the leaf for the default scope (`packages/rune-app/src/platform/data_profiles/presence.rs`, `packages/rune-app/src/platform/host/config.rs`).
 - `packages/rune-app/src/platform/data_profiles/presence.rs` publishes a cleanup witness (`participant.<pid>.rune-storage-<nonce>.json`) in the shared `client-state/election` directory and holds `<scope>.profile.lock` for the lifetime of the open profile.
