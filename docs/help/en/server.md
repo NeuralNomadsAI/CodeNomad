@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` beside the binary (or `Contents/Resources/public` inside a macOS `.app` bundle). Pass `--ui-dir <path>` to point to another UI bundle directory.
 
-1. Use the printed **Local Connection URL** in a browser on the host to complete [local bootstrap](security.md) with the printed `CODENOMAD_BOOTSTRAP_TOKEN`, then save a persistent server password.
+1. In a browser on the host, open `<Local Connection URL>/auth/token#<token>`. Use the printed **Local Connection URL** and replace `<token>` with the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Then [save a persistent server password](security.md).
 2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start.
 3. Use `codenomad-rs --help` to inspect the installed binary's options.
 

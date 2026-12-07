@@ -25,7 +25,7 @@ codenomad-rs serve --generate-token
 
 По умолчанию `codenomad-rs` отдаёт WebAssembly-сборку интерфейса из каталога `public/` рядом с бинарным файлом (или из `Contents/Resources/public` внутри пакета `.app` на macOS). Передайте `--ui-dir <path>`, чтобы указать другой каталог сборки интерфейса.
 
-1. Откройте напечатанный **Local Connection URL** в браузере на хосте. Выполните [локальную начальную настройку](security.md) с напечатанным `CODENOMAD_BOOTSTRAP_TOKEN`, затем сохраните постоянный пароль сервера.
+1. Откройте `<Local Connection URL>/auth/token#<token>` в браузере на хосте. Используйте напечатанный **Local Connection URL** и замените `<token>` значением, напечатанным после `CODENOMAD_BOOTSTRAP_TOKEN:`. Затем [сохраните постоянный пароль сервера](security.md).
 2. При последующих запусках уберите `--generate-token`; альтернатива — передавайте `CODENOMAD_SERVER_PASSWORD` при каждом запуске.
 3. Используйте `codenomad-rs --help` для просмотра параметров установленного бинарного файла.
 
