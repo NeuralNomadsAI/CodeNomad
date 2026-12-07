@@ -52,6 +52,7 @@ pub(super) struct PlatformHost {
     unavailable_key: Option<&'static str>,
     profile: Option<(Preset, f64)>,
     last_geometry: Option<CachedGeometry>,
+    has_bounds: bool,
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
     document: Document,
@@ -185,6 +186,7 @@ impl PlatformHost {
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
+        preset: Preset,
         wake: codenomad_client::Wake,
     ) {
         if self.active_key.as_ref() == Some(&key)
@@ -236,6 +238,7 @@ impl PlatformHost {
             storage_directory: storage.storage_directory,
             data_store_identifier: storage.data_store_identifier,
             initial_url: url.to_owned(),
+            initial_mobile: preset.mobile(),
             restricted,
             initial_cookies,
             allowed_path_prefix,
@@ -306,6 +309,27 @@ impl PlatformHost {
         self.view = Some(view);
     }
 
+    /// CDP layout, hit testing and captures need a nonzero viewport even before Rune measures one.
+    pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
+        if !self.has_bounds
+            && let Some(view) = &mut self.view
+            && let Some([width, height]) =
+                preset.dimensions().or_else(|| Preset::Desktop.dimensions())
+        {
+            self.has_bounds = view
+                .set_bounds(
+                    Bounds {
+                        x: 0,
+                        y: 0,
+                        width: width as u32,
+                        height: height as u32,
+                    },
+                    1.0,
+                )
+                .is_ok();
+        }
+    }
+
     fn sync_geometry_on(
         &mut self,
         target: &mut impl GeometryTarget,
@@ -336,6 +360,7 @@ impl PlatformHost {
             .and_then(|bounds| fit_native_viewport(bounds, scale, preset))
         {
             let bounds_ok = target.set_bounds(bounds, scale).is_ok();
+            self.has_bounds |= bounds_ok;
             self.document.visible = bounds_ok;
             let profile = (preset, zoom);
             let profile_applied = if self.profile == Some(profile) {
@@ -391,6 +416,7 @@ impl PlatformHost {
         self.comment_read = None;
         self.profile = None;
         self.last_geometry = None;
+        self.has_bounds = false;
         if let Some(mut view) = self.view.take() {
             view.close();
         }
@@ -477,6 +503,31 @@ fn fit_native_viewport(canvas: Bounds, dpi: f64, preset: Preset) -> Option<(Boun
         }
     }
     None
+}
+
+#[cfg(test)]
+#[test]
+fn parking_a_session_preserves_its_native_document_across_selection() {
+    let mut s = crate::init();
+    s.preview.platform.active_key = Some((ViewKind::WebPreview, "ses_mission".into()));
+    let doc = s.preview.platform.document_mut();
+    doc.registration = "mission-document".into();
+    doc.ready = true;
+    doc.url = "https://example.test/filled-form".into();
+    doc.revision = 3;
+    super::native_browser_views::select(&mut s, ViewKind::WebPreview, "ses_second");
+    let parked = super::native_browser_views::platform(&s, "ses_mission")
+        .unwrap()
+        .document();
+    assert_eq!(parked.url, "https://example.test/filled-form");
+    assert!(!parked.visible);
+    super::native_browser_views::select(&mut s, ViewKind::WebPreview, "ses_mission");
+    assert_eq!(
+        s.preview.platform.document().registration,
+        "mission-document"
+    );
+    assert_eq!(s.preview.platform.document().revision, 3);
+    assert!(s.preview.parked.is_empty());
 }
 
 #[cfg(test)]

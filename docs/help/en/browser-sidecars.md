@@ -14,7 +14,7 @@ Clicking a `localhost` or `127.0.0.1` link in a conversation opens it in that se
 
 Closing the preview ends the live page. Save any in-page work, including unsent form entries, before closing it.
 
-On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Floating window** again or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agent browser automation stays attached while the floating window is shown and not minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked.
+On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Floating window** again or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked.
 
 Each tab saves its chat/preview choice; the session saves its shared URL, viewport template and history. Saved pages load only when you explicitly reopen the session browser. Persistence keeps URLs and a cursor; live forms, DOM, POST bodies and JavaScript memory end with the document. History is bounded to 32 URLs per session and a shared window budget; older entries may be trimmed. Restoring a URL may load a fresh page.
 
@@ -34,9 +34,11 @@ If the restart is cancelled, use `codenomad.inspect` with `targets: true` to lis
 
 Native previews share cookies, sign-ins and site storage across projects/sessions within the same desktop engine and profile/configuration scope, separately from the trusted CodeNomad renderer. Logging out of a site in one preview affects other previews using that store. Documents, forms, session storage, navigation histories and automation attachments belong to each session.
 
-Each session has one native preview. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
+Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it within the same window. The previous tab then shows the same message. Closing the owning tab frees the preview for another tab.
 
-While a desktop window shows a conversation, its agents can open, navigate and snapshot the conversation's visible native preview with OpenCode's browser tools (OpenCode 2.4.2 or later). An agent opens the preview in its owning tab or, if there is none, the last tab used for the session. Page actions target the visible native preview. In a local desktop preview, `localhost` means this computer, even if OpenCode runs in WSL. A saved remote project's preview runs through that project's server, so `localhost` means the remote server.
+When several windows have a preview for the same session, automation prefers an available page, then an active preview, then the window it used most recently.
+
+Agents can open, navigate and snapshot their session's preview with OpenCode's browser tools (OpenCode 2.4.2 or later) while its project is connected in the desktop app. The preview keeps the same page when you switch projects or conversations. Windows input and PNG capture also target the background preview; if WebView2 refuses an operation while hidden, show the preview and inspect the page before retrying. In a local preview, `localhost` is this computer, even when OpenCode runs in WSL. A saved remote project's preview runs through that project's server, so `localhost` means the remote server.
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
@@ -44,8 +46,8 @@ On Windows, an agent can attach files to a form in the Rune preview with `browse
 
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
-| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate and snapshot the visible session preview. Run JavaScript (`browser.evaluate`) in the main page or on an element ref when the preview loads without a relay. | Android/Chromium identity, touch and pixel-density emulation |
-| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate and snapshot for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
+| Windows desktop | Embedded WebView2 preview; downloads, dialogs and printing | Open, navigate, snapshot, native input, PNG capture and file input upload. JavaScript (`browser.evaluate`) is available in direct previews. | Android/Chromium identity, touch and pixel-density emulation |
+| macOS and Linux desktop | Embedded WKWebView (macOS) or WebKitGTK (Linux) preview; downloads; dialogs and printing on Linux | Open, navigate, snapshot and scripted selection. Native pointer and keyboard input, PNG capture, file upload and JavaScript evaluation are unavailable. | WebKit mobile identity and CSS viewport; native density/input limits |
 | Android app | Embedded Android WebView preview | No local desktop preview target | Fits available preview area |
 | Web browser / remote view | Iframe fallback | No local desktop preview target | Dimensions only |
 

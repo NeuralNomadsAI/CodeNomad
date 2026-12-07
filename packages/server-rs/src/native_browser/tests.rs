@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tokio::{net::TcpListener, sync::mpsc};
 
 fn target(workspace: &str, session: &str) -> Target {
-    Target { workspace_id: workspace.into(), session_id: session.into() }
+    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None }
 }
 
 #[test]
@@ -48,6 +48,34 @@ fn cap_counts_sessions_and_can_reuse_a_slot() {
     assert!(registry.put(first, target("workspace", "new"), now, false).is_err());
     registry.views.remove(&duplicate);
     assert!(registry.put(first, target("workspace", "new"), now, false).is_ok());
+}
+
+#[test]
+fn active_work_can_displace_an_idle_session_from_another_window() {
+    let mut registry = Registry::default();
+    let now = Instant::now();
+    let idle_id = Uuid::new_v4();
+    let mut idle = target("first-window", "idle");
+    idle.idle = true;
+    idle.has_preview = Some(true);
+    registry.put(idle_id, idle, now, true).unwrap();
+    registry.sessions.insert("idle".into(), watch::channel(Vec::new()).0);
+    for index in 1..MAX_SESSIONS {
+        let session = index.to_string();
+        registry.put(Uuid::new_v4(), target("first-window", &session), now, true).unwrap();
+        registry.sessions.insert(session, watch::channel(Vec::new()).0);
+    }
+    let mut other_idle = target("second-window", "new");
+    other_idle.idle = true;
+    assert!(registry.put(Uuid::new_v4(), other_idle, now, true).is_err());
+    assert!(registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).is_err());
+    let mut closed = target("first-window", "idle");
+    closed.idle = true;
+    closed.has_preview = Some(false);
+    registry.put(idle_id, closed, now, true).unwrap();
+    registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).unwrap();
+    assert!(!registry.views.contains_key(&idle_id));
+    assert!(!registry.sessions.contains_key("idle"));
 }
 
 fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared {
@@ -325,8 +353,70 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
             Status::NO_CONTENT,
         );
     }
-    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
+    // The first window still owns the preview while it is off-site. The newer empty hold
+    // must not receive the open, even though neither window exposes a readable page.
+    let first_channel = format!("{first}/channel");
     let channel_address = format!("{second}/channel");
+    let answer_probe = |address: String, value: Value| {
+        let http = http.clone();
+        async move {
+            let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], "browser.probe");
+            let reply = json!({"type":"ok","value":value});
+            assert_eq!(
+                http.post(&address).json(&json!({"id":request["id"], "reply":reply})).send().await.unwrap().status(),
+                Status::NO_CONTENT,
+            );
+        }
+    };
+    let owner = async {
+        answer_probe(first_channel.clone(), json!({"owns":true,"available":false,"hasPreview":true})).await;
+        let request: Value = http.get(&first_channel).send().await.unwrap().json().await.unwrap();
+        assert_eq!(request["params"]["command"]["action"], "open");
+        assert_eq!(
+            http.post(&first_channel)
+                .json(&json!({"id":request["id"], "reply":{"type":"error","message":"fixture refused navigation"}}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            Status::NO_CONTENT,
+        );
+    };
+    let open = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab
+            .run(
+                &json!({"action":{"type":"tabs.open", "url":"https://example.test/"}}),
+                &["first".into(), "second".into()],
+            )
+            .await;
+        assert_eq!(result["message"], "fixture refused navigation");
+    };
+    tokio::join!(
+        owner,
+        answer_probe(channel_address.clone(), json!({"owns":true,"available":false,"hasPreview":false})),
+        open
+    );
+    let list_duplicate = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab.run(&json!({"action":{"type":"tabs.list"}}), &["first".into(), "second".into()]).await;
+        assert_eq!(result["result"]["value"]["tabs"][0]["url"], "https://active.test/");
+    };
+    tokio::join!(
+        answer_probe(
+            first_channel,
+            json!({"owns":true,"hasPreview":true,"activePreview":true,"available":true,
+            "target":"first:1","registration":"first","url":"https://active.test/"})
+        ),
+        answer_probe(
+            channel_address.clone(),
+            json!({"owns":true,"hasPreview":true,"available":true,
+            "target":"second:1","registration":"second","url":"https://other.test/"})
+        ),
+        list_duplicate,
+    );
+    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
     let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
     let view = async {
         for (index, expected) in [
@@ -627,7 +717,7 @@ async fn interactive_commands_wait_diagnostics_and_error_codes_match_dev_contrac
             assert!(interactive["message"].as_str().unwrap().contains("Use snapshot({tabID})"));
             let background = tab.run(&json!({"action":{"type":"tabs.open","url":"https://example.test/","focus":false}}), &owners).await;
             assert_eq!(background["code"], "unsupported");
-            assert!(background["message"].as_str().unwrap().contains("Omit focus: false to open the preview in the foreground."));
+            assert!(background["message"].as_str().unwrap().contains("The preview opens without switching conversations."));
             for action in [
                 json!({"type":"preview","path":"index.html"}),
                 json!({"type":"navigate.path","tabID":"tab_fixture","path":"index.html"}),
