@@ -26,7 +26,7 @@ Every H2/H3 (and deeper heading, if used) needs an explicit ASCII kebab-case id:
 ## Answer requests {#answer-requests}
 ### Permissions {#permissions}
 
-[Another page](permissions.md#answer-requests)
+[Another page](permissions.md#answer-questions-forms)
 [This page](#permissions)
 ![Workspace](../../screenshots/newSession.png)
 ```
@@ -154,6 +154,8 @@ npm ci --ignore-scripts
 npm run test:help -- --locale en
 npm run test:help
 npm run build:help
+# Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
+npx playwright install chromium
 node scripts/test-help-browser.mjs
 ```
 
@@ -244,8 +246,8 @@ and completed **Release Binaries** (`release.yml`, pushes to `main`) and
 **Rune Stable Release** (`rune-release.yml`) runs. It deploys only from `main`
 (pushes to `main`, manual runs from `main` and accepted release events, which always check out
 `main`). Help sources, screenshots, images, help scripts, the
-`scripts/fixtures/help-*.json` fixtures, shared URL module, manifests/lockfile and
-`.node-version` trigger the push and pull-request runs. No extra hosting secret is needed.
+`scripts/fixtures/help-*.json` fixtures, manifests and lockfile, `.node-version`,
+and the Pages workflow itself are in the push and pull-request path filters.
 
 - A release event is accepted only when that run succeeded in this repository and
   either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**

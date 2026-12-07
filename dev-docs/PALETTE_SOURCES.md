@@ -37,10 +37,9 @@ Off derives the normal tokens directly from them.
 `scripts/rune/text-contrast.mjs` measures whether sampled rendered text
 contains enough ink pixels at 4.5:1 contrast, with an erased-ink control.
 
-## Reference revisions
+## Theme references
 
-- Zed One, Ayu and Gruvbox: `zed-industries/zed` commit
-  `6f73c7d0a4aae8e32afb5d01b0fcb89e5e3642ff`, under `assets/themes/`.
+- Zed One, Ayu and Gruvbox: [Zed theme assets](https://github.com/zed-industries/zed/tree/main/assets/themes).
 - [Catppuccin for Zed](https://github.com/catppuccin/zed).
 - [Everforest for Zed](https://github.com/albertsko/zed-everforest).
 - [Original Solarized](https://github.com/altercation/solarized), MIT licensed.

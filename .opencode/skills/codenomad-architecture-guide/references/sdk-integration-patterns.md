@@ -16,7 +16,7 @@ Workspaces enter ready state only after folder and native Location validation (`
 
 ## Event Flow
 
-`packages/server-rs/src/events/upstream.rs` opens the upstream stream. `events/bridge/` routes `instance.event` by verified ownership, and `events/mod.rs` multiplexes CodeNomad events. Reconnect in `crates/codenomad-client/src/stream.rs` or `stream_browser.rs` triggers authoritative recovery in the active consumers.
+`packages/server-rs/src/events/bridge/mod.rs` opens `/api/event` and passes the response body to the SSE decoder in `events/upstream.rs`. The bridge routes `instance.event` by verified ownership, and `events/mod.rs` multiplexes CodeNomad events. Reconnect in `crates/codenomad-client/src/stream.rs` or `stream_browser.rs` triggers authoritative recovery in the active consumers.
 
 ## CodeNomad Policy Boundaries
 

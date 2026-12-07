@@ -137,7 +137,7 @@ Release builds sign the installer through SignPath when signing is enabled (see 
 
 ### macOS app bundle (`arm64` and `x64`)
 
-Build on each target architecture (`macos-26` for Apple Silicon, `macos-15-intel` for Intel). The `build-rune-macos-arm64`, `build-rune-macos-x64`, `sign-rune-macos-arm64`, and `sign-rune-macos-x64` jobs in [`.github/workflows/reusable-rune-release.yml`](.github/workflows/reusable-rune-release.yml) assemble `CodeNomad Rune.app`, sign it with Developer ID when configured (ad hoc otherwise) with optional notarization, and tar-gzip it into `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` with:
+[The release workflow](.github/workflows/reusable-rune-release.yml) builds on `macos-15` for Apple Silicon and `macos-15-intel` for Intel. Both signing jobs run on `macos-15-intel`. The pipeline assembles `CodeNomad Rune.app`, signs it with Developer ID when configured (ad hoc otherwise), optionally notarizes it, and packages `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` with:
 
 - `Contents/MacOS/codenomad-rune` and `Contents/MacOS/codenomad-rs`
 - `Contents/Resources/plugins/` (bundled OpenCode plugins)

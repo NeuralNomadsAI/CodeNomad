@@ -50,12 +50,12 @@ cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client
 cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
 ```
 
-Production WebAssembly bundle (install locked Node.js dependencies first because `bundle-web.mjs` imports `sharp`; matches `.github/workflows/reusable-rune-release.yml`):
+Build a production WebAssembly bundle in the launcher fixtures' default directory (`target/rune-web-connected`). If using a different output directory, point `RUNE_WEB_DIR` at it when running the fixtures.
 
 ```powershell
 npm ci --ignore-scripts --no-audit --no-fund
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web
+node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm --out target/rune-web-connected
 ```
 
 `node scripts/rune/web-loopback-links.mjs <bundle>` verifies loopback conversation link behavior in mobile Chromium using the `transcript-loopback` scene from a bundle built and packaged with `test-support`.

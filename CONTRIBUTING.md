@@ -69,7 +69,7 @@ Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contribut
 
 ### 3. Validate Your Changes
 
-Run the checks matching the area you touched (the full matrix runs in [`.github/workflows/rune-native.yml`](.github/workflows/rune-native.yml): on pull requests from outside contributors, and after merge on `dev` for NeuralNomadsAI members and collaborators):
+Run the checks matching the area you touched. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
 
 ```bash
 # Formatting, lints, and style policy
@@ -145,6 +145,7 @@ Then open a pull request on GitHub targeting `dev`.
 - The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.5`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the host CLI's `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. Backend shutdown leaves the daemon running.
+- On Windows, a WSL executable selection supports [Launch at startup](dev-docs/SETTINGS.md#agent-conventions) through a distro-specific `wsl.exe` command. Daemon acquisition and explicit service actions require a host executable.
 - OpenCode owns the global daemon's standard state and database. When CodeNomad starts a missing daemon, it merges allowed `server.environmentVariables` from `config.yaml` and preserves backend `NODE_EXTRA_CA_CERTS` (`opencode/launch.rs`); on conversation prompt/command/shell sends, it applies allowed variables from the YAML `server.environmentVariables` map (`opencode/session_environment.rs`). `OPENCODE_DB` and `XDG_STATE_HOME` never reach the daemon or session environments.
 - Closing a project tab immediately detaches its UI and deletes that tab's logical backend workspace record (`DELETE /api/workspaces/:id`). Sessions continue running in OpenCode; CodeNomad never evicts native Locations. Whole-window close, quit, reload, and backend shutdown preserve restoration state.
 - OpenCode session calls use `/workspaces/:id/instance/api/*`; CodeNomad control routes and multiplexed events use `/api/*` and `/api/events`.

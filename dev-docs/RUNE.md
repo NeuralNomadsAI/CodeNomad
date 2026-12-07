@@ -43,7 +43,7 @@ Client paths below are relative to `packages/rune-app/src/`.
 |---|---|
 | Workspace, launcher and shell | `workspace/`, `launcher/`, `shell/`: owned project occurrences, tabs, drawers, session navigation, command palette, temporary workspaces and Status. See [projects](PROJECTS.md) and [shell](UI_SHELL.md). |
 | Preferences | `settings/`: scoped owners, native window or inline mobile/web Settings; [sections and save contracts](SETTINGS.md). |
-| Conversation and composer | `chat/`, `agent/`, `composer/`, `interruption/`: transcript, native sends, pending requests and recovery. See [interruption UX](NATIVE_INTERRUPTION_UX.md), [session recovery](SESSION_RECOVERY.md) and [display bounds](TEXT_DISPLAY_BOUNDS.md). |
+| Conversation and composer | `chat/`, `composer/`, `agent/`: transcript, native sends, Forms, permissions and recovery. See [interruption UX](NATIVE_INTERRUPTION_UX.md), [session recovery](SESSION_RECOVERY.md) and [display bounds](TEXT_DISPLAY_BOUNDS.md). |
 | Timeline and full-history search | `timeline/`, `chat/reading/`, `workspace/outlines.rs`; [navigation](SESSION_HISTORY_NAVIGATION.md) and [queries](SESSION_HISTORY_QUERIES.md). |
 | Files, Git and document reader | `files/`, `git/`, with shared reading controls in `crates/rune-theme-codenomad/src/document_reader.rs`; [Files panel](FILES_PANEL.md) and [worktree placement](WORKTREE_SESSION_PLACEMENT.md). |
 | Missions | `missions/`, `settings/missions/`; [Missions](MISSIONS.md) and [launch criteria](MISSIONS_RECURRING.md). |
