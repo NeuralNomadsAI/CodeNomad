@@ -22,7 +22,7 @@ Precedence, frozen by `packages/rune-app/src/platform/data_profiles.rs` (`active
 4. Debug builds (`cfg!(debug_assertions)`) — the `dev` profile (pinned).
 5. Release builds — the remembered choice in `profile-selection/choices.json`, then automatic detection (`packages/rune-app/src/platform/data_profiles/transition.rs`), then the default profile (`stable`, displayed as `default`).
 
-Updating CodeNomad or changing the update feed never changes the profile. **Restart in <name>** (`data_profiles::relaunch` / `finish_relaunch`) validates that no updater install or automation relaunch is pending, that the profile is not pinned, and that the remembered choice still matches the requested profile name; it spawns the current executable after saving the window so the new process resolves the remembered choice normally.
+**Restart in <name>** (`data_profiles::relaunch` / `finish_relaunch`) validates that no updater install or automation relaunch is pending, that the profile is not pinned, and that the remembered choice still matches the requested profile name; it spawns the current executable after saving the window so the new process resolves the remembered choice normally.
 
 An [automation restart](BROWSER_AUTOMATION.md#desktop-instrumentation) keeps the configuration source for that launch. It passes the exact storage key via `RUNE_AUTOMATION_PROFILE` for an unpinned profile, and clears the handoff variable for a pinned profile so ordinary profile selection applies. The profile manager's next choice stays unchanged.
 

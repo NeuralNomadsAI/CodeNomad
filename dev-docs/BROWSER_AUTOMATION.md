@@ -117,9 +117,11 @@ transfers. Destination retirement revokes all capabilities in that generation.
 The paired-device registry governs this lifetime separately from local password
 sessions. Creation checks the device's logout epoch before publishing; content
 checks current device authority without extending its lifetime. Paired browsers
-may delete their own individual capability while `multiBackend` is enabled; the
-gate checks origin and the deletion checks the original device, Host, channel
-and generation (`packages/server-rs/src/auth/remote.rs`,
+may delete their own individual capability while `multiBackend` is enabled.
+Deletion checks the issuing device, canonical HTTPS origin, channel and generation.
+For deletion and content requests, the gate matches `Host` to the canonical
+channel origin, accepting equivalent ASCII case and an explicit `:443` when
+that origin uses the default port (`packages/server-rs/src/auth/remote.rs`,
 `packages/server-rs/src/previews/remote.rs`).
 
 Content is cookie-free. `/previews/:token` routes and the preview upgrade handler
@@ -128,7 +130,7 @@ filtering (`packages/server-rs/src/previews/proxy.rs`, `rewrite.rs`). Ordinary H
 content requests accept an absent Origin or the literal `Origin: null`;
 CORS preflights and WebSocket upgrades require `Origin: null`
 (`packages/server-rs/src/previews/remote.rs`). All require
-the issuing channel and Host, and the proxy refuses service-worker script requests. Responses
+the issuing channel and canonical HTTPS origin, and the proxy refuses service-worker script requests. Responses
 carry `sandbox` without `allow-same-origin` plus `frame-ancestors 'self'`,
 `Referrer-Policy: no-referrer` and `Access-Control-Allow-Origin: null`; same-origin
 CORP is omitted because the opaque document's own no-CORS loads would fail it.
