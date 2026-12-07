@@ -53,7 +53,7 @@ Daemon-normalized entries own activation semantics. While OpenCode reloads, `pac
 
 ## Authority and precedence
 
-`packages/server-rs/src/plugin_controls/engine.rs` reads the authenticated native configuration and inventory for the canonical, owned Location. The Rust backend uses execution-host paths. `packages/server-rs/src/subagent_depth/mod.rs` selects write targets from the native global directory and the active Location:
+`packages/server-rs/src/plugin_controls/engine.rs` reads the authenticated native configuration and inventory for the canonical, owned Location. Plugin controls use the backend host's path syntax for OpenCode configuration. The Windows backend refuses an OpenCode executable selected through WSL (`packages/server-rs/src/opencode/daemon.rs`). `packages/server-rs/src/subagent_depth/mod.rs` selects write targets from the native global directory and the active Location:
 
 - **Global:** prefer an existing `opencode.jsonc` over `opencode.json`; otherwise create `opencode.jsonc` on mutation.
 - **Project:** prefer an existing `.opencode` layer over direct files, and JSONC over JSON within a layer; default to `.opencode/opencode.jsonc`. An inherited `.opencode` layer forces the active Location's `.opencode` layer. Project is unavailable if the Location is the global root, both scopes resolve to the same file, or the inherited-layer override resolves outside the Location.
