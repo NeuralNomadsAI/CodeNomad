@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "קובץ ההפעלה של OpenCode זמין.",
   "settings.opencode.setup.recommended": "גרסה מומלצת",
   "settings.opencode.setup.reload": "טעינה מחדש של תצורת OpenCode",
-  "settings.opencode.setup.reloadDescription": "טעינה מחדש עלולה לקטוע עבודה פעילה בכל הלקוחות המחוברים. היא מבטלת בקשות הרשאה וטפסים ממתינים וסוגרת מסופים ופקודות ברקע. היסטוריית הסשנים נשמרת.",
+  "settings.opencode.setup.reloadDescription": "טעינה מחדש עלולה לקטוע עבודה פעילה בכל הלקוחות המחוברים. היא מבטלת בקשות הרשאה וטפסים ממתינים וסוגרת מסופים אינטראקטיביים. היסטוריית הסשנים נשמרת.",
   "settings.opencode.setup.reloaded": "תצורת OpenCode נטענה מחדש.",
   "settings.opencode.setup.required": "נדרשת הגדרת OpenCode",
   "settings.opencode.setup.restart": "הפעלה מחדש של השירות המשותף",

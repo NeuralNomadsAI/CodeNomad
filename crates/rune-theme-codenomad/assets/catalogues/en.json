@@ -2709,7 +2709,7 @@
   "settings.opencode.setup.ready": "The OpenCode executable is available.",
   "settings.opencode.setup.recommended": "Recommended version",
   "settings.opencode.setup.reload": "Reload OpenCode configuration",
-  "settings.opencode.setup.reloadDescription": "Reloading can interrupt active work in all connected clients. It cancels pending permissions and forms and closes terminals and background commands. Session history is kept.",
+  "settings.opencode.setup.reloadDescription": "Reloading can interrupt active work in all connected clients. It cancels pending permissions and forms and closes interactive terminals. Session history is kept.",
   "settings.opencode.setup.reloaded": "OpenCode configuration reloaded.",
   "settings.opencode.setup.required": "OpenCode setup required",
   "settings.opencode.setup.restart": "Restart shared service",
